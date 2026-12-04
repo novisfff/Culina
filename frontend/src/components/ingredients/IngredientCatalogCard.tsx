@@ -103,7 +103,6 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
             <div className={`ingredient-catalog-status tone-${status.tone}`}>
               <div className="ingredient-catalog-status-head">
                 <span>{status.label}</span>
-                {summary.alerts.length > 0 && <small>{summary.alerts.length} 条提醒</small>}
               </div>
               <p>{status.stockLine}</p>
               <strong>{status.hint}</strong>
@@ -125,7 +124,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           ) : canDestroyExpired ? (
             <>
               <ActionButton
-                tone="danger-soft"
+                tone="warning-soft"
                 size="compact"
                 type="button"
                 className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"

@@ -596,9 +596,10 @@
   }
 
   .mobile-dashboard-soft-action.compact {
-    border: 1px solid var(--accent-line);
-    background: var(--accent-soft);
+    border: 1px solid transparent;
+    background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
     color: var(--accent-strong);
+    box-shadow: none;
   }
 
   .mobile-dashboard-plan-icon-button {

@@ -71,7 +71,7 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
         </div>
         <div className="shopping-work-row-actions">
           <ActionButton
-            tone={card.statusTone === 'danger' ? 'danger-soft' : 'soft'}
+            tone="soft"
             type="button"
             className="shopping-work-row-primary-action"
             onClick={props.onComplete}

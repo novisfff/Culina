@@ -375,7 +375,7 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
                   <div className="ingredient-work-card-actions">
                     <ActionButton
                       type="button"
-                      tone={group.kind === 'low_stock' ? 'secondary' : 'primary'}
+                      tone={group.kind === 'low_stock' ? 'soft' : 'warning-soft'}
                       size="compact"
                       className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
                       onClick={handlePrimaryAction}
@@ -694,7 +694,7 @@ function UnifiedInventoryFoodCard(props: {
         <div className="ingredient-work-card-actions inventory-ingredient-card-actions">
           {!isPending ? (
             <ActionButton
-              tone={props.item.tone === 'danger' ? 'danger-soft' : props.item.tone === 'warning' ? 'warning-soft' : 'soft'}
+              tone={props.item.tone === 'danger' || props.item.tone === 'warning' ? 'warning-soft' : 'soft'}
               size="compact"
               type="button"
               className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"

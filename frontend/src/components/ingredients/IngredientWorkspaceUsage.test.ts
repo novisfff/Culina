@@ -158,7 +158,7 @@ describe('IngredientWorkspace shared overlay usage', () => {
     const panelsSource = readFileSync(resolve(__dirname, 'IngredientWorkspacePanels.tsx'), 'utf8');
 
     expect(panelsSource).toContain('const shouldShowShoppingAction = isPending;');
-    expect(panelsSource).toContain("props.item.tone === 'danger' ? 'danger-soft'");
+    expect(panelsSource).toContain("props.item.tone === 'danger' || props.item.tone === 'warning' ? 'warning-soft' : 'soft'");
     expect(panelsSource).toContain('onClick={props.onRecordMeal}');
     expect(panelsSource).toContain('扣减');
     expect(panelsSource).toContain('补充库存');

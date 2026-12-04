@@ -587,11 +587,16 @@
 
   .mobile-ingredient-secondary,
   .mobile-ingredient-section-head button,
-  .mobile-ingredient-card-actions button,
-  .mobile-ingredient-library-actions button,
   .mobile-ingredient-shopping-card button {
     background: rgba(255, 255, 255, 0.78);
     color: #6d5b4e;
+  }
+
+  .mobile-ingredient-card-actions button,
+  .mobile-ingredient-library-actions button {
+    border-color: transparent;
+    background: var(--surface-muted);
+    color: var(--text-soft);
   }
 
   .mobile-ingredient-library-actions .mobile-ingredient-primary {
@@ -604,24 +609,42 @@
   button.mobile-ingredient-card-cta {
     box-shadow: none;
     font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
   }
 
   button.mobile-ingredient-card-cta-soft {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
+    border-color: transparent;
+    background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
     color: var(--accent-strong);
   }
 
   button.mobile-ingredient-card-cta-danger {
-    border-color: var(--danger-line);
-    background: var(--danger-soft);
+    border-color: transparent;
+    background: transparent;
     color: var(--danger);
   }
 
   button.mobile-ingredient-card-cta-warning {
-    border-color: var(--warning-line);
-    background: var(--warning-soft);
-    color: color-mix(in srgb, var(--warning) 74%, var(--text) 26%);
+    border-color: transparent;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
+      var(--text) 100%
+    );
+    color: var(--surface-warm);
+    box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
+  }
+
+  button.mobile-ingredient-card-cta-warning::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--danger) 55%, var(--accent) 45%);
+    flex: 0 0 auto;
   }
 
   .mobile-ingredient-primary svg,

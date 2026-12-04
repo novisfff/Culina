@@ -942,16 +942,17 @@
 }
 
 .soft-button {
-  border: 1px solid var(--accent-line);
-  background: var(--accent-soft);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
   color: var(--accent-strong);
   box-shadow: none;
 }
 
 .soft-button:hover {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 84%, var(--accent) 16%);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--surface);
+  box-shadow: 0 6px 14px color-mix(in srgb, var(--accent) 22%, transparent);
   transform: translateY(-1px);
 }
 
@@ -969,30 +970,44 @@
 }
 
 .danger-soft-button {
-  border: 1px solid var(--danger-line);
-  background: var(--danger-soft);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--danger);
   box-shadow: none;
 }
 
 .danger-soft-button:hover {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger-soft) 84%, var(--danger) 16%);
-  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: color-mix(in srgb, var(--danger) 88%, var(--text) 12%);
   transform: translateY(-1px);
 }
 
 .warning-soft-button {
-  border: 1px solid var(--warning-line);
-  background: var(--warning-soft);
-  color: color-mix(in srgb, var(--warning) 74%, var(--text) 26%);
-  box-shadow: none;
+  border: 1px solid transparent;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
+    var(--text) 100%
+  );
+  color: var(--surface-warm);
+  box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.warning-soft-button::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--danger) 55%, var(--accent) 45%);
+  flex: 0 0 auto;
 }
 
 .warning-soft-button:hover {
-  border-color: var(--warning);
-  background: color-mix(in srgb, var(--warning-soft) 84%, var(--warning) 16%);
-  color: color-mix(in srgb, var(--warning) 68%, var(--text) 32%);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 82%, var(--accent-strong) 18%);
+  color: var(--surface);
+  box-shadow: 0 8px 16px color-mix(in srgb, var(--text) 22%, transparent);
   transform: translateY(-1px);
 }
 

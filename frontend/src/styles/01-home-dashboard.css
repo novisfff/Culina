@@ -448,16 +448,17 @@
 }
 
 .dashboard-food-soft-cta {
-  border: 1px solid var(--accent-line);
-  background: var(--accent-soft);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
   color: var(--accent-strong);
   box-shadow: none;
 }
 
 .dashboard-food-soft-cta:hover:not(:disabled) {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 84%, var(--accent) 16%);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--surface);
+  box-shadow: 0 6px 14px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .dashboard-icon-button {
@@ -1357,16 +1358,34 @@
 }
 
 .home-action-cta.is-primary-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding-inline: var(--space-4);
-  border-color: var(--danger-line);
-  color: var(--danger);
-  background: var(--danger-soft);
+  border-color: transparent;
+  color: var(--surface-warm);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
+    var(--text) 100%
+  );
+  box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
+}
+
+.home-action-cta.is-primary-cta::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--danger) 55%, var(--accent) 45%);
+  flex: 0 0 auto;
 }
 
 .home-action-cta.is-primary-cta:hover {
-  border-color: var(--danger);
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger-soft) 84%, var(--danger) 16%);
+  border-color: transparent;
+  color: var(--surface);
+  background: color-mix(in srgb, var(--text) 82%, var(--accent-strong) 18%);
 }
 
 .home-required-single-hint {

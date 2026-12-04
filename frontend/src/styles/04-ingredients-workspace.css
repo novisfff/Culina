@@ -3067,10 +3067,12 @@
 
 .ingredient-catalog-status {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
-  padding: 4px 0 0;
+  margin-top: 10px;
+  padding: 10px 0 0;
   border: 0;
+  border-top: 1px solid var(--line-soft);
   border-radius: 0;
   background: transparent;
 }
@@ -3084,19 +3086,19 @@
 }
 
 .ingredient-catalog-status-head span {
-  padding: 4px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  color: #60411f;
-  background: rgba(246, 241, 236, 0.9);
-  font-size: 0.78rem;
-  font-weight: 900;
-  line-height: 1.15;
+  color: var(--text-soft);
+  background: var(--surface-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .ingredient-catalog-status-head small {
   color: var(--text-faint);
-  font-size: 0.68rem;
-  font-weight: 800;
+  font-size: var(--text-xs);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -3110,22 +3112,22 @@
 }
 
 .ingredient-catalog-status p {
-  color: #6f6258;
-  font-size: 0.78rem;
-  line-height: 1.3;
+  color: var(--text);
+  font-size: var(--text-meta);
+  line-height: 1.35;
   font-weight: 700;
 }
 
 .ingredient-catalog-status strong {
-  color: #4f4036;
-  font-size: 0.78rem;
-  line-height: 1.3;
-  font-weight: 850;
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  font-weight: 600;
 }
 
 .ingredient-catalog-status.tone-stable {
   background: transparent;
-  border-color: transparent;
+  border-top-color: var(--line-soft);
 }
 
 .ingredient-catalog-status.tone-stable .ingredient-catalog-status-head span {
@@ -3133,9 +3135,13 @@
   background: var(--success-soft);
 }
 
+.ingredient-catalog-status.tone-stable strong {
+  color: var(--text-faint);
+}
+
 .ingredient-catalog-status.tone-warning {
   background: transparent;
-  border-color: transparent;
+  border-top-color: var(--line-soft);
 }
 
 .ingredient-catalog-status.tone-warning .ingredient-catalog-status-head span {
@@ -3143,9 +3149,13 @@
   background: var(--warning-soft);
 }
 
+.ingredient-catalog-status.tone-warning strong {
+  color: color-mix(in srgb, var(--warning) 68%, var(--text) 32%);
+}
+
 .ingredient-catalog-status.tone-danger {
   background: transparent;
-  border-color: transparent;
+  border-top-color: var(--line-soft);
 }
 
 .ingredient-catalog-status.tone-danger .ingredient-catalog-status-head span {
@@ -3153,9 +3163,13 @@
   background: var(--danger-soft);
 }
 
+.ingredient-catalog-status.tone-danger strong {
+  color: var(--danger);
+}
+
 .ingredient-catalog-status.tone-empty {
   background: transparent;
-  border-color: transparent;
+  border-top-color: var(--line-soft);
 }
 
 .ingredient-catalog-status.tone-empty .ingredient-catalog-status-head span {
@@ -4585,9 +4599,11 @@
 
 .inventory-ingredient-card-stockline {
   display: grid;
-  gap: 4px;
-  padding: 4px 0 0;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 0 0;
   border: 0;
+  border-top: 1px solid var(--line-soft);
   border-radius: 0;
   background: transparent;
 }
@@ -6988,6 +7004,7 @@
 .ingredient-catalog-status,
 .inventory-ingredient-card-stockline {
   border: 0;
+  border-top: 1px solid var(--line-soft);
   border-radius: 0;
   background: transparent;
 }
@@ -7119,18 +7136,19 @@
 .ingredient-visual-card-catalog .ingredient-visual-body,
 .inventory-ingredient-card-body {
   padding-inline: 16px;
-  padding-bottom: 8px;
+  padding-bottom: 4px;
 }
 
 .ingredient-visual-card-catalog .ingredient-work-card-actions,
 .inventory-ingredient-card-actions {
-  padding-inline: 16px;
-  margin-bottom: 12px;
+  padding: 8px 16px 0;
+  margin-bottom: 0;
 }
 
 .ingredient-visual-card-catalog .ingredient-work-card-footer,
 .inventory-ingredient-card-footer {
-  padding: 8px 16px 0;
+  margin: 12px 16px 0;
+  padding: 10px 0 0;
 }
 
 .ingredients-workspace .solid-button:not(.danger),
@@ -7841,79 +7859,87 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
 }
 
-/* Primary Card Button Semantic Soft Styling (Option 3) */
+/* Primary Card Button Semantic Styling (Option A + A1) */
 .ingredient-work-card-action-button.soft-button {
-  border: 1px solid var(--accent-line);
-  background: var(--accent-soft);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
   color: var(--accent-strong);
   box-shadow: none;
 }
 
 .ingredient-work-card-action-button.soft-button:hover {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 84%, var(--accent) 16%);
-  color: var(--accent-strong);
+  background: var(--accent);
+  color: var(--surface);
+  box-shadow: 0 6px 14px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .ingredient-work-card-action-button.danger-soft-button {
-  border: 1px solid var(--danger-line);
-  background: var(--danger-soft);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--danger);
   box-shadow: none;
 }
 
 .ingredient-work-card-action-button.danger-soft-button:hover {
-  border-color: var(--danger);
-  background: color-mix(in srgb, var(--danger-soft) 84%, var(--danger) 16%);
-  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: color-mix(in srgb, var(--danger) 88%, var(--text) 12%);
 }
 
 .ingredient-work-card-action-button.warning-soft-button {
-  border: 1px solid var(--warning-line);
-  background: var(--warning-soft);
-  color: color-mix(in srgb, var(--warning) 74%, var(--text) 26%);
-  box-shadow: none;
+  border: 1px solid transparent;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
+    var(--text) 100%
+  );
+  color: var(--surface-warm);
+  box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
 }
 
 .ingredient-work-card-action-button.warning-soft-button:hover {
-  border-color: var(--warning);
-  background: color-mix(in srgb, var(--warning-soft) 84%, var(--warning) 16%);
-  color: color-mix(in srgb, var(--warning) 68%, var(--text) 32%);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 82%, var(--accent-strong) 18%);
+  color: var(--surface);
+  box-shadow: 0 8px 16px color-mix(in srgb, var(--text) 22%, transparent);
 }
 
-/* Secondary Button Styling */
+/* Secondary Button Styling (Option A borderless warm oat) */
 .ingredients-workspace .ingredient-work-card-actions .ingredient-work-card-action-button.ingredient-work-card-action-button-secondary,
 .ingredients-workspace .inventory-ingredient-card-actions .ingredient-work-card-action-button.ingredient-work-card-action-button-secondary {
-  border: 1px solid var(--line-soft);
+  border: 1px solid transparent;
   border-radius: 12px;
-  background: var(--surface);
+  background: var(--surface-muted);
   color: var(--text-soft);
   box-shadow: none;
 }
 
 .ingredients-workspace .ingredient-work-card-actions .ingredient-work-card-action-button.ingredient-work-card-action-button-secondary:hover,
 .ingredients-workspace .inventory-ingredient-card-actions .ingredient-work-card-action-button.ingredient-work-card-action-button-secondary:hover {
-  background: var(--surface-warm);
-  color: var(--accent-strong);
-  border-color: var(--accent-line);
+  background: var(--surface-strong);
+  color: var(--text);
+  border-color: transparent;
 }
 
 /* Footer note spacing and style */
 .ingredients-workspace .ingredient-work-card-footer,
 .ingredients-workspace .inventory-ingredient-card-footer {
-  padding: 0 16px 4px;
-  border-top: 0;
+  margin: 12px 16px 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--line-soft);
 }
 
 .ingredients-workspace .ingredient-work-card-footer-note,
 .ingredients-workspace .inventory-ingredient-card-footer-note {
-  color: #8c7e74;
-  font-size: 0.72rem;
-  line-height: 1.3;
-  font-weight: 600;
-  opacity: 0.85;
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  font-weight: 500;
+  opacity: 0.92;
 }
 
 /* PR-FE-06: inline overlay errors, shopping CRUD secondary actions, detail alert/presence controls, status dots */
@@ -7956,25 +7982,31 @@
 .ingredients-workspace .shopping-work-row-delete-action {
   min-height: var(--control-height-compact);
   padding-inline: 11px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
-  background: var(--surface);
+  background: var(--surface-muted);
   color: var(--text-soft);
   font-size: var(--text-sm);
   font-weight: 700;
   white-space: nowrap;
 }
 
+.ingredients-workspace .shopping-work-row-secondary-action:hover,
+.ingredients-workspace .shopping-work-row-detail-action:hover {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
 .ingredients-workspace .shopping-work-row-delete-action {
-  border-color: var(--danger-line);
-  background: var(--danger-soft);
+  border-color: transparent;
+  background: transparent;
   color: var(--danger);
 }
 
 .ingredients-workspace .shopping-work-row-delete-action:hover {
-  border-color: var(--danger);
+  border-color: var(--danger-line);
   background: var(--danger-soft);
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 88%, var(--text) 12%);
 }
 
 .ingredient-quick-detail-status-dot {

@@ -66,7 +66,7 @@ export function IngredientInventoryCard(props: IngredientInventoryCardProps) {
         <div className="ingredient-work-card-actions inventory-ingredient-card-actions">
           {canDestroyExpired ? (
             <>
-              <ActionButton tone="danger-soft" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onDestroyExpired} title="查看并确认处理已过期库存">查看提醒</ActionButton>
+              <ActionButton tone="warning-soft" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onDestroyExpired} title="查看并确认处理已过期库存">查看提醒</ActionButton>
               <ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onDetail}>查看详情</ActionButton>
             </>
           ) : tracksQuantity && summary.quantitySummaries.length > 0 ? (

@@ -505,11 +505,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       ) : (
                         <>
                           <button
-                            className={
-                              status.tone === 'danger'
-                                ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-danger compact'
-                                : 'mobile-ingredient-card-cta mobile-ingredient-card-cta-warning compact'
-                            }
+                            className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning compact"
                             type="button"
                             onClick={() => {
                               if (isFood) {
@@ -715,11 +711,9 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                               {!isPending ? (
                                 <button
                                   className={
-                                    item.tone === 'danger'
-                                      ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-danger'
-                                      : item.tone === 'warning'
-                                        ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-warning'
-                                        : 'mobile-ingredient-card-cta mobile-ingredient-card-cta-soft'
+                                    item.tone === 'danger' || item.tone === 'warning'
+                                      ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-warning'
+                                      : 'mobile-ingredient-card-cta mobile-ingredient-card-cta-soft'
                                   }
                                   type="button"
                                   onClick={() => props.openFoodStockMeal(item.source_id, item)}
@@ -805,7 +799,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             ) : canDestroyExpired ? (
                               <>
                                 <button
-                                  className="mobile-ingredient-card-cta mobile-ingredient-card-cta-danger"
+                                  className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning"
                                   type="button"
                                   onClick={() => props.openDestroyExpiredOverlay(summary.ingredient.id)}
                                 >
