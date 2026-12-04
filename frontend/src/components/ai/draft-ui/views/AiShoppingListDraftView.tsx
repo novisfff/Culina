@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { AiApprovalRequest } from '../../../../api/types';
 import { buildUnitPresetOptions } from '../../../ingredients/ingredientWorkspaceForms';
 import { StatusBadge } from '../../../ui-kit';
@@ -13,12 +14,15 @@ import {
   draftNumberFromInput,
   draftNumberInputValue,
 } from '../../aiDraftValueUtils';
+import { AiDraftDisclosureRow } from '../AiDraftDisclosureRow';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
+
+const COMPACT_LIST_THRESHOLD = 3;
 
 const QUANTITY_MODE_OPTIONS = [
   { value: 'track_quantity', label: '记录数量' },
@@ -150,6 +154,25 @@ function resolvedTitle(status: AiApprovalRequest['status'], hasOperations: boole
   });
 }
 
+function shoppingRecordNeedsAttention(record: ReturnType<typeof itemRecord>): boolean {
+  if (!record.title.trim()) return true;
+  if (record.quantityMode === 'track_quantity') {
+    const qty = typeof record.quantity === 'number' ? record.quantity : Number(record.quantity);
+    if (!Number.isFinite(qty) || qty <= 0 || !record.unit.trim()) return true;
+  }
+  return false;
+}
+
+function shoppingEntryNeedsAttention(entry: Record<string, unknown>, isOperation: boolean): boolean {
+  if (isOperation) {
+    const action = asText(entry.action);
+    if (action === 'delete') return true;
+    if (action === 'set_done') return false;
+    return shoppingRecordNeedsAttention(itemRecord(recordFrom(entry.payload)));
+  }
+  return shoppingRecordNeedsAttention(itemRecord(entry));
+}
+
 export function AiShoppingListDraftView(props: {
   draft: Record<string, unknown>;
   readonly: boolean;
@@ -162,6 +185,32 @@ export function AiShoppingListDraftView(props: {
   const operations = asDraftArray(props.draft.operations);
   const items = asDraftArray(props.draft.items);
   const hasOperations = operations.length > 0;
+  const activeEntries = hasOperations ? operations : items;
+  const useCompactRows = props.status === 'pending' && activeEntries.length > COMPACT_LIST_THRESHOLD;
+  const [expandedIndices, setExpandedIndices] = useState<number[]>(() => {
+    if (activeEntries.length <= COMPACT_LIST_THRESHOLD) return [];
+    const initial: number[] = [];
+    activeEntries.forEach((entry, index) => {
+      if (shoppingEntryNeedsAttention(entry, hasOperations)) {
+        initial.push(index);
+      }
+    });
+    return initial;
+  });
+  const expandedIndexSet = new Set(expandedIndices);
+  const toggleIndexExpanded = (index: number) => {
+    setExpandedIndices((current) => (
+      current.includes(index) ? current.filter((item) => item !== index) : [...current, index]
+    ));
+  };
+  const allExpanded = useCompactRows && activeEntries.every((_, index) => expandedIndexSet.has(index));
+  const toggleAllExpanded = () => {
+    if (allExpanded) {
+      setExpandedIndices([]);
+    } else {
+      setExpandedIndices(activeEntries.map((_, index) => index));
+    }
+  };
   const draftSummaryItems = summaryItems(items, operations);
   const foodOptions = props.foodOptions ?? [];
 
@@ -176,12 +225,20 @@ export function AiShoppingListDraftView(props: {
   };
 
   const addDraftItem = (key: string, item: Record<string, unknown>) => {
-    props.onDraftChange({ ...props.draft, [key]: [...asDraftArray(props.draft[key]), item] });
+    const currentItems = asDraftArray(props.draft[key]);
+    const nextIndex = currentItems.length;
+    setExpandedIndices((current) => (current.includes(nextIndex) ? current : [...current, nextIndex]));
+    props.onDraftChange({ ...props.draft, [key]: [...currentItems, item] });
   };
 
   const removeDraftItem = (key: string, index: number) => {
     const currentItems = asDraftArray(props.draft[key]);
     if (currentItems.length <= 1) return;
+    setExpandedIndices((current) => (
+      current
+        .filter((itemIndex) => itemIndex !== index)
+        .map((itemIndex) => (itemIndex > index ? itemIndex - 1 : itemIndex))
+    ));
     props.onDraftChange({
       ...props.draft,
       [key]: currentItems.filter((_, itemIndex) => itemIndex !== index),
@@ -243,6 +300,7 @@ export function AiShoppingListDraftView(props: {
     const isFreeText = record.targetType === 'free_text';
     const isBoundFood = record.targetType === 'food';
     const usesPresenceQuantity = record.quantityMode === 'not_track_quantity';
+    const needsAttention = shoppingRecordNeedsAttention(record);
     const unitOptions = buildUnitPresetOptions(selectedIngredient?.unit || selectedFood?.unit || record.unit)
       .map((unit) => ({ value: unit, label: unit }));
     const targetCopy = isFreeText
@@ -252,42 +310,34 @@ export function AiShoppingListDraftView(props: {
         : (selectedIngredient?.description || '已关联食材库。');
     const canUnbind = !isFreeText && !props.readonly;
     const hasFooter = (options.removable && !props.readonly) || canUnbind;
-
-    return (
-      <AiDraftItemCard
-        key={`${options.badge}-${index}`}
-        title={record.title || selectedIngredient?.label || selectedFood?.label || '未填写待买名称'}
-        summary={quantitySummary(record)}
-        status={(
-          <StatusBadge size="compact" tone={isFreeText ? 'neutral' : 'plan'}>
-            {isFreeText ? (hasOperations ? `${options.badge} · 其他采购` : '其他采购') : options.badge}
-          </StatusBadge>
-        )}
-        className="ai-shopping-list-item-card"
-        footer={hasFooter ? (
-          <>
-            {canUnbind ? (
-              <button
-                className="ghost-button"
-                type="button"
-                onClick={() => patchItem({
-                  ingredientId: '',
-                  ingredient_id: null,
-                  foodId: '',
-                  food_id: null,
-                })}
-              >
-                改为其他采购
-              </button>
-            ) : null}
-            {options.removable && !props.readonly ? (
-              <button className="ghost-button ai-draft-remove-button" type="button" onClick={options.onRemove}>
-                移除待买内容
-              </button>
-            ) : null}
-          </>
-        ) : undefined}
-      >
+    const itemTitle = record.title || selectedIngredient?.label || selectedFood?.label || '未填写待买名称';
+    const itemSummary = quantitySummary(record);
+    const badgeLabel = isFreeText ? (hasOperations ? `${options.badge} · 其他采购` : '其他采购') : options.badge;
+    const footer = hasFooter ? (
+      <>
+        {canUnbind ? (
+          <button
+            className="ghost-button"
+            type="button"
+            onClick={() => patchItem({
+              ingredientId: '',
+              ingredient_id: null,
+              foodId: '',
+              food_id: null,
+            })}
+          >
+            改为其他采购
+          </button>
+        ) : null}
+        {options.removable && !props.readonly ? (
+          <button className="ghost-button ai-draft-remove-button" type="button" onClick={options.onRemove}>
+            移除待买内容
+          </button>
+        ) : null}
+      </>
+    ) : undefined;
+    const body = (
+      <>
         <p>{targetCopy}</p>
         {options.before ? (
           <AiDraftImpactNote tone="plan" title="原内容与调整后">
@@ -413,6 +463,45 @@ export function AiShoppingListDraftView(props: {
             onChange={(event) => patchItem({ reason: event.target.value })}
           />
         </label>
+      </>
+    );
+
+    if (useCompactRows) {
+      return (
+        <AiDraftDisclosureRow
+          key={`${options.badge}-${index}`}
+          title={itemTitle}
+          summary={[itemSummary, record.reason].filter(Boolean).join(' · ')}
+          tone={needsAttention ? 'warning' : (isFreeText ? 'neutral' : 'plan')}
+          badge={(
+            <StatusBadge size="compact" tone={needsAttention ? 'warning' : (isFreeText ? 'neutral' : 'plan')}>
+              {needsAttention ? '需补充' : badgeLabel}
+            </StatusBadge>
+          )}
+          expanded={expandedIndexSet.has(index)}
+          onToggle={() => toggleIndexExpanded(index)}
+          footer={footer}
+          className="ai-shopping-list-item-card"
+        >
+          {body}
+        </AiDraftDisclosureRow>
+      );
+    }
+
+    return (
+      <AiDraftItemCard
+        key={`${options.badge}-${index}`}
+        title={itemTitle}
+        summary={itemSummary}
+        status={(
+          <StatusBadge size="compact" tone={isFreeText ? 'neutral' : 'plan'}>
+            {badgeLabel}
+          </StatusBadge>
+        )}
+        className="ai-shopping-list-item-card"
+        footer={footer}
+      >
+        {body}
       </AiDraftItemCard>
     );
   };
@@ -459,6 +548,39 @@ export function AiShoppingListDraftView(props: {
     );
   }
 
+  const sectionAction = (useCompactRows || (!hasOperations && !props.readonly)) ? (
+    <div className="ai-draft-section-actions">
+      {useCompactRows ? (
+        <button
+          className="ghost-button ai-draft-expand-all-button"
+          type="button"
+          aria-pressed={allExpanded}
+          onClick={toggleAllExpanded}
+        >
+          {allExpanded ? '收起全部' : '展开全部'}
+        </button>
+      ) : null}
+      {!hasOperations && !props.readonly ? (
+        <button
+          className="ghost-button ai-draft-add-button"
+          type="button"
+          onClick={() => addDraftItem('items', {
+            title: '',
+            ingredient_id: null,
+            food_id: null,
+            quantityMode: 'track_quantity',
+            quantity_mode: 'track_quantity',
+            quantity: 1,
+            unit: '份',
+            reason: '',
+          })}
+        >
+          添加待买内容
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <div className="ai-recipe-editor ai-confirmation-editor ai-shopping-list-draft-editor">
       <AiDraftSummaryCard
@@ -473,25 +595,10 @@ export function AiShoppingListDraftView(props: {
       </AiDraftImpactNote>
       <AiDraftSection
         title={hasOperations ? '采购清单变更' : '采购内容'}
-        description={hasOperations ? '逐项核对将保存的采购清单变更。' : '核对待买名称、数量与备注；可关联食材库，也可直接作为其他采购保存。'}
-        action={!hasOperations && !props.readonly ? (
-          <button
-            className="ghost-button ai-draft-add-button"
-            type="button"
-            onClick={() => addDraftItem('items', {
-              title: '',
-              ingredient_id: null,
-              food_id: null,
-              quantityMode: 'track_quantity',
-              quantity_mode: 'track_quantity',
-              quantity: 1,
-              unit: '份',
-              reason: '',
-            })}
-          >
-            添加待买内容
-          </button>
-        ) : null}
+        description={useCompactRows
+          ? '条目较多，默认折叠展示摘要，点击任意条目可展开修改。'
+          : (hasOperations ? '逐项核对将保存的采购清单变更。' : '核对待买名称、数量与备注；可关联食材库，也可直接作为其他采购保存。')}
+        action={sectionAction}
       >
         {hasOperations ? operations.map((operation, index) => {
           const action = asText(operation.action);
@@ -500,14 +607,10 @@ export function AiShoppingListDraftView(props: {
           const beforeRecord = itemRecord(before);
 
           if (action === 'set_done') {
-            return (
-              <AiDraftItemCard
-                key={`${action}-${asText(operation.targetId)}-${index}`}
-                title={beforeRecord.title || asText(operation.targetId) || '待买内容'}
-                summary={quantitySummary(beforeRecord)}
-                status={actionLabel(action)}
-                className="ai-shopping-list-item-card"
-              >
+            const title = beforeRecord.title || asText(operation.targetId) || '待买内容';
+            const summary = quantitySummary(beforeRecord);
+            const content = (
+              <>
                 <p>状态：{doneLabel(before.done)} → {doneLabel(payload.done)}</p>
                 <ApprovalSelectField
                   label="采购状态"
@@ -527,25 +630,75 @@ export function AiShoppingListDraftView(props: {
                     onChange={(event) => updateOperationPayloadItem(index, { reason: event.target.value })}
                   />
                 </label>
+              </>
+            );
+            if (useCompactRows) {
+              return (
+                <AiDraftDisclosureRow
+                  key={`${action}-${asText(operation.targetId)}-${index}`}
+                  title={title}
+                  summary={`${summary} · ${doneLabel(before.done)} → ${doneLabel(payload.done)}`}
+                  tone="plan"
+                  badge={<StatusBadge size="compact" tone="plan">{actionLabel(action)}</StatusBadge>}
+                  expanded={expandedIndexSet.has(index)}
+                  onToggle={() => toggleIndexExpanded(index)}
+                  className="ai-shopping-list-item-card"
+                >
+                  {content}
+                </AiDraftDisclosureRow>
+              );
+            }
+            return (
+              <AiDraftItemCard
+                key={`${action}-${asText(operation.targetId)}-${index}`}
+                title={title}
+                summary={summary}
+                status={actionLabel(action)}
+                className="ai-shopping-list-item-card"
+              >
+                {content}
               </AiDraftItemCard>
             );
           }
 
           if (action === 'delete') {
-            return (
-              <AiDraftItemCard
-                key={`${action}-${asText(operation.targetId)}-${index}`}
-                title={beforeRecord.title || asText(operation.targetId) || '待买内容'}
-                summary={quantitySummary(beforeRecord)}
-                status={actionLabel(action)}
-                tone="danger"
-                className="ai-shopping-list-item-card is-danger"
-              >
+            const title = beforeRecord.title || asText(operation.targetId) || '待买内容';
+            const summary = quantitySummary(beforeRecord);
+            const content = (
+              <>
                 <p>确认后只删除这份待买内容，不影响食材和库存。</p>
                 <AiDraftImpactNote tone="danger" title="删除影响">
                   <p>删除待买内容：{[beforeRecord.title, quantitySummary(beforeRecord), doneLabel(before.done)].filter(Boolean).join(' · ')}</p>
                   <p>不会删除食材，也不会调整库存数量。</p>
                 </AiDraftImpactNote>
+              </>
+            );
+            if (useCompactRows) {
+              return (
+                <AiDraftDisclosureRow
+                  key={`${action}-${asText(operation.targetId)}-${index}`}
+                  title={title}
+                  summary={summary}
+                  tone="danger"
+                  badge={<StatusBadge size="compact" tone="danger">{actionLabel(action)}</StatusBadge>}
+                  expanded={expandedIndexSet.has(index)}
+                  onToggle={() => toggleIndexExpanded(index)}
+                  className="ai-shopping-list-item-card is-danger"
+                >
+                  {content}
+                </AiDraftDisclosureRow>
+              );
+            }
+            return (
+              <AiDraftItemCard
+                key={`${action}-${asText(operation.targetId)}-${index}`}
+                title={title}
+                summary={summary}
+                status={actionLabel(action)}
+                tone="danger"
+                className="ai-shopping-list-item-card is-danger"
+              >
+                {content}
               </AiDraftItemCard>
             );
           }

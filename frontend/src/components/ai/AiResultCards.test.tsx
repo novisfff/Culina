@@ -1015,4 +1015,43 @@ describe('AI query result cards', () => {
     expect(view.querySelectorAll('.ai-query-item')).toHaveLength(6);
     expect(view.textContent).toContain('还有 2 项库存未展开');
   });
+
+  it('omits redundant 1-item suffixes on childOperations, shows entity types, and formats ISO updatedAt cleanly', async () => {
+    const view = await renderCard({
+      id: 'changeset-result-clean',
+      type: 'operation_result',
+      title: '白味噌豆腐汤 · 组合方案',
+      data: {
+        ...operationProjection({
+          execution_mode: 'manual_approval',
+          execution_explanation: '已按你的确认执行组合方案（共 3 组变更）。',
+          revert_availability: 'unsupported',
+          revertible_until: null,
+        }),
+        actionSummary: '已按你的确认执行组合方案（共 3 组变更）。',
+        entityCount: 3,
+        entityCountLabel: '3 项',
+        workspaceLabel: '厨房工作台',
+        workspaceHint: '已完成跨模块联动写入，可前往对应页面查看最新结果',
+        childOperations: [
+          { draftId: 'd1', operationId: 'o1', draftType: 'ingredient_profile', seq: 1, previewSummary: '创建食材 · 白味噌', entityCount: 1 },
+          { draftId: 'd2', operationId: 'o2', draftType: 'meal_plan', seq: 2, previewSummary: '餐食计划', entityCount: 2 },
+        ],
+        entities: [
+          { id: 'e1', label: '白味噌', entityType: 'ingredient_profile', operation: 'create', operationLabel: '新增', updatedAt: '2026-12-04T03:46:40.863891+00:00' },
+          { id: 'e2', label: '白味噌豆腐汤', entityType: 'recipe' },
+          { id: 'e3', label: '白味噌豆腐汤', entityType: 'meal_plan' },
+        ],
+      },
+    });
+
+    const chipTexts = Array.from(view.querySelectorAll('.ai-query-evidence span')).map((node) => node.textContent);
+    expect(chipTexts).toEqual(['创建食材 · 白味噌', '餐食计划 · 2 项']);
+
+    const rows = Array.from(view.querySelectorAll('.ai-operation-result-item')).map((node) => node.textContent);
+    expect(rows[0]).toContain('食材 · 新增 · 更新于 12-04 11:46');
+    expect(rows[0]).not.toContain('T03:46:40');
+    expect(rows[1]).toContain('菜谱');
+    expect(rows[2]).toContain('餐食计划');
+  });
 });

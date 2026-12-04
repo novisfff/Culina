@@ -221,6 +221,13 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       />,
     );
 
+    // Multi-item changesets default to collapsed rows; expand the shopping item before editing quantity 4 -> 5.
+    const expandShoppingBtn = el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 采购清单"]');
+    expect(expandShoppingBtn).toBeTruthy();
+    act(() => {
+      expandShoppingBtn?.click();
+    });
+
     // Edit shopping quantity from 4 -> 5 before submitting.
     const numberInputs = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="number"]'));
     expect(numberInputs.length).toBeGreaterThan(0);
@@ -1020,6 +1027,13 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       />,
     );
 
+    // Expand the recipe item to inspect its inline flat recipe.v1 editor
+    const expandRecipeBtn = el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 菜谱"]');
+    expect(expandRecipeBtn).toBeTruthy();
+    act(() => {
+      expandRecipeBtn?.click();
+    });
+
     // Flat recipe.v1 renders its real title, ingredients, and steps instead of blank fallback
     expect(el.textContent).toContain('菜谱名味噌豆腐汤');
     expect(el.textContent).toContain('食材1 种');
@@ -1055,5 +1069,71 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       ['draft-recipe-r1', false],
       ['draft-intake-r1', true],
     ]);
+  });
+
+  it('defaults multi-item changeset rows to collapsed, auto-expands warnings/conflicts/single-item, and supports expand-all', () => {
+    const bundleWithWarning = makeChangesetBundle();
+    bundleWithWarning.items[1] = {
+      ...bundleWithWarning.items[1],
+      dryRunStatus: 'warning',
+      diagnostics: [{ code: 'duplicate_shopping', severity: 'warning', message: '清单中已有同名待买项' }],
+    };
+
+    const el = mount(
+      <AiChangesetBundleDraftView
+        bundle={bundleWithWarning}
+        readonly={false}
+        status="pending"
+        foodOptions={[]}
+        foodCategoryOptions={[]}
+        ingredientOptions={[]}
+        ingredients={[]}
+        onBundleChange={vi.fn()}
+        onLoadResourceOptions={async () => []}
+      />,
+    );
+
+    const disclosures = Array.from(el.querySelectorAll<HTMLButtonElement>('.ai-changeset-item-disclosure'));
+    expect(disclosures).toHaveLength(2);
+    expect(disclosures[0]?.getAttribute('aria-expanded')).toBe('false');
+    expect(disclosures[1]?.getAttribute('aria-expanded')).toBe('true');
+    expect(el.querySelectorAll('.ai-changeset-item-editor')).toHaveLength(1);
+
+    // Click "展开全部" -> both items expand
+    const toggleAllBtn = el.querySelector<HTMLButtonElement>('.ai-draft-expand-all-button');
+    expect(toggleAllBtn?.textContent).toBe('展开全部');
+    act(() => {
+      toggleAllBtn?.click();
+    });
+    expect(el.querySelectorAll('.ai-changeset-item-editor')).toHaveLength(2);
+    expect(toggleAllBtn?.textContent).toBe('收起全部');
+
+    // Click "收起全部" -> all editors collapse while diagnostics stay visible
+    act(() => {
+      toggleAllBtn?.click();
+    });
+    expect(el.querySelectorAll('.ai-changeset-item-editor')).toHaveLength(0);
+    expect(el.textContent).toContain('清单中已有同名待买项');
+
+    // Single-item changeset auto-expands by default without an expand-all toggle
+    const singleBundle: AiChangesetBundle = {
+      ...makeChangesetBundle(),
+      items: [makeChangesetBundle().items[0]],
+    };
+    const singleEl = mount(
+      <AiChangesetBundleDraftView
+        bundle={singleBundle}
+        readonly={false}
+        status="pending"
+        foodOptions={[]}
+        foodCategoryOptions={[]}
+        ingredientOptions={[]}
+        ingredients={[]}
+        onBundleChange={vi.fn()}
+        onLoadResourceOptions={async () => []}
+      />,
+    );
+    expect(singleEl.querySelector('.ai-draft-expand-all-button')).toBeNull();
+    expect(singleEl.querySelectorAll('.ai-changeset-item-editor')).toHaveLength(1);
   });
 });

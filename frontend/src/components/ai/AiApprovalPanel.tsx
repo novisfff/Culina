@@ -796,6 +796,12 @@ function getApprovalFailureSummary(approval: AiApprovalRequest): AiApprovalFailu
 
 export type AiApprovalDecisionSubmit = (approval: AiApprovalRequest, decision: 'approved' | 'rejected', values: Record<string, unknown>, comment?: string) => Promise<void> | void;
 
+export type AiApprovalQueuePosition = {
+  index: number;
+  total: number;
+  isQueuedLocked: boolean;
+};
+
 export function ApprovalPanel({
   approval,
   foods = EMPTY_FOODS,
@@ -805,6 +811,7 @@ export function ApprovalPanel({
   isLatest = true,
   canSubmit = true,
   submitDisabledReason,
+  queuePosition,
 }: {
   approval: AiApprovalRequest;
   foods?: Food[];
@@ -814,6 +821,7 @@ export function ApprovalPanel({
   isLatest?: boolean;
   canSubmit?: boolean;
   submitDisabledReason?: string;
+  queuePosition?: AiApprovalQueuePosition;
 }) {
   const [recipe, setRecipe] = useState<AiGeneratedRecipeDraft>(() => cloneRecipeDraft(getApprovalRecipe(approval)));
   const [structuredDraft, setStructuredDraft] = useState<Record<string, unknown>>(() => cloneDraftRecord(getApprovalDraft(approval)));
@@ -830,13 +838,14 @@ export function ApprovalPanel({
     ingredient: [],
   });
 
-  const [isExpanded, setIsExpanded] = useState(isLatest && approval.status === 'pending');
+  const isQueuedLocked = Boolean(queuePosition?.isQueuedLocked);
+  const [isExpanded, setIsExpanded] = useState(isLatest && approval.status === 'pending' && !isQueuedLocked);
   const foldTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bodyWrapperRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setIsExpanded(isLatest && approval.status === 'pending');
-  }, [isLatest, approval.id, approval.status]);
+    setIsExpanded(isLatest && approval.status === 'pending' && !isQueuedLocked);
+  }, [isLatest, approval.id, approval.status, isQueuedLocked]);
 
   useEffect(() => {
     const wrapper = bodyWrapperRef.current;
@@ -1226,24 +1235,43 @@ export function ApprovalPanel({
   const ingredientProfileBriefPartClasses = ['part-name', 'part-action', 'part-category', 'part-unit'];
   const headingTitleId = useId();
   const headingInstructionId = useId();
+  const statusBadgeClass = isQueuedLocked
+    ? 'status-queued'
+    : `status-${currentApproval.status}`;
+  const statusBadgeLabel = isQueuedLocked
+    ? '排队中'
+    : (readonly ? approvalStatusText(currentApproval.status) : '待确认');
+  const headInstructionText = isQueuedLocked && !isExpanded && submitDisabledReason
+    ? submitDisabledReason
+    : approvalInstruction;
 
   return (
-    <section className={`ai-approval-panel${isExpanded ? ' is-expanded' : ' is-collapsed'}`}>
+    <section className={`ai-approval-panel${isExpanded ? ' is-expanded' : ' is-collapsed'}${isQueuedLocked ? ' is-queued-locked' : ''}`}>
       <div className="ai-approval-head-shell">
         <div className="ai-approval-head-copy">
           <div className="ai-approval-title-row">
-            <h3 className="ai-approval-heading">
-              <button
-                id={headingTitleId}
-                className="ai-approval-head"
-                type="button"
-                aria-expanded={isExpanded}
-                aria-describedby={approvalInstruction ? headingInstructionId : undefined}
-                onClick={() => setIsExpanded((current) => !current)}
-              >
-                {displayApprovalTitle}
-              </button>
-            </h3>
+            <div className="ai-approval-heading-line">
+              {queuePosition && queuePosition.total > 1 ? (
+                <span
+                  className={`ai-approval-step-tag${isQueuedLocked ? ' is-queued' : currentApproval.status === 'pending' ? ' is-active' : ' is-done'}`}
+                  aria-label={`第 ${queuePosition.index} 项，共 ${queuePosition.total} 项`}
+                >
+                  {`${queuePosition.index}/${queuePosition.total}`}
+                </span>
+              ) : null}
+              <h3 className="ai-approval-heading">
+                <button
+                  id={headingTitleId}
+                  className="ai-approval-head"
+                  type="button"
+                  aria-expanded={isExpanded}
+                  aria-describedby={headInstructionText ? headingInstructionId : undefined}
+                  onClick={() => setIsExpanded((current) => !current)}
+                >
+                  {displayApprovalTitle}
+                </button>
+              </h3>
+            </div>
             {briefSummaryParts.length > 0 && (
               <div className={`ai-approval-brief-badges${isIngredientProfileBrief ? ' draft-ingredient-profile' : ''}`}>
                 {briefSummaryParts
@@ -1260,12 +1288,14 @@ export function ApprovalPanel({
               </div>
             )}
           </div>
-          <p id={headingInstructionId}>{approvalInstruction}</p>
+          <p id={headingInstructionId} className={isQueuedLocked && !isExpanded ? 'ai-approval-locked-note' : undefined}>
+            {headInstructionText}
+          </p>
         </div>
         <div className="ai-approval-head-actions">
-          <span className={`ai-approval-status status-${currentApproval.status}`}>{readonly ? approvalStatusText(currentApproval.status) : '待确认'}</span>
+          <span className={`ai-approval-status ${statusBadgeClass}`}>{statusBadgeLabel}</span>
           <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`} aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="6 9 12 15 18 9"></polyline>
             </svg>
           </span>

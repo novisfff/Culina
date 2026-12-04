@@ -263,7 +263,54 @@ const OPERATION_RESULT_ENTITY_FALLBACK_LABELS: Record<string, string> = {
   food_profile: '食物',
   ingredient_profile: '食材',
   inventory_operation: '库存变更',
+  family_memory: '家庭记忆',
 };
+
+const OPERATION_RESULT_ENTITY_TYPE_LABELS: Record<string, string> = {
+  recipe: '菜谱',
+  recipe_cook: '做菜记录',
+  shopping_list: '待买清单',
+  shopping_list_item: '待买清单',
+  meal_plan: '餐食计划',
+  food_plan: '餐食计划',
+  food_plan_item: '餐食计划',
+  meal_log: '餐食记录',
+  food: '食物',
+  food_profile: '食物',
+  ingredient: '食材',
+  ingredient_profile: '食材',
+  inventory: '库存',
+  inventory_item: '库存',
+  inventory_operation: '库存变更',
+  family_memory: '家庭记忆',
+};
+
+export function operationResultEntityTypeLabel(entity: AiOperationResultEntity): string {
+  const raw = entity.entityType?.trim().toLowerCase() ?? '';
+  if (!raw) return '';
+  return OPERATION_RESULT_ENTITY_TYPE_LABELS[raw] ?? '';
+}
+
+export function formatResultTimestamp(value?: string | null): string {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed) return '';
+  if (!trimmed.includes('T')) return trimmed;
+  const parsed = Date.parse(trimmed);
+  if (!Number.isFinite(parsed)) return trimmed;
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(parsed));
+  const byType = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  if (byType.month && byType.day && byType.hour && byType.minute) {
+    return `${byType.month}-${byType.day} ${byType.hour}:${byType.minute}`;
+  }
+  return trimmed;
+}
 
 function mealTypeDisplayText(value: string) {
   const normalized = value.trim().replace(/^MealType\./i, '').toLowerCase();

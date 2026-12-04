@@ -174,7 +174,7 @@ export function HumanInputRequestPanel({
             <div className="ai-approval-head-actions">
               <span className={`ai-approval-status ${isCancelled ? 'status-cancelled' : 'status-approved'}`}>{isCancelled ? '已取消' : '已提交'}</span>
               <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`} aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
               </span>
             </div>
           ) : null}

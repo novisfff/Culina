@@ -1,9 +1,11 @@
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
+  AiApprovalRequest,
   AiInventoryCardAction,
   AiInventoryResultItem,
   AiMessage,
   AiMessageImagePartData,
+  AiMessagePart,
   AiPlanProgress,
   AiProductLoopPrompt,
   AiResultCard,
@@ -434,6 +436,20 @@ export const MessageBubble = memo(function MessageBubble({
     }
   }
   const firstPendingApprovalId = displayParts.find((part) => part.approval?.status === 'pending')?.approval?.id ?? null;
+  const approvalParts = displayParts.filter(
+    (part): part is AiMessagePart & { approval: AiApprovalRequest } =>
+      part.type === 'approval_request' && Boolean(part.approval),
+  );
+  const totalApprovals = approvalParts.length;
+  const pendingApprovalCount = approvalParts.filter((part) => part.approval.status === 'pending').length;
+  const resolvedApprovalCount = totalApprovals - pendingApprovalCount;
+  const approvalIndexById = new Map<string, number>();
+  approvalParts.forEach((part, index) => {
+    approvalIndexById.set(part.approval.id, index + 1);
+  });
+  const activeApprovalIndex = firstPendingApprovalId ? (approvalIndexById.get(firstPendingApprovalId) ?? null) : null;
+  const firstApprovalPartId = approvalParts[0]?.id ?? null;
+  const showApprovalQueueBar = !isUser && totalApprovals > 1 && pendingApprovalCount > 0;
   const fallbackCode = isUser ? null : modelUsageFallbackCodeFromMessageMetadata(message.metadata);
 
   const [messageCopied, setMessageCopied] = useState(false);
@@ -644,21 +660,66 @@ export const MessageBubble = memo(function MessageBubble({
                   : !isLatestAssistant && isPendingApproval
                     ? '请先处理最新的待确认草稿。'
                     : undefined;
+              const approvalIndex = approvalIndexById.get(part.approval.id) ?? 1;
+              const isQueuedLocked = isPendingApproval && Boolean(firstPendingApprovalId) && part.approval.id !== firstPendingApprovalId;
+              const queuePosition = totalApprovals > 1
+                ? { index: approvalIndex, total: totalApprovals, isQueuedLocked }
+                : undefined;
+              const shouldRenderQueueBar = showApprovalQueueBar && part.id === firstApprovalPartId;
               return (
-                <AiApprovalHost key={item.key} open busy={isSubmittingThisApproval}>
-                  <Suspense fallback={<div className="subtle" role="status">正在加载待确认内容…</div>}>
-                    <LazyAiApprovalEntry
-                      approval={part.approval}
-                      foods={foods}
-                      ingredients={ingredients}
-                      resourceOptionLoader={resourceOptionLoader}
-                      onDecision={onApprovalDecision}
-                      isLatest={isLatestAssistant}
-                      canSubmit={canSubmitApproval || !isPendingApproval}
-                      submitDisabledReason={submitDisabledReason}
-                    />
-                  </Suspense>
-                </AiApprovalHost>
+                <Fragment key={item.key}>
+                  {shouldRenderQueueBar ? (
+                    <div className="ai-approval-queue-bar" role="region" aria-label="待确认队列进度">
+                      <div className="ai-approval-queue-summary">
+                        <strong>
+                          {resolvedApprovalCount > 0
+                            ? `已处理 ${resolvedApprovalCount}/${totalApprovals} · 当前第 ${activeApprovalIndex ?? totalApprovals} 项`
+                            : `共 ${totalApprovals} 项待确认 · 当前第 ${activeApprovalIndex ?? 1} 项`}
+                        </strong>
+                        {pendingApprovalCount > 1 ? (
+                          <span className="ai-approval-queue-hint">完成当前项后自动展开下一项</span>
+                        ) : null}
+                      </div>
+                      <ol className="ai-approval-queue-steps" aria-label="待确认步骤">
+                        {approvalParts.map((approvalPart, stepIdx) => {
+                          const stepStatus = approvalPart.approval.status !== 'pending'
+                            ? 'done'
+                            : approvalPart.approval.id === firstPendingApprovalId
+                              ? 'active'
+                              : 'queued';
+                          const stepLabel = approvalPart.approval.title || `第 ${stepIdx + 1} 项`;
+                          return (
+                            <li
+                              key={approvalPart.approval.id}
+                              className={`ai-approval-queue-step is-${stepStatus}`}
+                              title={`${stepIdx + 1}. ${stepLabel}`}
+                              aria-current={stepStatus === 'active' ? 'step' : undefined}
+                            >
+                              <span className="ai-approval-queue-step-dot" aria-hidden="true">
+                                {stepStatus === 'done' ? '✓' : stepIdx + 1}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  ) : null}
+                  <AiApprovalHost open busy={isSubmittingThisApproval}>
+                    <Suspense fallback={<div className="subtle" role="status">正在加载待确认内容…</div>}>
+                      <LazyAiApprovalEntry
+                        approval={part.approval}
+                        foods={foods}
+                        ingredients={ingredients}
+                        resourceOptionLoader={resourceOptionLoader}
+                        onDecision={onApprovalDecision}
+                        isLatest={isLatestAssistant}
+                        canSubmit={canSubmitApproval || !isPendingApproval}
+                        submitDisabledReason={submitDisabledReason}
+                        queuePosition={queuePosition}
+                      />
+                    </Suspense>
+                  </AiApprovalHost>
+                </Fragment>
               );
             }
             if (part.type === 'human_input_request' && part.request) {

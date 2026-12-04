@@ -1289,6 +1289,87 @@ describe('MessageBubble approval gating', () => {
     rendered.unmount();
   });
 
+  it('renders a queue stepper bar, collapses locked queued approvals, and auto-expands the next approval when active completes', async () => {
+    const firstApproval = mealPlanApproval({ id: 'approval-q-1', draft_id: 'draft-q-1' });
+    const secondApproval = shoppingApproval({ id: 'approval-q-2', draft_id: 'draft-q-2' });
+    const thirdApproval = shoppingApproval({ id: 'approval-q-3', draft_id: 'draft-q-3', title: '确认补充调料清单' });
+
+    const makeMessage = (statuses: Array<'pending' | 'approved'>): AiMessage => ({
+      id: 'message-queue-approvals',
+      conversation_id: 'conversation-1',
+      role: 'assistant',
+      content: '',
+      content_type: 'parts',
+      parts: [
+        { id: 'part-q-1', type: 'approval_request', approval: { ...firstApproval, status: statuses[0] } },
+        { id: 'part-q-2', type: 'approval_request', approval: { ...secondApproval, status: statuses[1] } },
+        { id: 'part-q-3', type: 'approval_request', approval: { ...thirdApproval, status: statuses[2] } },
+      ],
+      run_id: 'run-queue-approvals',
+      status: statuses.includes('pending') ? 'waiting_approval' : 'completed',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    });
+
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={makeMessage(['pending', 'pending', 'pending'])}
+        user={testUser}
+        isLatestAssistant
+        onApprovalDecision={vi.fn()}
+      />,
+    );
+    await flushAsync();
+
+    // Queue stepper bar renders above the approvals
+    const queueBar = rendered.container.querySelector('.ai-approval-queue-bar');
+    expect(queueBar?.textContent).toContain('共 3 项待确认 · 当前第 1 项');
+    expect(rendered.container.querySelectorAll('.ai-approval-queue-step')).toHaveLength(3);
+    expect(rendered.container.querySelectorAll('.ai-approval-queue-step.is-active')).toHaveLength(1);
+
+    // Only #1 is expanded; #2 and #3 start collapsed & queued-locked
+    const panels = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-approval-panel'));
+    expect(panels).toHaveLength(3);
+    expect(panels[0]?.classList.contains('is-expanded')).toBe(true);
+    expect(panels[1]?.classList.contains('is-collapsed')).toBe(true);
+    expect(panels[1]?.classList.contains('is-queued-locked')).toBe(true);
+    expect(panels[1]?.textContent).toContain('排队中');
+    expect(panels[2]?.classList.contains('is-collapsed')).toBe(true);
+    expect(panels[2]?.classList.contains('is-queued-locked')).toBe(true);
+
+    // Advance queue: #1 becomes approved -> #1 collapses, #2 auto-expands into focus, #3 stays collapsed
+    await rendered.rerender(
+      <MessageBubble
+        message={makeMessage(['approved', 'pending', 'pending'])}
+        user={testUser}
+        isLatestAssistant
+        onApprovalDecision={vi.fn()}
+      />,
+    );
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-approval-queue-bar')?.textContent).toContain('已处理 1/3 · 当前第 2 项');
+    const updatedPanels = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-approval-panel'));
+    expect(updatedPanels[0]?.classList.contains('is-collapsed')).toBe(true);
+    expect(updatedPanels[1]?.classList.contains('is-expanded')).toBe(true);
+    expect(updatedPanels[1]?.classList.contains('is-queued-locked')).toBe(false);
+    expect(updatedPanels[2]?.classList.contains('is-collapsed')).toBe(true);
+    expect(updatedPanels[2]?.classList.contains('is-queued-locked')).toBe(true);
+
+    // Complete all -> queue bar disappears cleanly
+    await rendered.rerender(
+      <MessageBubble
+        message={makeMessage(['approved', 'approved', 'approved'])}
+        user={testUser}
+        isLatestAssistant
+        onApprovalDecision={vi.fn()}
+      />,
+    );
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-approval-queue-bar')).toBeNull();
+    rendered.unmount();
+  });
+
   it('keeps approval actions locked while the same run is still the active stream', async () => {
     const pending = approval({ run_id: 'run-waiting-approval' });
     const message: AiMessage = {
