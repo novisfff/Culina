@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+from time import perf_counter
 from typing import Any
 
 from sqlalchemy import select, update
@@ -152,6 +153,8 @@ class AgentLoopEngine:
         tool_handler: ToolCallHandler,
         parallel_read_handler: Callable[[ToolDispatchItem], dict[str, Any]] | None = None,
         message_handler: AssistantMessageHandler | None = None,
+        reasoning_delta_handler: Callable[[int, str], None] | None = None,
+        reasoning_done_handler: Callable[[int, str, int], None] | None = None,
         tool_preview_handler: ToolPreviewHandler | None = None,
         soft_step_limit: int = 24,
         hard_step_limit: int = 40,
@@ -159,6 +162,10 @@ class AgentLoopEngine:
         plan_stale_reminder_window: int = DEFAULT_PLAN_STALE_REMINDER_WINDOW,
         temperature: float | None = 0.0,
         strict_tools: bool = False,
+        enable_thinking: bool | None = None,
+        reasoning_effort: str | None = None,
+        reasoning_summary: str | None = None,
+        send_explicit_none_effort: bool = False,
         trace_recorder: Any | None = None,
         trace_request_options: dict[str, Any] | None = None,
         usage_attribution: UsageAttribution | None = None,
@@ -188,6 +195,8 @@ class AgentLoopEngine:
         self.tool_handler = tool_handler
         self.parallel_read_handler = parallel_read_handler
         self.message_handler = message_handler
+        self.reasoning_delta_handler = reasoning_delta_handler
+        self.reasoning_done_handler = reasoning_done_handler
         self.tool_preview_handler = tool_preview_handler
         self.soft_step_limit = max(1, int(soft_step_limit))
         self.hard_step_limit = max(self.soft_step_limit, int(hard_step_limit))
@@ -195,6 +204,10 @@ class AgentLoopEngine:
         self.plan_stale_reminder_window = max(1, int(plan_stale_reminder_window))
         self.temperature = temperature
         self.strict_tools = strict_tools
+        self.enable_thinking = enable_thinking
+        self.reasoning_effort = reasoning_effort
+        self.reasoning_summary = reasoning_summary
+        self.send_explicit_none_effort = send_explicit_none_effort
         self.trace_recorder = trace_recorder
         self.trace_request_options = dict(trace_request_options or {})
         self.usage_attribution = usage_attribution
@@ -303,6 +316,37 @@ class AgentLoopEngine:
             }
 
             turn_result: SingleTurnResult | None = None
+            reasoning_parts: list[str] = []
+            reasoning_started_at: float | None = None
+            reasoning_closed = False
+
+            def _close_reasoning_if_open(stream_obj: Any) -> None:
+                nonlocal reasoning_closed
+                if reasoning_closed or not reasoning_parts:
+                    return
+                reasoning_closed = True
+                if self.reasoning_done_handler is None:
+                    return
+                duration_ms = (
+                    max(0, int((perf_counter() - reasoning_started_at) * 1000))
+                    if reasoning_started_at is not None
+                    else 0
+                )
+                try:
+                    self.reasoning_done_handler(
+                        step_index,
+                        "".join(reasoning_parts),
+                        duration_ms,
+                    )
+                except ExecutionLeaseLost as lease_exc:
+                    throw_fn = getattr(stream_obj, "throw", None)
+                    if callable(throw_fn):
+                        try:
+                            throw_fn(lease_exc)
+                        except ExecutionLeaseLost:
+                            pass
+                    raise
+
             try:
                 stream = self.provider.stream_turn(
                     SingleTurnRequest(
@@ -318,11 +362,31 @@ class AgentLoopEngine:
                         trace_attempt=1,
                         trace_request_options=round_trace_options,
                         usage_attribution=self.usage_attribution,
+                        enable_thinking=self.enable_thinking,
+                        reasoning_effort=self.reasoning_effort,
+                        reasoning_summary=self.reasoning_summary,
+                        send_explicit_none_effort=self.send_explicit_none_effort,
                     )
                 )
                 with closing_provider_stream(stream):
                     for event in stream:
-                        if event.kind == "text_delta" and event.text:
+                        if event.kind == "reasoning_delta" and event.text:
+                            if reasoning_started_at is None:
+                                reasoning_started_at = perf_counter()
+                            reasoning_parts.append(event.text)
+                            try:
+                                if self.reasoning_delta_handler is not None:
+                                    self.reasoning_delta_handler(step_index, event.text)
+                            except ExecutionLeaseLost as lease_exc:
+                                throw_fn = getattr(stream, "throw", None)
+                                if callable(throw_fn):
+                                    try:
+                                        throw_fn(lease_exc)
+                                    except ExecutionLeaseLost:
+                                        pass
+                                raise
+                        elif event.kind == "text_delta" and event.text:
+                            _close_reasoning_if_open(stream)
                             text_parts.append(event.text)
                             try:
                                 if self.message_handler is not None:
@@ -335,7 +399,10 @@ class AgentLoopEngine:
                                     except ExecutionLeaseLost:
                                         pass
                                 raise
+                        elif event.kind == "tool_call_preview":
+                            _close_reasoning_if_open(stream)
                         elif event.kind == "turn_completed" and event.result is not None:
+                            _close_reasoning_if_open(stream)
                             turn_result = event.result
             except (AIExecutionCancelled, ExecutionLeaseLost):
                 raise

@@ -8,6 +8,7 @@ import { ComboboxField, DropdownSelect, StatusBadge } from '../../components/ui-
 import type {
   FamilyModelBindingDraft,
   FamilyModelCapability,
+  FamilyModelLlmReasoningProfile,
   FamilyModelProviderConnectionCheckResult,
   FamilyModelProviderProfile,
 } from '../../api/types/modelUsage';
@@ -68,6 +69,29 @@ function bindingTitle(binding: FamilyModelBindingDraft): string {
             ? '文字生成'
             : '默认';
   return `${FAMILY_MODEL_CAPABILITY_OPTIONS[binding.capability].label} · ${suffix}`;
+}
+
+function formatEffortLabel(effort: string | null | undefined): string {
+  if (effort === 'none' || effort === 'no_think' || effort === 'dashscope_off') return '关闭思考';
+  if (effort === 'dashscope_on') return '开启思考';
+  return effort || '默认';
+}
+
+function summarizePersistedReasoningProfile(profile: FamilyModelLlmReasoningProfile): string {
+  if (!profile.supported) {
+    return '已探测：当前模型不支持思考强度调节，对话将按常规模式运行。';
+  }
+  const labels: string[] = [];
+  for (const effort of [profile.fast_effort, profile.standard_effort, profile.deep_effort]) {
+    const label = formatEffortLabel(effort);
+    if (!labels.length || labels[labels.length - 1] !== label) {
+      labels.push(label);
+    }
+  }
+  const suffix = profile.returns_reasoning_text
+    ? '支持展示思考过程'
+    : '未返回可读思考文本，仅显示思考状态';
+  return `已探测思考档位：${labels.join(' / ')}（${suffix}）。`;
 }
 
 function llmCardHeading(variantKey: 'primary' | 'fast' | 'fallback'): string {
@@ -229,7 +253,20 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
   }
 
   function patchBinding(index: number, binding: FamilyModelBindingDraft, patch: Partial<FamilyModelBindingDraft>) {
-    replaceBinding(index, { ...binding, ...patch } as FamilyModelBindingDraft);
+    let nextPatch: Partial<FamilyModelBindingDraft> = patch;
+    if (binding.capability === 'llm') {
+      const llmPatch = patch as Partial<Extract<FamilyModelBindingDraft, { capability: 'llm' }>>;
+      const identityChanged = (
+        ('provider_profile_id' in llmPatch && llmPatch.provider_profile_id !== binding.provider_profile_id)
+        || ('requested_model' in llmPatch && llmPatch.requested_model !== binding.requested_model)
+        || ('runtime_protocol' in llmPatch && llmPatch.runtime_protocol !== binding.runtime_protocol)
+        || ('supports_reasoning_effort' in llmPatch && llmPatch.supports_reasoning_effort !== binding.supports_reasoning_effort)
+      );
+      if (identityChanged && !('reasoning_profile' in llmPatch)) {
+        nextPatch = { ...llmPatch, reasoning_profile: null };
+      }
+    }
+    replaceBinding(index, { ...binding, ...nextPatch } as FamilyModelBindingDraft);
   }
 
   async function runCapabilityTest(binding: FamilyModelBindingDraft) {
@@ -452,6 +489,16 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
                           onValidityChange={(valid) => setInvalidFields((current) => ({ ...current, [key]: !valid }))} />
                         <ModelBooleanField label="图片理解" hint="模型支持图片输入时开启。" checked={binding.supports_vision} disabled={props.busy}
                           onChange={(checked) => patchBinding(index, binding, { supports_vision: checked })} />
+                        <ModelBooleanField
+                          label="思考强度调节"
+                          hint="开启后，点「功能测试」会自动探测快速/标准/深度思考档位并保存。"
+                          checked={Boolean(binding.supports_reasoning_effort)}
+                          disabled={props.busy}
+                          onChange={(checked) => patchBinding(index, binding, {
+                            supports_reasoning_effort: checked,
+                            reasoning_profile: checked ? (binding.reasoning_profile ?? null) : null,
+                          })}
+                        />
                       </>
                     ) : null}
                     {binding.capability === 'image_generation' ? <p className="family-model-settings-readonly-note">图片尺寸跟随用途自动选择，生成结果由系统统一保存。</p> : null}
@@ -495,6 +542,12 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
                     {capabilityTest && capabilityTest.status !== 'running' ? (
                       <span className={`family-model-settings-test-detail is-${capabilityTest.status}`} role="status" aria-label="能力测试状态">
                         {capabilityTest.message}
+                      </span>
+                    ) : binding.capability === 'llm' && binding.supports_reasoning_effort ? (
+                      <span className="family-model-settings-save-note" role="status">
+                        {binding.reasoning_profile
+                          ? summarizePersistedReasoningProfile(binding.reasoning_profile)
+                          : '尚未探测思考档位；请点击右侧“测试功能”自动识别并保存。'}
                       </span>
                     ) : null}
                     {capabilityTest?.checkedAt ? <span className="family-model-settings-save-note">最近测试：{formatDateTime(capabilityTest.checkedAt)}</span> : null}

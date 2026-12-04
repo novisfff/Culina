@@ -27,6 +27,7 @@ class GraphStateBuilder:
         user_message_id: str,
         assistant_message_id: str,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
+        thinking_tier: str = "standard",
     ) -> dict[str, Any]:
         return {
             "family_id": family_id,
@@ -38,6 +39,7 @@ class GraphStateBuilder:
             "client_message_id": client_message_id,
             "client_run_id": client_run_id,
             "quick_task": quick_task,
+            "thinking_tier": thinking_tier,
             "subject": subject,
             "orchestrator_profile": orchestrator_profile.to_state(),
             "run_artifacts": [],

@@ -32,7 +32,15 @@ from app.ai.workflows.orchestrator.profiles import profile_state_value
 from app.ai.workflows.orchestrator.results import OrchestratorResultAssembler
 from app.ai.workflows.orchestrator.signatures import historical_tool_signatures
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
-from app.ai.workflows.orchestrator.streaming import emit_visible_delta
+from app.ai.workflows.orchestrator.streaming import (
+    emit_reasoning_delta,
+    emit_reasoning_done,
+    emit_visible_delta,
+)
+from app.services.family_model_settings.reasoning_profile import (
+    normalize_thinking_tier,
+    resolve_reasoning_wire_params,
+)
 from app.ai.workflows.orchestrator.tools import (
     DEFAULT_ORCHESTRATOR_BASE_TOOL_NAMES,
     OrchestratorToolGateway,
@@ -582,6 +590,53 @@ class WorkspaceOrchestratorAgent:
                     cancel_check=stream_cancel_cb,
                     dispatch_guard=_short_tx_dispatch_guard,
                 )
+                effective_thinking_tier = normalize_thinking_tier(context.thinking_tier)
+                single_turn_binding = getattr(single_turn, "binding", None)
+                wire_reasoning = (
+                    resolve_reasoning_wire_params(
+                        provider_profile_id=single_turn_binding.provider_profile_id,
+                        requested_model=single_turn_binding.requested_model,
+                        options=single_turn_binding.options,
+                        tier=effective_thinking_tier,
+                    )
+                    if single_turn_binding is not None
+                    else resolve_reasoning_wire_params(
+                        provider_profile_id=None,
+                        requested_model=getattr(single_turn, "model_name", None),
+                        options=None,
+                        tier=effective_thinking_tier,
+                    )
+                )
+
+                def _reasoning_part_id(step_index: int) -> str:
+                    return f"reasoning-part-{context.run_id}-s{step_index}"
+
+                def _handle_reasoning_delta(step_index: int, delta: str) -> None:
+                    if not delta:
+                        return
+                    emit_reasoning_delta(
+                        context,
+                        state,
+                        part_id=_reasoning_part_id(step_index),
+                        delta=delta,
+                    )
+
+                def _handle_reasoning_done(step_index: int, text: str, duration_ms: int) -> None:
+                    if not text:
+                        return
+                    emit_reasoning_done(
+                        context,
+                        state,
+                        part_id=_reasoning_part_id(step_index),
+                        text=text,
+                        duration_ms=duration_ms,
+                    )
+
+                effective_temperature = (
+                    None
+                    if wire_reasoning.active
+                    else (0.0 if single_turn.capabilities.supports_temperature else None)
+                )
                 loop_engine = AgentLoopEngine(
                     session_factory=lambda: Session(
                         bind=db_bind,
@@ -601,11 +656,17 @@ class WorkspaceOrchestratorAgent:
                     tool_handler=_serial_tool_handler,
                     parallel_read_handler=None if static_sqlite else _parallel_read_handler,
                     message_handler=handle_message_delta,
+                    reasoning_delta_handler=_handle_reasoning_delta,
+                    reasoning_done_handler=_handle_reasoning_done,
                     tool_preview_handler=gateway.preview_tool_call,
                     soft_step_limit=state.budget_config.soft_step_limit,
                     hard_step_limit=state.budget_config.hard_step_limit,
-                    temperature=0.0 if single_turn.capabilities.supports_temperature else None,
+                    temperature=effective_temperature,
                     strict_tools=single_turn.capabilities.supports_strict_tools,
+                    enable_thinking=wire_reasoning.enable_thinking,
+                    reasoning_effort=wire_reasoning.reasoning_effort,
+                    reasoning_summary=wire_reasoning.reasoning_summary,
+                    send_explicit_none_effort=wire_reasoning.reasoning_effort in {"none", "no_think"},
                     trace_recorder=exchange_recorder,
                     usage_attribution=usage_attr,
                     on_after_tx_c=_on_after_tx_c,

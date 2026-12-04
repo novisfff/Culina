@@ -1,0 +1,214 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type { AiTimelineEvent } from '../../api/types';
+import { AiReasoningBlock } from './AiReasoningBlock';
+import { AiThinkingTierSelector } from './AiThinkingTierSelector';
+import {
+  applyAiTimelineEvent,
+  createAiTimelineState,
+  selectAiTimelineMessages,
+} from './aiTimelineReducer';
+
+function makeTimelineEvent(
+  sequence: number,
+  eventType: AiTimelineEvent['event_type'],
+  payload: Record<string, unknown>,
+  extra: Partial<AiTimelineEvent> = {},
+): AiTimelineEvent {
+  return {
+    event_id: `ev-${sequence}`,
+    conversation_id: 'conv-1',
+    run_id: 'run-1',
+    message_id: 'msg-1',
+    sequence,
+    event_type: eventType,
+    operation: eventType === 'part.delta' ? 'delta' : eventType === 'part.replaced' ? 'replace' : 'append',
+    part_id: extra.part_id ?? null,
+    payload,
+    ...extra,
+  };
+}
+
+describe('AiReasoningBlock', () => {
+  it('stays expanded while thinking and auto-collapses when done with duration label', () => {
+    const { rerender } = render(
+      <AiReasoningBlock
+        partId="r-1"
+        text="先核对冰箱剩余番茄与鸡蛋"
+        status="thinking"
+        isMessageRunning
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: /正在思考/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('先核对冰箱剩余番茄与鸡蛋')).toBeInTheDocument();
+
+    rerender(
+      <AiReasoningBlock
+        partId="r-1"
+        text="先核对冰箱剩余番茄与鸡蛋，决定推荐番茄炒蛋"
+        status="done"
+        durationMs={2450}
+        isMessageRunning={false}
+      />,
+    );
+
+    const doneToggle = screen.getByRole('button', { name: /已思考 2\.5 秒/ });
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/决定推荐番茄炒蛋/)).not.toBeInTheDocument();
+
+    fireEvent.click(doneToggle);
+    expect(doneToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/决定推荐番茄炒蛋/)).toBeInTheDocument();
+  });
+
+  it('respects manual user collapse/expand preference across status updates', () => {
+    const { rerender } = render(
+      <AiReasoningBlock partId="r-2" text="思考中内容" status="thinking" isMessageRunning />,
+    );
+    const toggle = screen.getByRole('button', { name: /正在思考/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    rerender(
+      <AiReasoningBlock partId="r-2" text="思考中内容" status="done" durationMs={600} isMessageRunning={false} />,
+    );
+    // Because user explicitly toggled open, stays open even after completion.
+    expect(screen.getByRole('button', { name: /已思考不到 1 秒/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('AiThinkingTierSelector', () => {
+  it('hides itself when 0 or 1 tier is available', () => {
+    const onChange = vi.fn();
+    const { container: emptyContainer } = render(
+      <AiThinkingTierSelector tiers={[]} value="standard" onChange={onChange} />,
+    );
+    expect(emptyContainer).toBeEmptyDOMElement();
+
+    const { container: singleContainer } = render(
+      <AiThinkingTierSelector tiers={['standard']} value="standard" onChange={onChange} />,
+    );
+    expect(singleContainer).toBeEmptyDOMElement();
+  });
+
+  it('renders desktop radio pills and fires onChange on selection', () => {
+    const onChange = vi.fn();
+    render(
+      <AiThinkingTierSelector
+        tiers={['fast', 'standard', 'deep']}
+        value="standard"
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.getByRole('radiogroup', { name: '思考强度' })).toBeInTheDocument();
+    const deepRadio = screen.getByRole('radio', { name: '深度思考' });
+    expect(screen.getByRole('radio', { name: '标准' })).toHaveAttribute('aria-checked', 'true');
+    expect(deepRadio).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(deepRadio);
+    expect(onChange).toHaveBeenCalledWith('deep');
+  });
+
+  it('renders mobile compact trigger with upward listbox popover and Escape dismiss', () => {
+    const onChange = vi.fn();
+    render(
+      <AiThinkingTierSelector
+        compact
+        tiers={['fast', 'standard', 'deep']}
+        value="standard"
+        onChange={onChange}
+      />,
+    );
+
+    const trigger = screen.getByRole('button', { name: '思考强度：标准' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox', { name: '选择思考强度' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('option', { name: /快速/ }));
+    expect(onChange).toHaveBeenCalledWith('fast');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+});
+
+describe('aiTimelineReducer reasoning deltas', () => {
+  it('applies part.appended + part.delta + part.replaced on reasoning parts without polluting message.content', () => {
+    let state = createAiTimelineState({ conversation_id: 'conv-1', snapshot_sequence: 0, messages: [] });
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(1, 'message.created', {
+        message: {
+          id: 'msg-1',
+          conversation_id: 'conv-1',
+          role: 'assistant',
+          content: '',
+          content_type: 'parts',
+          parts: [],
+          run_id: 'run-1',
+          status: 'running',
+          metadata: {},
+          created_at: '2026-12-04T00:00:00Z',
+        },
+      }),
+    ).state;
+
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'reasoning-1', type: 'reasoning', text: '第一步', status: 'thinking' } },
+        { part_id: 'reasoning-1' },
+      ),
+    ).state;
+
+    const deltaRes = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(3, 'part.delta', { delta: '：核对库存' }, { part_id: 'reasoning-1' }),
+    );
+    expect(deltaRes.needsReplay).toBe(false);
+    expect(deltaRes.state.integrityError).toBeNull();
+    state = deltaRes.state;
+
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(
+        4,
+        'part.replaced',
+        { part: { id: 'reasoning-1', type: 'reasoning', text: '第一步：核对库存', status: 'done', duration_ms: 1200 } },
+        { part_id: 'reasoning-1' },
+      ),
+    ).state;
+
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(
+        5,
+        'part.appended',
+        { part: { id: 'text-1', type: 'text', text: '今晚建议做番茄炒蛋。' } },
+        { part_id: 'text-1' },
+      ),
+    ).state;
+
+    const messages = selectAiTimelineMessages(state);
+    expect(messages).toHaveLength(1);
+    expect(messages[0].content).toBe('今晚建议做番茄炒蛋。');
+    expect(messages[0].parts[0]).toEqual({
+      id: 'reasoning-1',
+      type: 'reasoning',
+      text: '第一步：核对库存',
+      status: 'done',
+      duration_ms: 1200,
+    });
+  });
+});

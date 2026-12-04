@@ -13,7 +13,7 @@ from app.services.ai_contracts.draft_contracts import (
 
 UPGRADE_TEXT = "当前应用版本不支持新的做菜确认，请刷新并更新后继续。原草稿仍会安全保留。"
 CHANGESET_UPGRADE_TEXT = "当前应用版本不支持组合方案单确认，请刷新并更新后继续。原方案单仍会安全保留。"
-PUBLIC_CONVERSATION_CONTEXT_KEYS = frozenset({"activeRunId"})
+PUBLIC_CONVERSATION_CONTEXT_KEYS = frozenset({"activeRunId", "thinking_tier"})
 
 _GATED_RECIPE_COOK_VERSIONS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2})
 _GATED_CONTRACT_VERSIONS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2, CHANGESET_BUNDLE_V1})

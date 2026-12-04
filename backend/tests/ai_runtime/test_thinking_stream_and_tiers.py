@@ -1,0 +1,438 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.ai.harness.engine import AgentLoopEngine
+from app.ai.runtime.single_turn import (
+    ModelCapabilities,
+    ModelStreamEvent,
+    OpenAIChatSingleTurnProvider,
+    OpenAIResponsesSingleTurnProvider,
+    SingleTurnRequest,
+    SingleTurnResult,
+)
+from app.core.enums import AIConversationVisibility, AiMode
+from app.core.utils import create_id
+from app.db.base import Base
+from app.models.domain import AIAgentRun, AIConversation, Family, User
+from app.services.ai_operations.execution_lease import claim_execution
+from app.services.ai_timeline import AITimelineService
+from app.services.family_model_settings.streaming import ProviderStreamResponse
+from app.services.family_model_settings.transport import ProviderResponse
+from app.services.family_model_settings.types import (
+    DispatchCredential,
+    ResolvedCapabilityBinding,
+    ResolvedProviderEndpoint,
+)
+from tests.family_model_settings._support import FamilyModelApiContext, family_model_api  # noqa: F401
+
+
+def _binding(*, model: str = "gpt-6", options: dict[str, Any] | None = None) -> ResolvedCapabilityBinding:
+    return ResolvedCapabilityBinding(
+        family_id="family-1",
+        config_revision_id="rev-1",
+        provider_profile_id="prof-1",
+        provider_profile_version_id="ver-1",
+        adapter_kind="openai_compatible_http",
+        auth_mode="api_key",
+        endpoint=ResolvedProviderEndpoint(
+            normalized_url="https://api.example.com/v1",
+            scheme="https",
+            host="api.example.com",
+            port=443,
+            base_path="/v1",
+            resolved_addresses=("93.184.216.34",),
+            private_target=False,
+        ),
+        websocket_endpoint=None,
+        requested_model=model,
+        billing_model=model,
+        capability="llm",
+        variant_key="primary",
+        billing_scheme_key="llm-split-v1",
+        options=options or {"max_output_tokens": 256},
+    )
+
+
+def _cred_resolver():
+    return lambda binding, secret_version_id: DispatchCredential(
+        family_id=binding.family_id,
+        provider_profile_id=binding.provider_profile_id,
+        secret_version_id=secret_version_id,
+        api_key="test-key",
+    )
+
+
+def _make_memory_db() -> tuple[Session, sessionmaker, Family, User]:
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    db = factory()
+    family = Family(id="family-1", name="测试家庭")
+    user = User(id="user-1", username="owner", display_name="主理人")
+    db.add_all([family, user])
+    db.commit()
+    return db, factory, family, user
+
+
+class _StreamTransport:
+    def __init__(self, sse_lines: list[bytes] | None = None, response: ProviderResponse | None = None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self._sse_lines = sse_lines or []
+        self._response = response
+
+    def request(self, method: str, url: str, *, headers=None, json=None, body=None) -> ProviderResponse:
+        self.calls.append({"method": method, "url": url, "json": json})
+        assert self._response is not None
+        return self._response
+
+    @contextmanager
+    def stream_request(self, method: str, url: str, *, headers=None, json=None, body=None):
+        self.calls.append({"method": method, "url": url, "json": json})
+        yield ProviderStreamResponse(
+            status_code=200,
+            headers={"content-type": "text/event-stream"},
+            chunks=iter(self._sse_lines),
+            max_bytes=1024 * 1024,
+            abort=lambda: None,
+        )
+
+
+def test_chat_stream_splits_cross_chunk_think_tags_into_reasoning_and_text() -> None:
+    sse_chunks = [
+        f'data: {json.dumps({"id": "c1", "model": "hy4", "choices": [{"delta": {"content": "<thi"}}]})}\n\n'.encode(),
+        f'data: {json.dumps({"id": "c1", "choices": [{"delta": {"content": "nk>先看看"}}]})}\n\n'.encode(),
+        f'data: {json.dumps({"id": "c1", "choices": [{"delta": {"content": "冰箱里的番茄</thi"}}]})}\n\n'.encode(),
+        f'data: {json.dumps({"id": "c1", "choices": [{"delta": {"content": "nk>\n\n今晚做番茄炒蛋"}}]})}\n\n'.encode(),
+        b"data: [DONE]\n\n",
+    ]
+    transport = _StreamTransport(sse_lines=sse_chunks)
+    provider = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="hy4"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_cred_resolver(),
+    )
+    events = list(
+        provider.stream_turn(
+            SingleTurnRequest(
+                messages=[{"role": "user", "content": "今晚吃什么"}],
+                stream=True,
+                reasoning_effort="high",
+            )
+        )
+    )
+    reasoning = "".join(ev.text for ev in events if ev.kind == "reasoning_delta")
+    visible = "".join(ev.text for ev in events if ev.kind == "text_delta")
+    assert reasoning == "先看看冰箱里的番茄"
+    assert visible == "今晚做番茄炒蛋"
+    completed = [ev.result for ev in events if ev.kind == "turn_completed"][0]
+    assert completed is not None
+    assert completed.reasoning_text == "先看看冰箱里的番茄"
+    assert completed.text == "今晚做番茄炒蛋"
+    assert transport.calls[0]["json"]["reasoning_effort"] == "high"
+
+
+def test_explicit_none_and_responses_summary_wire_payloads() -> None:
+    chat_resp = ProviderResponse(
+        200,
+        {"content-type": "application/json"},
+        json.dumps({"id": "c-none", "choices": [{"message": {"role": "assistant", "content": "好"}}]}).encode(),
+    )
+    chat_transport = _StreamTransport(response=chat_resp)
+    chat_provider = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="gpt-6-astra"),
+        transport=chat_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_cred_resolver(),
+    )
+    chat_provider.complete_turn(
+        SingleTurnRequest(
+            messages=[{"role": "user", "content": "hi"}],
+            stream=False,
+            reasoning_effort="none",
+            send_explicit_none_effort=True,
+        )
+    )
+    chat_payload = chat_transport.calls[0]["json"]
+    assert chat_payload["reasoning_effort"] == "none"
+    assert "max_completion_tokens" in chat_payload
+
+    resp_ok = ProviderResponse(
+        200,
+        {"content-type": "application/json"},
+        json.dumps(
+            {
+                "id": "r-high",
+                "status": "completed",
+                "output": [
+                    {"type": "reasoning", "id": "rs-1", "summary": [{"type": "summary_text", "text": "评估库存"}]},
+                    {"type": "message", "content": [{"type": "output_text", "text": "建议煮面"}]},
+                ],
+            }
+        ).encode(),
+    )
+    resp_transport = _StreamTransport(response=resp_ok)
+    resp_provider = OpenAIResponsesSingleTurnProvider(
+        binding=_binding(model="gpt-6-astra", options={"max_output_tokens": 256, "runtime_protocol": "responses"}),
+        transport=resp_transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_cred_resolver(),
+    )
+    events = list(
+        resp_provider.stream_turn(
+            SingleTurnRequest(
+                messages=[{"role": "user", "content": "hi"}],
+                stream=False,
+                reasoning_effort="high",
+                reasoning_summary="auto",
+            )
+        )
+    )
+    resp_payload = resp_transport.calls[0]["json"]
+    assert resp_payload["reasoning"] == {"effort": "high", "summary": "auto"}
+    assert resp_payload["include"] == ["reasoning.encrypted_content"]
+    assert any(ev.kind == "reasoning_delta" and ev.text == "评估库存" for ev in events)
+
+
+def test_timeline_reasoning_delta_does_not_pollute_message_content() -> None:
+    db, _factory, family, user = _make_memory_db()
+    try:
+        conv = AIConversation(
+            id=create_id("ai_conv"),
+            family_id=family.id,
+            owner_user_id=user.id,
+            visibility=AIConversationVisibility.PRIVATE,
+            mode=AiMode.RECOMMENDATION,
+            prompt="测试",
+            response="",
+            context={},
+            created_by=user.id,
+        )
+        db.add(conv)
+        db.flush()
+        timeline = AITimelineService(db)
+        created = timeline.create_message(
+            family_id=family.id,
+            conversation_id=conv.id,
+            role="assistant",
+            status="running",
+            created_by=user.id,
+        )
+        msg_id = created.message_id
+        assert msg_id is not None
+
+        m1 = timeline.append_reasoning_delta(
+            family_id=family.id,
+            conversation_id=conv.id,
+            message_id=msg_id,
+            part_id="reasoning-1",
+            delta="第一步：",
+            created_by=user.id,
+        )
+        assert m1.event.event_type == "part.appended"
+        m2 = timeline.append_reasoning_delta(
+            family_id=family.id,
+            conversation_id=conv.id,
+            message_id=msg_id,
+            part_id="reasoning-1",
+            delta="检查冰箱",
+            created_by=user.id,
+        )
+        assert m2.event.event_type == "part.delta"
+        m3 = timeline.upsert_part(
+            family_id=family.id,
+            conversation_id=conv.id,
+            message_id=msg_id,
+            part={"id": "reasoning-1", "type": "reasoning", "text": "第一步：检查冰箱", "status": "done", "duration_ms": 1450},
+            created_by=user.id,
+        )
+        assert m3.message is not None
+        assert m3.message.content == ""
+        timeline.append_text_delta(
+            family_id=family.id,
+            conversation_id=conv.id,
+            message_id=msg_id,
+            part_id="text-1",
+            delta="今晚可以炒青菜。",
+            created_by=user.id,
+        )
+        snapshot = timeline.snapshot(family_id=family.id, conversation_id=conv.id)
+        assistant = snapshot.messages[0]
+        assert assistant["content"] == "今晚可以炒青菜。"
+        assert assistant["parts"][0] == {
+            "id": "reasoning-1",
+            "type": "reasoning",
+            "text": "第一步：检查冰箱",
+            "status": "done",
+            "duration_ms": 1450,
+        }
+    finally:
+        db.close()
+
+
+def test_agent_loop_engine_emits_reasoning_delta_and_done_before_text() -> None:
+    db, factory, family, user = _make_memory_db()
+    try:
+        conv = AIConversation(
+            id=create_id("ai_conv"),
+            family_id=family.id,
+            owner_user_id=user.id,
+            visibility=AIConversationVisibility.PRIVATE,
+            mode=AiMode.RECOMMENDATION,
+            prompt="测试",
+            response="",
+            context={},
+            created_by=user.id,
+        )
+        db.add(conv)
+        run = AIAgentRun(
+            id=create_id("agent_run"),
+            family_id=family.id,
+            conversation_id=conv.id,
+            agent_key="workspace_orchestrator",
+            feature_key="ai_workspace_chat",
+            intent="",
+            input_summary="测试",
+            context_summary={},
+            output_summary="",
+            status="running",
+            model="fake-model",
+            input={},
+            output={},
+            tool_calls=[],
+            execution_state={},
+            created_by=user.id,
+        )
+        db.add(run)
+        db.flush()
+        lease = claim_execution(db, family_id=family.id, run_id=run.id)
+        db.commit()
+
+        class _FakeReasoningProvider:
+            model_name = "fake-model"
+            trace_protocol_name = "responses"
+            capabilities = ModelCapabilities(
+                protocol="openai_responses",
+                supports_vision=False,
+                supports_prompt_cache=False,
+                supports_temperature=False,
+                supports_strict_tools=True,
+                reasoning_mode="openai_reasoning_effort",
+                max_context_tokens=128000,
+                max_output_tokens=256,
+            )
+            seen_requests: list[SingleTurnRequest] = []
+
+            def effective_strict_tools(self, strict_tools: bool) -> bool:
+                return False
+
+            def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
+                self.seen_requests.append(request)
+                yield ModelStreamEvent(kind="reasoning_delta", text="思考片段1")
+                yield ModelStreamEvent(kind="reasoning_delta", text="思考片段2")
+                yield ModelStreamEvent(kind="text_delta", text="最终答复")
+                yield ModelStreamEvent(
+                    kind="turn_completed",
+                    result=SingleTurnResult(
+                        text="最终答复",
+                        reasoning_text="思考片段1思考片段2",
+                        tool_calls=[],
+                        chunks=["最终答复"],
+                    ),
+                )
+
+        order: list[tuple[Any, ...]] = []
+        provider = _FakeReasoningProvider()
+        engine = AgentLoopEngine(
+            session_factory=factory,
+            provider=provider,  # type: ignore[arg-type]
+            lease=lease,
+            family_id=family.id,
+            run_id=run.id,
+            conversation_id=conv.id,
+            system_prompt_builder=lambda _s: "sys",
+            user_input_builder=lambda _s: "usr",
+            tools_provider=lambda _s: [],
+            tool_handler=lambda _name, _args: {},
+            message_handler=lambda delta: order.append(("text", delta)),
+            reasoning_delta_handler=lambda step, delta: order.append(("reasoning_delta", step, delta)),
+            reasoning_done_handler=lambda step, text, dur: order.append(("reasoning_done", step, text, dur >= 0)),
+            reasoning_effort="high",
+            reasoning_summary="auto",
+        )
+        result = engine.run()
+        assert result.status == "completed"
+        assert provider.seen_requests[0].reasoning_effort == "high"
+        assert provider.seen_requests[0].reasoning_summary == "auto"
+        assert order == [
+            ("reasoning_delta", 1, "思考片段1"),
+            ("reasoning_delta", 1, "思考片段2"),
+            ("reasoning_done", 1, "思考片段1思考片段2", True),
+            ("text", "最终答复"),
+        ]
+    finally:
+        db.close()
+
+
+def test_patch_conversation_thinking_tier_persists_and_enforces_visibility(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    with family_model_api.session_factory() as db:
+        private_conv = AIConversation(
+            id="conv-private-tier",
+            family_id="family-a",
+            owner_user_id="owner-a",
+            visibility=AIConversationVisibility.PRIVATE,
+            mode=AiMode.RECOMMENDATION,
+            prompt="私人问题",
+            response="",
+            context={},
+            created_by="owner-a",
+        )
+        shared_conv = AIConversation(
+            id="conv-family-tier",
+            family_id="family-a",
+            owner_user_id="owner-a",
+            visibility=AIConversationVisibility.FAMILY,
+            mode=AiMode.RECOMMENDATION,
+            prompt="家庭共享问题",
+            response="",
+            context={},
+            created_by="owner-a",
+        )
+        db.add_all([private_conv, shared_conv])
+        db.commit()
+
+    # Owner updates private conversation thinking_tier -> persisted cleanly.
+    res = family_model_api.client.patch(
+        "/api/ai/conversations/conv-private-tier/thinking-tier",
+        json={"thinking_tier": "deep"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["context"]["thinking_tier"] == "deep"
+
+    # Member cannot access owner's private conversation -> 404.
+    family_model_api.use_member()
+    denied = family_model_api.client.patch(
+        "/api/ai/conversations/conv-private-tier/thinking-tier",
+        json={"thinking_tier": "fast"},
+    )
+    assert denied.status_code == 404
+
+    # Member CAN update thinking_tier on a FAMILY-visible conversation.
+    allowed = family_model_api.client.patch(
+        "/api/ai/conversations/conv-family-tier/thinking-tier",
+        json={"thinking_tier": "fast"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["context"]["thinking_tier"] == "fast"

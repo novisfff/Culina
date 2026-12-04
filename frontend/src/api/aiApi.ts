@@ -32,6 +32,7 @@ import type {
   AiRunLLMExchange,
   AiRunLLMExchangeResponse,
   AiStatus,
+  AiThinkingTier,
   AiRunTraceResponse,
   AiRunTraceTreeResponse,
   AiTimelineEvent,
@@ -269,6 +270,7 @@ type AiChatPayload = {
   quick_task?: string;
   subject?: Record<string, unknown>;
   attachments?: AiChatAttachment[];
+  thinking_tier?: AiThinkingTier;
   persist_history?: boolean;
 };
 export type AssistantAudioStartEvent = {
@@ -473,6 +475,11 @@ export const aiApi = {
     aiRequest<AiConversation>(`/api/ai/conversations/${conversationId}/visibility`, {
       method: 'PATCH',
       body: JSON.stringify({ visibility }),
+    }),
+  updateAiConversationThinkingTier: (conversationId: string, thinkingTier: AiThinkingTier) =>
+    aiRequest<AiConversation>(`/api/ai/conversations/${conversationId}/thinking-tier`, {
+      method: 'PATCH',
+      body: JSON.stringify({ thinking_tier: thinkingTier }),
     }),
   chatAi: (payload: AiChatPayload) =>
     aiRequest<AiChatResponse>('/api/ai/chat', {

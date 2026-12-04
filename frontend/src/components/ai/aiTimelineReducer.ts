@@ -141,7 +141,9 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const current = state.messagesById[messageId];
     const index = current.parts.findIndex((part) => part.id === partId);
     if (index < 0) return withIntegrityError(state, `unknown part id: ${partId}`);
-    if (current.parts[index]?.type !== 'text') return withIntegrityError(state, `part.delta target is not text: ${partId}`);
+    if (current.parts[index]?.type !== 'text' && current.parts[index]?.type !== 'reasoning') {
+      return withIntegrityError(state, `part.delta target is not text or reasoning: ${partId}`);
+    }
     const nextState = replaceMessage(state, messageId, (message) => {
       const parts = message.parts.map((part, partIndex) => partIndex === index ? { ...part, text: `${part.text ?? ''}${delta}` } : part);
       return { ...message, content: aggregateText(parts), content_type: 'parts', parts };

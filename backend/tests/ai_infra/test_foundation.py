@@ -268,6 +268,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     "client_message_id": "client-message-1",
                     "client_run_id": "client-run-1",
                     "quick_task": "today_recommendation",
+                    "thinking_tier": "standard",
                     "subject": {"type": "meal"},
                     "orchestrator_profile": {"key": "main", "toolBudget": {"total": 3}},
                     "run_artifacts": [],

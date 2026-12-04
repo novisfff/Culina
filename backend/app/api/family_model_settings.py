@@ -831,6 +831,8 @@ def capability_test_view(
             status=result.status,
             detail=result.detail,
             checked_at=result.checked_at,
+            detected_reasoning_profile=result.detected_reasoning_profile,
+            updated_draft_version_number=result.updated_draft_version_number,
         )
     except FamilyModelSettingsError as exc:
         raise _domain_error(exc) from exc

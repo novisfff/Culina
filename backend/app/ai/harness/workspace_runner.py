@@ -571,6 +571,7 @@ class WorkspaceHarnessRunner:
         quick_task: str | None = None,
         subject: dict[str, Any] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        thinking_tier: str | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
         prompt = message.strip()
@@ -591,6 +592,7 @@ class WorkspaceHarnessRunner:
             quick_task=quick_task,
             subject=subject,
             attachments=normalized_attachments,
+            thinking_tier=thinking_tier,
         )
         logger.info(
             "AI harness prepare completed family_id=%s user_id=%s conversation_id=%s run_id=%s existing=%s attachment_count=%s prepare_ms=%s",
@@ -627,6 +629,7 @@ class WorkspaceHarnessRunner:
                 user_message_id=prepared["user_message_id"],
                 assistant_message_id=prepared["assistant_message_id"],
                 generation_contracts=contracts,
+                thinking_tier=str(prepared.get("thinking_tier") or "standard"),
             )
             try:
                 output = self._run_state_machine_sync(
@@ -664,6 +667,7 @@ class WorkspaceHarnessRunner:
         quick_task: str | None = None,
         subject: dict[str, Any] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        thinking_tier: str | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
         discard_history_on_terminal: bool = False,
         emit_timeline_prelude: bool = False,
@@ -685,6 +689,7 @@ class WorkspaceHarnessRunner:
             quick_task=quick_task,
             subject=subject,
             attachments=normalized_attachments,
+            thinking_tier=thinking_tier,
         )
         if prepared["existing"]:
             response = self._chat_response(prepared["conversation_id"], prepared["run_id"])
@@ -776,6 +781,7 @@ class WorkspaceHarnessRunner:
                 user_message_id=prepared["user_message_id"],
                 assistant_message_id=prepared["assistant_message_id"],
                 generation_contracts=contracts,
+                thinking_tier=str(prepared.get("thinking_tier") or "standard"),
             )
             return runner._iter_state_machine(
                 initial_state=initial_state,
@@ -958,6 +964,7 @@ class WorkspaceHarnessRunner:
         quick_task: str | None,
         subject: dict[str, Any] | None,
         attachments: list[dict[str, Any]] | None = None,
+        thinking_tier: str | None = None,
     ) -> dict[str, Any]:
         return self.user_message_preparer.prepare(
             family_id=family_id,
@@ -970,6 +977,7 @@ class WorkspaceHarnessRunner:
             quick_task=quick_task,
             subject=subject,
             attachments=attachments,
+            thinking_tier=thinking_tier,
         ).to_dict()
 
     @contextmanager
@@ -992,12 +1000,15 @@ class WorkspaceHarnessRunner:
         *,
         quick_task: str | None,
         subject: dict[str, Any] | None,
+        thinking_tier: str | None = None,
     ) -> str:
         profile = ORCHESTRATOR_PROFILE_REGISTRY.resolve(
             quick_task=quick_task,
             subject=subject,
         )
-        return "fast" if profile.key == "recipe_cook_page" else "primary"
+        if profile.key == "recipe_cook_page" or thinking_tier == "fast":
+            return "fast"
+        return "primary"
 
     def _bind_provider_for_run(self, *, family_id: str, run_id: str) -> None:
         run = self.db.scalar(
@@ -1028,6 +1039,7 @@ class WorkspaceHarnessRunner:
         tier = self._llm_tier_for_run(
             quick_task=run_input.get("quickTask") if isinstance(run_input.get("quickTask"), str) else None,
             subject=run_input.get("subject") if isinstance(run_input.get("subject"), dict) else None,
+            thinking_tier=run_input.get("thinkingTier") if isinstance(run_input.get("thinkingTier"), str) else None,
         )
         selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
 
@@ -2155,41 +2167,81 @@ class WorkspaceHarnessRunner:
             self._commit_visible_event(state, persisted, run_status="running")
             emit("message_delta", self._stream_payload(delta_data, persisted))
 
-        coalescer = TextDeltaCoalescer(persist_and_emit=persist_and_emit_delta)
+        def persist_and_emit_reasoning_delta(delta_data: dict[str, Any]) -> None:
+            persisted = self._persist_reasoning_delta(state, delta_data)
+            self._commit_visible_event(state, persisted, run_status="running")
+            emit("reasoning_delta", self._stream_payload(delta_data, persisted))
 
-        def close_coalescer() -> None:
+        coalescer = TextDeltaCoalescer(persist_and_emit=persist_and_emit_delta)
+        reasoning_coalescer = TextDeltaCoalescer(persist_and_emit=persist_and_emit_reasoning_delta)
+
+        def close_coalescer_item(target: TextDeltaCoalescer) -> None:
             try:
-                self._active_delta_coalescers.remove(coalescer)
+                self._active_delta_coalescers.remove(target)
             except ValueError:
                 pass
 
-        def flush_coalescer() -> bool:
+        def close_coalescer() -> None:
+            close_coalescer_item(coalescer)
+            close_coalescer_item(reasoning_coalescer)
+
+        def flush_reasoning_coalescer() -> bool:
+            try:
+                return reasoning_coalescer.flush()
+            finally:
+                if not reasoning_coalescer.has_pending:
+                    close_coalescer_item(reasoning_coalescer)
+
+        def flush_text_coalescer() -> bool:
             try:
                 return coalescer.flush()
             finally:
                 if not coalescer.has_pending:
-                    close_coalescer()
+                    close_coalescer_item(coalescer)
+
+        def flush_coalescer() -> bool:
+            flushed_reasoning = flush_reasoning_coalescer()
+            flushed_text = flush_text_coalescer()
+            return flushed_reasoning or flushed_text
 
         def flush_coalescer_if_due() -> bool:
+            flushed_reasoning = False
+            flushed_text = False
             try:
-                return coalescer.flush_if_due()
+                flushed_reasoning = reasoning_coalescer.flush_if_due()
+            finally:
+                if not reasoning_coalescer.has_pending:
+                    close_coalescer_item(reasoning_coalescer)
+            try:
+                flushed_text = coalescer.flush_if_due()
             finally:
                 if not coalescer.has_pending:
-                    close_coalescer()
+                    close_coalescer_item(coalescer)
+            return flushed_reasoning or flushed_text
 
         def discard_coalescer() -> None:
             coalescer.discard()
+            reasoning_coalescer.discard()
             close_coalescer()
 
         def write(update: dict[str, Any]) -> None:
             event_name, data = self._custom_stream_event(update)
 
             if event_name == "message_delta":
+                flush_reasoning_coalescer()
                 coalescer.push(data)
                 if coalescer.has_pending and coalescer not in self._active_delta_coalescers:
                     self._active_delta_coalescers.append(coalescer)
                 elif not coalescer.has_pending:
-                    close_coalescer()
+                    close_coalescer_item(coalescer)
+                return
+            if event_name == "reasoning_delta":
+                flush_text_coalescer()
+                reasoning_coalescer.push(data)
+                if reasoning_coalescer.has_pending and reasoning_coalescer not in self._active_delta_coalescers:
+                    self._active_delta_coalescers.append(reasoning_coalescer)
+                elif not reasoning_coalescer.has_pending:
+                    close_coalescer_item(reasoning_coalescer)
                 return
             flush_coalescer()
             if event_name == "message_part":
@@ -2276,6 +2328,23 @@ class WorkspaceHarnessRunner:
         part_id = str(data.get("part_id") or "").strip() or create_id("ai_part")
         run_id = str(data.get("run_id") or state["run_id"])
         return self.timeline_service.append_text_delta(
+            family_id=state["family_id"],
+            conversation_id=state["conversation_id"],
+            run_id=run_id,
+            message_id=message_id,
+            part_id=part_id,
+            delta=delta,
+            created_by=state.get("user_id"),
+        )
+
+    def _persist_reasoning_delta(self, state: WorkspaceRunState, data: dict[str, Any]) -> TimelineMutation:
+        delta = str(data.get("delta") or "")
+        if not delta:
+            raise RuntimeError("AI 流事件缺少思考增量")
+        message_id = self._live_message_id(state, data)
+        part_id = str(data.get("part_id") or "").strip() or create_id("ai_part")
+        run_id = str(data.get("run_id") or state["run_id"])
+        return self.timeline_service.append_reasoning_delta(
             family_id=state["family_id"],
             conversation_id=state["conversation_id"],
             run_id=run_id,

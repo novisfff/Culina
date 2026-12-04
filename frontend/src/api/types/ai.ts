@@ -28,6 +28,7 @@ import type { Member, UserSummary } from './shell';
 export type { AiRecommendation } from './shell';
 
 export type AiConversationVisibility = 'private' | 'family';
+export type AiThinkingTier = 'fast' | 'standard' | 'deep';
 
 export interface AiConversation {
   id: string;
@@ -79,7 +80,7 @@ export interface AiChatAttachment {
 }
 
 export type AiMessageRole = 'user' | 'assistant' | 'system';
-export type AiMessagePartType = 'text' | 'image' | 'result_card' | 'draft' | 'approval_request' | 'human_input_request' | 'error_recovery' | 'run_activity' | 'plan_progress';
+export type AiMessagePartType = 'text' | 'reasoning' | 'image' | 'result_card' | 'draft' | 'approval_request' | 'human_input_request' | 'error_recovery' | 'run_activity' | 'plan_progress';
 export type AiResultCardType =
   | 'today_recommendation'
   | 'recipe_draft'
@@ -587,6 +588,7 @@ export interface AiMessagePart {
   status?: 'pending' | 'completed' | string | null;
   responded_at?: string | null;
   text?: string | null;
+  duration_ms?: number | null;
   image?: AiMessageImagePartData | null;
   card?: AiResultCard | null;
   draft?: AiTaskDraft | null;
@@ -791,6 +793,9 @@ export interface AiStatus {
   configured: boolean;
   enabled: boolean;
   supports_vision: boolean;
+  available_thinking_tiers?: AiThinkingTier[];
+  default_thinking_tier?: AiThinkingTier;
+  supports_reasoning_preview?: boolean;
   status: 'ready' | 'not_configured' | 'disabled' | 'degraded';
   detail: string;
   usage_mode?: 'off' | 'simple';

@@ -33,6 +33,7 @@ from app.services.ai_operations.run_cancellation import (
     consume_precreated_run_cancellation,
     finalize_run_cancellation,
 )
+from app.services.family_model_settings.reasoning_profile import normalize_thinking_tier
 from app.services.media import active_media_asset_condition
 
 logger = logging.getLogger("app.ai.harness.workspace_runner")
@@ -47,6 +48,7 @@ class PreparedUserMessage:
     assistant_message_id: str
     subject: dict[str, Any]
     attachments: list[dict[str, Any]]
+    thinking_tier: str = "standard"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -78,6 +80,7 @@ class UserMessagePreparer:
         quick_task: str | None,
         subject: dict[str, Any] | None,
         attachments: list[dict[str, Any]] | None = None,
+        thinking_tier: str | None = None,
     ) -> PreparedUserMessage:
         normalized_subject = normalize_workspace_subject(self.db, family_id=family_id, subject=subject)
         existing = find_idempotent_run(
@@ -98,12 +101,6 @@ class UserMessagePreparer:
             quick_task=quick_task,
             subject=normalized_subject,
         )
-        selected_tier = "fast" if profile.key == "recipe_cook_page" else "primary"
-        selected_provider = (
-            selection.provider_for_tier(selected_tier)
-            if hasattr(selection, "provider_for_tier")
-            else selection.primary
-        )
 
         conversation = get_or_create_conversation(
             self.db,
@@ -120,6 +117,25 @@ class UserMessagePreparer:
         )
         if active_run is not None or conversation.last_run_status in ACTIVE_CONVERSATION_RUN_STATUSES:
             raise AIConflictError("当前会话已有 AI 任务正在处理中，请稍后再发送。")
+
+        conv_context = conversation.context if isinstance(conversation.context, dict) else {}
+        if thinking_tier is not None:
+            resolved_thinking_tier = normalize_thinking_tier(thinking_tier)
+        elif profile.key == "recipe_cook_page":
+            resolved_thinking_tier = "fast"
+        else:
+            resolved_thinking_tier = normalize_thinking_tier(conv_context.get("thinking_tier"))
+
+        selected_tier = (
+            "fast"
+            if (profile.key == "recipe_cook_page" or resolved_thinking_tier == "fast")
+            else "primary"
+        )
+        selected_provider = (
+            selection.provider_for_tier(selected_tier)
+            if hasattr(selection, "provider_for_tier")
+            else selection.primary
+        )
 
         attachment_assets = self._load_attachment_assets(family_id=family_id, attachments=attachments or [])
         user_attachment_summaries = attachment_summaries(attachment_assets)
@@ -147,6 +163,7 @@ class UserMessagePreparer:
                 attachments=user_attachment_summaries,
                 config_revision_id=selection.config_revision_id,
                 model=getattr(selected_provider, "model_name", ""),
+                thinking_tier=resolved_thinking_tier,
             )
             # The run must exist before the canonical assistant message can be
             # linked to it.  Both messages, their events and the run still commit
@@ -161,10 +178,13 @@ class UserMessagePreparer:
             conversation.prompt = message_summary
             conversation.last_message_at = utcnow()
             conversation.last_run_status = "running"
-            conversation.context = self.json_record({
-                **(conversation.context or {}),
+            next_context = {
+                **conv_context,
                 "activeRunId": run.id,
-            })
+            }
+            if profile.key != "recipe_cook_page" or thinking_tier is not None:
+                next_context["thinking_tier"] = resolved_thinking_tier
+            conversation.context = self.json_record(next_context)
             cancelled_before_start = consume_precreated_run_cancellation(
                 self.db,
                 family_id=family_id,
@@ -207,6 +227,7 @@ class UserMessagePreparer:
             assistant_message_id=assistant_message.id,
             subject=normalized_subject,
             attachments=user_attachment_summaries,
+            thinking_tier=resolved_thinking_tier,
         )
 
     def _finalize_precreated_cancellation(
@@ -401,6 +422,7 @@ class UserMessagePreparer:
         attachments: list[dict[str, Any]],
         config_revision_id: str | None,
         model: str,
+        thinking_tier: str = "standard",
     ) -> AIAgentRun:
         timeline = build_planner_conversation(
             self.db,
@@ -426,6 +448,7 @@ class UserMessagePreparer:
                 "prompt": prompt,
                 "attachments": attachments,
                 "quickTask": quick_task,
+                "thinkingTier": thinking_tier,
                 "subject": subject,
                 "conversation": timeline,
             },

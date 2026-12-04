@@ -109,6 +109,7 @@ class SkillContext:
     current_message_attachments: list[dict[str, Any]] = field(default_factory=list)
     current_message_images: list[ProviderImageInput] = field(default_factory=list)
     quick_task: str | None = None
+    thinking_tier: str = "standard"
     provider: BaseChatProvider | None = None
     previous_results: list["SkillResult"] = field(default_factory=list)
     current_run_artifacts: list[dict[str, Any]] = field(default_factory=list)

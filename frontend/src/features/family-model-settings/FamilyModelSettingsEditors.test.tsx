@@ -10,7 +10,11 @@ import type {
   FamilyModelSettings,
 } from '../../api/types';
 import { CapabilityBindingEditor } from './CapabilityBindingEditor';
-import { createEmptyFamilyModelDraft, normalizeFamilyModelPriceRates } from './familyModelSettingsModel';
+import {
+  createEmptyFamilyModelDraft,
+  normalizeFamilyModelPriceRates,
+  type FamilyModelSettingsDraft,
+} from './familyModelSettingsModel';
 import { ProviderProfileEditor } from './ProviderProfileEditor';
 import { ConfigurationCheck } from './ConfigurationCheck';
 import { ModelPriceEditor } from './ModelPriceEditor';
@@ -1668,4 +1672,74 @@ it('resolves server validation binding indices against serverDraft order rather 
 
   await user.click(within(issues[1]).getByRole('button', { name: '前往修改' }));
   expect(onSelectSection).toHaveBeenNthCalledWith(2, 'capabilities');
+});
+
+it('toggles supports_reasoning_effort, renders persisted reasoning profile summary, and clears it when model changes', async () => {
+  const user = userEvent.setup();
+  const baseDraft = createEmptyFamilyModelDraft();
+  const initialDraft: FamilyModelSettingsDraft = {
+    ...baseDraft,
+    bindings: baseDraft.bindings.map((binding) => (
+      binding.capability === 'llm' && binding.variant_key === 'primary'
+        ? {
+          ...binding,
+          enabled: true,
+          provider_profile_id: profile.id,
+          requested_model: 'gpt-6-astra',
+          supports_reasoning_effort: true,
+          reasoning_profile: {
+            target_fingerprint: 'a'.repeat(64),
+            supported: true,
+            protocol_flavor: 'reasoning_effort',
+            fast_effort: 'none',
+            standard_effort: 'medium',
+            deep_effort: 'high',
+            supports_summary: false,
+            returns_reasoning_text: true,
+            probed_at: '2026-12-04T02:00:00Z',
+          },
+        }
+        : binding
+    )),
+  };
+
+  function Harness() {
+    const [draft, setDraft] = useState(initialDraft);
+    return (
+      <CapabilityBindingEditor
+        draft={draft}
+        profiles={[profile]}
+        busy={false}
+        onDraftChange={setDraft}
+        onDiscoverModels={vi.fn().mockResolvedValue({
+          status: 'reachable',
+          detail: null,
+          checked_at: '2026-12-04T02:00:00Z',
+          latency_ms: 20,
+          profile_version_number: 1,
+          models: ['gpt-6-astra', 'gpt-6-mini'],
+        })}
+        onTestCapability={vi.fn().mockResolvedValue({
+          capability: 'llm',
+          variant_key: 'primary',
+          status: 'succeeded',
+          detail: '工具调用协议通过。 已识别思考档位：关闭思考 / medium / high（支持展示思考过程）。',
+          checked_at: '2026-12-04T02:05:00Z',
+        })}
+      />
+    );
+  }
+
+  render(<Harness />);
+  const primaryCard = screen.getByRole('button', { name: '对话与图片理解 · 主用' }).closest('article') as HTMLElement;
+  expect(within(primaryCard).getByText(/已探测思考档位：关闭思考 \/ medium \/ high（支持展示思考过程）/)).toBeVisible();
+
+  const toggle = within(primaryCard).getByLabelText(/思考强度调节/);
+  expect(toggle).toBeChecked();
+
+  // Changing the model clears stale persisted reasoning profile until re-tested.
+  const modelCombo = within(primaryCard).getByRole('combobox', { name: '模型名称' });
+  await user.clear(modelCombo);
+  await user.type(modelCombo, 'gpt-6-mini');
+  expect(within(primaryCard).getByText(/尚未探测思考档位；请点击右侧“测试功能”自动识别并保存/)).toBeVisible();
 });

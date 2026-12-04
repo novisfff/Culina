@@ -315,6 +315,9 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
         idempotency_key: key,
         ...override,
       }));
+      if (typeof result.updated_draft_version_number === 'number') {
+        latestDraftVersionRef.current = result.updated_draft_version_number;
+      }
       refreshSettingsInBackground();
       return result;
     });

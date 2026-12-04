@@ -249,6 +249,40 @@ class AITimelineService:
             created_by=created_by,
             event_id=event_id,
             allow_after_terminal=allow_after_terminal,
+            part_type="text",
+        )
+
+    def append_reasoning_delta(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        message_id: str,
+        part_id: str,
+        delta: str,
+        run_id: str | None = None,
+        created_by: str | None = None,
+        event_id: str | None = None,
+        allow_after_terminal: bool = False,
+    ) -> TimelineMutation:
+        """Append a streaming reasoning chunk to a stable reasoning part."""
+
+        normalized_part_id = str(part_id or "").strip()
+        if not normalized_part_id:
+            raise _timeline_error("reasoning delta missing part id")
+        if not delta:
+            raise _timeline_error("empty reasoning delta is not a visible event")
+        return self._mutate_text_delta(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            part_id=normalized_part_id,
+            delta=delta,
+            run_id=run_id,
+            created_by=created_by,
+            event_id=event_id,
+            allow_after_terminal=allow_after_terminal,
+            part_type="reasoning",
         )
 
     def update_message_metadata(
@@ -645,6 +679,7 @@ class AITimelineService:
         created_by: str | None,
         event_id: str | None,
         allow_after_terminal: bool,
+        part_type: str = "text",
     ) -> TimelineMutation:
         conversation = self._lock_conversation(
             family_id=family_id,
@@ -681,7 +716,10 @@ class AITimelineService:
         else:
             event_type = "part.appended"
             operation = "append"
-            payload = {"part": {"id": part_id, "type": "text", "text": delta}}
+            initial_part: dict[str, Any] = {"id": part_id, "type": part_type, "text": delta}
+            if part_type == "reasoning":
+                initial_part["status"] = "thinking"
+            payload = {"part": initial_part}
         sequence = self._next_sequence(conversation)
         try:
             next_parts = reduce_message_snapshot(
