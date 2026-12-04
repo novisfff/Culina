@@ -236,6 +236,7 @@ export function AiMobilePage(props: Props) {
     resetKey: props.activeConversationKey,
     activeOutputKey: props.activeStreamRunId ?? props.activeAssistantRunId,
     forceScrollKey: latestUserMessageScrollKey(props.messages),
+    enabled: props.messages.length > 0,
   });
   const pageRef = useAiMobileViewport(composerDockRef, threadAutoScroll.scrollToBottomIfPinned);
   const latestAssistantMessageId = [...props.messages].reverse().find((message) => message.role === 'assistant')?.id ?? null;

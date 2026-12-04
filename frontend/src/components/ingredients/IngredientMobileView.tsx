@@ -446,6 +446,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       srcSet={imageSrcSet}
                       sizes={buildMediaSizes('card')}
                       alt={targetName}
+                      category={isFood ? food?.category : summary?.ingredient.category}
                     />
                   </button>
                   <div className="mobile-ingredient-priority-body">
@@ -476,7 +477,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       {group.kind === 'low_stock' ? (
                         <>
                           <button
-                            className="mobile-ingredient-primary compact"
+                            className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning compact"
                             type="button"
                             onClick={() => {
                               if (isFood && group.foodId) {
@@ -504,7 +505,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       ) : (
                         <>
                           <button
-                            className="mobile-ingredient-primary compact"
+                            className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning compact"
                             type="button"
                             onClick={() => {
                               if (isFood) {
@@ -588,7 +589,10 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
           <h2>
             库存
             {mobileInventoryItems.length > 0 && (
-              <span>{catalogPager.visibleCount}/{mobileInventoryItems.length}</span>
+              <>
+                {' '}
+                <span>{catalogPager.visibleCount}/{mobileInventoryItems.length}</span>
+              </>
             )}
           </h2>
           <button
@@ -690,6 +694,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                               srcSet={buildMediaSrcSet(item.image)}
                               sizes={buildMediaSizes('card')}
                               alt={item.title}
+                              category={item.category}
                               emptyLabel="成品图片"
                               showLabel={false}
                             />
@@ -705,7 +710,11 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             <div className="mobile-ingredient-library-actions">
                               {!isPending ? (
                                 <button
-                                  className="mobile-ingredient-primary"
+                                  className={
+                                    item.tone === 'danger' || item.tone === 'warning'
+                                      ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-warning'
+                                      : 'mobile-ingredient-card-cta mobile-ingredient-card-cta-soft'
+                                  }
                                   type="button"
                                   onClick={() => props.openFoodStockMeal(item.source_id, item)}
                                 >
@@ -715,7 +724,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                               <button
                                 className={
                                   isPending
-                                    ? 'mobile-ingredient-primary mobile-ingredient-food-action-primary'
+                                    ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-soft mobile-ingredient-food-action-primary'
                                     : 'mobile-ingredient-food-action-secondary'
                                 }
                                 type="button"
@@ -755,6 +764,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             srcSet={buildMediaSrcSet(summary.ingredient.image)}
                             sizes={buildMediaSizes('card')}
                             alt={summary.ingredient.name}
+                            category={summary.ingredient.category}
                           />
                           {isArchived ? <span>已归档</span> : summary.alerts.length > 0 ? <span>{summary.alerts.length} 提醒</span> : null}
                         </button>
@@ -780,7 +790,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                           <div className="mobile-ingredient-library-actions">
                             {isArchived ? (
                               <button
-                                className="mobile-ingredient-primary"
+                                className="mobile-ingredient-card-cta mobile-ingredient-card-cta-soft"
                                 type="button"
                                 onClick={() => props.openDetailView(summary.ingredient.id)}
                               >
@@ -789,7 +799,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             ) : canDestroyExpired ? (
                               <>
                                 <button
-                                  className="mobile-ingredient-primary"
+                                  className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning"
                                   type="button"
                                   onClick={() => props.openDestroyExpiredOverlay(summary.ingredient.id)}
                                 >
@@ -805,7 +815,11 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             ) : canConsume ? (
                               <>
                                 <button
-                                  className="mobile-ingredient-primary"
+                                  className={
+                                    status.tone === 'warning'
+                                      ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-warning'
+                                      : 'mobile-ingredient-card-cta mobile-ingredient-card-cta-soft'
+                                  }
                                   type="button"
                                   onClick={() => props.openConsumeOverlay(summary.ingredient.id)}
                                 >
@@ -821,7 +835,11 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                             ) : (
                               <>
                                 <button
-                                  className="mobile-ingredient-primary"
+                                  className={
+                                    status.tone === 'warning'
+                                      ? 'mobile-ingredient-card-cta mobile-ingredient-card-cta-warning'
+                                      : 'mobile-ingredient-card-cta mobile-ingredient-card-cta-soft'
+                                  }
                                   type="button"
                                   onClick={() => props.openInventoryOverlay(summary.ingredient.id)}
                                 >

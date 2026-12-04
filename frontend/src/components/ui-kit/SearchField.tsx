@@ -69,7 +69,7 @@ export function SearchField({
       <input
         id={inputId}
         ref={inputRef}
-        className={['text-input', inputClassName].filter(Boolean).join(' ')}
+        className={['ui-search-field-input', inputClassName].filter(Boolean).join(' ')}
         type="search"
         role={inputRole}
         aria-label={ariaLabel}

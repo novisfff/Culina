@@ -3126,14 +3126,19 @@
   margin: 18px auto 0;
 }
 
+.ai-welcome-grid > .ai-suggestion-grid-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
 .ai-suggestion-grid-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: 6px;
   text-align: left;
-  padding: 16px 18px;
+  padding: 15px 17px;
   border: 1px solid rgba(226, 214, 205, 0.72);
-  border-radius: 20px;
+  border-radius: 18px;
   background: rgba(255, 255, 255, 0.94);
   color: #4e443d;
   cursor: pointer;
@@ -3148,17 +3153,41 @@
   transform: translateY(-2px);
 }
 
+.ai-suggestion-grid-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ai-suggestion-grid-card-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.ai-suggestion-grid-card-icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
 .ai-suggestion-grid-card strong {
-  margin-bottom: 4px;
-  color: #2f251e;
-  font-size: 0.94rem;
-  font-weight: 900;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: 700;
 }
 
 .ai-suggestion-grid-card span {
-  color: #8a7c72;
-  font-size: 0.82rem;
-  line-height: 1.35;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.4;
 }
 
 .ai-debug-drawer-root {
@@ -7965,12 +7994,13 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   }
 
   .ai-empty-prompt {
-    align-self: stretch;
+    align-self: start;
     justify-self: stretch;
-    min-height: 46vh;
-    gap: 14px;
+    align-content: start;
+    min-height: 0;
+    gap: 12px;
     width: 100%;
-    padding: 10px 0 20px;
+    padding: 4px 0 24px;
   }
 
   .ai-welcome-card {
@@ -9289,7 +9319,12 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   .ai-welcome-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
-    padding-inline: 8px;
+    margin: 0;
+    padding-inline: 2px;
+  }
+
+  .ai-welcome-grid > .ai-suggestion-grid-card:last-child:nth-child(odd) {
+    grid-column: auto;
   }
 
   .ai-suggestion-grid-card {
@@ -9365,8 +9400,8 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   }
 
   .ai-welcome-card {
-    display: grid;
-    grid-template-rows: 140px auto;
+    display: flex;
+    flex-direction: column;
     min-height: 0;
     border-radius: var(--radius-md);
     background: var(--surface-2);
@@ -9375,14 +9410,21 @@ button.ai-clarification-option:hover:not(:disabled) .ai-clarification-option-ind
   .ai-welcome-visual {
     position: relative;
     inset: auto;
-    height: 140px;
+    width: 100%;
+    height: 148px;
+    background: #fbf1e6;
+  }
+
+  .ai-welcome-visual img {
+    object-fit: cover;
+    object-position: left 18%;
   }
 
   .ai-welcome-copy {
     width: 100%;
     margin-left: 0;
     gap: var(--space-2);
-    padding: var(--space-5);
+    padding: var(--space-4) var(--space-5);
     background: var(--surface-2);
   }
 

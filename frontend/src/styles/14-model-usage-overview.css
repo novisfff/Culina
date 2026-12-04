@@ -22,10 +22,17 @@
 }
 
 .model-usage-ledger .model-usage-back {
-  border-color: transparent;
-  background: transparent;
-  padding-inline: 0 var(--space-4);
+  border-color: var(--line-soft);
+  background: var(--surface);
+  padding: 0 var(--space-4);
   box-shadow: none;
+}
+
+.model-usage-ledger .model-usage-back:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-warm);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
 }
 
 .model-usage-ledger .model-usage-header-main-row {

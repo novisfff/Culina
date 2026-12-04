@@ -54,8 +54,8 @@ export function IngredientFoodStockDialogs(props: IngredientFoodStockDialogsProp
   const mealBusy = props.foodStockSubmitting === 'meal';
   const adjustBusy = props.foodStockSubmitting === 'adjust';
   return <>
-    {props.inventoryFollowUp && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" closeOnBackdrop={!mealBusy} onClose={() => { if (!mealBusy) props.setInventoryFollowUp(null); }}>
-      <WorkspaceModal eyebrow="成品库存" title="更新库存" description="餐已记下。可选继续扣减库存；取消不影响刚才的记录。" className="ingredients-food-stock-modal ingredients-food-stock-quick-modal" closeLabel="关闭" onClose={() => { if (!mealBusy) props.setInventoryFollowUp(null); }} footerActions={<FormActions primaryLabel="确认扣减" primaryType="submit" primaryForm="ingredients-food-stock-inventory-followup-form" isSubmitting={mealBusy} secondaryLabel="跳过" onSecondary={() => props.setInventoryFollowUp(null)} />}>
+    {props.inventoryFollowUp && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" busy={mealBusy} closeOnBackdrop={!mealBusy} onClose={() => { if (!mealBusy) props.setInventoryFollowUp(null); }}>
+      <WorkspaceModal eyebrow="成品库存" title="更新库存" description="餐已记下。可选继续扣减库存；取消不影响刚才的记录。" className="ingredients-food-stock-modal ingredients-food-stock-quick-modal" closeLabel="关闭" busy={mealBusy} onClose={() => { if (!mealBusy) props.setInventoryFollowUp(null); }} footerActions={<FormActions primaryLabel="确认扣减" primaryType="submit" primaryForm="ingredients-food-stock-inventory-followup-form" isSubmitting={mealBusy} secondaryLabel="跳过" onSecondary={() => props.setInventoryFollowUp(null)} />}>
         <form id="ingredients-food-stock-inventory-followup-form" className="ingredients-food-stock-form ingredients-food-stock-quick-form" onSubmit={props.submitInventoryFollowUp}>
           <ItemHero item={props.inventoryFollowUp.item} label="库存" />
           <label className="ingredients-food-stock-field"><span>扣减数量</span><QuantityInput value={props.inventoryFollowUp.stockQuantity} unit={props.inventoryFollowUp.item.unit || '份'} disabled={mealBusy} onChange={(value) => props.setInventoryFollowUp({ ...props.inventoryFollowUp!, stockQuantity: value, error: null })} /></label>
@@ -63,8 +63,8 @@ export function IngredientFoodStockDialogs(props: IngredientFoodStockDialogsProp
         </form>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>}
-    {props.foodStockDeductDialog && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" closeOnBackdrop={!mealBusy} onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }}>
-      <WorkspaceModal eyebrow="成品库存" title="扣减库存" description="只扣库存，不保存餐食记录。" className="ingredients-food-stock-modal ingredients-food-stock-quick-modal" closeLabel="关闭" onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }} footerActions={<FormActions primaryLabel="确认扣减" primaryType="submit" primaryForm="ingredients-food-stock-deduct-form" isSubmitting={mealBusy} secondaryLabel="取消" onSecondary={() => props.setFoodStockDeductDialog(null)} />}>
+    {props.foodStockDeductDialog && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" busy={mealBusy} closeOnBackdrop={!mealBusy} onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }}>
+      <WorkspaceModal eyebrow="成品库存" title="扣减库存" description="只扣库存，不保存餐食记录。" className="ingredients-food-stock-modal ingredients-food-stock-quick-modal" closeLabel="关闭" busy={mealBusy} onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }} footerActions={<FormActions primaryLabel="确认扣减" primaryType="submit" primaryForm="ingredients-food-stock-deduct-form" isSubmitting={mealBusy} secondaryLabel="取消" onSecondary={() => props.setFoodStockDeductDialog(null)} />}>
         <form id="ingredients-food-stock-deduct-form" className="ingredients-food-stock-form ingredients-food-stock-quick-form" onSubmit={props.submitFoodStockDeductDialog}>
           <ItemHero item={props.foodStockDeductDialog.item} label="库存" />
           <div className="ingredients-food-stock-no-record-note"><strong>不保存餐食记录</strong><span>这次只从成品库存里扣掉数量，适合清点、丢失或已经记录过的情况。</span></div>
@@ -73,8 +73,8 @@ export function IngredientFoodStockDialogs(props: IngredientFoodStockDialogsProp
         </form>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>}
-    {props.foodStockAdjustDialog && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" closeOnBackdrop={!adjustBusy} onClose={() => { if (!adjustBusy) props.setFoodStockAdjustDialog(null); }}>
-      <WorkspaceModal eyebrow="成品库存" title="补充库存" description="补充数量和到期信息；存放位置统一在食物信息中设置。" className="ingredients-food-stock-modal ingredients-food-stock-restock-modal" closeLabel="关闭" onClose={() => { if (!adjustBusy) props.setFoodStockAdjustDialog(null); }} footerActions={<FormActions primaryLabel="确认补充" primaryType="submit" primaryForm="ingredients-food-stock-adjust-form" isSubmitting={adjustBusy} secondaryLabel="取消" onSecondary={() => props.setFoodStockAdjustDialog(null)} />}>
+    {props.foodStockAdjustDialog && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" busy={adjustBusy} closeOnBackdrop={!adjustBusy} onClose={() => { if (!adjustBusy) props.setFoodStockAdjustDialog(null); }}>
+      <WorkspaceModal eyebrow="成品库存" title="补充库存" description="补充数量和到期信息；存放位置统一在食物信息中设置。" className="ingredients-food-stock-modal ingredients-food-stock-restock-modal" closeLabel="关闭" busy={adjustBusy} onClose={() => { if (!adjustBusy) props.setFoodStockAdjustDialog(null); }} footerActions={<FormActions primaryLabel="确认补充" primaryType="submit" primaryForm="ingredients-food-stock-adjust-form" isSubmitting={adjustBusy} secondaryLabel="取消" onSecondary={() => props.setFoodStockAdjustDialog(null)} />}>
         <form id="ingredients-food-stock-adjust-form" className="ingredients-food-stock-form ingredients-food-stock-restock-form" onSubmit={props.submitFoodStockAdjustDialog}>
           <ItemHero item={props.foodStockAdjustDialog.item} label="当前" className="ingredients-food-stock-restock-hero" />
           <div className="ingredients-food-stock-summary ingredients-food-stock-restock-summary"><strong>补充后更新成品库存</strong><span>存放位置：{props.foodStockAdjustDialog.item.storage_location || '常温'}，如需调整请到食物信息修改。</span></div>

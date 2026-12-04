@@ -21,6 +21,7 @@ export function FoodRecipeEditorDialog(props: FoodRecipeEditorDialogProps) {
   return (
     <WorkspaceOverlayFrame
       rootClassName="food-workspace-overlay-root"
+      busy={isSaving}
       onClose={closeIfAllowed}
       closeOnBackdrop={!isSaving}
     >
@@ -30,6 +31,7 @@ export function FoodRecipeEditorDialog(props: FoodRecipeEditorDialogProps) {
         eyebrow="家常菜谱"
         className="food-recipe-editor-modal"
         closeLabel="关闭"
+        busy={isSaving}
         onClose={closeIfAllowed}
       >
         {props.children}

@@ -75,6 +75,7 @@ export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
   return (
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName ?? 'food-workspace-overlay-root'}
+      busy={isSubmitting}
       onClose={closeIfAllowed}
       closeOnBackdrop={!isSubmitting}
     >
@@ -83,6 +84,7 @@ export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
         description={description}
         eyebrow="快速操作"
         className="food-quick-meal-modal"
+        busy={isSubmitting}
         onClose={closeIfAllowed}
         footerActions={
           <FormActions

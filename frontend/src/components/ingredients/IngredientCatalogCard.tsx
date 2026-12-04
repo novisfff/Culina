@@ -66,6 +66,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
                 srcSet={buildMediaSrcSet(summary.ingredient.image)}
                 sizes={buildMediaSizes('card')}
                 alt={summary.ingredient.name}
+                category={summary.ingredient.category}
               />
             </div>
             <span className="ingredient-visual-entry-hint" aria-hidden="true">
@@ -102,7 +103,6 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
             <div className={`ingredient-catalog-status tone-${status.tone}`}>
               <div className="ingredient-catalog-status-head">
                 <span>{status.label}</span>
-                {summary.alerts.length > 0 && <small>{summary.alerts.length} 条提醒</small>}
               </div>
               <p>{status.stockLine}</p>
               <strong>{status.hint}</strong>
@@ -116,7 +116,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
               tone="secondary"
               size="compact"
               type="button"
-              className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
+              className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary"
               onClick={props.onDetail}
             >
               查看详情 / 恢复
@@ -124,7 +124,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           ) : canDestroyExpired ? (
             <>
               <ActionButton
-                tone="secondary"
+                tone="warning-soft"
                 size="compact"
                 type="button"
                 className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
@@ -145,7 +145,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           ) : canConsume ? (
             <>
               <ActionButton
-                tone="secondary"
+                tone={status.tone === 'warning' ? 'warning-soft' : 'soft'}
                 size="compact"
                 type="button"
                 className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
@@ -166,7 +166,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           ) : !tracksQuantity && summary.inventoryItems.length > 0 ? (
             <>
               <ActionButton
-                tone="secondary"
+                tone="soft"
                 size="compact"
                 type="button"
                 className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
@@ -187,13 +187,13 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           ) : (
             <>
               <ActionButton
-                tone="secondary"
+                tone={status.tone === 'warning' ? 'warning-soft' : 'soft'}
                 size="compact"
                 type="button"
                 className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
                 onClick={props.onRestock}
               >
-              {summary.inventoryItems.length > 0 ? '补货' : '加入库存'}
+                {summary.inventoryItems.length > 0 ? '补货' : '加入库存'}
               </ActionButton>
               <ActionButton
                 tone="secondary"

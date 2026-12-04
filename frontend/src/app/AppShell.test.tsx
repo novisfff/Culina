@@ -378,6 +378,41 @@ describe('AppShell primary navigation', () => {
     expect(screen.queryByRole('navigation', { name: '侧边导航' })).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: '底部导航' })).not.toBeInTheDocument();
   });
+
+  it('keeps the collapsed sidebar profile button accessible and clickable', () => {
+    const onOpenProfile = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <AppShell
+          activeTab="home"
+          isPhoneViewport={false}
+          sidebarCollapsed
+          familyName="今天家"
+          familyMotto="好好吃饭"
+          familyLocation="上海"
+          familyMemberLabel="3 人"
+          familyActivityLabel="今天有记录"
+          userName="小李"
+          userSeed="user"
+          userMeta="管理员"
+          userNote="负责今日晚餐"
+          onTabChange={() => undefined}
+          onToggleSidebar={() => undefined}
+          onOpenProfile={onOpenProfile}
+          onLogout={() => undefined}
+        >
+          <div>内容</div>
+        </AppShell>,
+      );
+    });
+
+    const profileButton = screen.getByRole('button', { name: '编辑个人信息' });
+    click(profileButton);
+    expect(onOpenProfile).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('AppShell mobile keyboard layout', () => {

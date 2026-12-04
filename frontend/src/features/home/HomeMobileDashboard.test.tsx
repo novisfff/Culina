@@ -359,7 +359,8 @@ describe('HomeMobileDashboard three-question mobile', () => {
     expect(view.textContent).toContain('本周安排');
     expect(view.textContent).not.toContain('需要处理的食材');
     expect(view.textContent).not.toContain('本周已安排餐食');
-    expect(view.textContent).not.toContain('按家庭节奏规划');
+    expect(view.textContent).toContain('清单已完成');
+    expect(view.textContent).not.toContain('建议补齐');
   });
 
   it('opens the ingredient create flow from the 新增食材 action', () => {

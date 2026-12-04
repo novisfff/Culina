@@ -7,22 +7,28 @@ function AutoScrollHarness({
   contentKey,
   activeOutputKey,
   resetKey = 'conversation-1',
+  enabled = true,
 }: {
   contentKey: string;
   activeOutputKey: string | null;
   resetKey?: string | null;
+  enabled?: boolean;
 }) {
   const autoScroll = useAiThreadAutoScroll({
     contentKey,
     resetKey,
     activeOutputKey,
     forceScrollKey: null,
+    enabled,
   });
   return (
     <div>
       <div className="ai-thread-scroll" ref={autoScroll.threadScrollRef}>
         <p>{contentKey}</p>
       </div>
+      <button type="button" className="ai-thread-keyboard-trigger" onClick={autoScroll.scrollToBottomIfPinned}>
+        键盘弹出
+      </button>
       {autoScroll.showScrollToBottom ? (
         <button type="button" className="ai-thread-follow-button" onClick={autoScroll.resumeAutoScroll}>
           {autoScroll.isAutoScrollPaused ? '最新回复' : '回到底部'}
@@ -125,6 +131,39 @@ describe('Ai thread auto scroll', () => {
     });
 
     expect(rendered.container.querySelector('.ai-thread-follow-button')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('keeps scrollTop at 0, cancels queued frames, and ignores scrollToBottomIfPinned when disabled', async () => {
+    let nextFrameId = 1;
+    const queuedFrames = new Map<number, FrameRequestCallback>();
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      const frameId = nextFrameId;
+      nextFrameId += 1;
+      queuedFrames.set(frameId, callback);
+      return frameId;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frameId) => {
+      queuedFrames.delete(frameId);
+    });
+
+    const rendered = await renderWithQuery(<AutoScrollHarness contentKey="msg-1" activeOutputKey="run-1" enabled />);
+    const thread = rendered.container.querySelector<HTMLElement>('.ai-thread-scroll') as HTMLElement;
+    setThreadScrollMetrics(thread, { scrollHeight: 900, clientHeight: 300, scrollTop: 600 });
+
+    await rendered.rerender(<AutoScrollHarness contentKey="msg-2" activeOutputKey="run-1" enabled />);
+    expect(queuedFrames.size).toBeGreaterThan(0);
+
+    await rendered.rerender(<AutoScrollHarness contentKey="empty" activeOutputKey={null} resetKey="conversation-2" enabled={false} />);
+    expect(queuedFrames.size).toBe(0);
+    expect(thread.scrollTop).toBe(0);
+
+    const keyboardTrigger = rendered.container.querySelector<HTMLButtonElement>('.ai-thread-keyboard-trigger');
+    await act(async () => {
+      keyboardTrigger?.click();
+    });
+    expect(thread.scrollTop).toBe(0);
+    expect(queuedFrames.size).toBe(0);
     rendered.unmount();
   });
 });

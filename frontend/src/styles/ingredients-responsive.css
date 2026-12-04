@@ -379,15 +379,17 @@
 
   .mobile-ingredient-top-actions button {
     position: relative;
-    width: 38px;
-    height: 38px;
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
     display: grid;
     place-items: center;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: transparent;
-    color: #18110d;
+    color: var(--text);
   }
 
   .mobile-ingredient-top-actions svg {
@@ -585,11 +587,16 @@
 
   .mobile-ingredient-secondary,
   .mobile-ingredient-section-head button,
-  .mobile-ingredient-card-actions button,
-  .mobile-ingredient-library-actions button,
   .mobile-ingredient-shopping-card button {
     background: rgba(255, 255, 255, 0.78);
     color: #6d5b4e;
+  }
+
+  .mobile-ingredient-card-actions button,
+  .mobile-ingredient-library-actions button {
+    border-color: transparent;
+    background: var(--surface-muted);
+    color: var(--text-soft);
   }
 
   .mobile-ingredient-library-actions .mobile-ingredient-primary {
@@ -597,6 +604,47 @@
     background: linear-gradient(180deg, #df7838, #d96a2f);
     color: #fff;
     box-shadow: 0 12px 24px rgba(211, 101, 43, 0.2);
+  }
+
+  button.mobile-ingredient-card-cta {
+    box-shadow: none;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  button.mobile-ingredient-card-cta-soft {
+    border-color: transparent;
+    background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
+    color: var(--accent-strong);
+  }
+
+  button.mobile-ingredient-card-cta-danger {
+    border-color: transparent;
+    background: transparent;
+    color: var(--danger);
+  }
+
+  button.mobile-ingredient-card-cta-warning {
+    border-color: transparent;
+    background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
+      var(--text) 100%
+    );
+    color: var(--surface-warm);
+    box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
+  }
+
+  button.mobile-ingredient-card-cta-warning::before {
+    content: '';
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--danger) 55%, var(--accent) 45%);
+    flex: 0 0 auto;
   }
 
   .mobile-ingredient-primary svg,
@@ -625,23 +673,26 @@
   .mobile-ingredient-section-head h2 {
     min-width: 0;
     margin: 0;
-    color: #2b201b;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--text);
     font-size: 1.32rem;
     line-height: 1.16;
-    font-weight: 950;
+    font-weight: 700;
   }
 
   .mobile-ingredient-section-head h2 span {
-    color: #9b7d68;
+    color: var(--text-faint);
     font-size: 0.88rem;
-    font-weight: 900;
+    font-weight: 700;
   }
 
   .mobile-ingredient-section-head button {
     flex: 0 0 auto;
-    min-height: 38px;
-    padding: 0 13px;
-    border-radius: 999px;
+    min-height: var(--tap-min);
+    padding: 0 14px;
+    border-radius: var(--radius-pill);
     font-size: 0.86rem;
     box-shadow: none;
   }
@@ -874,13 +925,19 @@
   .mobile-ingredient-card-actions,
   .mobile-ingredient-library-actions {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: 6px;
   }
 
+  .mobile-ingredient-card-actions > :only-child,
+  .mobile-ingredient-library-actions > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  .mobile-ingredient-card-actions button,
   .mobile-ingredient-library-actions button {
-    padding-inline: 4px;
-    font-size: 0.8rem;
+    padding-inline: 6px;
+    font-size: var(--text-xs);
   }
 
   .mobile-ingredient-card-actions .mobile-ingredient-primary.compact {
@@ -1152,8 +1209,9 @@
 
   .mobile-ingredient-library-actions button {
     min-height: var(--tap-min, 44px);
+    padding-inline: 6px;
     border-radius: var(--radius-sm);
-    font-size: 0.82rem;
+    font-size: var(--text-xs);
   }
 
   .mobile-ingredient-shopping-list {

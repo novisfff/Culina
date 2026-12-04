@@ -45,7 +45,7 @@ export function IngredientInventoryCard(props: IngredientInventoryCardProps) {
         <div className="ingredient-work-card-toggle">
           <button type="button" className="ingredient-visual-media ingredient-visual-media-button inventory-ingredient-card-media" onClick={props.onDetail} aria-label={`查看 ${summary.ingredient.name} 详情`}>
             <div className={hasCustomImage ? 'ingredient-visual-canvas' : 'ingredient-visual-canvas ingredient-visual-canvas-placeholder'}>
-              <MediaWithPlaceholder className="ingredient-visual-cover-frame" imageClassName="ingredient-visual-cover" src={imageUrl} srcSet={buildMediaSrcSet(summary.ingredient.image)} sizes={buildMediaSizes('card')} alt={summary.ingredient.name} />
+              <MediaWithPlaceholder className="ingredient-visual-cover-frame" imageClassName="ingredient-visual-cover" src={imageUrl} srcSet={buildMediaSrcSet(summary.ingredient.image)} sizes={buildMediaSizes('card')} alt={summary.ingredient.name} category={summary.ingredient.category} />
             </div>
             <span className="ingredient-visual-entry-hint" aria-hidden="true"><span>↗</span></span>
             {alertTone && <span className={`ingredient-visual-corner ingredient-visual-corner-${alertTone}`}>{summary.alerts.length} 条提醒</span>}
@@ -64,7 +64,27 @@ export function IngredientInventoryCard(props: IngredientInventoryCardProps) {
           </div>
         </div>
         <div className="ingredient-work-card-actions inventory-ingredient-card-actions">
-          {canDestroyExpired ? <><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onDestroyExpired} title="查看并确认处理已过期库存">查看提醒</ActionButton><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onDetail}>查看详情</ActionButton></> : tracksQuantity && summary.quantitySummaries.length > 0 ? <><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onConsume}>记录用量</ActionButton><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onRestock}>补货</ActionButton></> : !tracksQuantity && summary.inventoryItems.length > 0 ? <><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onDetail}>查看详情</ActionButton><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onRestock}>补充库存</ActionButton></> : <><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onRestock}>{summary.inventoryItems.length > 0 ? '补货' : '加入库存'}</ActionButton><ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onAddShopping}>加入采购清单</ActionButton></>}
+          {canDestroyExpired ? (
+            <>
+              <ActionButton tone="warning-soft" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onDestroyExpired} title="查看并确认处理已过期库存">查看提醒</ActionButton>
+              <ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onDetail}>查看详情</ActionButton>
+            </>
+          ) : tracksQuantity && summary.quantitySummaries.length > 0 ? (
+            <>
+              <ActionButton tone={status.tone === 'warning' ? 'warning-soft' : 'soft'} size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onConsume}>记录用量</ActionButton>
+              <ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onRestock}>补货</ActionButton>
+            </>
+          ) : !tracksQuantity && summary.inventoryItems.length > 0 ? (
+            <>
+              <ActionButton tone="soft" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onDetail}>查看详情</ActionButton>
+              <ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onRestock}>补充库存</ActionButton>
+            </>
+          ) : (
+            <>
+              <ActionButton tone={status.tone === 'warning' ? 'warning-soft' : 'soft'} size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-primary" onClick={props.onRestock}>{summary.inventoryItems.length > 0 ? '补货' : '加入库存'}</ActionButton>
+              <ActionButton tone="secondary" size="compact" type="button" className="ingredient-work-card-action-button ingredient-work-card-action-button-secondary" onClick={props.onAddShopping}>加入采购清单</ActionButton>
+            </>
+          )}
         </div>
         <div className="ingredient-work-card-footer inventory-ingredient-card-footer"><span className="ingredient-work-card-footer-note inventory-ingredient-card-footer-note">{presentation.footerNote}</span></div>
       </div>

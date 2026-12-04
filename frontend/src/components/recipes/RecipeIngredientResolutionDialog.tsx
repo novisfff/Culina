@@ -127,16 +127,20 @@ export function RecipeIngredientResolutionDialog(props: RecipeIngredientResoluti
     }
   }
 
+  const isBusy = Boolean(props.isCreatingIngredient);
+
   return (
     <WorkspaceOverlayFrame
       rootClassName="recipe-workspace-overlay-root"
+      busy={isBusy}
       onClose={closeIfAllowed}
-      closeOnBackdrop={!props.isCreatingIngredient}
+      closeOnBackdrop={!isBusy}
     >
       <WorkspaceModal
         title="处理未关联食材"
         description="这些食材还没有关联到食材库，处理后才能保存菜谱。"
         eyebrow="保存前确认"
+        busy={isBusy}
         onClose={closeIfAllowed}
         className="recipe-ingredient-resolution-modal"
         footerActions={

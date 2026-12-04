@@ -80,19 +80,29 @@ export function ModelUsageRequestLogsPage(props: Props) {
   return (
     <main className={`model-usage-workspace model-usage-request-logs-page model-usage-request-ledger ${props.isPhoneViewport ? 'is-mobile' : ''}`}>
       <header className="model-usage-request-page-header">
-        <button type="button" className="model-usage-request-page-back" aria-label="返回模型用量" onClick={() => props.onBack({ period: props.initialPeriod ?? currentModelUsagePeriod(), scope: logs.scope })}>
-          <DashboardIcon name="arrow-left" />
-        </button>
-        <div className="model-usage-request-page-copy">
-          <h1>请求记录</h1>
-          <small>{isFamilyScope ? '查看家庭的每次模型用量与费用' : '查看我的每次模型用量'}</small>
+        <div className="model-usage-request-page-top-bar">
+          <button
+            type="button"
+            className="model-usage-back model-usage-request-page-back"
+            aria-label="返回模型用量"
+            onClick={() => props.onBack({ period: props.initialPeriod ?? currentModelUsagePeriod(), scope: logs.scope })}
+          >
+            <DashboardIcon name="arrow-left" />
+            <span>返回模型用量</span>
+          </button>
         </div>
+        <div className="model-usage-request-page-main-row">
+          <div className="model-usage-request-page-copy">
+            <h1>请求记录</h1>
+            <small>{isFamilyScope ? '查看家庭的每次模型用量与费用' : '查看我的每次模型用量'}</small>
+          </div>
           {logs.isOwner ? (
             <div className="model-usage-scope-toggle" aria-label="记录范围">
               <button type="button" aria-pressed={logs.scope === 'family'} onClick={() => logs.actions.setScope('family')}>家庭</button>
               <button type="button" aria-pressed={logs.scope === 'me'} onClick={() => logs.actions.setScope('me')}>我的</button>
             </div>
           ) : null}
+        </div>
       </header>
       <section className={`model-usage-request-filters ${showAdvanced ? 'is-expanded' : ''}`} aria-label="请求记录筛选">
         <form onSubmit={(event) => { event.preventDefault(); logs.actions.applyFilters(); }}>

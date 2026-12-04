@@ -1613,6 +1613,26 @@ describe('ingredient workspace model', () => {
     expect(filterIngredientSummaries(summaries, '面', '干货').map((item) => item.ingredient.name)).toEqual(['面粉']);
   });
 
+  it('deduplicates 调味 into 调料 in category filters and matches both under 调料', () => {
+    const saltIngredient: Ingredient = {
+      ...ingredients[0]!,
+      id: 'ingredient-salt',
+      name: '海盐',
+      category: '调味',
+    };
+    const filters = buildIngredientCategoryFilters([saltIngredient]);
+    expect(filters).toContain('调料');
+    expect(filters).not.toContain('调味');
+
+    const summaries = buildIngredientSummaries({
+      ingredients: [saltIngredient],
+      inventoryItems: [],
+      recipes: [],
+      referenceDate: '2026-03-20',
+    });
+    expect(filterIngredientSummaries(summaries, '', '调料').map((item) => item.ingredient.name)).toEqual(['海盐']);
+  });
+
   it('keeps semantic catalog matches that do not match local text', () => {
     const summaries = buildIngredientSummaries({
       ingredients,

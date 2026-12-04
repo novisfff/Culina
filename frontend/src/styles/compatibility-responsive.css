@@ -427,7 +427,7 @@
     gap: 14px;
     min-width: 0;
     margin: 0;
-    padding: 40px 20px 16px;
+    padding: 36px 16px 14px;
     border-bottom: 0;
     background: #fffdfb;
     backdrop-filter: none;
@@ -443,7 +443,7 @@
     gap: 14px;
     min-width: 0;
     margin: 0;
-    padding: 40px 20px 16px;
+    padding: 36px 16px 14px;
     border-bottom: 0;
     background: #fffdfb;
     backdrop-filter: none;
@@ -463,14 +463,14 @@
   .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-titleblock .eyebrow {
     color: #9b887b;
     font-size: var(--home-sheet-eyebrow-size);
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: 0;
   }
 
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-titleblock .eyebrow {
     color: #9b887b;
     font-size: var(--home-sheet-eyebrow-size);
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: 0;
   }
 
@@ -480,8 +480,8 @@
     overflow-wrap: anywhere;
     color: #2f211b;
     font-size: var(--home-sheet-title-size);
-    font-weight: 950;
-    line-height: 1.15;
+    font-weight: 700;
+    line-height: 1.25;
     letter-spacing: 0;
   }
 
@@ -491,8 +491,8 @@
     overflow-wrap: anywhere;
     color: #2f211b;
     font-size: var(--home-sheet-title-size);
-    font-weight: 950;
-    line-height: 1.15;
+    font-weight: 700;
+    line-height: 1.25;
     letter-spacing: 0;
   }
 
@@ -502,7 +502,7 @@
     margin: 2px 0 0;
     color: #8f7d71;
     font-size: var(--home-sheet-description-size);
-    font-weight: 650;
+    font-weight: 500;
     line-height: 1.5;
   }
 
@@ -512,46 +512,46 @@
     margin: 2px 0 0;
     color: #8f7d71;
     font-size: var(--home-sheet-description-size);
-    font-weight: 650;
+    font-weight: 500;
     line-height: 1.5;
   }
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-close {
-    width: var(--home-sheet-close-width);
-    min-width: var(--home-sheet-close-width);
-    max-width: var(--home-sheet-close-width);
+    width: auto;
+    min-width: var(--tap-min);
+    max-width: none;
     height: var(--home-sheet-close-height);
     min-height: var(--home-sheet-close-height);
     max-height: var(--home-sheet-close-height);
-    padding: 0;
+    padding: 0 14px;
     border: 0;
-    border-radius: 15px;
-    background: #f7f3f0;
-    color: #74655b;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    color: var(--text-soft);
     font-size: var(--home-sheet-close-font-size);
-    font-weight: 900;
+    font-weight: 700;
     line-height: 1;
     aspect-ratio: auto;
-    box-shadow: 0 6px 16px rgba(74, 54, 40, 0.05);
+    box-shadow: var(--shadow-sm);
   }
 
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-close {
-    width: var(--home-sheet-close-width);
-    min-width: var(--home-sheet-close-width);
-    max-width: var(--home-sheet-close-width);
+    width: auto;
+    min-width: var(--tap-min);
+    max-width: none;
     height: var(--home-sheet-close-height);
     min-height: var(--home-sheet-close-height);
     max-height: var(--home-sheet-close-height);
-    padding: 0;
+    padding: 0 14px;
     border: 0;
-    border-radius: 15px;
-    background: #f7f3f0;
-    color: #74655b;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    color: var(--text-soft);
     font-size: var(--home-sheet-close-font-size);
-    font-weight: 900;
+    font-weight: 700;
     line-height: 1;
     aspect-ratio: auto;
-    box-shadow: 0 6px 16px rgba(74, 54, 40, 0.05);
+    box-shadow: var(--shadow-sm);
   }
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon,
@@ -568,7 +568,7 @@
     min-height: 0;
     min-width: 0;
     flex: 1 1 auto;
-    padding: 0 20px 20px;
+    padding: 0 16px 16px;
     max-width: 100%;
     overflow-x: hidden;
     overflow-y: auto;
@@ -582,7 +582,7 @@
     min-height: 0;
     min-width: 0;
     flex: 1 1 auto;
-    padding: 0 20px 20px;
+    padding: 0 16px 16px;
     max-width: 100%;
     overflow-x: hidden;
     overflow-y: auto;
@@ -762,7 +762,13 @@
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-footer,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer {
-    padding: 10px 20px max(12px, env(safe-area-inset-bottom, 0px));
+    margin-inline: 0;
+    margin-bottom: 0;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .workspace-overlay-footer > .workspace-overlay-footer-actions {
+    margin-left: 0;
   }
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-footer .ui-form-actions-row,
@@ -784,7 +790,7 @@
     grid-column: span 2;
     width: 100%;
     min-width: 0;
-    min-height: 52px;
+    min-height: var(--control-height-touch);
     margin: 0;
   }
 
