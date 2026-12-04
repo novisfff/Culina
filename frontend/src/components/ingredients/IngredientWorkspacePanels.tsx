@@ -375,7 +375,7 @@ export function IngredientCatalogPanel(props: CatalogPanelProps) {
                   <div className="ingredient-work-card-actions">
                     <ActionButton
                       type="button"
-                      tone={group.kind === 'low_stock' ? 'secondary' : 'primary'}
+                      tone={group.kind === 'low_stock' ? 'soft' : 'warning-soft'}
                       size="compact"
                       className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
                       onClick={handlePrimaryAction}
@@ -638,6 +638,7 @@ function UnifiedInventoryFoodCard(props: {
                 srcSet={buildMediaSrcSet(props.item.image)}
                 sizes={buildMediaSizes('card')}
                 alt={props.item.title}
+                category={props.item.category}
                 emptyLabel="成品图片"
                 showLabel={false}
               />
@@ -693,7 +694,7 @@ function UnifiedInventoryFoodCard(props: {
         <div className="ingredient-work-card-actions inventory-ingredient-card-actions">
           {!isPending ? (
             <ActionButton
-              tone="primary"
+              tone={props.item.tone === 'danger' || props.item.tone === 'warning' ? 'warning-soft' : 'soft'}
               size="compact"
               type="button"
               className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
@@ -703,7 +704,7 @@ function UnifiedInventoryFoodCard(props: {
             </ActionButton>
           ) : null}
           <ActionButton
-            tone={isPending ? 'primary' : 'secondary'}
+            tone={isPending ? 'soft' : 'secondary'}
             size="compact"
             type="button"
             className={`ingredient-work-card-action-button ${

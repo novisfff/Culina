@@ -2,7 +2,11 @@ import type { Ingredient } from '../../api/types';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import type { IngredientCategoryPreset } from './workspaceTypes';
 
-const SEASONING_CATEGORY_LABELS = new Set(['调料', '调味料', '酱料']);
+const SEASONING_CATEGORY_LABELS = new Set(['调料', '调味', '调味品', '调味料', '酱料']);
+const CATEGORY_FILTER_ALIASES: Record<string, string> = {
+  '调味': '调料',
+  '调味品': '调料',
+};
 
 export const INGREDIENT_CATEGORY_PRESETS: IngredientCategoryPreset[] = [
   { label: '蔬菜', defaultUnit: '个', defaultStorage: '冷藏', icon: 'vegetable' },
@@ -38,6 +42,11 @@ function normalizeCategoryLabel(value: string) {
   return value.trim() || '未分类';
 }
 
+export function normalizeCategoryFilterLabel(value: string) {
+  const normalized = normalizeCategoryLabel(value);
+  return CATEGORY_FILTER_ALIASES[normalized] ?? normalized;
+}
+
 export function isSeasoningIngredient(ingredient: Pick<Ingredient, 'category' | 'quantity_tracking_mode'>) {
   return !tracksIngredientQuantity(ingredient) || SEASONING_CATEGORY_LABELS.has(normalizeCategoryLabel(ingredient.category));
 }
@@ -53,7 +62,9 @@ export function getIngredientEditorCategoryPresets() {
 }
 
 export function buildIngredientCategoryFilters(ingredients: Ingredient[]) {
-  const existingCategories = [...new Set(ingredients.map((item) => normalizeCategoryLabel(item.category)).filter(Boolean))];
+  const existingCategories = [
+    ...new Set(ingredients.map((item) => normalizeCategoryFilterLabel(item.category)).filter(Boolean)),
+  ];
   const secondaryPresetLabels = INGREDIENT_CATEGORY_PRESETS
     .map((item) => item.label)
     .filter((label) => !EDITOR_CATEGORY_PRESET_LABELS.includes(label) && existingCategories.includes(label));

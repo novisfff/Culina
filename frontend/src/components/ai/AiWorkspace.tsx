@@ -1623,7 +1623,7 @@ export function AiWorkspace({
     resetKey: activeConversationKey,
     activeOutputKey: activeThreadOutputKey,
     forceScrollKey: latestUserMessageScrollKey(displayedMessages),
-    enabled: !effectiveIsPhoneViewport,
+    enabled: !effectiveIsPhoneViewport && displayedMessages.length > 0,
   });
   const bubbleActionsRef = useRef({
     submitApprovalDecision,

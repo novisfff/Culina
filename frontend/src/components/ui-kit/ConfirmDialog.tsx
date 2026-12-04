@@ -10,6 +10,7 @@ export type ConfirmDialogProps = {
   confirmLabel: ReactNode;
   cancelLabel?: ReactNode;
   closeLabel?: ReactNode;
+  size?: 'small' | 'medium' | 'large';
   tone?: 'primary' | 'danger';
   isSubmitting?: boolean;
   rootClassName?: string;
@@ -28,6 +29,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = '取消',
   closeLabel,
+  size = 'small',
   tone = 'primary',
   isSubmitting = false,
   rootClassName,
@@ -55,6 +57,7 @@ export function ConfirmDialog({
       onClose={closeIfAllowed}
     >
       <WorkspaceModal
+        size={size}
         title={title}
         description={typeof description === 'string' ? description : undefined}
         closeLabel={resolvedCloseLabel}

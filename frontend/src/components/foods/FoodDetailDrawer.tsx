@@ -224,11 +224,6 @@ export function FoodDetailDrawer(props: Props) {
       <ActionButton tone="secondary" type="button" onClick={() => props.onOpenPlanDialog(props.food)} disabled={isBusy}>
         加入餐食计划
       </ActionButton>
-      {canArchiveFood ? (
-        <ActionButton tone="secondary" type="button" onClick={() => setConfirmArchiveOpen(true)} disabled={isBusy}>
-          归档
-        </ActionButton>
-      ) : null}
     </FormActions>
   );
 
@@ -241,6 +236,7 @@ export function FoodDetailDrawer(props: Props) {
   return (
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName}
+      busy={isBusy}
       onClose={closeIfAllowed}
       closeOnBackdrop={!isBusy}
     >
@@ -249,6 +245,7 @@ export function FoodDetailDrawer(props: Props) {
         title={props.food.name}
         description={props.food.routine_note || props.food.notes || props.getSceneTags(props.food).join('、') || props.food.scene || '这份食物还没有备注。'}
         className="food-detail-drawer"
+        busy={isBusy}
         onClose={closeIfAllowed}
         footerActions={footerActions}
       >
@@ -280,7 +277,20 @@ export function FoodDetailDrawer(props: Props) {
                 </span>
               ) : null}
             </div>
-            <Badge>{isArchived ? '已归档' : props.food.favorite ? '已收藏' : props.getRepurchaseLabel(props.food)}</Badge>
+            <div className="food-detail-status-side">
+              <Badge>{isArchived ? '已归档' : props.food.favorite ? '已收藏' : props.getRepurchaseLabel(props.food)}</Badge>
+              {canArchiveFood ? (
+                <ActionButton
+                  tone="danger-soft"
+                  type="button"
+                  className="food-detail-archive-trigger"
+                  onClick={() => setConfirmArchiveOpen(true)}
+                  disabled={isBusy}
+                >
+                  归档
+                </ActionButton>
+              ) : null}
+            </div>
           </div>
         </div>
         {archiveError || (isArchived && props.restoreUnavailableMessage) ? (

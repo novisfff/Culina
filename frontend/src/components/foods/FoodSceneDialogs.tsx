@@ -113,6 +113,7 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
       {props.isSceneManagerOpen && !props.sceneFormMode && (
         <WorkspaceOverlayFrame
           rootClassName="food-workspace-overlay-root"
+          busy={isManagerBusy}
           onClose={closeManagerIfAllowed}
           closeOnBackdrop={!isManagerBusy}
         >
@@ -120,6 +121,7 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
             title="场景管理"
             description="新增常用食物场景，也可以管理不再使用的场景。"
             eyebrow="食物场景"
+            busy={isManagerBusy}
             onClose={closeManagerIfAllowed}
             className="food-scene-manager-modal"
           >
@@ -250,6 +252,7 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
       {props.sceneFormMode && (
         <WorkspaceOverlayFrame
           rootClassName="food-workspace-overlay-root"
+          busy={isUpdatingScene}
           onClose={closeSceneFormIfAllowed}
           closeOnBackdrop={!isUpdatingScene}
         >
@@ -257,6 +260,7 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
             title={props.sceneFormMode === 'edit' ? '编辑场景' : '新增场景'}
             description="填写名称和说明后，可生成一张统一风格的食物场景封面。"
             eyebrow="食物场景"
+            busy={isUpdatingScene}
             onClose={closeSceneFormIfAllowed}
             className="food-scene-form-modal"
             footerActions={

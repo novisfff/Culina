@@ -29,16 +29,16 @@ function MobileQuestionHeading(props: { title: string; hint?: string }) {
   );
 }
 
-const MOBILE_STAT_COPY: Record<string, { label: string; detail: string }> = {
-  '在库食材': { label: '库存', detail: '库存充足' },
-  '需要处理的食材': { label: '待处理', detail: '过期或待补' },
-  '待采购': { label: '待采购', detail: '建议补齐' },
-  '本周已安排': { label: '本周安排', detail: '按节奏规划' },
-  '本周已安排餐食': { label: '本周安排', detail: '按节奏规划' },
+const MOBILE_STAT_LABELS: Record<string, string> = {
+  '在库食材': '库存',
+  '需要处理的食材': '待处理',
+  '待采购': '待采购',
+  '本周已安排': '本周安排',
+  '本周已安排餐食': '本周安排',
 };
 
-function mobileStatCopy(stat: DashboardStat) {
-  return MOBILE_STAT_COPY[stat.label] ?? { label: stat.label, detail: stat.detail };
+function mobileStatLabel(stat: DashboardStat) {
+  return MOBILE_STAT_LABELS[stat.label] ?? stat.label;
 }
 
 function HomeRecommendationCards(props: {
@@ -362,22 +362,22 @@ export function HomeMobileDashboard(props: HomeMobileDashboardProps) {
 
       <section className="mobile-dashboard-stat-strip" aria-label="厨房状态">
         {props.dashboardStats.map((item) => {
-          const copy = mobileStatCopy(item);
-          const statDetail = item.value === '—' || item.detail === '上次读取的数据' ? item.detail : copy.detail;
+          const label = mobileStatLabel(item);
+          const statDetail = item.detail;
           return (
             <button
               key={item.label}
               type="button"
               className="mobile-dashboard-stat-card"
               data-testid="mobile-home-stat"
-              aria-label={`${copy.label}，${item.value}${item.unit}，${statDetail}`}
+              aria-label={`${label}，${item.value}${item.unit}，${statDetail}`}
               onClick={() => handleStatClick(item)}
             >
               <span className={`mobile-dashboard-stat-icon tone-${item.tone}`} aria-hidden="true">
                 <DashboardIcon name={item.icon} />
               </span>
               <span className="mobile-dashboard-stat-copy">
-                <span className="mobile-dashboard-stat-label">{copy.label}</span>
+                <span className="mobile-dashboard-stat-label">{label}</span>
                 <strong>
                   {item.value}
                   {item.unit ? <small>{item.unit}</small> : null}

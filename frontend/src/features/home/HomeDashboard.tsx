@@ -466,8 +466,8 @@ export function HomeDashboard(props: HomeDashboardProps) {
                           <button
                             className={
                               isPrimaryCta
-                                ? 'solid-button button-compact dashboard-food-primary-cta'
-                                : 'ghost-button button-compact dashboard-food-soft-cta'
+                                ? 'solid-button dashboard-food-primary-cta'
+                                : 'soft-button dashboard-food-soft-cta'
                             }
                             type="button"
                             onClick={() => openQuickMealDialog(food, foodRecommendations?.target_meal_type)}
@@ -561,44 +561,6 @@ export function HomeDashboard(props: HomeDashboardProps) {
         onDismiss={onDismissRecord}
       />
 
-      {quickRecord ? (
-        <MealQuickRecordView
-          {...buildMealQuickRecordViewProps({
-            record: quickRecord,
-            recipes,
-            dateOptions: quickMealDateOptions,
-            isSubmitting: isQuickAdding,
-            overlayRootClassName: 'home-dashboard-overlay-root',
-            onClose: closeQuickRecord,
-            onDateChange: changeQuickRecordDate,
-            onMealTypeChange: changeQuickRecordMealType,
-            onTargetChange: changeQuickRecordTarget,
-            onSubmit: () => {
-              void submitCompactRecord();
-            },
-          })}
-        />
-      ) : null}
-
-      {quickMealDialog && (() => {
-        const isCookAction = quickMealDialog.action === 'cook' && quickMealDialog.recipeId;
-        const isSubmitting = Boolean(isQuickAdding || (isCookAction && isCreatingFoodPlanItem));
-
-        return (
-          <FoodQuickMealDialog
-            dialog={quickMealDialog}
-            dateOptions={quickMealDateOptions}
-            todayDate={mealBusinessDate}
-            recipes={recipes}
-            isSubmitting={isSubmitting}
-            overlayRootClassName="home-dashboard-overlay-root"
-            onChange={updateQuickMealDialog}
-            onClose={closeQuickMealDialog}
-            onSubmit={submitCookConfirmDialog}
-          />
-        );
-      })()}
-
       <FoodDetailOverlay
         food={detailFood}
         recipes={recipes}
@@ -640,6 +602,44 @@ export function HomeDashboard(props: HomeDashboardProps) {
         }}
         resolveAssetUrl={(url) => resolveAssetUrl(url) ?? url}
       />
+
+      {quickRecord ? (
+        <MealQuickRecordView
+          {...buildMealQuickRecordViewProps({
+            record: quickRecord,
+            recipes,
+            dateOptions: quickMealDateOptions,
+            isSubmitting: isQuickAdding,
+            overlayRootClassName: 'home-dashboard-overlay-root',
+            onClose: closeQuickRecord,
+            onDateChange: changeQuickRecordDate,
+            onMealTypeChange: changeQuickRecordMealType,
+            onTargetChange: changeQuickRecordTarget,
+            onSubmit: () => {
+              void submitCompactRecord();
+            },
+          })}
+        />
+      ) : null}
+
+      {quickMealDialog && (() => {
+        const isCookAction = quickMealDialog.action === 'cook' && quickMealDialog.recipeId;
+        const isSubmitting = Boolean(isQuickAdding || (isCookAction && isCreatingFoodPlanItem));
+
+        return (
+          <FoodQuickMealDialog
+            dialog={quickMealDialog}
+            dateOptions={quickMealDateOptions}
+            todayDate={mealBusinessDate}
+            recipes={recipes}
+            isSubmitting={isSubmitting}
+            overlayRootClassName="home-dashboard-overlay-root"
+            onChange={updateQuickMealDialog}
+            onClose={closeQuickMealDialog}
+            onSubmit={submitCookConfirmDialog}
+          />
+        );
+      })()}
 
       {morePlansPopover && (
         <WorkspaceOverlayFrame

@@ -22,13 +22,24 @@ type RecipeDraftDialogProps = {
 };
 
 export function RecipeDraftDialog(props: RecipeDraftDialogProps) {
+  function closeIfAllowed() {
+    if (!props.isBusy) {
+      props.onClose();
+    }
+  }
+
   return (
-    <WorkspaceOverlayFrame onClose={props.onClose}>
+    <WorkspaceOverlayFrame
+      busy={props.isBusy}
+      closeOnBackdrop={!props.isBusy}
+      onClose={closeIfAllowed}
+    >
       <WorkspaceModal
         title="AI 补充菜谱"
         description="AI 会根据当前表单里的信息补充完整菜谱，确认后替换当前表单内容。"
         eyebrow="AI 生成"
-        onClose={props.onClose}
+        busy={props.isBusy}
+        onClose={closeIfAllowed}
         className="recipe-ai-draft-modal"
         footerActions={
           <FormActions
@@ -38,7 +49,7 @@ export function RecipeDraftDialog(props: RecipeDraftDialogProps) {
             isSubmitting={props.isBusy}
             secondaryLabel="取消"
             onPrimary={props.onGenerate}
-            onSecondary={props.onClose}
+            onSecondary={closeIfAllowed}
           />
         }
       >

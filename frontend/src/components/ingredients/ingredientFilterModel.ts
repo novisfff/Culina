@@ -1,10 +1,7 @@
+import { normalizeCategoryFilterLabel } from './ingredientCategoryModel';
 import type { IngredientSummaryViewModel, InventoryBatchGroupViewModel } from './workspaceTypes';
 
 const ALL_CATEGORY_FILTER = 'all';
-
-function normalizeCategoryLabel(value: string) {
-  return value.trim() || '未分类';
-}
 
 export function filterIngredientSummaries(
   summaries: IngredientSummaryViewModel[],
@@ -16,7 +13,7 @@ export function filterIngredientSummaries(
   const matchedIdSet = new Set(matchedIngredientIds);
   const matchedOrder = new Map(matchedIngredientIds.map((id, index) => [id, index]));
   const filtered = summaries.filter((summary) => {
-    const matchesCategory = categoryFilter === ALL_CATEGORY_FILTER || normalizeCategoryLabel(summary.ingredient.category) === categoryFilter;
+    const matchesCategory = categoryFilter === ALL_CATEGORY_FILTER || normalizeCategoryFilterLabel(summary.ingredient.category) === categoryFilter;
     if (!matchesCategory) return false;
     if (!normalized) return true;
     return (
