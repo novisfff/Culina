@@ -108,6 +108,7 @@ export async function invalidateAfterIngredientChanged(
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.foodRecommendations,
   ];
@@ -127,6 +128,7 @@ export async function invalidateAfterIngredientArchived(queryClient: QueryClient
     queryKeys.inventory,
     queryKeys.inventoryStates,
     queryKeys.inventoryOverviewRoot,
+    queryKeys.recipes,
     queryKeys.recipeDiscovery,
     queryKeys.foodRecommendations,
     queryKeys.searchRoot,
@@ -392,6 +394,7 @@ export async function invalidateAfterMealRecorded(
       queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
+      queryKeys.recipes,
       queryKeys.recipeDiscovery,
       queryKeys.searchRoot,
     );
@@ -440,6 +443,7 @@ export async function invalidateAfterMealRecordReverted(
       queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
+      queryKeys.recipes,
       queryKeys.recipeDiscovery,
       queryKeys.searchRoot,
     );
@@ -469,6 +473,7 @@ export async function invalidateAfterFoodPlanCompleted(
       queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
       queryKeys.inventoryOperations,
+      queryKeys.recipes,
       queryKeys.recipeDiscovery,
       queryKeys.searchRoot,
     );

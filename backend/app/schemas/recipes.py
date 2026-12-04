@@ -68,6 +68,26 @@ class RecipeCookLogOut(BaseModel):
     updated_by: str | None = None
 
 
+class CookRecipeShortageOut(BaseModel):
+    recipe_ingredient_id: str | None = None
+    ingredient_id: str | None = None
+    ingredient_name: str
+    required_quantity: float
+    available_quantity: float
+    missing_quantity: float
+    unit: str
+    shortage_type: str = "quantity"
+
+
+class RecipeAvailabilityOut(BaseModel):
+    recipe_id: str
+    availability: Literal["ready", "partial", "missing"]
+    availability_score: float
+    ready_count: int
+    total_count: int
+    shortages: list[CookRecipeShortageOut] = Field(default_factory=list)
+
+
 class RecipeOut(BaseModel):
     id: str
     family_id: str
@@ -81,6 +101,7 @@ class RecipeOut(BaseModel):
     scene_tags: list[str] = Field(default_factory=list)
     images: list[MediaAssetOut]
     cook_logs: list[RecipeCookLogOut] = Field(default_factory=list)
+    availability: RecipeAvailabilityOut | None = None
     archived_at: datetime | None = None
     row_version: int = 1
     created_at: datetime
@@ -233,16 +254,6 @@ class CookRecipePreviewItemOut(BaseModel):
     batches: list[CookRecipePreviewBatchOut] = Field(default_factory=list)
 
 
-class CookRecipeShortageOut(BaseModel):
-    ingredient_id: str | None = None
-    ingredient_name: str
-    required_quantity: float
-    available_quantity: float
-    missing_quantity: float
-    unit: str
-    shortage_type: str = "quantity"
-
-
 class CookRecipeResponse(BaseModel):
     recipe_id: str
     consumed_items: list[CookRecipeConsumedItemOut] = Field(default_factory=list)
@@ -270,15 +281,6 @@ class RevertRecipeCookLogResponse(BaseModel):
 class CookRecipePreviewResponse(BaseModel):
     recipe_id: str
     preview_items: list[CookRecipePreviewItemOut] = Field(default_factory=list)
-    shortages: list[CookRecipeShortageOut] = Field(default_factory=list)
-
-
-class RecipeAvailabilityOut(BaseModel):
-    recipe_id: str
-    availability: Literal["ready", "partial", "missing"]
-    availability_score: float
-    ready_count: int
-    total_count: int
     shortages: list[CookRecipeShortageOut] = Field(default_factory=list)
 
 

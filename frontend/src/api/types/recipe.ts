@@ -36,6 +36,7 @@ export interface Recipe {
   scene_tags?: string[];
   images: MediaAsset[];
   cook_logs: RecipeCookLog[];
+  availability?: RecipeAvailabilitySummary | null;
   archived_at?: string | null;
   row_version: number;
   created_at: string;
@@ -171,6 +172,7 @@ export interface CookRecipePreviewItem {
 }
 
 export interface CookRecipeShortage {
+  recipe_ingredient_id?: string | null;
   ingredient_id?: string | null;
   ingredient_name: string;
   required_quantity: number;

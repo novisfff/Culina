@@ -40,9 +40,11 @@ class InventoryShortage:
     missing_quantity: Decimal
     unit: str
     shortage_type: str = "quantity"
+    recipe_ingredient_id: str | None = None
 
     def as_dict(self) -> dict:
         return {
+            "recipe_ingredient_id": self.recipe_ingredient_id,
             "ingredient_id": self.ingredient_id,
             "ingredient_name": self.ingredient_name,
             "required_quantity": float(self.required_quantity),
@@ -256,6 +258,7 @@ def build_cook_inventory_plan(
         if not ingredient_item.ingredient_id:
             shortages.append(
                 InventoryShortage(
+                    recipe_ingredient_id=ingredient_item.id,
                     ingredient_id=None,
                     ingredient_name=ingredient_item.ingredient_name,
                     required_quantity=requested_quantity,
@@ -278,6 +281,7 @@ def build_cook_inventory_plan(
         if ingredient is None:
             shortages.append(
                 InventoryShortage(
+                    recipe_ingredient_id=ingredient_item.id,
                     ingredient_id=ingredient_item.ingredient_id,
                     ingredient_name=ingredient_item.ingredient_name,
                     required_quantity=requested_quantity,
@@ -293,6 +297,7 @@ def build_cook_inventory_plan(
             if state is None or not state_is_usable(state, business_date=today):
                 shortages.append(
                     InventoryShortage(
+                        recipe_ingredient_id=ingredient_item.id,
                         ingredient_id=ingredient_item.ingredient_id,
                         ingredient_name=ingredient_item.ingredient_name,
                         required_quantity=requested_quantity,
@@ -340,6 +345,7 @@ def build_cook_inventory_plan(
             available_quantity = Decimal(str(available_in_requested_unit))
             shortages.append(
                 InventoryShortage(
+                    recipe_ingredient_id=ingredient_item.id,
                     ingredient_id=ingredient_item.ingredient_id,
                     ingredient_name=ingredient_item.ingredient_name,
                     required_quantity=requested_quantity,

@@ -653,8 +653,27 @@ export function RecipeCookView({
                       <button key={item.id} className={checked ? 'checked' : ''} type="button" onClick={() => toggleCookIngredient(item.id)}>
                         <span className="checklist-box">{checked ? <RecipeUiIcon name="check" /> : null}</span>
                         <strong>{item.ingredient_name}</strong>
-                        <small className={availability?.ready ? 'ready' : availability ? 'missing' : ''}>
-                          {item.quantity} {item.unit}{availability?.ready ? ' · 已备齐' : availability ? ` · 缺少 ${availability.missingQuantity} ${availability.unit}` : ''}
+                        <small
+                          className={
+                            activeCookCard.availabilityKnown === false
+                              ? ''
+                              : availability?.ready
+                                ? 'ready'
+                                : availability
+                                  ? 'missing'
+                                  : ''
+                          }
+                        >
+                          {item.quantity} {item.unit}
+                          {activeCookCard.availabilityKnown === false
+                            ? ' · 库存待确认'
+                            : availability?.ready
+                              ? ' · 已备齐'
+                              : availability?.shortageType === 'presence'
+                                ? ' · 需补充'
+                                : availability
+                                  ? ` · 缺少 ${availability.missingQuantity} ${availability.unit}`
+                                  : ''}
                         </small>
                       </button>
                     );

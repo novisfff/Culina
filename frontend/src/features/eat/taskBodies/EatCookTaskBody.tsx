@@ -64,8 +64,8 @@ export function EatCookTaskBody(props: {
   isPhoneViewport?: boolean;
 }) {
   const cards = useMemo(
-    () => buildRecipeCards(props.recipes, props.ingredients, props.inventoryItems, props.mealLogs, props.foods, props.inventoryStates ?? []),
-    [props.foods, props.ingredients, props.inventoryItems, props.inventoryStates, props.mealLogs, props.recipes],
+    () => buildRecipeCards(props.recipes, props.ingredients, props.mealLogs, props.foods),
+    [props.foods, props.ingredients, props.mealLogs, props.recipes],
   );
   const selectedCard = cards.find((card) => card.recipe.id === props.recipe.id) ?? null;
   const planItemId =

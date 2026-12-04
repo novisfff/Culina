@@ -130,6 +130,8 @@ export function FoodDetailDrawer(props: Props) {
   }, [props.food.id]);
 
   const linkedRecipeCard = props.relation.linkedRecipeCard;
+  const isLinkedAvailabilityKnown = linkedRecipeCard ? (linkedRecipeCard.availabilityKnown ?? true) : false;
+  const isLinkedRecipeReady = isLinkedAvailabilityKnown && linkedRecipeCard?.availability === 'ready';
   const coverUrl = resolveMediaUrl(props.coverAsset, 'large') ?? (props.cover ? props.resolveAssetUrl(props.cover) : undefined);
   const showRelationPanel = !props.isOutsideFood && !props.isReadyLikeFood && !props.recipe;
   const isArchived = Boolean(props.food.archived_at);
@@ -390,11 +392,20 @@ export function FoodDetailDrawer(props: Props) {
                   缺少 <strong>{props.relation.shortagePreview.length}</strong> 种食材：{props.relation.shortagePreview.join('、')}
                 </p>
               </div>
-            ) : (
+            ) : isLinkedRecipeReady ? (
               <div className="food-detail-recipe-status-alert ready">
                 <span className="food-detail-recipe-alert-badge">食材齐全</span>
                 <p className="food-detail-recipe-alert-text">
                   所有食材均有库存，可以直接开始做。
+                </p>
+              </div>
+            ) : (
+              <div className="food-detail-recipe-status-alert missing">
+                <span className="food-detail-recipe-alert-badge">
+                  {linkedRecipeCard?.availabilityLabel ?? '暂无法判断'}
+                </span>
+                <p className="food-detail-recipe-alert-text">
+                  {linkedRecipeCard?.availabilityDetail ?? '库存状态待更新'}
                 </p>
               </div>
             )}
@@ -402,10 +413,23 @@ export function FoodDetailDrawer(props: Props) {
             {linkedRecipeCard && (
               <div className="food-detail-recipe-ingredients-pills">
                 {linkedRecipeCard.ingredientAvailability.map((item) => (
-                  <div key={item.item.id} className={`food-detail-recipe-ingredient-pill ${item.ready ? 'ready' : 'missing'}`}>
+                  <div
+                    key={item.item.id}
+                    className={`food-detail-recipe-ingredient-pill${
+                      !isLinkedAvailabilityKnown ? '' : item.ready ? ' ready' : ' missing'
+                    }`}
+                  >
                     <span className="food-detail-recipe-pill-dot" />
                     <span className="food-detail-recipe-pill-name">{item.item.ingredient_name}</span>
-                    <span className="food-detail-recipe-pill-status">{item.ready ? '已备齐' : `缺少 ${item.missingQuantity} ${item.unit}`}</span>
+                    <span className="food-detail-recipe-pill-status">
+                      {!isLinkedAvailabilityKnown
+                        ? `${item.item.quantity} ${item.item.unit}`
+                        : item.ready
+                          ? '已备齐'
+                          : item.shortageType === 'presence'
+                            ? '需补充'
+                            : `缺少 ${item.missingQuantity} ${item.unit}`}
+                    </span>
                   </div>
                 ))}
               </div>

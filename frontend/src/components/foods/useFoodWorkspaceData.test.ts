@@ -31,7 +31,7 @@ describe('buildFoodWorkspaceData', () => {
     expect(result.foodCardResetKey).toBe('番茄|all|all|all|all|all');
   });
 
-  it('recomputes recipeCards when inventoryStates updates', () => {
+  it('keeps recipeCards memoized across inventoryStates changes and recomputes when server recipe availability updates', () => {
     const ingredient = {
       id: 'ing-1',
       family_id: 'family-1',
@@ -46,7 +46,7 @@ describe('buildFoodWorkspaceData', () => {
       created_at: '2026-07-01T00:00:00Z',
       updated_at: '2026-07-01T00:00:00Z',
     } as unknown as Ingredient;
-    const recipe = {
+    const missingRecipe = {
       id: 'recipe-1',
       family_id: 'family-1',
       title: '番茄炒蛋',
@@ -61,9 +61,39 @@ describe('buildFoodWorkspaceData', () => {
       scene_tags: [],
       images: [],
       cook_logs: [],
+      availability: {
+        recipe_id: 'recipe-1',
+        availability: 'missing',
+        availability_score: 0,
+        ready_count: 0,
+        total_count: 1,
+        shortages: [
+          {
+            recipe_ingredient_id: 'ri-1',
+            ingredient_id: 'ing-1',
+            ingredient_name: '鸡蛋',
+            required_quantity: 2,
+            available_quantity: 0,
+            missing_quantity: 2,
+            unit: '个',
+            shortage_type: 'quantity',
+          },
+        ],
+      },
       row_version: 1,
       created_at: '2026-07-01T00:00:00Z',
       updated_at: '2026-07-01T00:00:00Z',
+    } as unknown as Recipe;
+    const readyRecipe = {
+      ...missingRecipe,
+      availability: {
+        recipe_id: 'recipe-1',
+        availability: 'ready',
+        availability_score: 1,
+        ready_count: 1,
+        total_count: 1,
+        shortages: [],
+      },
     } as unknown as Recipe;
     const food = {
       id: 'food-1',
@@ -84,6 +114,8 @@ describe('buildFoodWorkspaceData', () => {
       expiry_date: null,
       favorite: false,
     } as unknown as Food;
+    const foods = [food];
+    const ingredients = [ingredient];
     const emptyState: IngredientInventoryState[] = [];
     const stockedState: IngredientInventoryState[] = [
       {
@@ -93,30 +125,41 @@ describe('buildFoodWorkspaceData', () => {
         status: 'in_stock',
       } as unknown as IngredientInventoryState,
     ];
+    const initialRecipes = [missingRecipe];
+    const updatedRecipes = [readyRecipe];
+    const emptyItems: never[] = [];
+    const emptyLogs: never[] = [];
+    const emptyMatched: never[] = [];
 
     const { result, rerender } = renderHook(
-      ({ inventoryStates }: { inventoryStates: IngredientInventoryState[] }) =>
+      ({ inventoryStates, recipes }: { inventoryStates: IngredientInventoryState[]; recipes: Recipe[] }) =>
         useFoodWorkspaceData({
-          foods: [food],
-          searchAwareFoods: [food],
-          recipes: [recipe],
-          ingredients: [ingredient],
-          inventoryItems: [],
+          foods,
+          searchAwareFoods: foods,
+          recipes,
+          ingredients,
+          inventoryItems: emptyItems,
           inventoryStates,
-          mealLogs: [],
+          mealLogs: emptyLogs,
           appliedFoodSearch: '',
-          matchedFoodIds: [],
+          matchedFoodIds: emptyMatched,
           typeFilter: 'all',
           mealFilter: 'all',
           lensFilter: 'all',
           sceneFilter: 'all',
           governanceIssueFilter: 'all',
         }),
-      { initialProps: { inventoryStates: emptyState } },
+      { initialProps: { inventoryStates: emptyState, recipes: initialRecipes } },
     );
 
     const firstCards = result.current.recipeCards;
-    rerender({ inventoryStates: stockedState });
+    expect(firstCards[0]?.availability).toBe('missing');
+
+    rerender({ inventoryStates: stockedState, recipes: initialRecipes });
+    expect(result.current.recipeCards).toBe(firstCards);
+
+    rerender({ inventoryStates: stockedState, recipes: updatedRecipes });
     expect(result.current.recipeCards).not.toBe(firstCards);
+    expect(result.current.recipeCards[0]?.availability).toBe('ready');
   });
 });
