@@ -341,4 +341,112 @@ describe('useCompactMealRecordController', () => {
     expect(viewProps.submitDisabled).toBe(false);
     expect(viewProps.candidates).toEqual([candidate]);
   });
+
+  it('re-derives Mode 2 externalCandidates after syncSlot or food switch on the same ready slot', async () => {
+    const candidate = makeCandidate({ meal_log_id: 'meal-same-slot', row_version: 3 });
+    const secondFood: Food = { ...riceFood, id: 'food-noodle', name: '阳春面' };
+    const initial = createInitialCompactMealRecordState({
+      food: riceFood,
+      date: '2026-08-30',
+      mealType: 'lunch',
+      initialResolution: { status: 'ready' },
+    });
+
+    const { result } = renderHook(() =>
+      useCompactMealRecordController({
+        recipes: [],
+        recordMeal: vi.fn(),
+        slotLocked: true,
+        clearOnSuccess: false,
+        initialRecord: initial,
+        externalCandidates: {
+          enabled: true,
+          candidates: [candidate],
+          resolution: { status: 'ready' },
+          refetch: vi.fn().mockResolvedValue([candidate]),
+        },
+      }),
+    );
+
+    await waitFor(() => expect(result.current.record?.candidateMode).toBe('single'));
+
+    // Switching planItem or food on the exact same slot while externalCandidates stays ready
+    // must still re-derive candidateMode & target instead of staying stuck on 'none' / 'new'.
+    act(() => {
+      result.current.syncSlot('2026-08-30', 'lunch');
+    });
+    await waitFor(() => {
+      expect(result.current.record?.candidateMode).toBe('single');
+      expect(result.current.record?.target).toEqual({
+        kind: 'existing',
+        meal_log_id: 'meal-same-slot',
+        expected_row_version: 3,
+      });
+    });
+
+    act(() => {
+      result.current.open({ food: secondFood, date: '2026-08-30', mealType: 'lunch' });
+    });
+    await waitFor(() => {
+      expect(result.current.record?.food.id).toBe('food-noodle');
+      expect(result.current.record?.candidateMode).toBe('single');
+      expect(result.current.record?.target).toEqual({
+        kind: 'existing',
+        meal_log_id: 'meal-same-slot',
+        expected_row_version: 3,
+      });
+    });
+  });
+
+  it('guards slot/target changes while submitting and prevents superseded submit from deadlocking busy state', async () => {
+    let rejectFirstSubmit!: (reason: unknown) => void;
+    const recordMeal = vi.fn(
+      () =>
+        new Promise<RecordMealResponse>((_resolve, reject) => {
+          rejectFirstSubmit = reject;
+        }),
+    );
+
+    const { result } = renderHook(() =>
+      useCompactMealRecordController({
+        recipes: [],
+        recordMeal,
+      }),
+    );
+
+    act(() => {
+      result.current.open({ food: riceFood, date: '2026-08-30', mealType: 'lunch' });
+    });
+
+    let submitPromise!: Promise<void>;
+    act(() => {
+      submitPromise = result.current.submit();
+    });
+    expect(result.current.record?.busy).toBe(true);
+
+    // Slot and target changes must be ignored while submit is in flight.
+    act(() => {
+      result.current.changeDate('2026-08-29');
+      result.current.changeMealType('dinner');
+      result.current.changeTarget({ kind: 'existing', meal_log_id: 'meal-x', expected_row_version: 1 }, 'meal-x');
+    });
+    expect(result.current.record?.date).toBe('2026-08-30');
+    expect(result.current.record?.mealType).toBe('lunch');
+    expect(result.current.record?.target).toEqual({ kind: 'new' });
+
+    // Superseding via syncSlot clears busy immediately and ignores late rejection from previous generation.
+    act(() => {
+      result.current.syncSlot('2026-08-31', 'dinner');
+    });
+    expect(result.current.record?.busy).toBe(false);
+    expect(result.current.record?.date).toBe('2026-08-31');
+
+    await act(async () => {
+      rejectFirstSubmit(new Error('network failure'));
+      await submitPromise;
+    });
+    expect(result.current.record?.busy).toBe(false);
+    expect(result.current.record?.error).toBeNull();
+    expect(result.current.record?.date).toBe('2026-08-31');
+  });
 });

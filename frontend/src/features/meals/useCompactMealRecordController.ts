@@ -148,6 +148,7 @@ export function useCompactMealRecordController<TMeta = undefined>(
     (date: string, mealType: MealType) => {
       if (!recordRef.current) return;
       sessionGenerationRef.current += 1;
+      submittingRef.current = false;
       setSlotEpoch((epoch) => epoch + 1);
       setRecord((current) => {
         if (!current) return current;
@@ -161,6 +162,7 @@ export function useCompactMealRecordController<TMeta = undefined>(
           candidates: [],
           candidateResolution: resolveInitialCandidateResolution(),
           targetTouchedByUser: false,
+          busy: false,
           error: null,
         };
       });
@@ -171,7 +173,9 @@ export function useCompactMealRecordController<TMeta = undefined>(
   const changeDate = useCallback(
     (date: string) => {
       const current = recordRef.current;
-      if (slotLocked || !current || current.date === date) return;
+      if (slotLocked || !current || current.busy || submittingRef.current || current.date === date) {
+        return;
+      }
       sessionGenerationRef.current += 1;
       setSlotEpoch((epoch) => epoch + 1);
       setRecord((prev) =>
@@ -196,7 +200,15 @@ export function useCompactMealRecordController<TMeta = undefined>(
   const changeMealType = useCallback(
     (mealType: MealType) => {
       const current = recordRef.current;
-      if (slotLocked || !current || current.mealType === mealType) return;
+      if (
+        slotLocked ||
+        !current ||
+        current.busy ||
+        submittingRef.current ||
+        current.mealType === mealType
+      ) {
+        return;
+      }
       sessionGenerationRef.current += 1;
       setSlotEpoch((epoch) => epoch + 1);
       setRecord((prev) =>
@@ -220,17 +232,19 @@ export function useCompactMealRecordController<TMeta = undefined>(
 
   const changeTarget = useCallback(
     (target: RecordMealTarget, selectedCandidateId?: string | null) => {
-      setRecord((current) =>
-        current
+      const current = recordRef.current;
+      if (!current || current.busy || submittingRef.current) return;
+      setRecord((prev) =>
+        prev
           ? {
-              ...current,
+              ...prev,
               target,
               selectedCandidateId:
                 selectedCandidateId ?? (target.kind === 'existing' ? target.meal_log_id : null),
               targetTouchedByUser: true,
               error: null,
             }
-          : current,
+          : prev,
       );
     },
     [],
@@ -396,9 +410,11 @@ export function useCompactMealRecordController<TMeta = undefined>(
     externalCandidateIdsKey,
     externalResolutionStatus,
     externalResolutionMessage,
+    record?.food.id,
     record?.date,
     record?.mealType,
     record?.targetTouchedByUser,
+    slotEpoch,
   ]);
 
   const submit = useCallback(async () => {
@@ -470,6 +486,7 @@ export function useCompactMealRecordController<TMeta = undefined>(
 
     try {
       const response = await recordMeal(payload);
+      if (sessionGenerationRef.current !== submitGeneration) return;
       submittingRef.current = false;
       if (clearOnSuccess) {
         sessionGenerationRef.current += 1;
@@ -480,7 +497,6 @@ export function useCompactMealRecordController<TMeta = undefined>(
       onRecordSuccess?.(response);
       onSuccess?.(response, current);
     } catch (reason) {
-      submittingRef.current = false;
       if (sessionGenerationRef.current !== submitGeneration) return;
       const code = extractMealRecordErrorCode(reason);
       const latestExt = externalCandidatesRef.current;
@@ -494,6 +510,7 @@ export function useCompactMealRecordController<TMeta = undefined>(
         try {
           const refreshed = await refresher();
           if (sessionGenerationRef.current !== submitGeneration) return;
+          submittingRef.current = false;
           const presentation = deriveCandidatePresentation(refreshed, current.mealType);
           setRecord((state) =>
             state
@@ -517,6 +534,7 @@ export function useCompactMealRecordController<TMeta = undefined>(
         }
       }
 
+      submittingRef.current = false;
       if (code === 'idempotency_key_reused' || code === 'record_operation_reverted') {
         setRecord((state) =>
           state

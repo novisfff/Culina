@@ -153,8 +153,6 @@ export function HomeDashboard(props: HomeDashboardProps) {
     recipes,
     ingredients,
     mealLogs,
-    inventoryItems,
-    inventoryStates = [],
     homeHighlights,
     isQuickAdding,
     isCreatingFoodPlanItem,

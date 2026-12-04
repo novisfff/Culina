@@ -24,9 +24,9 @@ export function FoodWorkspaceOperationalOverlays({
   return (
     <>
       <FoodWorkspaceMealOverlays {...mealOverlays} />
+      <FoodWorkspaceDialogController detail={detail} scenes={scenes} />
       <FoodWorkspacePlanOverlays {...planOverlays} />
       <MealEnrichmentModal {...enrichment} />
-      <FoodWorkspaceDialogController detail={detail} scenes={scenes} />
     </>
   );
 }

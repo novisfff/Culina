@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Food, Recipe } from '../../api/types';
 import { buildRecipeCards } from '../recipes/workspaceModel';
 import { buildFoodDetailDrawerProps, FoodDetailOverlay } from './FoodDetailOverlay';
+import { FoodWorkspaceOperationalOverlays } from './FoodWorkspaceOperationalOverlays';
 
 const linkedRecipe: Recipe = {
   id: 'rec-1',
@@ -131,5 +133,109 @@ describe('FoodDetailOverlay', () => {
     );
     expect(screen.getAllByText('番茄炒蛋').length).toBeGreaterThan(0);
     expect(screen.getByText('食材齐全')).toBeInTheDocument();
+  });
+
+  it('keeps FoodDetailDrawer mounted before FoodPlanDialog in FoodWorkspaceOperationalOverlays so plan dialogs stack on top', () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <FoodWorkspaceOperationalOverlays
+        mealOverlays={{
+          resultBar: { result: null },
+          quickRecord: {
+            record: null,
+            recipes: [linkedRecipe],
+            dateOptions: ['2026-08-30'],
+            onClose: vi.fn(),
+            onDateChange: vi.fn(),
+            onMealTypeChange: vi.fn(),
+            onTargetChange: vi.fn(),
+            onSubmit: vi.fn(),
+          },
+          quickMeal: null,
+        }}
+        detail={{
+          food: selfMadeFood,
+          recipes: [linkedRecipe],
+          mealLogs: [],
+          recipeCards: buildRecipeCards([linkedRecipe], [], [], [selfMadeFood]),
+          todayDate: '2026-08-30',
+          onClose: vi.fn(),
+          onEdit: vi.fn(),
+          onEditRecipe: vi.fn(),
+          onOpenPlanDialog: vi.fn(),
+          onStartCook: vi.fn(),
+          onQuickAdd: vi.fn(),
+          resolveAssetUrl: (url) => url,
+        }}
+        planOverlays={{
+          planDialog: {
+            isOpen: true,
+            selectedPlanFood: selfMadeFood,
+            foods: [selfMadeFood],
+            recipes: [linkedRecipe],
+            planFoodSearch: '',
+            planForm: { foodId: selfMadeFood.id, planDate: '2026-08-30', mealType: 'dinner', note: '' },
+            todayDate: '2026-08-30',
+            onClose: vi.fn(),
+            onSubmit: vi.fn(),
+            onClearPlanFoodSelection: vi.fn(),
+            onPlanFoodSearchChange: vi.fn(),
+            onSelectPlanFood: vi.fn(),
+            onPlanDateChange: vi.fn(),
+            onMealTypeChange: vi.fn(),
+            onPlanNoteChange: vi.fn(),
+            resolveFoodAssetUrl: (url) => url,
+            getFoodCover: () => undefined,
+            getFoodCoverAsset: () => undefined,
+            getDefaultMealType: () => 'dinner',
+            getPlanDateParts: () => ({ month: 8, day: 30, weekday: '周日' }),
+            normalizeFoodType: () => 'selfMade',
+          },
+          planDetail: null,
+        }}
+        enrichment={{
+          open: false,
+          meal: null,
+          members: [],
+          isUpdating: false,
+          updateMealLog: vi.fn(),
+          onClose: vi.fn(),
+          overlayRootClassName: 'food-workspace-overlay-root',
+          formId: 'test-enrichment-form',
+        }}
+        scenes={{
+          isSceneManagerOpen: false,
+          sceneFormMode: null,
+          sceneCards: [],
+          sceneDraft: { name: '', description: '', imagePrompt: '' },
+          sceneImageState: { isGenerating: false, errorMessage: null },
+          onCloseManager: vi.fn(),
+          onOpenCreateScene: vi.fn(),
+          onOpenEditScene: vi.fn(),
+          onDeleteScene: vi.fn(),
+          onCloseSceneForm: vi.fn(),
+          onSubmitScene: vi.fn(),
+          onGenerateSceneImage: vi.fn(),
+          onSceneDraftChange: vi.fn(),
+          resolveFoodAssetUrl: (url) => url,
+        }}
+      />
+      </QueryClientProvider>,
+    );
+
+    const detailDrawer = container.querySelector('.food-detail-drawer');
+    const planDialog = container.querySelector('.food-plan-modal, [aria-label="加入餐食计划"], .workspace-modal');
+    expect(detailDrawer).not.toBeNull();
+    expect(planDialog).not.toBeNull();
+    expect(
+      Boolean(
+        detailDrawer &&
+          planDialog &&
+          (detailDrawer.compareDocumentPosition(planDialog) & Node.DOCUMENT_POSITION_FOLLOWING),
+      ),
+    ).toBe(true);
   });
 });
