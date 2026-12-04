@@ -7,7 +7,7 @@ describe('useIngredientFoodStockNavigation', () => {
     const showNotice = vi.fn();
     const { result } = renderHook(() => useIngredientFoodStockNavigation({
       unifiedInventoryItems: [], foods: [], readyFoodOptions: [], lookupFood: vi.fn(),
-      setFoodStockAdjustDialog: vi.fn(), setFoodStockDeductDialog: vi.fn(), setQuickRecord: vi.fn(),
+      setFoodStockAdjustDialog: vi.fn(), setFoodStockDeductDialog: vi.fn(), openCompactMealRecord: vi.fn(),
       mealBusinessDate: '2026-08-30', showNotice, openShoppingOverlay: vi.fn(),
     }));
 
@@ -58,7 +58,7 @@ describe('useIngredientFoodStockNavigation', () => {
       lookupFood: vi.fn(),
       setFoodStockAdjustDialog,
       setFoodStockDeductDialog,
-      setQuickRecord: vi.fn(),
+      openCompactMealRecord: vi.fn(),
       mealBusinessDate: '2026-12-02',
       showNotice: vi.fn(),
       openShoppingOverlay: vi.fn(),
@@ -86,7 +86,7 @@ describe('useIngredientFoodStockNavigation', () => {
   });
 
   it('keeps food stock unit aligned with aggregated total quantity when batch unit differs from food stock_unit', () => {
-    const setQuickRecord = vi.fn();
+    const openCompactMealRecord = vi.fn();
     const legacyBatchRow = {
       id: 'food:inv-legacy',
       source_type: 'food',
@@ -128,16 +128,16 @@ describe('useIngredientFoodStockNavigation', () => {
       lookupFood: vi.fn(),
       setFoodStockAdjustDialog: vi.fn(),
       setFoodStockDeductDialog: vi.fn(),
-      setQuickRecord,
+      openCompactMealRecord,
       mealBusinessDate: '2026-12-02',
       showNotice: vi.fn(),
       openShoppingOverlay: vi.fn(),
     }));
 
     act(() => result.current.handleRecordFoodStockMeal('food-pack', legacyBatchRow as never));
-    expect(setQuickRecord).toHaveBeenCalledWith(
+    expect(openCompactMealRecord).toHaveBeenCalledWith(
       expect.objectContaining({
-        item: expect.objectContaining({
+        meta: expect.objectContaining({
           quantity: 10,
           unit: '包',
           quantity_label: '10包',

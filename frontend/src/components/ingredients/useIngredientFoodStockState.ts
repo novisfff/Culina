@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { Food, Ingredient, InventoryOverviewItem, MealLogCandidate, MealType, RecordMealTarget } from '../../api/types';
-import type { MealCandidateResolution } from '../../features/meals/MealComposerModel';
+import type { InventoryOverviewItem } from '../../api/types';
 import { addDateKeyDays } from '../../lib/date';
 
 export type FoodStockDeductDialogState = {
@@ -10,22 +9,6 @@ export type FoodStockDeductDialogState = {
 };
 
 export type FoodStockInventoryFollowUpState = FoodStockDeductDialogState;
-
-export type FoodQuickRecordState = {
-  food: Food;
-  item: InventoryOverviewItem;
-  date: string;
-  mealType: MealType;
-  target: RecordMealTarget;
-  selectedCandidateId: string | null;
-  candidateMode: 'none' | 'single' | 'multi';
-  candidates: MealLogCandidate[];
-  candidateResolution: MealCandidateResolution;
-  targetTouchedByUser: boolean;
-  clientRequestId: string;
-  busy: boolean;
-  error: string | null;
-};
 
 export type FoodStockAdjustDialogState = {
   item: InventoryOverviewItem;
@@ -37,7 +20,6 @@ export type FoodStockAdjustDialogState = {
 };
 
 export function useIngredientFoodStockState(todayDate: string) {
-  const [quickRecord, setQuickRecord] = useState<FoodQuickRecordState | null>(null);
   const [inventoryFollowUp, setInventoryFollowUp] = useState<FoodStockInventoryFollowUpState | null>(null);
   const [foodStockDeductDialog, setFoodStockDeductDialog] = useState<FoodStockDeductDialogState | null>(null);
   const [foodStockAdjustDialog, setFoodStockAdjustDialog] = useState<FoodStockAdjustDialogState | null>(null);
@@ -58,8 +40,6 @@ export function useIngredientFoodStockState(todayDate: string) {
   }, []);
 
   return {
-    quickRecord,
-    setQuickRecord,
     inventoryFollowUp,
     setInventoryFollowUp,
     foodStockDeductDialog,

@@ -25,32 +25,13 @@ import {
   WorkspaceModal,
   WorkspaceOverlayFrame,
 } from '../../components/ui-kit';
+import { FoodDetailOverlay } from '../../components/foods/FoodDetailOverlay';
 import { FoodQuickMealDialog } from '../../components/foods/FoodQuickMealDialog';
-import { MEAL_OPTIONS } from '../../components/foods/FoodWorkspaceOptions';
-import { FoodDetailDrawer } from '../../components/foods/FoodDetailDrawer';
-import {
-  normalizeFoodType,
-  isReadyLikeFood,
-  isOutsideFood,
-  getFoodSceneTags,
-  describeExpiry,
-  getFoodStatus,
-  getFoodFactRows,
-  getFoodInventoryConfirmation,
-  getFoodMealHistory,
-  getFoodAudienceText,
-  getMealUsage,
-  getDefaultMealType,
-  getPrimaryFoodActionLabel,
-  getRepurchaseLabel,
-  getSecondaryFoodActionLabel,
-  buildFoodRelationViewModel,
-} from '../../components/foods/FoodWorkspaceHelpers';
-import { FOOD_TYPE_LABELS, formatDate, getFoodCover, getFoodCoverAsset, MEAL_TYPE_LABELS } from '../../lib/ui';
+import { FOOD_TYPE_LABELS, formatDate, getFoodCover, MEAL_TYPE_LABELS } from '../../lib/ui';
 import { getActionGroupTargetType, type InventoryActionGroup } from '../inventory/inventoryActionModel';
-import { canSubmitWithCandidateResolution } from '../meals/MealComposerModel';
 import { MealQuickRecordView } from '../meals/MealQuickRecordView';
 import { MealRecordResultBar } from '../meals/MealRecordResultBar';
+import { buildMealQuickRecordViewProps } from '../meals/useCompactMealRecordController';
 import type { MealRecordResult } from '../meals/useMealRecordResultState';
 import {
   type DashboardPlanDay,
@@ -172,8 +153,6 @@ export function HomeDashboard(props: HomeDashboardProps) {
     recipes,
     ingredients,
     mealLogs,
-    inventoryItems,
-    inventoryStates = [],
     homeHighlights,
     isQuickAdding,
     isCreatingFoodPlanItem,
@@ -584,31 +563,20 @@ export function HomeDashboard(props: HomeDashboardProps) {
 
       {quickRecord ? (
         <MealQuickRecordView
-          open
-          prefilledFood={{
-            food_id: quickRecord.food.id,
-            name: quickRecord.food.name,
-            cover: getFoodCoverAsset(quickRecord.food, recipes) ?? null,
-            servings: 1,
-          }}
-          date={quickRecord.date}
-          mealType={quickRecord.mealType}
-          dateOptions={quickMealDateOptions}
-          candidates={quickRecord.candidates}
-          selectedCandidateId={quickRecord.selectedCandidateId}
-          candidateMode={quickRecord.candidateMode}
-          target={quickRecord.target}
-          busy={quickRecord.busy || isQuickAdding}
-          submitDisabled={!canSubmitWithCandidateResolution(quickRecord.candidateResolution)}
-          error={quickRecord.error}
-          overlayRootClassName="home-dashboard-overlay-root"
-          onClose={closeQuickRecord}
-          onDateChange={changeQuickRecordDate}
-          onMealTypeChange={changeQuickRecordMealType}
-          onTargetChange={changeQuickRecordTarget}
-          onSubmit={() => {
-            void submitCompactRecord();
-          }}
+          {...buildMealQuickRecordViewProps({
+            record: quickRecord,
+            recipes,
+            dateOptions: quickMealDateOptions,
+            isSubmitting: isQuickAdding,
+            overlayRootClassName: 'home-dashboard-overlay-root',
+            onClose: closeQuickRecord,
+            onDateChange: changeQuickRecordDate,
+            onMealTypeChange: changeQuickRecordMealType,
+            onTargetChange: changeQuickRecordTarget,
+            onSubmit: () => {
+              void submitCompactRecord();
+            },
+          })}
         />
       ) : null}
 
@@ -631,80 +599,47 @@ export function HomeDashboard(props: HomeDashboardProps) {
         );
       })()}
 
-      {detailFood && (() => {
-        const usage = getMealUsage(detailFood, mealLogs);
-        const expiry = describeExpiry(detailFood);
-        const normalizedType = normalizeFoodType(detailFood);
-        const status = getFoodStatus(detailFood, usage, expiry, recipes);
-        const factRows = getFoodFactRows(detailFood, usage, expiry);
-        const history = getFoodMealHistory(detailFood, mealLogs);
-        const relation = buildFoodRelationViewModel(detailFood, recipes, ingredients, inventoryItems, mealLogs, foods, inventoryStates);
-        const linkedRecipeCard = relation.linkedRecipeCard;
-        const recipe = linkedRecipeCard?.recipe ?? (detailFood.recipe_id ? recipes.find((item) => item.id === detailFood.recipe_id) ?? null : null);
-        const coverAsset = getFoodCoverAsset(detailFood, recipes);
-        const cover = coverAsset?.url;
-        const detailMealOptions = detailFood.suitable_meal_types.length > 0
-          ? MEAL_OPTIONS.filter((meal) => detailFood.suitable_meal_types.includes(meal.value))
-          : MEAL_OPTIONS;
-
-        return (
-          <FoodDetailDrawer
-            food={detailFood}
-            audienceText={getFoodAudienceText(detailFood, mealLogs)}
-            cover={cover}
-            coverAsset={coverAsset}
-            detailMealOptions={detailMealOptions}
-            expiry={expiry}
-            factRows={factRows}
-            history={history}
-            inventoryConfirmation={isReadyLikeFood(detailFood) ? getFoodInventoryConfirmation(detailFood, mealBusinessDate) : null}
-            isOutsideFood={isOutsideFood(detailFood)}
-            isQuickAdding={isQuickAdding}
-            isReadyLikeFood={isReadyLikeFood(detailFood)}
-            normalizedType={normalizedType}
-            recipe={recipe}
-            relation={relation}
-            status={status}
-            usage={usage}
-            getDefaultMealType={getDefaultMealType}
-            getPrimaryFoodActionLabel={getPrimaryFoodActionLabel}
-            getRepurchaseLabel={getRepurchaseLabel}
-            getSceneTags={getFoodSceneTags}
-            getSecondaryFoodActionLabel={getSecondaryFoodActionLabel}
-            onClose={() => setDetailFood(null)}
-            onEdit={() => {
-              onNavigate({ workspace: 'eat', view: 'food', foodId: detailFood.id });
-              setDetailFood(null);
-            }}
-            onEditRecipe={() => {
-              if (detailFood.recipe_id) {
-                onNavigate({ workspace: 'eat', view: 'recipe', recipeId: detailFood.recipe_id });
-              } else {
-                onNavigate({ workspace: 'eat', view: 'food', foodId: detailFood.id });
-              }
-              setDetailFood(null);
-            }}
-            onOpenPlanDialog={(food) => {
-              openHomePlanAddDialog(food, foodRecommendations?.target_meal_type ?? 'dinner');
-              setDetailFood(null);
-            }}
-            onStartCook={() => {
-              // Same confirmation dialog as Discover / primary recommendation cook.
-              openQuickMealDialog(detailFood, foodRecommendations?.target_meal_type, {
-                date: foodRecommendations?.target_date,
-                preferFallbackMealType: true,
-              });
-              setDetailFood(null);
-            }}
-            onQuickAdd={(food, mealType) => {
-              openQuickMealDialog(food, mealType);
-              setDetailFood(null);
-            }}
-            resolveAssetUrl={(url) => resolveAssetUrl(url) ?? url}
-            overlayRootClassName="home-dashboard-overlay-root"
-          />
-        );
-      })()}
+      <FoodDetailOverlay
+        food={detailFood}
+        recipes={recipes}
+        ingredients={ingredients}
+        mealLogs={mealLogs}
+        foods={foods}
+        todayDate={mealBusinessDate}
+        isQuickAdding={isQuickAdding}
+        overlayRootClassName="home-dashboard-overlay-root"
+        onClose={() => setDetailFood(null)}
+        onEdit={(food) => {
+          onNavigate({ workspace: 'eat', view: 'food', foodId: food.id });
+          setDetailFood(null);
+        }}
+        onEditRecipe={(food) => {
+          if (food.recipe_id) {
+            onNavigate({ workspace: 'eat', view: 'recipe', recipeId: food.recipe_id });
+          } else {
+            onNavigate({ workspace: 'eat', view: 'food', foodId: food.id });
+          }
+          setDetailFood(null);
+        }}
+        onOpenPlanDialog={(food) => {
+          openHomePlanAddDialog(food, foodRecommendations?.target_meal_type ?? 'dinner');
+          setDetailFood(null);
+        }}
+        onStartCook={() => {
+          if (!detailFood) return;
+          // Same confirmation dialog as Discover / primary recommendation cook.
+          openQuickMealDialog(detailFood, foodRecommendations?.target_meal_type, {
+            date: foodRecommendations?.target_date,
+            preferFallbackMealType: true,
+          });
+          setDetailFood(null);
+        }}
+        onQuickAdd={(food, mealType) => {
+          openQuickMealDialog(food, mealType);
+          setDetailFood(null);
+        }}
+        resolveAssetUrl={(url) => resolveAssetUrl(url) ?? url}
+      />
 
       {morePlansPopover && (
         <WorkspaceOverlayFrame

@@ -1,18 +1,16 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { Food, MealType, Recipe } from '../../api/types/food';
-import { createFoodRecordClientRequestId, type FoodQuickRecordState } from './FoodQuickRecordState';
 import { getQuickDefaultMealType, normalizeFoodType } from './FoodWorkspaceHelpers';
 import type { FoodQuickMealDialogState } from './FoodQuickMealDialog';
 
 type SetQuickMealDialog = Dispatch<SetStateAction<FoodQuickMealDialogState | null>>;
-type SetQuickRecord = Dispatch<SetStateAction<FoodQuickRecordState | null>>;
 
 export function useFoodQuickMealActions(args: {
   recipes: Recipe[];
   mealBusinessDate: string;
   suggestedMealType: MealType;
   setQuickMealDialog: SetQuickMealDialog;
-  setQuickRecord: SetQuickRecord;
+  openCompactMealRecord: (input: { food: Food; date: string; mealType: MealType }) => void;
 }) {
   function openCookConfirmDialog(food: Food, mealType: MealType, options?: { date?: string }) {
     const recipeId = food.recipe_id ?? undefined;
@@ -28,19 +26,10 @@ export function useFoodQuickMealActions(args: {
   }
 
   function openCompactRecord(food: Food, fallbackMealType?: MealType, options?: { date?: string }) {
-    args.setQuickRecord({
+    args.openCompactMealRecord({
       food,
       date: options?.date ?? args.mealBusinessDate,
       mealType: getQuickDefaultMealType(food, fallbackMealType ?? args.suggestedMealType),
-      target: { kind: 'new' },
-      selectedCandidateId: null,
-      candidateMode: 'none',
-      candidates: [],
-      candidateResolution: { status: 'loading' },
-      targetTouchedByUser: false,
-      clientRequestId: createFoodRecordClientRequestId(),
-      busy: false,
-      error: null,
     });
   }
 
@@ -56,7 +45,7 @@ export function useFoodQuickMealActions(args: {
     args.setQuickMealDialog((current) => (current ? { ...current, ...patch } : current));
   }
 
-  function handleFoodCardPrimaryAction(food: Food, mealType: MealType) {
+  function handleFoodCardPrimaryAction(food: Food, _mealType?: MealType) {
     const initialMealType = getQuickDefaultMealType(food, args.suggestedMealType);
     openQuickMealDialog(food, initialMealType, normalizeFoodType(food) === 'selfMade' && food.recipe_id ? 'cook' : 'eat');
   }
