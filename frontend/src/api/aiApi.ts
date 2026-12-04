@@ -325,6 +325,179 @@ type AiHumanInputResponsePayload = {
   text?: string;
 };
 
+export class AiStreamIncompleteError extends Error {
+  conversationId: string | null;
+  runId: string | null;
+  lastSequence: number;
+  receivedTerminal: boolean;
+
+  constructor(args: {
+    conversationId?: string | null;
+    runId?: string | null;
+    lastSequence?: number;
+    receivedTerminal?: boolean;
+    message?: string;
+  } = {}) {
+    super(args.message ?? '流式响应缺少最终结果');
+    this.name = 'AiStreamIncompleteError';
+    this.conversationId = args.conversationId ?? null;
+    this.runId = args.runId ?? null;
+    this.lastSequence = args.lastSequence ?? 0;
+    this.receivedTerminal = Boolean(args.receivedTerminal);
+  }
+}
+
+export type AiTimelineStreamOptions = {
+  afterSequence?: number;
+  lastEventId?: string | null;
+  follow?: boolean;
+  limit?: number;
+  signal?: AbortSignal;
+  onTimelineEvent?: (event: AiTimelineEvent) => void;
+  onOpen?: () => void;
+};
+
+export type AiTimelineStreamResult = {
+  receivedCount: number;
+  lastSequence: number;
+  lastEventId: string | null;
+  receivedTerminal: boolean;
+};
+
+type ParsedSseFrame = {
+  eventId: string;
+  event: string;
+  dataText: string;
+};
+
+async function throwHttpStreamError(response: Response, url: string, fallback: string): Promise<never> {
+  let errorPayload: unknown = null;
+  try {
+    errorPayload = await response.json();
+  } catch {
+    errorPayload = null;
+  }
+  const detail = isRecord(errorPayload)
+    ? typeof errorPayload.detail === 'string'
+      ? errorPayload.detail
+      : isRecord(errorPayload.detail) && typeof errorPayload.detail.message === 'string'
+        ? errorPayload.detail.message
+        : response.statusText || fallback
+    : response.statusText || fallback;
+  throw new ApiError({
+    status: response.status,
+    detail,
+    path: url,
+    payload: errorPayload,
+  });
+}
+
+function parseSseFrame(block: string): ParsedSseFrame | null {
+  const lines = block.split('\n');
+  let eventId = '';
+  let event = 'message';
+  const dataLines: string[] = [];
+  for (const line of lines) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('id:')) {
+      eventId = line.slice(3).trim();
+    } else if (line.startsWith('event:')) {
+      event = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.replace(/^data: ?/, ''));
+    }
+  }
+  if (dataLines.length === 0) return null;
+  return {
+    eventId,
+    event,
+    dataText: dataLines.join('\n'),
+  };
+}
+
+function extractTimelineEventFromSse(event: string, data: unknown, eventId: string): AiTimelineEvent | null {
+  const record = isRecord(data) ? data : null;
+  const timelinePayload = record?.timeline_event ?? (event === 'timeline' ? data : null);
+  if (!timelinePayload || !isRecord(timelinePayload)) return null;
+  const timelineEvent = {
+    ...timelinePayload,
+    event_id: typeof timelinePayload.event_id === 'string' && timelinePayload.event_id
+      ? timelinePayload.event_id
+      : eventId,
+    is_terminal: Boolean(timelinePayload.is_terminal),
+  } as AiTimelineEvent;
+  if (!timelineEvent.event_id || typeof timelineEvent.sequence !== 'number') return null;
+  return timelineEvent;
+}
+
+function throwSseErrorFrame(url: string, data: unknown, fallback: string): never {
+  const errorPayload = data && typeof data === 'object' ? data as { detail?: unknown; status?: unknown } : {};
+  const detailMessage = typeof errorPayload.detail === 'string'
+    ? errorPayload.detail
+    : isRecord(errorPayload.detail) && typeof errorPayload.detail.message === 'string'
+      ? errorPayload.detail.message
+      : fallback;
+  throw new ApiError({
+    status: Number(errorPayload.status) || 500,
+    detail: detailMessage,
+    path: url,
+    payload: data,
+  });
+}
+
+async function readSseFrames(
+  response: Response,
+  onFrame: (frame: ParsedSseFrame) => void,
+  fallbackErrorMessage: string,
+): Promise<void> {
+  if (!response.body) {
+    throw new Error(response.statusText || fallbackErrorMessage);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let streamCompleted = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      assertAuthorizedResponseIdentity(response);
+      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+      buffer = buffer.replace(/\r\n/g, '\n');
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() ?? '';
+      for (const block of blocks) {
+        const trimmed = block.trim();
+        if (!trimmed) continue;
+        const frame = parseSseFrame(block);
+        if (frame) onFrame(frame);
+      }
+      if (done) {
+        streamCompleted = true;
+        break;
+      }
+    }
+    const trailing = buffer.replace(/\r/g, '\n').trim();
+    if (trailing) {
+      const frame = parseSseFrame(buffer.replace(/\r/g, '\n'));
+      if (frame) onFrame(frame);
+    }
+    assertAuthorizedResponseIdentity(response);
+  } finally {
+    if (!streamCompleted) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancellation errors on already closed or aborted streams.
+      }
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore lock release errors after cancellation.
+    }
+  }
+}
+
 async function streamAiResponse(url: string, payload: unknown, handlers: AiChatStreamHandlers = {}): Promise<AiChatResponse> {
   // Rebuild capability headers on every stream connect/reconnect so capability never
   // freezes to a response-derived value from a prior connection.
@@ -336,108 +509,117 @@ async function streamAiResponse(url: string, payload: unknown, handlers: AiChatS
     signal: handlers.signal,
   });
   if (!response.ok) {
-    let errorPayload: unknown = null;
-    try {
-      errorPayload = await response.json();
-    } catch {
-      errorPayload = null;
-    }
-    const detail = isRecord(errorPayload)
-      ? typeof errorPayload.detail === 'string'
-        ? errorPayload.detail
-        : isRecord(errorPayload.detail) && typeof errorPayload.detail.message === 'string'
-          ? errorPayload.detail.message
-          : response.statusText || '流式请求失败'
-      : response.statusText || '流式请求失败';
-    throw new ApiError({
-      status: response.status,
-      detail,
-      path: url,
-      payload: errorPayload,
-    });
+    await throwHttpStreamError(response, url, '流式请求失败');
   }
-  if (!response.body) {
-    throw new Error(response.statusText || '流式请求失败');
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
   let finalResponse: AiChatResponse | null = null;
-  const consumeBlock = (block: string) => {
-    const lines = block.split('\n');
-    const idLine = lines.find((line) => line.startsWith('id:'));
-    const eventId = idLine ? idLine.slice(3).trim() : '';
-    const eventLine = lines.find((line) => line.startsWith('event:'));
-    const dataLines = lines.filter((line) => line.startsWith('data:'));
-    if (!eventLine || dataLines.length === 0) return;
-    const event = eventLine.slice(6).trim();
-    const dataText = dataLines.map((line) => line.replace(/^data: ?/, '')).join('\n');
-    const data = JSON.parse(dataText) as unknown;
-    const record = isRecord(data) ? data : null;
-    const timelinePayload = record?.timeline_event ?? (event === 'timeline' ? data : null);
-    if (timelinePayload && isRecord(timelinePayload)) {
-      const timelineEvent = {
-        ...timelinePayload,
-        event_id: typeof timelinePayload.event_id === 'string' && timelinePayload.event_id
-          ? timelinePayload.event_id
-          : eventId,
-        is_terminal: Boolean(timelinePayload.is_terminal),
-      } as AiTimelineEvent;
-      if (timelineEvent.event_id && typeof timelineEvent.sequence === 'number') {
-        handlers.onTimelineEvent?.(timelineEvent);
+  let lastTimelineConversationId: string | null = null;
+  let lastTimelineRunId: string | null = null;
+  let lastTimelineSequence = 0;
+  let receivedTerminal = false;
+  await readSseFrames(response, (frame) => {
+    const data = JSON.parse(frame.dataText) as unknown;
+    const timelineEvent = extractTimelineEventFromSse(frame.event, data, frame.eventId);
+    if (timelineEvent) {
+      lastTimelineConversationId = timelineEvent.conversation_id || lastTimelineConversationId;
+      lastTimelineRunId = timelineEvent.run_id ?? lastTimelineRunId;
+      lastTimelineSequence = Math.max(lastTimelineSequence, timelineEvent.sequence);
+      if (timelineEvent.is_terminal || timelineEvent.event_type === 'run.terminal') {
+        receivedTerminal = true;
       }
+      handlers.onTimelineEvent?.(timelineEvent);
     }
-    if (event === 'progress') {
+    if (frame.event === 'progress') {
       handlers.onProgress?.(data as AiRunEvent);
-    } else if (event === 'message_part' && handlers.acceptUnsequencedMessageEvents) {
+    } else if (frame.event === 'message_part' && handlers.acceptUnsequencedMessageEvents) {
       handlers.onMessagePart?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart });
-    } else if (event === 'message_delta' && handlers.acceptUnsequencedMessageEvents) {
+    } else if (frame.event === 'message_delta' && handlers.acceptUnsequencedMessageEvents) {
       handlers.onMessageDelta?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string });
-    } else if (event === 'response') {
+    } else if (frame.event === 'response') {
       finalResponse = data as AiChatResponse;
       handlers.onResponse?.(finalResponse);
-    } else if (event === 'assistant_audio_start') {
+    } else if (frame.event === 'assistant_audio_start') {
       handlers.onAssistantAudioStart?.(data as AssistantAudioStartEvent);
-    } else if (event === 'assistant_audio_delta') {
+    } else if (frame.event === 'assistant_audio_delta') {
       handlers.onAssistantAudioDelta?.(data as AssistantAudioDeltaEvent);
-    } else if (event === 'assistant_audio_done') {
+    } else if (frame.event === 'assistant_audio_done') {
       handlers.onAssistantAudioDone?.(data as AssistantAudioDoneEvent);
-    } else if (event === 'assistant_audio_error') {
+    } else if (frame.event === 'assistant_audio_error') {
       handlers.onAssistantAudioError?.(data as AssistantAudioErrorEvent);
-    } else if (event === 'assistant_audio_trace') {
+    } else if (frame.event === 'assistant_audio_trace') {
       handlers.onAssistantAudioTrace?.(data as AssistantAudioTraceEvent);
-    } else if (event === 'error') {
-      const errorPayload = data && typeof data === 'object' ? data as { detail?: unknown; status?: unknown } : {};
-      const detailMessage = typeof errorPayload.detail === 'string'
-        ? errorPayload.detail
-        : isRecord(errorPayload.detail) && typeof errorPayload.detail.message === 'string'
-          ? errorPayload.detail.message
-          : '流式请求失败';
-      throw new ApiError({
-        status: Number(errorPayload.status) || 500,
-        detail: detailMessage,
-        path: url,
-        payload: data,
-      });
+    } else if (frame.event === 'error') {
+      throwSseErrorFrame(url, data, '流式请求失败');
     }
-  };
-  while (true) {
-    const { done, value } = await reader.read();
-    assertAuthorizedResponseIdentity(response);
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-    const blocks = buffer.split('\n\n');
-    buffer = blocks.pop() ?? '';
-    for (const block of blocks) {
-      if (block.trim()) consumeBlock(block);
-    }
-    if (done) break;
-  }
-  if (buffer.trim()) consumeBlock(buffer);
-  assertAuthorizedResponseIdentity(response);
+  }, '流式请求失败');
   if (!finalResponse) {
-    throw new Error('流式响应缺少最终结果');
+    throw new AiStreamIncompleteError({
+      conversationId: lastTimelineConversationId,
+      runId: lastTimelineRunId,
+      lastSequence: lastTimelineSequence,
+      receivedTerminal,
+    });
   }
   return finalResponse;
+}
+
+async function streamAiConversationEvents(
+  conversationId: string,
+  options: AiTimelineStreamOptions = {},
+): Promise<AiTimelineStreamResult> {
+  const afterSequence = Math.max(0, Math.floor(options.afterSequence ?? 0));
+  const params = new URLSearchParams({
+    after_sequence: String(afterSequence),
+    follow: options.follow === false ? 'false' : 'true',
+  });
+  if (typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
+    params.set('limit', String(Math.floor(options.limit)));
+  }
+  const url = `${API_BASE_URL}/api/ai/conversations/${encodeURIComponent(conversationId)}/events/stream?${params.toString()}`;
+  const headerInit: Record<string, string> = { Accept: 'text/event-stream' };
+  if (options.lastEventId) {
+    headerInit['Last-Event-ID'] = options.lastEventId;
+  }
+  const headers = aiContractHeaders(headerInit);
+  const response = await authorizedFetch(url, {
+    method: 'GET',
+    headers,
+    signal: options.signal,
+  });
+  if (!response.ok) {
+    await throwHttpStreamError(response, url, '实时事件流连接失败');
+  }
+  if (!response.body) {
+    throw new Error(response.statusText || '实时事件流连接失败');
+  }
+  options.onOpen?.();
+
+  let receivedCount = 0;
+  let lastSequence = afterSequence;
+  let lastEventId = options.lastEventId ?? null;
+  let receivedTerminal = false;
+
+  await readSseFrames(response, (frame) => {
+    const data = JSON.parse(frame.dataText) as unknown;
+    if (frame.event === 'error') {
+      throwSseErrorFrame(url, data, '实时事件流中断');
+    }
+    const timelineEvent = extractTimelineEventFromSse(frame.event, data, frame.eventId);
+    if (!timelineEvent) return;
+    receivedCount += 1;
+    lastSequence = Math.max(lastSequence, timelineEvent.sequence);
+    lastEventId = timelineEvent.event_id;
+    if (timelineEvent.is_terminal || timelineEvent.event_type === 'run.terminal') {
+      receivedTerminal = true;
+    }
+    options.onTimelineEvent?.(timelineEvent);
+  }, '实时事件流连接失败');
+
+  return {
+    receivedCount,
+    lastSequence,
+    lastEventId,
+    receivedTerminal,
+  };
 }
 
 async function streamChatAi(payload: AiChatPayload, handlers: AiChatStreamHandlers = {}): Promise<AiChatResponse> {
@@ -504,6 +686,7 @@ export const aiApi = {
     aiRequest<AiConversationReplay>(
       `/api/ai/conversations/${conversationId}/events?after_sequence=${encodeURIComponent(String(Math.max(0, afterSequence)))}`,
     ),
+  streamAiConversationEvents,
   recordAiRecommendationSelection: (
     messageId: string,
     payload: { part_id: string; card_id: string; entity_id: string; food_plan_item_id: string },

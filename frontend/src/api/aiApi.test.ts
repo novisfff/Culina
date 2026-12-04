@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AI_DRAFT_CONTRACT_CAPABILITIES,
   AI_DRAFT_CONTRACTS_HEADER,
+  AiStreamIncompleteError,
   aiApi,
   aiOperationRevertConflictFromError,
 } from './aiApi';
@@ -951,5 +953,109 @@ describe('aiApi', () => {
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/api/ai/conversations/conversation-1/messages');
     expect(String(fetchSpy.mock.calls[0]?.[0])).not.toContain('format=');
     expect(String(fetchSpy.mock.calls[1]?.[0])).toContain('/api/ai/conversations/conversation-1/events?after_sequence=3');
+  });
+
+  it('streams live-tail canonical timeline events with Last-Event-ID, contract headers, and keepalive handling', async () => {
+    const deltaEvent: AiTimelineEvent = {
+      event_id: 'evt-6',
+      conversation_id: 'conversation-1',
+      run_id: 'run-1',
+      message_id: 'msg-1',
+      sequence: 6,
+      event_type: 'part.delta',
+      operation: 'delta',
+      part_id: 'text-1',
+      payload: { delta: '流式恢复成功' },
+      is_terminal: false,
+    };
+    const terminalEvent: AiTimelineEvent = {
+      event_id: 'evt-7',
+      conversation_id: 'conversation-1',
+      run_id: 'run-1',
+      message_id: 'msg-1',
+      sequence: 7,
+      event_type: 'run.terminal',
+      operation: 'terminal',
+      payload: { status: 'completed' },
+      is_terminal: true,
+    };
+    const body = [
+      ': keepalive\r\n\r\n',
+      `id: evt-6\r\nevent: timeline\r\ndata: ${JSON.stringify(deltaEvent)}\r\n\r\n`,
+      `id: evt-7\r\nevent: timeline\r\ndata: ${JSON.stringify(terminalEvent)}\r\n\r\n`,
+    ].join('');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(streamFrom(body), { status: 200 }));
+    const received: AiTimelineEvent[] = [];
+    const onOpen = vi.fn();
+
+    const result = await aiApi.streamAiConversationEvents('conversation-1', {
+      afterSequence: 5,
+      lastEventId: 'evt-5',
+      follow: true,
+      onOpen,
+      onTimelineEvent: (event) => received.push(event),
+    });
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(received).toEqual([deltaEvent, terminalEvent]);
+    expect(result).toEqual({
+      receivedCount: 2,
+      lastSequence: 7,
+      lastEventId: 'evt-7',
+      receivedTerminal: true,
+    });
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/api/ai/conversations/conversation-1/events/stream?after_sequence=5&follow=true');
+    const headers = lastFetchHeaders(fetchSpy);
+    expect(headers.get('Accept')).toBe('text/event-stream');
+    expect(headers.get('Last-Event-ID')).toBe('evt-5');
+    expect(headers.get(AI_DRAFT_CONTRACTS_HEADER)).toBe(AI_DRAFT_CONTRACT_CAPABILITIES.join(','));
+  });
+
+  it('surfaces SSE error frames from streamAiConversationEvents with exact HTTP status', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      streamFrom('event: error\ndata: {"detail":"会话不存在","status":404}\n\n'),
+      { status: 200 },
+    ));
+
+    await expect(
+      aiApi.streamAiConversationEvents('conversation-missing', { afterSequence: 0 }),
+    ).rejects.toMatchObject({
+      status: 404,
+      detail: '会话不存在',
+    });
+  });
+
+  it('throws AiStreamIncompleteError with timeline metadata when POST stream closes without response frame', async () => {
+    const timelineEvent: AiTimelineEvent = {
+      event_id: 'evt-9',
+      conversation_id: 'conversation-1',
+      run_id: 'run-9',
+      message_id: 'msg-9',
+      sequence: 9,
+      event_type: 'run.terminal',
+      operation: 'terminal',
+      payload: { status: 'completed' },
+      is_terminal: true,
+    };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      streamFrom(`id: evt-9\nevent: timeline\ndata: ${JSON.stringify(timelineEvent)}\n\n`),
+      { status: 200 },
+    ));
+
+    let caught: unknown = null;
+    try {
+      await aiApi.streamChatAi({ message: '测试断流' });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(AiStreamIncompleteError);
+    expect(caught).toMatchObject({
+      message: '流式响应缺少最终结果',
+      conversationId: 'conversation-1',
+      runId: 'run-9',
+      lastSequence: 9,
+      receivedTerminal: true,
+    });
   });
 });

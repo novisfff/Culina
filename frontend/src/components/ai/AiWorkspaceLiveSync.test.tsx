@@ -2012,4 +2012,228 @@ describe('AiWorkspace live sync and conversation migration', () => {
     expect(rendered.queryClient.getQueryData(queryKeys.aiMessages('shared'))).toBeUndefined();
     rendered.unmount();
   });
+
+  it('attaches Live-Tail SSE from snapshot_sequence for an active running conversation without polling getAiRunEvents', async () => {
+    const runningConversation: AiConversation = {
+      ...conversation(),
+      id: 'conv-live-tail',
+      last_run_status: 'running',
+      context: { activeRunId: 'run-live-tail' },
+    };
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+      conversation_id: 'conv-live-tail',
+      snapshot_sequence: 3,
+      messages: [
+        {
+          id: 'msg-user-1',
+          conversation_id: 'conv-live-tail',
+          role: 'user',
+          content: '帮我安排晚餐',
+          content_type: 'text',
+          parts: [{ id: 'u-1', type: 'text', text: '帮我安排晚餐' }],
+          status: 'completed',
+          metadata: {},
+          timeline_position: 1,
+          snapshot_sequence: 1,
+          created_at: '2026-05-30T00:00:00Z',
+        },
+        {
+          id: 'msg-assistant-1',
+          conversation_id: 'conv-live-tail',
+          role: 'assistant',
+          content: '我先看看',
+          content_type: 'parts',
+          parts: [{ id: 'text-1', type: 'text', text: '我先看看' }],
+          run_id: 'run-live-tail',
+          status: 'running',
+          metadata: {},
+          timeline_position: 2,
+          snapshot_sequence: 3,
+          created_at: '2026-05-30T00:00:01Z',
+        },
+      ],
+    });
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    const runEventsSpy = vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
+    const tailSpy = vi.spyOn(api, 'streamAiConversationEvents').mockImplementation(async (_conversationId, options) => {
+      options?.onOpen?.();
+      options?.onTimelineEvent?.({
+        event_id: 'evt-4',
+        conversation_id: 'conv-live-tail',
+        run_id: 'run-live-tail',
+        message_id: 'msg-assistant-1',
+        sequence: 4,
+        event_type: 'part.delta',
+        operation: 'delta',
+        part_id: 'text-1',
+        payload: { delta: '冰箱里的番茄和鸡蛋。' },
+        is_terminal: false,
+      });
+      options?.onTimelineEvent?.({
+        event_id: 'evt-5',
+        conversation_id: 'conv-live-tail',
+        run_id: 'run-live-tail',
+        message_id: 'msg-assistant-1',
+        sequence: 5,
+        event_type: 'run.terminal',
+        operation: 'terminal',
+        payload: { status: 'completed' },
+        is_terminal: true,
+      });
+      return {
+        receivedCount: 2,
+        lastSequence: 5,
+        lastEventId: 'evt-5',
+        receivedTerminal: true,
+      };
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[runningConversation]} isLoading={false} />);
+    await flushAsync();
+    await flushAsync();
+
+    expect(runEventsSpy).not.toHaveBeenCalled();
+    expect(tailSpy).toHaveBeenCalledWith(
+      'conv-live-tail',
+      expect.objectContaining({ afterSequence: 3, follow: true }),
+    );
+    expect(rendered.container.textContent).toContain('我先看看冰箱里的番茄和鸡蛋。');
+    rendered.unmount();
+  });
+
+  it('hands off a mid-stream POST disconnect to Live-Tail SSE without marking failed or restoring draft', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+      conversation_id: 'conv-handoff',
+      snapshot_sequence: 0,
+      messages: [],
+    });
+    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      const runId = payload.client_run_id ?? 'run-handoff';
+      handlers?.onTimelineEvent?.({
+        event_id: 'evt-1',
+        conversation_id: 'conv-handoff',
+        run_id: runId,
+        message_id: 'msg-user-handoff',
+        sequence: 1,
+        event_type: 'message.created',
+        operation: 'create',
+        payload: {
+          message: {
+            id: 'msg-user-handoff',
+            conversation_id: 'conv-handoff',
+            role: 'user',
+            content: '今晚想吃点清淡的',
+            content_type: 'text',
+            parts: [{ id: 'p-u', type: 'text', text: '今晚想吃点清淡的' }],
+            status: 'completed',
+            metadata: {},
+            client_message_id: payload.client_message_id,
+            timeline_position: 1,
+            created_at: '2026-05-30T00:00:00Z',
+          },
+        },
+        is_terminal: false,
+      });
+      handlers?.onTimelineEvent?.({
+        event_id: 'evt-2',
+        conversation_id: 'conv-handoff',
+        run_id: runId,
+        message_id: 'msg-assistant-handoff',
+        sequence: 2,
+        event_type: 'message.created',
+        operation: 'create',
+        payload: {
+          message: {
+            id: 'msg-assistant-handoff',
+            conversation_id: 'conv-handoff',
+            role: 'assistant',
+            content: '',
+            content_type: 'parts',
+            parts: [],
+            run_id: runId,
+            status: 'running',
+            metadata: {},
+            timeline_position: 2,
+            created_at: '2026-05-30T00:00:01Z',
+          },
+        },
+        is_terminal: false,
+      });
+      handlers?.onTimelineEvent?.({
+        event_id: 'evt-3',
+        conversation_id: 'conv-handoff',
+        run_id: runId,
+        message_id: 'msg-assistant-handoff',
+        sequence: 3,
+        event_type: 'part.appended',
+        operation: 'append',
+        part_id: 'text-handoff',
+        payload: {
+          part: { id: 'text-handoff', type: 'text', text: '可以做一份' },
+        },
+        is_terminal: false,
+      });
+      throw new TypeError('network connection lost');
+    });
+
+    const tailSpy = vi.spyOn(api, 'streamAiConversationEvents').mockImplementation(async (_conversationId, options) => {
+      options?.onOpen?.();
+      options?.onTimelineEvent?.({
+        event_id: 'evt-4',
+        conversation_id: 'conv-handoff',
+        run_id: 'run-handoff',
+        message_id: 'msg-assistant-handoff',
+        sequence: 4,
+        event_type: 'part.delta',
+        operation: 'delta',
+        part_id: 'text-handoff',
+        payload: { delta: '冬瓜虾仁汤。' },
+        is_terminal: false,
+      });
+      options?.onTimelineEvent?.({
+        event_id: 'evt-5',
+        conversation_id: 'conv-handoff',
+        run_id: 'run-handoff',
+        message_id: 'msg-assistant-handoff',
+        sequence: 5,
+        event_type: 'run.terminal',
+        operation: 'terminal',
+        payload: { status: 'completed' },
+        is_terminal: true,
+      });
+      return {
+        receivedCount: 2,
+        lastSequence: 5,
+        lastEventId: 'evt-5',
+        receivedTerminal: true,
+      };
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '今晚想吃点清淡的');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+    await flushAsync();
+
+    expect(tailSpy).toHaveBeenCalledWith(
+      'conv-handoff',
+      expect.objectContaining({
+        afterSequence: 3,
+        lastEventId: 'evt-3',
+        follow: true,
+      }),
+    );
+    expect(rendered.container.textContent).toContain('可以做一份冬瓜虾仁汤。');
+    expect(rendered.container.textContent).not.toContain('消息发送失败');
+    expect(rendered.container.textContent).not.toContain('AI 处理失败');
+    expect(textarea.value).toBe('');
+    rendered.unmount();
+  });
 });

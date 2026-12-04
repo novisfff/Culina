@@ -56,6 +56,8 @@ type Props = {
   isSteering?: boolean;
   steerFeedback?: string;
   steerError?: string;
+  liveSyncNotice?: string;
+  onRetryLiveSync?: () => void;
   isCancellationInFlight: boolean;
   cancellationError?: string;
   voiceInputStatus: 'idle' | 'recording' | 'recognizing';
@@ -341,6 +343,17 @@ export function AiMobilePage(props: Props) {
         ) : null}
         {props.steerFeedback ? (
           <p className="ai-composer-steer-note" role="status" aria-live="polite">{props.steerFeedback}</p>
+        ) : null}
+        {props.liveSyncNotice ? (
+          <p className="ai-composer-steer-note" role="status" aria-live="polite">
+            <span>{props.liveSyncNotice}</span>
+            {props.onRetryLiveSync ? (
+              <>
+                {' '}
+                <button type="button" className="ghost-button" onClick={props.onRetryLiveSync}>立即重连</button>
+              </>
+            ) : null}
+          </p>
         ) : null}
         {props.isVisionUnavailableForAttachments ? (
           <p className="ai-composer-pause-note" role="alert">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>

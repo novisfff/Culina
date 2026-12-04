@@ -31,9 +31,9 @@ export type HumanInputStreamPayload = {
 };
 
 export type AiConversationStreams = {
-  startChat: (payload: ChatStreamPayload) => Promise<AiChatResponse>;
+  startChat: (payload: ChatStreamPayload) => Promise<AiChatResponse | null>;
   startApproval: (payload: ApprovalStreamPayload) => Promise<void>;
-  startHumanInput: (payload: HumanInputStreamPayload) => Promise<AiChatResponse>;
+  startHumanInput: (payload: HumanInputStreamPayload) => Promise<AiChatResponse | null>;
   submittingApprovalIds: Set<string>;
   submittingHumanInputRequestIds: Set<string>;
   submittingHumanInputByRequestId: Record<string, { messageId: string; conversationId: string; runId: string | null }>;

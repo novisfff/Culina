@@ -69,6 +69,8 @@ import {
   updateAiConversationSnapshot,
 } from './aiWorkspaceHelpers';
 import { useAiConversationLiveSync } from './useAiConversationLiveSync';
+import { useAiConversationLiveTail } from './useAiConversationLiveTail';
+import type { AiTimelineStreamResult } from '../../api/aiApi';
 import { useAiAttachmentState } from './useAiAttachmentState';
 import { NEW_AI_CONVERSATION_SCOPE, useAiConversationComposerState } from './useAiConversationComposerState';
 import { useAiInventoryDraftAction } from './useAiInventoryDraftAction';
@@ -367,7 +369,12 @@ export function AiWorkspace({
   const streamProgressRef = useRef<Record<string, AiRunEvent[]>>({});
   const streamMessageTargetRef = useRef<Record<string, string>>({});
   const streamConversationTargetRef = useRef<Record<string, string>>({});
-  const requestedRunEventsRef = useRef<Set<string>>(new Set());
+  const [handedOffLiveTail, setHandedOffLiveTail] = useState<{
+    conversationId: string;
+    runId: string | null;
+    token: number;
+  } | null>(null);
+  const [useLiveTailFallbackPolling, setUseLiveTailFallbackPolling] = useState(false);
   const [activeStreamRunIdsByConversationKey, setActiveStreamRunIdsByConversationKey] = useState<Record<string, string>>({});
   const chatAbortByRunIdRef = useRef<Record<string, AbortController>>({});
   const clearingInaccessibleConversationRef = useRef<string | null>(null);
@@ -495,6 +502,7 @@ export function AiWorkspace({
       delete timelineByConversationRef.current[conversationId];
       return next;
     });
+    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     clearComposerScope(conversationId);
     clearAttachmentScope(conversationId);
     clearThinkingTierScope(conversationId);
@@ -536,8 +544,8 @@ export function AiWorkspace({
   }
 
   const {
-    serverActiveRunId,
-    isActiveConversationServerRunning,
+    serverActiveRunId: conversationServerActiveRunId,
+    isActiveConversationServerRunning: isConversationListServerRunning,
     runningConversationKeys,
     waitingConversationKeys,
   } = useAiConversationLiveSync({
@@ -546,14 +554,9 @@ export function AiWorkspace({
     conversations,
     historyConversations,
     activeStreamRunIdsByConversationKey,
-    setRunEventsById,
     isLoadingConversations: isLoading,
     onInaccessibleConversation: clearInaccessibleConversation,
   });
-  const shouldRefreshActiveConversation = Boolean(
-    isActiveConversationServerRunning
-    || (activeConversationId && waitingConversationKeys.has(activeConversationId)),
-  );
   useEffect(() => {
     if (!activeConversationKey && !isStartingNewConversation && conversations[0]) {
       setActiveConversationKey(conversations[0].id);
@@ -563,7 +566,8 @@ export function AiWorkspace({
     queryKey: queryKeys.aiMessages(activeConversationId),
     queryFn: () => api.getAiMessages(activeConversationId as string),
     enabled: Boolean(activeConversationId),
-    refetchInterval: shouldRefreshActiveConversation ? 1200 : false,
+    refetchInterval: useLiveTailFallbackPolling ? 5000 : false,
+    refetchIntervalInBackground: false,
   });
   const remoteSnapshotMessages = useMemo<AiMessage[]>(() => {
     const data = messagesQuery.data;
@@ -588,11 +592,14 @@ export function AiWorkspace({
     // A polling response can legitimately lag behind a live SSE event. Never
     // replace a newer canonical state with that stale snapshot.
     if (previous && incoming.lastSequence < previous.lastSequence) return;
+    const mergedIncoming = previous && incoming.lastSequence === previous.lastSequence && previous.lastEventId
+      ? { ...incoming, lastEventId: previous.lastEventId }
+      : incoming;
     timelineByConversationRef.current = {
       ...timelineByConversationRef.current,
-      [activeConversationId]: incoming,
+      [activeConversationId]: mergedIncoming,
     };
-    setTimelineByConversationId((current) => ({ ...current, [activeConversationId]: incoming }));
+    setTimelineByConversationId((current) => ({ ...current, [activeConversationId]: mergedIncoming }));
   }, [activeConversationId, messagesQuery.data, messagesQuery.isError, remoteSnapshotSequence]);
   const aiStatusQuery = useQuery({
     queryKey: queryKeys.aiStatus(familyId),
@@ -608,8 +615,23 @@ export function AiWorkspace({
     queryKey: queryKeys.aiPendingApprovals(activeConversationId),
     queryFn: () => api.getPendingAiApprovals(activeConversationId as string),
     enabled: Boolean(activeConversationId),
-    refetchInterval: shouldRefreshActiveConversation ? 1800 : false,
+    refetchInterval: useLiveTailFallbackPolling ? 5000 : false,
+    refetchIntervalInBackground: false,
   });
+  const activeCanonicalTimeline = activeConversationId ? timelineByConversationId[activeConversationId] : undefined;
+  const activeCanonicalRunId = activeCanonicalTimeline?.activeRunId ?? null;
+  const isHandedOffToActiveConversation = Boolean(
+    activeConversationId && handedOffLiveTail?.conversationId === activeConversationId,
+  );
+  const serverActiveRunId =
+    conversationServerActiveRunId
+    ?? activeCanonicalRunId
+    ?? (isHandedOffToActiveConversation ? handedOffLiveTail?.runId ?? null : null);
+  const isActiveConversationServerRunning = Boolean(
+    isConversationListServerRunning
+    || isHandedOffToActiveConversation
+    || Boolean(activeCanonicalRunId),
+  );
   useEffect(() => {
     if (!activeConversationId || !messagesQuery.isError) return;
     if (isApiError(messagesQuery.error) && messagesQuery.error.status === 404) {
@@ -781,50 +803,6 @@ export function AiWorkspace({
       quantityTrackingMode: ingredient.quantity_tracking_mode,
     }));
   }, []);
-  useEffect(() => {
-    const remoteMessages = remoteSnapshotMessages;
-    const missingRunIds = Array.from(
-      new Set(
-        remoteMessages
-          .filter((message) => (
-            message.role === 'assistant'
-            && isUnfinishedConversationStatus(message.status)
-            && message.run_id
-            && message.run_id !== activeStreamRunId
-            && (runEventsById[message.run_id]?.length ?? 0) === 0
-          ))
-          .filter((message) => message.run_id && !requestedRunEventsRef.current.has(message.run_id))
-          .map((message) => message.run_id as string),
-      ),
-    );
-    if (missingRunIds.length === 0) return;
-    for (const runId of missingRunIds) {
-      requestedRunEventsRef.current.add(runId);
-    }
-    let isCancelled = false;
-    void Promise.all(
-      missingRunIds.map(async (runId) => {
-        try {
-          const events = await api.getAiRunEvents(runId);
-          return [runId, events] as const;
-        } catch {
-          return [runId, [] as AiRunEvent[]] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (isCancelled) return;
-      setRunEventsById((current) => {
-        const next = { ...current };
-        for (const [runId, events] of entries) {
-          next[runId] = events;
-        }
-        return next;
-      });
-    });
-    return () => {
-      isCancelled = true;
-    };
-  }, [activeStreamRunId, remoteSnapshotMessages, runEventsById]);
   function updateLocalMessages(conversationKey: string, updater: (items: AiMessage[]) => AiMessage[]) {
     setLocalMessagesByConversationKey((current) => ({
       ...current,
@@ -896,6 +874,14 @@ export function AiWorkspace({
     ) {
       invalidateSettledOperationBusinessScopes(conversationId, (eventPart as { card?: AiResultCard }).card);
     }
+    if (nextEvent.run_id && (nextEvent.event_type === 'part.delta' || nextEvent.event_type === 'run.terminal')) {
+      stopThinking(nextEvent.run_id);
+    }
+    if (nextEvent.event_type === 'run.terminal' || nextEvent.is_terminal) {
+      setHandedOffLiveTail((current) => (
+        current && current.conversationId === conversationId ? null : current
+      ));
+    }
     let state = timelineByConversationRef.current[conversationId];
     if (!state) {
       state = createAiTimelineState(timelineSeedForConversation(conversationId), conversationId);
@@ -929,6 +915,60 @@ export function AiWorkspace({
       replayingTimelineConversationRef.current.delete(conversationId);
     });
   }
+
+  const hasInitialSnapshotOrTimeline = Boolean(
+    activeConversationId
+    && (
+      Boolean(timelineByConversationId[activeConversationId])
+      || !messagesQuery.isLoading
+    ),
+  );
+  const hasLocalPostStreamForActive = Boolean(
+    activeConversationId && activeStreamRunIdsByConversationKey[activeConversationId],
+  );
+  const shouldTailActiveConversation = Boolean(
+    activeConversationId
+    && hasInitialSnapshotOrTimeline
+    && !hasLocalPostStreamForActive
+    && isActiveConversationServerRunning,
+  );
+  const getLiveTailCursor = useCallback((conversationId: string) => {
+    const timeline = timelineByConversationRef.current[conversationId];
+    if (timeline) {
+      return {
+        lastSequence: timeline.lastSequence,
+        lastEventId: timeline.lastEventId,
+      };
+    }
+    const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(queryKeys.aiMessages(conversationId));
+    const snapshotSequence = cached && !Array.isArray(cached) ? Number(cached.snapshot_sequence || 0) : 0;
+    return { lastSequence: snapshotSequence, lastEventId: null };
+  }, [queryClient]);
+  const handleLiveTailSettled = useCallback((conversationId: string, result: AiTimelineStreamResult) => {
+    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
+    if (!result.receivedTerminal && result.receivedCount === 0) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    }
+  }, [queryClient]);
+  const handleVisibilityResync = useCallback((conversationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+  }, [queryClient]);
+  const liveTail = useAiConversationLiveTail({
+    conversationId: activeConversationId,
+    activeRunId: serverActiveRunId,
+    shouldTail: shouldTailActiveConversation,
+    handoffToken: handedOffLiveTail?.conversationId === activeConversationId ? handedOffLiveTail.token : 0,
+    getCursor: getLiveTailCursor,
+    onTimelineEvent: (event) => applyTimelineEvent(event),
+    onStreamSettled: handleLiveTailSettled,
+    onInaccessibleConversation: clearInaccessibleConversation,
+    onVisibilityResync: handleVisibilityResync,
+  });
+  useEffect(() => {
+    setUseLiveTailFallbackPolling(liveTail.shouldUseFallbackPolling);
+  }, [liveTail.shouldUseFallbackPolling]);
 
   // These adapters are intentionally limited to streams that explicitly emit
   // unsequenced message events (for example the ephemeral cooking assistant).
@@ -1176,6 +1216,73 @@ export function AiWorkspace({
     }
     void invalidateAfterAiMessageSent(queryClient, response.conversation_id);
   }
+  function migratePendingConversationScope(sourceConversationKey: string, conversationId: string) {
+    setActiveConversationKey((current) => (current === sourceConversationKey ? conversationId : current));
+    if (activeConversationKeyRef.current === sourceConversationKey) {
+      activeConversationKeyRef.current = conversationId;
+    }
+    setIsStartingNewConversation(false);
+    if (sourceConversationKey === conversationId) return;
+    moveComposerScope(sourceConversationKey, conversationId);
+    moveAttachmentScope(sourceConversationKey, conversationId);
+    moveThinkingTierScope(sourceConversationKey, conversationId);
+    setLocalMessagesByConversationKey((current) => {
+      const pendingItems = current[sourceConversationKey];
+      if (!pendingItems) return current;
+      const next = { ...current };
+      delete next[sourceConversationKey];
+      const movedItems = pendingItems.map((item) => ({ ...item, conversation_id: conversationId }));
+      next[conversationId] = [
+        ...(next[conversationId] ?? []).filter(
+          (item) => !movedItems.some((moved) => (
+            moved.id === item.id
+            || (moved.client_message_id && moved.client_message_id === item.client_message_id)
+          )),
+        ),
+        ...movedItems,
+      ];
+      return next;
+    });
+    if (isPendingConversationKey(sourceConversationKey)) {
+      setTimelineByConversationId((current) => {
+        if (!(sourceConversationKey in current)) return current;
+        const next = { ...current };
+        delete next[sourceConversationKey];
+        delete timelineByConversationRef.current[sourceConversationKey];
+        return next;
+      });
+    }
+  }
+  function completeStreamFromTimeline(conversationId: string, sourceConversationKey: string, runId: string | null) {
+    if (runId) {
+      stopThinking(runId);
+      delete streamMessageTargetRef.current[runId];
+      delete streamConversationTargetRef.current[runId];
+      streamProgressRef.current = { ...streamProgressRef.current, [runId]: [] };
+      setStreamProgressByRunId((current) => {
+        if (!(runId in current)) return current;
+        const next = { ...current };
+        delete next[runId];
+        return next;
+      });
+    }
+    delete streamConversationTargetRef.current[sourceConversationKey];
+    migratePendingConversationScope(sourceConversationKey, conversationId);
+    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
+    void invalidateAfterAiMessageSent(queryClient, conversationId);
+  }
+  function handoffStreamToLiveTail(conversationId: string, sourceConversationKey: string, runId: string | null) {
+    if (runId) {
+      stopThinking(runId);
+    }
+    migratePendingConversationScope(sourceConversationKey, conversationId);
+    setHandedOffLiveTail((current) => ({
+      conversationId,
+      runId,
+      token: (current?.token ?? 0) + 1,
+    }));
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
+  }
   function markStreamingAssistantStopped(runId: string | null, text = '已取消这次任务。') {
     if (!runId) return;
     stopThinking(runId);
@@ -1324,6 +1431,8 @@ export function AiWorkspace({
     updateThinkingForProgressEvent,
     upsertStreamProgressEvent,
     applyChatResponse,
+    completeStreamFromTimeline,
+    handoffStreamToLiveTail,
     streamFailureMessage,
     markStreamingAssistantStopped,
     hasSuccessfulOperationResultForRun,
@@ -1351,6 +1460,7 @@ export function AiWorkspace({
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
       queryClient.removeQueries({ queryKey: queryKeys.aiMessages(conversationId) });
       queryClient.removeQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
+      setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
       setPendingDeleteConversation(null);
     },
     onSettled: () => setDeletingConversationId(null),
@@ -1502,6 +1612,17 @@ export function AiWorkspace({
   ]);
   const isSubmittingActiveApproval = Boolean(submittingApprovalId);
   const isLocalAssistantBusy = isCurrentConversationBusy;
+  const effectiveRunningConversationKeys = useMemo(() => {
+    if (!handedOffLiveTail?.conversationId) return runningConversationKeys;
+    const keys = new Set(runningConversationKeys);
+    keys.add(handedOffLiveTail.conversationId);
+    return keys;
+  }, [handedOffLiveTail?.conversationId, runningConversationKeys]);
+  const liveSyncNotice = liveTail.liveSyncStatus === 'reconnecting'
+    ? '连接中断，正在恢复实时进度…'
+    : liveTail.liveSyncStatus === 'fallback'
+      ? '实时连接不稳定，正在自动同步最新进度…'
+      : '';
   const effectiveWaitingConversationKeys = useMemo(() => {
     const keys = new Set(waitingConversationKeys);
     if (!activeConversationKey) return keys;
@@ -2022,7 +2143,7 @@ export function AiWorkspace({
           conversations={historyConversations}
           isLoading={isLoading}
           activeConversationKey={activeConversationKey}
-          runningConversationKeys={runningConversationKeys}
+          runningConversationKeys={effectiveRunningConversationKeys}
           waitingConversationKeys={effectiveWaitingConversationKeys}
           updatingConversationId={updatingConversationId}
           isMobileHistoryOpen={isMobileHistoryOpen}
@@ -2055,6 +2176,8 @@ export function AiWorkspace({
           isSteering={isSteering}
           steerFeedback={steerFeedback}
           steerError={steerError}
+          liveSyncNotice={liveSyncNotice}
+          onRetryLiveSync={liveTail.retryNow}
           isCancellationInFlight={isCancellationInFlight}
           cancellationError={cancellationError}
           voiceInputStatus={voiceInputStatus}
@@ -2110,7 +2233,7 @@ export function AiWorkspace({
             conversations={historyConversations}
             isLoading={isLoading}
             activeConversationKey={activeConversationKey}
-            runningConversationKeys={runningConversationKeys}
+            runningConversationKeys={effectiveRunningConversationKeys}
             waitingConversationKeys={effectiveWaitingConversationKeys}
             updatingConversationId={updatingConversationId}
             onToggleSidebar={toggleSidebar}
@@ -2224,6 +2347,13 @@ export function AiWorkspace({
               ) : null}
               {steerFeedback ? (
                 <p className="ai-composer-steer-note" role="status" aria-live="polite">{steerFeedback}</p>
+              ) : null}
+              {liveSyncNotice ? (
+                <p className="ai-composer-steer-note" role="status" aria-live="polite">
+                  <span>{liveSyncNotice}</span>
+                  {' '}
+                  <button type="button" className="ghost-button" onClick={liveTail.retryNow}>立即重连</button>
+                </p>
               ) : null}
               {isVisionUnavailableForAttachments && <p className="ai-composer-pause-note" role="alert">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>}
               <AiComposerAttachments

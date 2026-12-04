@@ -11,6 +11,7 @@ export type AiTimelineState = {
   messagesById: Record<string, AiMessage>;
   messageOrder: string[];
   lastSequence: number;
+  lastEventId: string | null;
   seenEventIds: Set<string>;
   activeRunId: string | null;
   gap: { from: number; to: number } | null;
@@ -238,8 +239,9 @@ export function createAiTimelineState(
     messagesById,
     messageOrder: orderedMessages.map((message) => message.id),
     lastSequence,
+    lastEventId: null,
     seenEventIds: new Set(),
-    activeRunId: messages.find((message) => message.status === 'running' && message.run_id)?.run_id ?? null,
+    activeRunId: messages.find((message) => ['pending', 'running', 'cancelling'].includes(message.status) && message.run_id)?.run_id ?? null,
     gap: null,
     integrityError: null,
     terminalMessageIds: new Set(messages.filter((message) => ['completed', 'failed', 'cancelled'].includes(message.status) && message.role === 'assistant' && message.run_id).map((message) => message.id)),
@@ -265,6 +267,7 @@ export function applyAiTimelineEvent(state: AiTimelineState, event: AiTimelineEv
     state: {
       ...result.state,
       lastSequence: event.sequence,
+      lastEventId: event.event_id,
       seenEventIds,
       gap: result.state.gap && event.sequence >= result.state.gap.to ? null : result.state.gap,
       integrityError: null,

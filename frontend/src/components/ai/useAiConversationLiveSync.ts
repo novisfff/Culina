@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { api, isApiError } from '../../api/client';
-import type { AiConversation, AiRunEvent } from '../../api/types';
+import type { AiConversation } from '../../api/types';
 import { isPendingConversationKey } from './AiConversationHistory';
 
-const SERVER_RUNNING_STATUSES = new Set(['pending', 'running']);
-const UNFINISHED_CONVERSATION_STATUSES = new Set(['pending', 'running', 'waiting_approval', 'waiting_input']);
+const SERVER_RUNNING_STATUSES = new Set(['pending', 'running', 'cancelling']);
+const UNFINISHED_CONVERSATION_STATUSES = new Set(['pending', 'running', 'cancelling', 'waiting_approval', 'waiting_input']);
 const WAITING_CONVERSATION_STATUSES = new Set(['waiting_approval', 'waiting_input']);
 
 function isServerRunningStatus(status: string | null | undefined) {
@@ -25,7 +25,6 @@ export function useAiConversationLiveSync(args: {
   conversations: AiConversation[];
   historyConversations: AiConversation[];
   activeStreamRunIdsByConversationKey: Record<string, string>;
-  setRunEventsById: Dispatch<SetStateAction<Record<string, AiRunEvent[]>>>;
   isLoadingConversations?: boolean;
   onInaccessibleConversation?: (conversationId: string) => void;
 }) {
@@ -43,7 +42,7 @@ export function useAiConversationLiveSync(args: {
   const isActiveConversationServerRunning = Boolean(
     args.activeConversationId &&
     activeConversation &&
-    (isServerRunningStatus(activeConversationStatus) || serverActiveRunId),
+    (isServerRunningStatus(activeConversationStatus) || (Boolean(serverActiveRunId) && !isWaitingConversationStatus(activeConversationStatus))),
   );
   const runningConversationKeys = useMemo(() => {
     const keys = new Set(Object.keys(args.activeStreamRunIdsByConversationKey));
@@ -70,27 +69,6 @@ export function useAiConversationLiveSync(args: {
   const onInaccessibleConversationRef = useRef(args.onInaccessibleConversation);
   onInaccessibleConversationRef.current = args.onInaccessibleConversation;
   const verifyingMissingConversationRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!serverActiveRunId || !isActiveConversationServerRunning) return undefined;
-    const runId = serverActiveRunId;
-    let isCancelled = false;
-    async function refreshRunEvents() {
-      try {
-        const events = await api.getAiRunEvents(runId);
-        if (isCancelled) return;
-        args.setRunEventsById((current) => ({ ...current, [runId]: events }));
-      } catch {
-        // Keep the last known progress; retry while the run stays active.
-      }
-    }
-    void refreshRunEvents();
-    const timer = window.setInterval(refreshRunEvents, 1200);
-    return () => {
-      isCancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [args.setRunEventsById, isActiveConversationServerRunning, serverActiveRunId]);
 
   useEffect(() => {
     const conversationId = args.activeConversationId;

@@ -1,0 +1,276 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/request';
+import { api } from '../../api/client';
+import type { AiTimelineEvent } from '../../api/types';
+import { useAiConversationLiveTail, type AiLiveSyncStatus, type AiLiveTailCursor } from './useAiConversationLiveTail';
+
+type HookSnapshot = {
+  liveSyncStatus: AiLiveSyncStatus;
+  isLiveTailStreaming: boolean;
+  shouldUseFallbackPolling: boolean;
+  retryNow: () => void;
+};
+
+function renderLiveTailHook(initialProps: Parameters<typeof useAiConversationLiveTail>[0]) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  let latest: HookSnapshot | null = null;
+
+  function Harness(props: Parameters<typeof useAiConversationLiveTail>[0]) {
+    latest = useAiConversationLiveTail(props);
+    return null;
+  }
+
+  act(() => {
+    root.render(<Harness {...initialProps} />);
+  });
+
+  return {
+    get current(): HookSnapshot {
+      if (!latest) throw new Error('Hook did not render');
+      return latest;
+    },
+    rerender(nextProps: Parameters<typeof useAiConversationLiveTail>[0]) {
+      act(() => {
+        root.render(<Harness {...nextProps} />);
+      });
+    },
+    unmount() {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    },
+  };
+}
+
+async function flushMicrotasks() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('useAiConversationLiveTail', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('tails from cursor, streams timeline events, and does not tight-loop after clean EOF', async () => {
+    let cursor: AiLiveTailCursor = { lastSequence: 5, lastEventId: 'evt-5' };
+    const receivedEvents: AiTimelineEvent[] = [];
+    const onStreamSettled = vi.fn();
+    let resolveStream: ((value: { receivedCount: number; lastSequence: number; lastEventId: string | null; receivedTerminal: boolean }) => void) | null = null;
+    const streamSpy = vi.spyOn(api, 'streamAiConversationEvents').mockImplementation((_conversationId, options) => {
+      options?.onOpen?.();
+      options?.onTimelineEvent?.({
+        event_id: 'evt-6',
+        conversation_id: 'conv-1',
+        run_id: 'run-1',
+        message_id: 'msg-1',
+        sequence: 6,
+        event_type: 'part.delta',
+        operation: 'delta',
+        part_id: 'text-1',
+        payload: { delta: '你好' },
+        is_terminal: false,
+      });
+      return new Promise((resolve) => {
+        resolveStream = resolve;
+      });
+    });
+
+    const hook = renderLiveTailHook({
+      conversationId: 'conv-1',
+      activeRunId: 'run-1',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => cursor,
+      onTimelineEvent: (event) => {
+        receivedEvents.push(event);
+        cursor = { lastSequence: event.sequence, lastEventId: event.event_id };
+      },
+      onStreamSettled,
+    });
+    await flushMicrotasks();
+
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+    expect(streamSpy).toHaveBeenCalledWith(
+      'conv-1',
+      expect.objectContaining({
+        afterSequence: 5,
+        lastEventId: 'evt-5',
+        follow: true,
+      }),
+    );
+    expect(hook.current.liveSyncStatus).toBe('streaming');
+    expect(receivedEvents).toHaveLength(1);
+
+    await act(async () => {
+      resolveStream?.({
+        receivedCount: 1,
+        lastSequence: 6,
+        lastEventId: 'evt-6',
+        receivedTerminal: true,
+      });
+      await Promise.resolve();
+    });
+
+    expect(hook.current.liveSyncStatus).toBe('idle');
+    expect(onStreamSettled).toHaveBeenCalledWith('conv-1', {
+      receivedCount: 1,
+      lastSequence: 6,
+      lastEventId: 'evt-6',
+      receivedTerminal: true,
+    });
+
+    // Re-rendering with the same stale activeRunId must NOT reopen in a tight EOF loop.
+    hook.rerender({
+      conversationId: 'conv-1',
+      activeRunId: 'run-1',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => cursor,
+      onTimelineEvent: (event) => receivedEvents.push(event),
+      onStreamSettled,
+    });
+    await flushMicrotasks();
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+
+    // When a brand-new run starts on the same conversation, tailing resumes from latest cursor.
+    hook.rerender({
+      conversationId: 'conv-1',
+      activeRunId: 'run-2',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => cursor,
+      onTimelineEvent: (event) => receivedEvents.push(event),
+      onStreamSettled,
+    });
+    await flushMicrotasks();
+    expect(streamSpy).toHaveBeenCalledTimes(2);
+    expect(streamSpy).toHaveBeenLastCalledWith(
+      'conv-1',
+      expect.objectContaining({ afterSequence: 6, lastEventId: 'evt-6' }),
+    );
+
+    hook.unmount();
+  });
+
+  it('backs off on transient failures, escalates to fallback polling, and reconnects immediately on visibilitychange', async () => {
+    let callCount = 0;
+    const streamSpy = vi.spyOn(api, 'streamAiConversationEvents').mockImplementation((_conversationId, options) => {
+      callCount += 1;
+      if (callCount <= 4) {
+        return Promise.reject(new TypeError('network down'));
+      }
+      options?.onOpen?.();
+      return new Promise(() => undefined);
+    });
+
+    const hook = renderLiveTailHook({
+      conversationId: 'conv-1',
+      activeRunId: 'run-1',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => ({ lastSequence: 2, lastEventId: 'evt-2' }),
+      onTimelineEvent: vi.fn(),
+    });
+    await flushMicrotasks();
+    expect(callCount).toBe(1);
+    expect(hook.current.liveSyncStatus).toBe('reconnecting');
+    expect(hook.current.shouldUseFallbackPolling).toBe(false);
+
+    // 1st backoff: 1000ms
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      await Promise.resolve();
+    });
+    expect(callCount).toBe(2);
+    expect(hook.current.liveSyncStatus).toBe('reconnecting');
+
+    // 2nd backoff: 2000ms
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    expect(callCount).toBe(3);
+    expect(hook.current.liveSyncStatus).toBe('reconnecting');
+
+    // 3rd backoff: 4000ms -> 4th failure enters fallback mode
+    await act(async () => {
+      vi.advanceTimersByTime(4000);
+      await Promise.resolve();
+    });
+    expect(callCount).toBe(4);
+    expect(hook.current.liveSyncStatus).toBe('fallback');
+    expect(hook.current.shouldUseFallbackPolling).toBe(true);
+
+    // Returning to foreground cancels pending 8000ms backoff and reconnects immediately.
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+    expect(streamSpy).toHaveBeenCalledTimes(5);
+    expect(hook.current.liveSyncStatus).toBe('streaming');
+    expect(hook.current.shouldUseFallbackPolling).toBe(false);
+
+    hook.unmount();
+  });
+
+  it('stops without retrying on 404 and 401 errors and aborts active stream on unmount', async () => {
+    const onInaccessible = vi.fn();
+    const streamSpy = vi.spyOn(api, 'streamAiConversationEvents').mockRejectedValueOnce(
+      new ApiError({ status: 404, detail: '会话不存在', path: '/api/ai/conversations/conv-404/events/stream', payload: {} }),
+    );
+
+    const hook404 = renderLiveTailHook({
+      conversationId: 'conv-404',
+      activeRunId: 'run-1',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => ({ lastSequence: 0, lastEventId: null }),
+      onTimelineEvent: vi.fn(),
+      onInaccessibleConversation: onInaccessible,
+    });
+    await flushMicrotasks();
+    expect(onInaccessible).toHaveBeenCalledWith('conv-404');
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(streamSpy).toHaveBeenCalledTimes(1);
+    hook404.unmount();
+
+    let capturedSignal: AbortSignal | undefined;
+    streamSpy.mockImplementationOnce((_conversationId, options) => {
+      capturedSignal = options?.signal;
+      options?.onOpen?.();
+      return new Promise(() => undefined);
+    });
+
+    const hookAbort = renderLiveTailHook({
+      conversationId: 'conv-2',
+      activeRunId: 'run-2',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => ({ lastSequence: 1, lastEventId: 'evt-1' }),
+      onTimelineEvent: vi.fn(),
+    });
+    await flushMicrotasks();
+    expect(capturedSignal?.aborted).toBe(false);
+    hookAbort.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+  });
+});

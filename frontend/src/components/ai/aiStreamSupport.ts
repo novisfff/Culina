@@ -27,6 +27,8 @@ export type StreamMutationContext = {
   applyStreamPart: (event: { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart }, conversationKey: string) => void;
   applyStreamDelta: (event: { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string }, conversationKey: string) => void;
   applyChatResponse: (response: AiChatResponse, conversationKey: string, runId: string) => void;
+  completeStreamFromTimeline: (conversationId: string, sourceConversationKey: string, runId: string | null) => void;
+  handoffStreamToLiveTail: (conversationId: string, sourceConversationKey: string, runId: string | null) => void;
   streamFailureMessage: (error: unknown) => string;
   markStreamingAssistantStopped: (runId: string | null, text?: string) => void;
   hasSuccessfulOperationResultForRun: (runId: string | null | undefined) => boolean;
@@ -61,10 +63,15 @@ export function clearActiveStreamRun(
   runId: string,
 ) {
   setActiveStreamRunIdsByConversationKey((current) => {
-    if (current[conversationKey] !== runId) return current;
+    let changed = false;
     const next = { ...current };
-    delete next[conversationKey];
-    return next;
+    for (const [key, activeRunId] of Object.entries(current)) {
+      if (activeRunId === runId || (key === conversationKey && activeRunId === runId)) {
+        delete next[key];
+        changed = true;
+      }
+    }
+    return changed ? next : current;
   });
 }
 
