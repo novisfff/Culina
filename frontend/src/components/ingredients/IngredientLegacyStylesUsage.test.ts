@@ -99,6 +99,7 @@ describe('Ingredient legacy style cleanup', () => {
     expect(workspacePanelsSource).toContain('ingredients-inventory-mixed-grid');
     expect(shoppingHistorySource).toContain('shopping-history-row');
     expect(ingredientsStyleSource).toContain('.ingredients-restock-quantity-row');
+    expect(ingredientsStyleSource).not.toContain('var(--tap-large)');
 
   });
 

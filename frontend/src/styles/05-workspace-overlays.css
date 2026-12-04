@@ -338,7 +338,7 @@
 
 .food-plan-modal .food-plan-date-strip button:not(.active) {
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-soft);
   box-shadow: none;
 }
 
