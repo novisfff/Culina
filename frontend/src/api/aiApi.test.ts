@@ -172,8 +172,6 @@ async function invokeAiMethod(method: typeof CAPABILITY_METHODS[number]) {
       return aiApi.updateAiConversationVisibility('conversation-1', 'family');
     case 'updateAiConversationThinkingTier':
       return aiApi.updateAiConversationThinkingTier('conversation-1', 'deep');
-    case 'retryAiRun':
-      return aiApi.retryAiRun('run-1');
     case 'getAiMessages':
       return aiApi.getAiMessages('conversation-1');
     case 'recordAiRecommendationSelection':
@@ -201,6 +199,8 @@ async function invokeAiStream(method: typeof STREAM_METHODS[number]) {
   switch (method) {
     case 'streamChatAi':
       return aiApi.streamChatAi({ message: '你好' });
+    case 'streamRetryAiRun':
+      return aiApi.streamRetryAiRun('run-1', { client_run_id: 'agent_run-retry-1' });
     case 'streamAiApprovalDecision':
       return aiApi.streamAiApprovalDecision('conversation-1', 'approval-1', {
         decision: 'approved',
@@ -222,7 +222,6 @@ const CAPABILITY_METHODS = [
   'getAiConversations',
   'updateAiConversationVisibility',
   'updateAiConversationThinkingTier',
-  'retryAiRun',
   'getAiMessages',
   'recordAiRecommendationSelection',
   'createAiInventoryOperationDraft',
@@ -230,6 +229,7 @@ const CAPABILITY_METHODS = [
 
 const STREAM_METHODS = [
   'streamChatAi',
+  'streamRetryAiRun',
   'streamAiApprovalDecision',
   'streamAiHumanInputResponse',
 ] as const;
@@ -484,7 +484,7 @@ describe('aiApi', () => {
   });
 
   it.each(CAPABILITY_METHODS)('%s sends both recipe-cook capabilities', async (method) => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(method === 'retryAiRun' ? emptyChatResponse : method === 'getAiConversations' ? [] : method === 'getAiMessages' ? [] : method === 'updateAiConversationVisibility' || method === 'updateAiConversationThinkingTier' ? {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(method === 'getAiConversations' ? [] : method === 'getAiMessages' ? [] : method === 'updateAiConversationVisibility' || method === 'updateAiConversationThinkingTier' ? {
       id: 'conversation-1',
       owner_user_id: 'user-1',
       owner_display_name: '小林',

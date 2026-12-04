@@ -650,6 +650,23 @@ async function streamChatAi(payload: AiChatPayload, handlers: AiChatStreamHandle
   return streamAiResponse(`${API_BASE_URL}/api/ai/chat/stream`, payload, handlers);
 }
 
+export interface AiRetryRunStreamPayload {
+  client_run_id?: string;
+  thinking_tier?: AiThinkingTier;
+}
+
+async function streamRetryAiRun(
+  runId: string,
+  payload: AiRetryRunStreamPayload = {},
+  handlers: AiChatStreamHandlers = {},
+): Promise<AiChatResponse> {
+  return streamAiResponse(
+    `${API_BASE_URL}/api/ai/runs/${encodeURIComponent(runId)}/retry/stream`,
+    payload,
+    handlers,
+  );
+}
+
 async function streamCookingAssistantChatAi(payload: AiChatPayload, handlers: AiEphemeralStreamHandlers = {}): Promise<AiChatResponse> {
   return streamAiResponse(`${API_BASE_URL}/api/ai/chat/stream`, payload, handlers, { allowEphemeralEvents: true });
 }
@@ -700,10 +717,7 @@ export const aiApi = {
     }),
   getAiRunCancellation: (runId: string) =>
     aiRequest<AiRunCancellationResponse>(`/api/ai/runs/${runId}/cancellation`),
-  retryAiRun: (runId: string) =>
-    aiRequest<AiChatResponse>(`/api/ai/runs/${runId}/retry`, {
-      method: 'POST',
-    }),
+  streamRetryAiRun,
   getAiMessages: (conversationId: string) =>
     aiRequest<AiConversationSnapshot | AiMessage[]>(`/api/ai/conversations/${conversationId}/messages`),
   getAiConversationEvents: (conversationId: string, afterSequence = 0) =>

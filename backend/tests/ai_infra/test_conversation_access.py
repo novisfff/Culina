@@ -435,6 +435,7 @@ class AIConversationAccessTestCase(AIAgentInfraTestCase):
             ("GET", f"/api/ai/runs/{seeded.run_id}/events", None),
             ("POST", f"/api/ai/runs/{seeded.run_id}/cancel", None),
             ("POST", f"/api/ai/runs/{seeded.run_id}/retry", None),
+            ("POST", f"/api/ai/runs/{seeded.run_id}/retry/stream", None),
             ("POST", f"/api/ai/messages/{seeded.message_id}/parts/{seeded.part_id}/regenerate", None),
         ]
         for method, path, payload in requests:
@@ -471,6 +472,7 @@ class AIConversationAccessTestCase(AIAgentInfraTestCase):
             ("GET", "/api/ai/runs/run-detached-private/events", None),
             ("POST", "/api/ai/runs/run-detached-private/cancel", None),
             ("POST", "/api/ai/runs/run-detached-private/retry", None),
+            ("POST", "/api/ai/runs/run-detached-private/retry/stream", None),
             ("GET", "/api/ai/runs/run-detached-private/trace", None),
             ("GET", "/api/ai/runs/run-detached-private/trace/tree", None),
             ("GET", "/api/ai/runs/run-detached-private/llm-exchanges", None),

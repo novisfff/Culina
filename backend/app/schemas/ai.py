@@ -730,6 +730,11 @@ class AIRunCancellationResponse(BaseModel):
     events: list[AIRunEventDTO] = Field(default_factory=list)
 
 
+class AIRunRetryRequest(BaseModel):
+    client_run_id: str | None = Field(default=None, max_length=64)
+    thinking_tier: AiThinkingTier | None = None
+
+
 class AIRunSteerRequest(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
     client_message_id: str = Field(min_length=1, max_length=120)

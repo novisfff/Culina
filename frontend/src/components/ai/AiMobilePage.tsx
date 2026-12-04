@@ -100,6 +100,9 @@ type Props = {
   onPromptAction: (prompt: string) => void;
   onProductLoopPrompt?: (prompt: AiProductLoopPrompt) => void;
   onCancelSending: () => void;
+  onRetryRun?: (runId: string) => void;
+  retryingRunIds?: Set<string>;
+  isRetryDisabled?: boolean;
   onOpenRunDebug?: (runId: string) => void;
   onNavigate?: (target: AppNavigationTarget) => void;
 };
@@ -305,6 +308,9 @@ export function AiMobilePage(props: Props) {
                   onPromptAction={props.onPromptAction}
                   onProductLoopPrompt={props.onProductLoopPrompt}
                   isPromptActionPending={props.isPromptActionPending ?? props.isSending}
+                  onRetryRun={props.onRetryRun}
+                  isRetryingRun={Boolean(message.run_id && props.retryingRunIds?.has(message.run_id))}
+                  isRetryDisabled={props.isRetryDisabled}
                   onOpenRunDebug={props.onOpenRunDebug}
                   onNavigate={props.onNavigate}
                 />

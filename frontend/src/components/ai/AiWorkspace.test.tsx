@@ -2928,4 +2928,121 @@ describe('AiWorkspace pending approval restore', () => {
     expect(rendered.container.querySelector('.ai-desktop-view .ai-steer-notice')?.textContent).toContain('「偏清淡」');
     rendered.unmount();
   });
+
+  it('retries the latest failed assistant message via streamRetryAiRun in place', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+      {
+        id: 'user-msg-1',
+        conversation_id: 'conversation-1',
+        role: 'user',
+        content: '帮我安排晚餐',
+        content_type: 'text',
+        parts: [{ id: 'u-part-1', type: 'text', text: '帮我安排晚餐' }],
+        run_id: null,
+        status: 'completed',
+        metadata: {},
+        created_at: '2026-12-04T00:00:00Z',
+      },
+      {
+        id: 'assistant-failed-1',
+        conversation_id: 'conversation-1',
+        role: 'assistant',
+        content: 'AI 处理失败：模型请求超时',
+        content_type: 'parts',
+        parts: [{ id: 'a-part-1', type: 'text', text: 'AI 处理失败：模型请求超时' }],
+        run_id: 'run-failed-retryable',
+        status: 'failed',
+        metadata: {},
+        created_at: '2026-12-04T00:00:01Z',
+      },
+    ]);
+    const retrySpy = vi.spyOn(api, 'streamRetryAiRun').mockImplementation(async (_runId, payload, handlers) => {
+      const nextRunId = payload?.client_run_id ?? 'agent_run-retried';
+      const assistant = assistantMessageForRun('conversation-1', nextRunId, 'assistant-retried-1');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        10,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conversation-1', run_id: nextRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        11,
+        'part.appended',
+        { part: { id: 'retry-text-1', type: 'text', text: '重试成功：今晚推荐番茄滑蛋。' } },
+        { conversation_id: 'conversation-1', run_id: nextRunId, message_id: assistant.id, part_id: 'retry-text-1' },
+      ));
+      return {
+        conversation_id: 'conversation-1',
+        message: {
+          ...assistant,
+          content: '重试成功：今晚推荐番茄滑蛋。',
+          parts: [{ id: 'retry-text-1', type: 'text', text: '重试成功：今晚推荐番茄滑蛋。' }],
+          status: 'completed',
+        },
+        run: {
+          id: nextRunId,
+          agent_key: 'workspace_orchestrator',
+          intent: 'general_chat',
+          status: 'completed',
+          model: 'rules',
+          created_at: '2026-12-04T00:00:02Z',
+        },
+        events: [],
+        included: { result_cards: [], drafts: [], approvals: [] },
+      };
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+    await flushAsync();
+
+    const retryButton = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-message-retry-btn') as HTMLButtonElement;
+    expect(retryButton).not.toBeNull();
+    expect(retryButton.textContent).toContain('重试');
+
+    await act(async () => {
+      retryButton.click();
+    });
+    await flushAsync();
+
+    expect(retrySpy).toHaveBeenCalledTimes(1);
+    expect(retrySpy).toHaveBeenCalledWith(
+      'run-failed-retryable',
+      expect.objectContaining({ client_run_id: expect.stringMatching(/^agent_run-/) }),
+      expect.any(Object),
+    );
+    expect(rendered.container.textContent).toContain('重试成功：今晚推荐番茄滑蛋。');
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-message-status-strip')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('does not restore duplicate draft text when a persisted server run fails mid-stream', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      const runId = payload.client_run_id ?? 'agent_run-persisted-fail';
+      const assistant = assistantMessageForRun('conversation-1', runId, 'assistant-persisted-fail');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conversation-1', run_id: runId, message_id: assistant.id },
+      ));
+      throw new ApiError({ status: 500, detail: '上游模型连接超时', path: '/api/ai/chat/stream', payload: { detail: '上游模型连接超时' } });
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '帮我规划本周晚餐');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('');
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-message-retry-btn')).not.toBeNull();
+    rendered.unmount();
+  });
 });

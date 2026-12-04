@@ -325,6 +325,9 @@ export const MessageBubble = memo(function MessageBubble({
   onProductLoopPrompt,
   isPromptActionPending,
   onHumanInputResponse,
+  onRetryRun,
+  isRetryingRun = false,
+  isRetryDisabled = false,
   onOpenRunDebug,
   onNavigate,
   onResultCard,
@@ -353,6 +356,9 @@ export const MessageBubble = memo(function MessageBubble({
   onProductLoopPrompt?: (prompt: AiProductLoopPrompt) => void;
   isPromptActionPending?: boolean;
   onHumanInputResponse?: AiHumanInputResponseSubmit;
+  onRetryRun?: (runId: string) => void;
+  isRetryingRun?: boolean;
+  isRetryDisabled?: boolean;
   onOpenRunDebug?: (runId: string) => void;
   onNavigate?: (target: AppNavigationTarget) => void;
   onResultCard?: (card: AiResultCard, messageId: string, partId: string) => void;
@@ -436,6 +442,25 @@ export const MessageBubble = memo(function MessageBubble({
 
   const canOpenRunDebug = !isUser && Boolean(message.run_id && onOpenRunDebug);
   const showActions = showFooter && !isUser && (hasRenderableParts || canOpenRunDebug);
+  const normalizedMessageStatus = message.status.toLowerCase();
+  const isLocalOnlyFailure = message.id.startsWith('local-failure-') || Boolean(message.metadata?.localOnlyFailure);
+  const isRetryableTerminalStatus = normalizedMessageStatus === 'failed' || normalizedMessageStatus === 'cancelled';
+  const showStatusRetryStrip =
+    !isUser
+    && isLatestAssistant
+    && !isMessageActivelyRunning
+    && !isAssistantResponseActive
+    && isRetryableTerminalStatus
+    && Boolean(message.run_id)
+    && Boolean(onRetryRun)
+    && !isLocalOnlyFailure;
+  const hasCancelledNoticeItem = timelineItems.some((item) => item.type === 'cancelled_notice');
+  const statusStripTone = normalizedMessageStatus === 'failed' ? 'failed' : 'cancelled';
+  const statusStripLabel = normalizedMessageStatus === 'failed'
+    ? '本次生成未完成'
+    : hasCancelledNoticeItem
+      ? '可以随时重试这次请求'
+      : '已停止本次生成';
 
   return (
     <article className={`ai-message ai-message-${message.role}`}>
@@ -645,6 +670,38 @@ export const MessageBubble = memo(function MessageBubble({
               </span>
             </div>
           )}
+          {showStatusRetryStrip && message.run_id ? (
+            <div className={`ai-message-status-strip tone-${statusStripTone}`} role="status">
+              <span className="ai-message-status-copy">
+                {statusStripTone === 'failed' ? (
+                  <svg className="ai-message-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 8v4.5" />
+                    <path d="M12 16h.01" />
+                  </svg>
+                ) : (
+                  <svg className="ai-message-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <rect x="9" y="9" width="6" height="6" rx="1" />
+                  </svg>
+                )}
+                <span>{statusStripLabel}</span>
+              </span>
+              <button
+                type="button"
+                className={`ai-message-retry-btn tone-${statusStripTone}`}
+                disabled={isRetryingRun || isRetryDisabled}
+                aria-busy={isRetryingRun || undefined}
+                onClick={() => onRetryRun?.(message.run_id as string)}
+              >
+                <svg className="ai-message-retry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <polyline points="21 3 21 9 15 9" />
+                </svg>
+                <span>{isRetryingRun ? '正在重试…' : '重试'}</span>
+              </button>
+            </div>
+          ) : null}
           {showFooter && (showActions || messageTime) && (
             <div className={`ai-message-footer${showActions ? ' has-actions' : ''}`}>
               {showActions && (

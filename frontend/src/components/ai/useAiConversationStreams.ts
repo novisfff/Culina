@@ -4,6 +4,7 @@ import { useAiHumanInputStream } from './useAiHumanInputStream';
 import { useAiApprovalStream } from './useAiApprovalStream';
 import type { StreamMutationContext } from './aiStreamSupport';
 import { useAiChatStream } from './useAiChatStream';
+import { useAiRetryStream } from './useAiRetryStream';
 
 export type ChatStreamPayload = {
   message: string;
@@ -14,6 +15,13 @@ export type ChatStreamPayload = {
   quick_task?: string;
   subject?: Record<string, unknown>;
   attachments?: AiChatAttachment[];
+  thinking_tier?: AiThinkingTier;
+};
+
+export type RetryRunStreamPayload = {
+  runId: string;
+  conversationKey: string;
+  client_run_id: string;
   thinking_tier?: AiThinkingTier;
 };
 
@@ -32,8 +40,10 @@ export type HumanInputStreamPayload = {
 
 export type AiConversationStreams = {
   startChat: (payload: ChatStreamPayload) => Promise<AiChatResponse | null>;
+  startRetryRun: (payload: RetryRunStreamPayload) => Promise<AiChatResponse | null>;
   startApproval: (payload: ApprovalStreamPayload) => Promise<void>;
   startHumanInput: (payload: HumanInputStreamPayload) => Promise<AiChatResponse | null>;
+  retryingRunIds: Set<string>;
   submittingApprovalIds: Set<string>;
   submittingHumanInputRequestIds: Set<string>;
   submittingHumanInputByRequestId: Record<string, { messageId: string; conversationId: string; runId: string | null }>;
@@ -43,11 +53,14 @@ export function useAiConversationStreams(context: StreamMutationContext): AiConv
   const approval = useAiApprovalStream(context);
   const humanInput = useAiHumanInputStream(context);
   const startChat = useAiChatStream(context);
+  const retry = useAiRetryStream(context);
 
   return {
     startChat,
+    startRetryRun: retry.startRetryRun,
     startApproval: approval.startApproval,
     startHumanInput: humanInput.startHumanInput,
+    retryingRunIds: retry.retryingRunIds,
     submittingApprovalIds: approval.submittingApprovalIds,
     submittingHumanInputRequestIds: humanInput.submittingRequestIds,
     submittingHumanInputByRequestId: humanInput.submittingByRequestId,

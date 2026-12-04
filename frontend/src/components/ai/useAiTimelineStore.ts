@@ -382,7 +382,7 @@ export function useAiTimelineStore({
       parts: [{ id: `local-failure-part-${runId}`, type: 'text', text }],
       run_id: runId,
       status: 'failed',
-      metadata: {},
+      metadata: { localOnlyFailure: true },
       created_at: new Date().toISOString(),
     };
     setLocalFailureMessagesByScope((current) => ({
