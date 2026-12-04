@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { AiMessage, AiTimelineEvent } from '../../api/types';
-import { AiReasoningBlock } from './AiReasoningBlock';
+import { AiReasoningBlock, formatReasoningDuration } from './AiReasoningBlock';
 import { AiThinkingTierSelector } from './AiThinkingTierSelector';
 import {
   applyAiTimelineEvent,
@@ -80,6 +80,46 @@ describe('AiReasoningBlock', () => {
     );
     // Because user explicitly toggled open, stays open even after completion.
     expect(screen.getByRole('button', { name: /已思考不到 1 秒/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('formats durations >= 60s as minutes/seconds, renders compact Markdown, and marks cancelled reasoning interrupted', async () => {
+    expect(formatReasoningDuration(119000)).toBe('已思考 1 分 59 秒');
+    expect(formatReasoningDuration(120000)).toBe('已思考 2 分');
+    expect(formatReasoningDuration(9960)).toBe('已思考 10 秒');
+
+    await import('./entries/AiMarkdownEntry');
+    const { container } = render(
+      <AiReasoningBlock
+        partId="r-md"
+        text={'核查结果：\n\n- **番茄** 3 个\n- `鸡蛋` 12 个'}
+        status="done"
+        durationMs={125000}
+        isMessageRunning={false}
+        messageStatus="completed"
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: /已思考 2 分 5 秒/ });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      const md = container.querySelector('.ai-reasoning-body .ai-message-markdown.is-compact');
+      expect(md).not.toBeNull();
+      expect(md?.querySelectorAll('ul li')).toHaveLength(2);
+      expect(md?.querySelector('strong')?.textContent).toBe('番茄');
+      expect(md?.querySelector('code')?.textContent).toBe('鸡蛋');
+    });
+
+    render(
+      <AiReasoningBlock
+        partId="r-cancelled"
+        text="未完成的推理片段"
+        status="done"
+        isMessageRunning={false}
+        messageStatus="cancelled"
+      />,
+    );
+    expect(screen.getByRole('button', { name: /思考已中断/ })).toHaveAttribute('aria-expanded', 'false');
   });
 });
 

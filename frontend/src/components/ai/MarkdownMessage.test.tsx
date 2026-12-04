@@ -211,4 +211,16 @@ describe('MarkdownMessage streaming stability', () => {
 
     await rendered.unmount();
   });
+
+  it('adds is-compact modifier class when compact prop is enabled for reasoning surfaces', async () => {
+    const rendered = await mount(
+      <MarkdownMessage text={'- **鸡蛋** 27 个\n- `米饭` 4 份'} compact />,
+    );
+    const root = rendered.container.querySelector('.ai-message-markdown');
+    expect(root?.classList.contains('is-compact')).toBe(true);
+    expect(root?.querySelectorAll('ul li')).toHaveLength(2);
+    expect(root?.querySelector('strong')?.textContent).toBe('鸡蛋');
+    expect(root?.querySelector('code')?.textContent).toBe('米饭');
+    await rendered.unmount();
+  });
 });

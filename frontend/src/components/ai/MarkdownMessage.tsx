@@ -420,14 +420,16 @@ const MarkdownBlockView = memo(function MarkdownBlockView({
 export default function MarkdownMessage({
   text,
   isStreaming = false,
+  compact = false,
 }: {
   text: string;
   isStreaming?: boolean;
+  compact?: boolean;
 }) {
   const blocks = useMemo(() => parseMarkdownBlocks(text, isStreaming), [isStreaming, text]);
   const lastIndex = blocks.length - 1;
   return (
-    <div className="ai-message-markdown">
+    <div className={compact ? 'ai-message-markdown is-compact' : 'ai-message-markdown'}>
       {blocks.map((block, idx) => (
         <MarkdownBlockView
           key={block.key}

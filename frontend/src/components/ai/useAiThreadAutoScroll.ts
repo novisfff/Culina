@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AiMessage, AiMessagePart } from '../../api/types';
 
-const BOTTOM_FOLLOW_THRESHOLD = 96;
+const BOTTOM_FOLLOW_THRESHOLD = 140;
 
 function isNearThreadBottom(node: HTMLElement) {
   return node.scrollHeight - node.scrollTop - node.clientHeight <= BOTTOM_FOLLOW_THRESHOLD;
