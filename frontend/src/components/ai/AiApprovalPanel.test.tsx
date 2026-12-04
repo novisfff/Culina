@@ -583,14 +583,14 @@ describe('ApprovalPanel', () => {
       />,
     );
 
-    const activityText = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity')).map((item) => item.textContent).join('\n');
-    expect(activityText).toContain('等你补充');
-    expect(activityText).toContain('购物清单');
-    expect(activityText).toContain('等待用户补充信息');
-    expect(activityText).not.toContain('已完成');
-    const skillRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-row.kind-skill'));
+    const processText = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-block')).map((item) => item.textContent).join('\n');
+    expect(processText).toContain('等你补充');
+    expect(processText).toContain('购物清单');
+    expect(processText).toContain('等待用户补充信息');
+    expect(processText).not.toContain('已完成');
+    const skillRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-step.kind-skill'));
     expect(skillRows.some((row) => row.textContent === '正在处理：购物清单')).toBe(true);
-    expect(skillRows.some((row) => row.querySelector('.ai-run-skill-icon'))).toBe(true);
+    expect(skillRows.some((row) => row.querySelector('.ai-process-step-icon.icon-skill'))).toBe(true);
     expect(skillRows.some((row) => row.className.includes('status-waiting'))).toBe(false);
     rendered.unmount();
   });

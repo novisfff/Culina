@@ -44,7 +44,7 @@ import { AiWelcomePrompt } from './AiWelcomePrompt';
 import { AiVoiceInputButton } from './AiVoiceInputButton';
 import { AiWorkspaceRoute } from './AiWorkspaceRoute';
 import { AiDebugHost } from './views/AiDebugHost';
-import { loadAiDebug } from './entries';
+import { loadAiDebug, loadAiMarkdown } from './entries';
 import {
   isPendingHumanInputPart,
   hasOutputAfterHumanInputRequest,
@@ -228,6 +228,30 @@ export function AiWorkspace({
       cacheScopes: businessScopes,
     });
   }, [queryClient]);
+  const [isSteering, setIsSteering] = useState(false);
+  const [steerFeedback, setSteerFeedback] = useState('');
+  const [steerError, setSteerError] = useState('');
+  const steerFeedbackTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    void loadAiMarkdown();
+  }, []);
+  const clearSteerFeedback = useCallback(() => {
+    if (steerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(steerFeedbackTimerRef.current);
+      steerFeedbackTimerRef.current = null;
+    }
+    setSteerFeedback('');
+  }, []);
+  useEffect(() => () => {
+    if (steerFeedbackTimerRef.current !== null) {
+      window.clearTimeout(steerFeedbackTimerRef.current);
+      steerFeedbackTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => {
+    clearSteerFeedback();
+    setSteerError('');
+  }, [activeConversationKey, clearSteerFeedback]);
   const handleTimelineEventSideEffect = useCallback((event: AiTimelineEvent) => {
     const conversationId = event.conversation_id;
     const eventPart = event.payload?.part;
@@ -235,6 +259,14 @@ export function AiWorkspace({
       const part = eventPart as AiMessagePart;
       if (part.type === 'result_card') {
         invalidateSettledOperationBusinessScopes(conversationId, part.card);
+      }
+      if (
+        part.type === 'run_activity'
+        && part.activity
+        && (part.activity.type === 'steer' || part.activity.internal_code === 'run.steer_consumed')
+        && conversationId === activeConversationKeyRef.current
+      ) {
+        clearSteerFeedback();
       }
       if (event.run_id && (event.event_type === 'part.appended' || event.event_type === 'part.replaced')) {
         if (shouldStopThinkingForPart(part)) {
@@ -261,7 +293,7 @@ export function AiWorkspace({
         current && current.conversationId === conversationId ? null : current
       ));
     }
-  }, [invalidateSettledOperationBusinessScopes, startThinking, stopThinking]);
+  }, [clearSteerFeedback, invalidateSettledOperationBusinessScopes, startThinking, stopThinking]);
   const handleReplayFallbackRefetch = useCallback((conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
   }, [queryClient]);
@@ -291,24 +323,6 @@ export function AiWorkspace({
       };
     });
   }, []);
-  const [isSteering, setIsSteering] = useState(false);
-  const [steerFeedback, setSteerFeedback] = useState('');
-  const [steerError, setSteerError] = useState('');
-  const steerFeedbackTimerRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (steerFeedbackTimerRef.current !== null) {
-      window.clearTimeout(steerFeedbackTimerRef.current);
-      steerFeedbackTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => {
-    if (steerFeedbackTimerRef.current !== null) {
-      window.clearTimeout(steerFeedbackTimerRef.current);
-      steerFeedbackTimerRef.current = null;
-    }
-    setSteerFeedback('');
-    setSteerError('');
-  }, [activeConversationKey]);
   const [isQualityModalOpen, setIsQualityModalOpen] = useState(false);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);
@@ -1209,20 +1223,6 @@ export function AiWorkspace({
     : null;
   const canSteerActiveRun = Boolean(activeSteerableRunId);
 
-  useEffect(() => {
-    setSteerFeedback('');
-    setSteerError('');
-    if (steerFeedbackTimerRef.current !== null) {
-      window.clearTimeout(steerFeedbackTimerRef.current);
-      steerFeedbackTimerRef.current = null;
-    }
-  }, [activeConversationKey]);
-
-  useEffect(() => () => {
-    if (steerFeedbackTimerRef.current !== null) {
-      window.clearTimeout(steerFeedbackTimerRef.current);
-    }
-  }, []);
   const thinkingMessageIds = useMemo(() => {
     if (!isSubmittingActiveHumanInput || !humanInputMutationMessageId || !humanInputMutationRequestId) {
       return new Set<string>();

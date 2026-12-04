@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -711,6 +711,7 @@ class AIRunEventDTO(BaseModel):
     internal_code: str
     user_message: str
     status: AIRunEventStatus
+    payload: dict[str, Any] | None = None
     created_at: datetime
 
 

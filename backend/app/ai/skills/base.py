@@ -138,22 +138,26 @@ class SkillContext:
         user_message: str,
         status: str = "running",
         event_id: str | None = None,
+        payload: dict[str, Any] | None = None,
     ) -> None:
         self.ensure_active()
         if self.stream_writer is None:
             return
+        event_data: dict[str, Any] = {
+            "id": event_id or create_id("ai_run_event"),
+            "run_id": self.run_id,
+            "type": event_type,
+            "internal_code": internal_code,
+            "user_message": user_message,
+            "status": status,
+            "created_at": utcnow(),
+        }
+        if isinstance(payload, dict) and payload:
+            event_data["payload"] = dict(payload)
         self.stream_writer(
             {
                 "event": "progress",
-                "data": {
-                    "id": event_id or create_id("ai_run_event"),
-                    "run_id": self.run_id,
-                    "type": event_type,
-                    "internal_code": internal_code,
-                    "user_message": user_message,
-                    "status": status,
-                    "created_at": utcnow(),
-                },
+                "data": event_data,
             }
         )
 
