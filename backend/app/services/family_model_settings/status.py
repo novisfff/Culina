@@ -18,6 +18,9 @@ from app.models.family_model_settings import (
     FamilySearchProfile,
 )
 from app.repos.family_model_settings.profiles import get_family_model_settings
+from app.services.family_model_settings.reasoning_profile import (
+    compute_member_thinking_capabilities,
+)
 from app.services.model_usage.simple_recorder import get_model_usage_mode
 from app.services.search.vector_store import is_search_vector_backend_enabled
 
@@ -99,6 +102,9 @@ def project_member_safe_ai_status(
             "configured": False,
             "enabled": False,
             "supports_vision": False,
+            "available_thinking_tiers": [],
+            "default_thinking_tier": "standard",
+            "supports_reasoning_preview": False,
             "status": "not_configured",
             "detail": "家庭 AI 服务尚未配置。",
             "capabilities": states,
@@ -115,6 +121,7 @@ def project_member_safe_ai_status(
         )
     )
     primary_llm: FamilyModelCapabilityBinding | None = None
+    fast_llm: FamilyModelCapabilityBinding | None = None
     for binding in bindings:
         capability = binding.capability.value
         if capability not in states:
@@ -136,6 +143,8 @@ def project_member_safe_ai_status(
             if binding.variant_key == "primary":
                 primary_llm = binding
                 states["llm"] = "available" if binding.enabled else "unavailable"
+            elif binding.variant_key == "fast":
+                fast_llm = binding
             continue
         if binding.enabled:
             states[capability] = "available"
@@ -146,6 +155,20 @@ def project_member_safe_ai_status(
         and primary_llm is not None
         and isinstance(primary_llm.options_json, dict)
         and primary_llm.options_json.get("supports_vision") is True
+    )
+    (
+        available_thinking_tiers,
+        default_thinking_tier,
+        supports_reasoning_preview,
+    ) = compute_member_thinking_capabilities(
+        primary_enabled=bool(enabled and primary_llm is not None),
+        primary_provider_profile_id=primary_llm.provider_profile_id if primary_llm is not None else None,
+        primary_requested_model=primary_llm.requested_model if primary_llm is not None else "",
+        primary_options=primary_llm.options_json if primary_llm is not None else None,
+        fast_enabled=bool(fast_llm is not None and fast_llm.enabled),
+        fast_provider_profile_id=fast_llm.provider_profile_id if fast_llm is not None else None,
+        fast_requested_model=fast_llm.requested_model if fast_llm is not None else "",
+        fast_options=fast_llm.options_json if fast_llm is not None else None,
     )
     if enabled:
         status: Literal["ready", "not_configured", "disabled", "degraded"] = "ready"
@@ -161,6 +184,9 @@ def project_member_safe_ai_status(
         "configured": True,
         "enabled": enabled,
         "supports_vision": supports_vision,
+        "available_thinking_tiers": available_thinking_tiers,
+        "default_thinking_tier": default_thinking_tier,
+        "supports_reasoning_preview": supports_reasoning_preview,
         "status": status,
         "detail": detail,
         "capabilities": states,

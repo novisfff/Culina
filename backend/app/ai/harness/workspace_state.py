@@ -26,6 +26,7 @@ class WorkspaceRunState(TypedDict, total=False):
     client_message_id: str | None
     client_run_id: str | None
     quick_task: str | None
+    thinking_tier: str
     subject: dict[str, Any]
     orchestrator_profile: dict[str, Any]
     run_id: str

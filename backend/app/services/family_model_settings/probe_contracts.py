@@ -46,7 +46,21 @@ def silence_wav() -> bytes:
     return buffer.getvalue()
 
 
-def llm_probe(binding: ResolvedCapabilityBinding) -> tuple[str, dict[str, Any]]:
+def _is_openai_max_completion_tokens_model(model_name: str) -> bool:
+    base = str(model_name or '').strip().lower()
+    base = base.rsplit('/', 1)[-1] if '/' in base else base
+    return base in {'o1', 'o3', 'o4', 'gpt-5', 'gpt-6'} or base.startswith(
+        ('o1-', 'o1.', 'o3-', 'o3.', 'o4-', 'o4.', 'gpt-5-', 'gpt-5.', 'gpt-6-', 'gpt-6.', 'codex-')
+    )
+
+
+def llm_probe(
+    binding: ResolvedCapabilityBinding,
+    *,
+    enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+    reasoning_summary: str | None = None,
+) -> tuple[str, dict[str, Any]]:
     # A short probe verifies the wire protocol, not the configured maximum length.
     cap = int(binding.options.get('max_output_tokens', 256))
     vision = bool(binding.options.get('supports_vision'))
@@ -54,15 +68,89 @@ def llm_probe(binding: ResolvedCapabilityBinding) -> tuple[str, dict[str, Any]]:
         content: list[dict[str, Any]] = [{'type': 'input_text', 'text': PROBE_TEXT}]
         if vision:
             content.append({'type': 'input_image', 'image_url': REFERENCE_IMAGE})
-        return 'responses', {'model': binding.requested_model, 'input': [{'role': 'user', 'content': content}],
-            'tools': [{'type': 'function', **TOOL}], 'tool_choice': {'type': 'function', 'name': TOOL['name']},
-            'max_output_tokens': cap, 'store': False}
+        payload: dict[str, Any] = {
+            'model': binding.requested_model,
+            'input': [{'role': 'user', 'content': content}],
+            'tools': [{'type': 'function', **TOOL}],
+            'tool_choice': {'type': 'function', 'name': TOOL['name']},
+            'max_output_tokens': cap,
+            'store': False,
+        }
+        if reasoning_effort:
+            reasoning_obj: dict[str, Any] = {'effort': reasoning_effort}
+            if reasoning_summary and reasoning_effort not in {'none', 'no_think'}:
+                reasoning_obj['summary'] = reasoning_summary
+            payload['reasoning'] = reasoning_obj
+        return 'responses', payload
     content = [{'type': 'text', 'text': PROBE_TEXT}]
     if vision:
         content.append({'type': 'image_url', 'image_url': {'url': REFERENCE_IMAGE}})
-    return 'chat/completions', {'model': binding.requested_model, 'messages': [{'role': 'user', 'content': content}],
+    token_cap_key = (
+        'max_completion_tokens'
+        if binding.adapter_kind != 'dashscope' and _is_openai_max_completion_tokens_model(binding.requested_model)
+        else 'max_tokens'
+    )
+    payload = {
+        'model': binding.requested_model,
+        'messages': [{'role': 'user', 'content': content}],
         'tools': [{'type': 'function', 'function': TOOL}],
-        'tool_choice': {'type': 'function', 'function': {'name': TOOL['name']}}, 'max_tokens': cap}
+        'tool_choice': {'type': 'function', 'function': {'name': TOOL['name']}},
+        token_cap_key: cap,
+    }
+    if enable_thinking is not None:
+        payload['enable_thinking'] = enable_thinking
+    if reasoning_effort:
+        payload['reasoning_effort'] = reasoning_effort
+    return 'chat/completions', payload
+
+
+def inspect_llm_probe_reasoning(
+    binding: ResolvedCapabilityBinding,
+    response: ProviderResponse,
+) -> tuple[bool, bool]:
+    """Return (returns_reasoning_text, has_reasoning_tokens) from a 200 LLM probe."""
+    try:
+        body = response.json()
+    except Exception:
+        return False, False
+    if not isinstance(body, dict):
+        return False, False
+
+    usage = body.get('usage') if isinstance(body.get('usage'), dict) else {}
+    has_reasoning_tokens = False
+    for detail_key in ('output_tokens_details', 'completion_tokens_details'):
+        details = usage.get(detail_key)
+        if isinstance(details, dict):
+            val = details.get('reasoning_tokens')
+            if isinstance(val, int) and val > 0:
+                has_reasoning_tokens = True
+
+    if binding.adapter_kind != 'dashscope' and binding.options.get('runtime_protocol') == 'responses':
+        for item in body.get('output', []):
+            if not isinstance(item, dict) or item.get('type') != 'reasoning':
+                continue
+            for summary_part in item.get('summary') or []:
+                if isinstance(summary_part, dict) and str(summary_part.get('text') or '').strip():
+                    return True, has_reasoning_tokens
+            for content_part in item.get('content') or []:
+                if isinstance(content_part, dict) and str(content_part.get('text') or '').strip():
+                    return True, has_reasoning_tokens
+        return False, has_reasoning_tokens
+
+    choices = body.get('choices')
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        message = choices[0].get('message')
+        if isinstance(message, dict):
+            for key in ('reasoning_content', 'reasoning'):
+                val = message.get(key)
+                if isinstance(val, str) and val.strip():
+                    return True, has_reasoning_tokens
+            text = message.get('content')
+            if isinstance(text, str) and '<think>' in text and '</think>' in text:
+                inner = text.split('<think>', 1)[1].split('</think>', 1)[0].strip()
+                if inner:
+                    return True, has_reasoning_tokens
+    return False, has_reasoning_tokens
 
 
 def image_probe(binding: ResolvedCapabilityBinding) -> tuple[str, dict[str, Any]]:

@@ -36,6 +36,13 @@ class AIConversationVisibilityRequest(BaseModel):
     visibility: AIConversationVisibility
 
 
+AiThinkingTier = Literal["fast", "standard", "deep"]
+
+
+class AIConversationThinkingTierRequest(BaseModel):
+    thinking_tier: AiThinkingTier
+
+
 class AIRecommendationOut(BaseModel):
     id: str
     family_id: str
@@ -54,6 +61,9 @@ class AIStatusResponse(BaseModel):
     configured: bool
     enabled: bool
     supports_vision: bool = False
+    available_thinking_tiers: list[AiThinkingTier] = Field(default_factory=list)
+    default_thinking_tier: AiThinkingTier = "standard"
+    supports_reasoning_preview: bool = False
     status: Literal["ready", "not_configured", "disabled", "degraded"]
     detail: str
     capabilities: dict[
@@ -107,6 +117,7 @@ class GenerateRecipeDraftResponse(BaseModel):
 AIMessageRole = Literal["user", "assistant", "system"]
 AIMessagePartType = Literal[
     "text",
+    "reasoning",
     "image",
     "result_card",
     "draft",
@@ -234,6 +245,7 @@ class AIChatRequest(BaseModel):
     quick_task: str | None = Field(default=None, max_length=80)
     subject: AISubjectIn | None = None
     attachments: list[AIChatAttachmentIn] = Field(default_factory=list, max_length=6)
+    thinking_tier: AiThinkingTier | None = None
     persist_history: bool = True
 
     @model_validator(mode="after")
@@ -628,6 +640,7 @@ class AIMessagePartDTO(BaseModel):
     status: str | None = None
     responded_at: datetime | None = None
     text: str | None = None
+    duration_ms: int | None = None
     image: AIMessageImageDTO | None = None
     card: AIResultCardDTO | None = None
     draft: AITaskDraftDTO | None = None

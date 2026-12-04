@@ -168,6 +168,8 @@ async function invokeAiMethod(method: typeof CAPABILITY_METHODS[number]) {
       return aiApi.getAiConversations();
     case 'updateAiConversationVisibility':
       return aiApi.updateAiConversationVisibility('conversation-1', 'family');
+    case 'updateAiConversationThinkingTier':
+      return aiApi.updateAiConversationThinkingTier('conversation-1', 'deep');
     case 'chatAi':
       return aiApi.chatAi({ message: '你好' });
     case 'retryAiRun':
@@ -231,6 +233,7 @@ async function invokeAiStream(method: typeof STREAM_METHODS[number]) {
 const CAPABILITY_METHODS = [
   'getAiConversations',
   'updateAiConversationVisibility',
+  'updateAiConversationThinkingTier',
   'chatAi',
   'retryAiRun',
   'getAiMessages',
@@ -497,12 +500,13 @@ describe('aiApi', () => {
   });
 
   it.each(CAPABILITY_METHODS)('%s sends both recipe-cook capabilities', async (method) => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(method === 'chatAi' || method === 'retryAiRun' || method === 'respondAiHumanInput' ? emptyChatResponse : method === 'getAiConversations' ? [] : method === 'getAiMessages' ? [] : method === 'getPendingAiApprovals' ? [] : method === 'updateAiConversationVisibility' ? {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(method === 'chatAi' || method === 'retryAiRun' || method === 'respondAiHumanInput' ? emptyChatResponse : method === 'getAiConversations' ? [] : method === 'getAiMessages' ? [] : method === 'getPendingAiApprovals' ? [] : method === 'updateAiConversationVisibility' || method === 'updateAiConversationThinkingTier' ? {
       id: 'conversation-1',
       owner_user_id: 'user-1',
       owner_display_name: '小林',
       visibility: 'family',
       is_owner: true,
+      context: { thinking_tier: 'deep' },
     } : method === 'recordAiRecommendationSelection' || method === 'createAiInventoryOperationDraft' ? emptyChatResponse.message : { status: 'ok' }));
 
     await invokeAiMethod(method);

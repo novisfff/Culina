@@ -141,7 +141,9 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const current = state.messagesById[messageId];
     const index = current.parts.findIndex((part) => part.id === partId);
     if (index < 0) return withIntegrityError(state, `unknown part id: ${partId}`);
-    if (current.parts[index]?.type !== 'text') return withIntegrityError(state, `part.delta target is not text: ${partId}`);
+    if (current.parts[index]?.type !== 'text' && current.parts[index]?.type !== 'reasoning') {
+      return withIntegrityError(state, `part.delta target is not text or reasoning: ${partId}`);
+    }
     const nextState = replaceMessage(state, messageId, (message) => {
       const parts = message.parts.map((part, partIndex) => partIndex === index ? { ...part, text: `${part.text ?? ''}${delta}` } : part);
       return { ...message, content: aggregateText(parts), content_type: 'parts', parts };
@@ -186,7 +188,13 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const terminalMessage = messageFromPayload(event.payload?.message);
     const status = typeof event.payload?.status === 'string' ? event.payload.status : undefined;
     const nextState = replaceMessage(state, messageId, (message) => {
-      const next = terminalMessage ?? (status ? { ...message, status } : message);
+      const base = terminalMessage ?? (status ? { ...message, status } : message);
+      const closedParts = base.parts.map((part) => (
+        part.type === 'reasoning' && part.status === 'thinking'
+          ? { ...part, status: 'done' }
+          : part
+      ));
+      const next = { ...base, parts: closedParts };
       const content = aggregateText(next.parts);
       return content ? { ...next, content, content_type: 'parts' } : next;
     });

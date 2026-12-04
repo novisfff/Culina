@@ -143,8 +143,8 @@ def reduce_message_snapshot(
         if index < 0:
             raise TimelineIntegrityError(f"unknown part id: {timeline_event.part_id}")
         part = current[index]
-        if part.get("type") != "text":
-            raise TimelineIntegrityError("part.delta target is not a text part")
+        if part.get("type") not in {"text", "reasoning"}:
+            raise TimelineIntegrityError("part.delta target is not a text or reasoning part")
         delta = timeline_event.payload.get("delta")
         if not isinstance(delta, str):
             raise TimelineIntegrityError("part.delta missing text delta")
@@ -170,7 +170,13 @@ def reduce_message_snapshot(
         current[index] = next_part
         return current
 
-    if event_type in {"message.status", "run.terminal"}:
+    if event_type == "message.status":
+        return current
+
+    if event_type == "run.terminal":
+        for part in current:
+            if part.get("type") == "reasoning" and part.get("status") == "thinking":
+                part["status"] = "done"
         return current
 
     raise TimelineIntegrityError(f"unknown timeline event type: {event_type}")

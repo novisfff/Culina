@@ -9,6 +9,7 @@ function isNearThreadBottom(node: HTMLElement) {
 
 function partScrollKey(part: AiMessagePart) {
   if (part.type === 'text') return `${part.id}:text:${part.text?.length ?? 0}`;
+  if (part.type === 'reasoning') return `${part.id}:reasoning:${part.status ?? ''}:${part.text?.length ?? 0}`;
   if (part.type === 'run_activity' && part.activity) {
     return `${part.id}:activity:${part.activity.id}:${part.activity.status}:${part.activity.user_message.length}`;
   }

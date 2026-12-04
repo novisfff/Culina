@@ -38,6 +38,13 @@ function cloneBinding<T extends FamilyModelBindingDraft>(binding: T): T {
   if (binding.capability === 'stt') {
     return { ...binding, hotwords: [...binding.hotwords] };
   }
+  if (binding.capability === 'llm') {
+    return {
+      ...binding,
+      supports_reasoning_effort: Boolean(binding.supports_reasoning_effort),
+      reasoning_profile: binding.reasoning_profile ? { ...binding.reasoning_profile } : null,
+    };
+  }
   return { ...binding };
 }
 
@@ -52,6 +59,8 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       billing_scheme_key: 'llm-split-v1',
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
+      supports_reasoning_effort: false,
+      reasoning_profile: null,
       prompt_cache_enabled: true,
       runtime_protocol: 'chat_completions',
     },
@@ -64,6 +73,8 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       billing_scheme_key: 'llm-split-v1',
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
+      supports_reasoning_effort: false,
+      reasoning_profile: null,
       prompt_cache_enabled: true,
       runtime_protocol: 'chat_completions',
     },
@@ -76,6 +87,8 @@ function emptyBindings(): FamilyModelBindingDraft[] {
       billing_scheme_key: 'llm-split-v1',
       max_output_tokens: DEFAULT_LLM_OUTPUT_TOKENS,
       supports_vision: false,
+      supports_reasoning_effort: false,
+      reasoning_profile: null,
       prompt_cache_enabled: true,
       runtime_protocol: 'chat_completions',
     },

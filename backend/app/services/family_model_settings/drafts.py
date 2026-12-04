@@ -41,6 +41,11 @@ from app.schemas.family_model_settings import (
     DEFAULT_RERANK_CANDIDATES,
     FamilyModelConfigDraftPayload,
     FamilyModelPriceRateRequest,
+    LlmBindingDraft,
+    LlmReasoningProfile,
+)
+from app.services.family_model_settings.reasoning_profile import (
+    reasoning_profile_target_fingerprint,
 )
 from app.services.family_model_settings.credentials import (
     FamilyModelCredentialCipher,
@@ -83,7 +88,14 @@ _WRITE_ONLY_DRAFT_KEYS = frozenset(
 
 _ACTIVE_BINDING_OPTION_FIELDS: Mapping[ModelUsageCapability, frozenset[str]] = {
     ModelUsageCapability.LLM: frozenset(
-        {"max_output_tokens", "supports_vision", "prompt_cache_enabled", "runtime_protocol"}
+        {
+            "max_output_tokens",
+            "supports_vision",
+            "supports_reasoning_effort",
+            "reasoning_profile",
+            "prompt_cache_enabled",
+            "runtime_protocol",
+        }
     ),
     ModelUsageCapability.IMAGE_GENERATION: frozenset({"image_size", "response_format"}),
     ModelUsageCapability.STT: frozenset({"language_hint", "hotwords"}),
@@ -441,6 +453,8 @@ def _default_binding_record(
             {
                 "max_output_tokens": DEFAULT_LLM_OUTPUT_TOKENS,
                 "supports_vision": False,
+                "supports_reasoning_effort": False,
+                "reasoning_profile": None,
                 "prompt_cache_enabled": True,
                 "runtime_protocol": "chat_completions",
             }
@@ -1249,6 +1263,18 @@ def _active_runtime_baseline(
     return payload, tuple(normalized_binding_rows)
 
 
+def _strip_none_values(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _strip_none_values(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_strip_none_values(item) for item in value]
+    return value
+
+
 def _baseline_validated_binding(
     binding: FamilyModelCapabilityBinding,
     *,
@@ -1305,9 +1331,10 @@ def _baseline_validated_binding(
     if not isinstance(billing_scheme_key, str):
         billing_scheme_key = _DEFAULT_BILLING_SCHEMES[capability]
     options = {
-        key: value
+        key: _strip_none_values(value)
         for key, value in (normalized or {}).items()
         if key in _ACTIVE_BINDING_OPTION_FIELDS.get(capability, frozenset())
+        and value is not None
     }
     identity_checksum = _binding_identity_checksum(
         capability=capability,
@@ -2560,3 +2587,74 @@ def profile_is_referenced_by_active_binding(
         )
         is not None
     )
+
+
+def persist_probed_llm_reasoning_profile(
+    db: Session,
+    *,
+    family_id: str,
+    actor_user_id: str,
+    variant_key: str,
+    reasoning_profile: Mapping[str, object],
+    idempotency_key: str,
+    cipher: FamilyModelCredentialCipher,
+    network_policy: ProviderNetworkPolicy,
+) -> int | None:
+    """Persist a probed LLM reasoning profile into the matching draft & active revision.
+
+    If the draft moved concurrently to a different provider/model/protocol or the
+    reasoning toggle was turned off, returns None without overwriting newer edits.
+    """
+
+    validated_profile = LlmReasoningProfile.model_validate(reasoning_profile)
+    settings = lock_family_model_settings(db, family_id=family_id)
+    draft = get_config_draft(db, family_id=family_id)
+    if draft is not None:
+        base_payload, _ = _safe_payload_from_raw(draft.payload_json)
+        current_version = draft.draft_version_number
+    elif settings is not None:
+        base_payload, _ = _active_runtime_baseline(db, settings=settings)
+        current_version = 0
+    else:
+        return None
+
+    updated_bindings: list[object] = []
+    matched = False
+    for item in base_payload.bindings:
+        if (
+            isinstance(item, LlmBindingDraft)
+            and item.variant_key == variant_key
+            and item.enabled
+            and item.supports_reasoning_effort
+        ):
+            expected_fp = reasoning_profile_target_fingerprint(
+                provider_profile_id=item.provider_profile_id,
+                requested_model=item.requested_model,
+                runtime_protocol=item.runtime_protocol,
+                supports_reasoning_effort=item.supports_reasoning_effort,
+            )
+            if expected_fp == validated_profile.target_fingerprint:
+                matched = True
+                updated_bindings.append(
+                    item.model_copy(update={"reasoning_profile": validated_profile})
+                )
+                continue
+        updated_bindings.append(item)
+
+    if not matched:
+        return None
+
+    updated_payload = base_payload.model_copy(update={"bindings": updated_bindings})
+    snapshot = save_config_draft(
+        db,
+        SaveConfigDraftCommand(
+            family_id=family_id,
+            actor_user_id=actor_user_id,
+            base_draft_version_number=current_version,
+            idempotency_key=idempotency_key,
+            payload=updated_payload.model_dump(mode="json", exclude_none=True),
+        ),
+        cipher=cipher,
+        network_policy=network_policy,
+    )
+    return snapshot.draft_version_number
