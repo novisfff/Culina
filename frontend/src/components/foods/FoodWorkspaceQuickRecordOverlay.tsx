@@ -1,47 +1,35 @@
-import type { Dispatch, SetStateAction } from 'react';
-import type { MealType, RecordMealTarget } from '../../api/types';
-import { getFoodCoverAsset } from '../../lib/ui';
-import { MealQuickRecordView, type MealQuickRecordViewProps } from '../../features/meals/MealQuickRecordView';
-import { canSubmitWithCandidateResolution } from '../../features/meals/MealComposerModel';
-import type { FoodQuickRecordState } from './FoodQuickRecordState';
+import type { MealType, Recipe, RecordMealTarget } from '../../api/types';
+import { MealQuickRecordView } from '../../features/meals/MealQuickRecordView';
+import {
+  buildMealQuickRecordViewProps,
+  type CompactMealRecordState,
+} from '../../features/meals/useCompactMealRecordController';
 
 type Props = {
-  record: FoodQuickRecordState | null;
-  recipes: Parameters<typeof getFoodCoverAsset>[1];
+  record: CompactMealRecordState<undefined> | null;
+  recipes: Recipe[];
   dateOptions: string[];
   isRecording?: boolean;
-  setRecord: Dispatch<SetStateAction<FoodQuickRecordState | null>>;
+  onClose: () => void;
+  onDateChange: (date: string) => void;
+  onMealTypeChange: (mealType: MealType) => void;
+  onTargetChange: (target: RecordMealTarget, selectedCandidateId?: string | null) => void;
   onSubmit: () => void;
 };
 
 export function FoodWorkspaceQuickRecordOverlay(props: Props) {
-  const record = props.record;
-  if (!record) return null;
-  const update = (patch: Partial<FoodQuickRecordState>) => props.setRecord((current) => current ? { ...current, ...patch } : current);
-  const viewProps: MealQuickRecordViewProps = {
-    open: true,
-    prefilledFood: {
-      food_id: record.food.id,
-      name: record.food.name,
-      cover: getFoodCoverAsset(record.food, props.recipes) ?? null,
-      servings: 1,
-    },
-    date: record.date,
-    mealType: record.mealType,
+  if (!props.record) return null;
+  const viewProps = buildMealQuickRecordViewProps({
+    record: props.record,
+    recipes: props.recipes,
     dateOptions: props.dateOptions,
-    candidates: record.candidates,
-    selectedCandidateId: record.selectedCandidateId,
-    candidateMode: record.candidateMode,
-    target: record.target,
-    busy: record.busy || Boolean(props.isRecording),
-    submitDisabled: !canSubmitWithCandidateResolution(record.candidateResolution),
-    error: record.error,
+    isSubmitting: props.isRecording,
     overlayRootClassName: 'food-workspace-overlay-root',
-    onClose: () => { if (!record.busy) props.setRecord(null); },
-    onDateChange: (date) => update({ date, target: { kind: 'new' }, selectedCandidateId: null, candidateMode: 'none', candidates: [], candidateResolution: { status: 'loading' }, targetTouchedByUser: false, error: null }),
-    onMealTypeChange: (mealType: MealType) => update({ mealType, target: { kind: 'new' }, selectedCandidateId: null, candidateMode: 'none', candidates: [], candidateResolution: { status: 'loading' }, targetTouchedByUser: false, error: null }),
-    onTargetChange: (target: RecordMealTarget, selectedCandidateId) => update({ target, selectedCandidateId: selectedCandidateId ?? (target.kind === 'existing' ? target.meal_log_id : null), targetTouchedByUser: true, error: null }),
+    onClose: props.onClose,
+    onDateChange: props.onDateChange,
+    onMealTypeChange: props.onMealTypeChange,
+    onTargetChange: props.onTargetChange,
     onSubmit: props.onSubmit,
-  };
+  });
   return <MealQuickRecordView {...viewProps} />;
 }
