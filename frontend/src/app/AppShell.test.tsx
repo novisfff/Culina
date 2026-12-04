@@ -452,4 +452,55 @@ describe('AppShell mobile keyboard layout', () => {
       rafSpy.mockRestore();
     }
   });
+
+  it('shows the canonical offline status banner only while offline', () => {
+    const originalOnLine = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    let online = true;
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      get: () => online,
+    });
+    try {
+      renderAppShell(<div>主内容</div>);
+      expect(screen.queryByText(/当前处于离线查看模式/)).toBeNull();
+
+      act(() => {
+        online = false;
+        window.dispatchEvent(new Event('offline'));
+      });
+      const bannerText = screen.getByText(/当前处于离线查看模式/);
+      expect(bannerText.closest('[role="status"]')).not.toBeNull();
+
+      act(() => {
+        online = true;
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(screen.queryByText(/当前处于离线查看模式/)).toBeNull();
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(navigator, 'onLine', originalOnLine);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).onLine;
+      }
+    }
+  });
+
+  it('uses floating offline banner class on mobile AI view so fixed AI page cannot cover it', () => {
+    const originalOnLine = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      get: () => false,
+    });
+    try {
+      renderAppShell(<div>AI 对话</div>, 'ai', true);
+      const banner = screen.getByText(/当前处于离线查看模式/).closest('[role="status"]');
+      expect(banner?.classList.contains('app-offline-banner-floating')).toBe(true);
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(navigator, 'onLine', originalOnLine);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).onLine;
+      }
+    }
+  });
 });

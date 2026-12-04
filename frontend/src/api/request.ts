@@ -1,3 +1,7 @@
+import {
+  clearServiceWorkerApiCaches,
+  syncServiceWorkerFamilyScope,
+} from '../lib/serviceWorkerBridge';
 import { removeStorage } from '../lib/storage';
 import {
   publishAuthCookieTransition,
@@ -84,6 +88,7 @@ export function clearAuthenticatedSession() {
   }
   authToken = null;
   authIdentity = null;
+  void clearServiceWorkerApiCaches();
   authSessionListeners.forEach((listener) => listener(null));
 }
 
@@ -196,6 +201,14 @@ export async function refreshAuthSession(
   return refreshPromise;
 }
 
+function isAbortError(reason: unknown): boolean {
+  return (
+    reason instanceof Error && reason.name === 'AbortError'
+  ) || (
+    typeof DOMException !== 'undefined' && reason instanceof DOMException && reason.name === 'AbortError'
+  );
+}
+
 async function fetchWithAccessToken(
   path: string,
   init: RequestInit,
@@ -209,11 +222,42 @@ async function fetchWithAccessToken(
     headers.set('Authorization', `Bearer ${accessToken}`);
   }
 
-  return fetch(apiUrl(path), {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  try {
+    return await fetch(apiUrl(path), {
+      ...init,
+      headers,
+      credentials: 'include',
+    });
+  } catch (reason) {
+    if (isAbortError(reason)) {
+      throw reason;
+    }
+    const method = (init.method ?? 'GET').toUpperCase();
+    const isWriteMethod = method !== 'GET' && method !== 'HEAD';
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      throw new ApiError({
+        status: 0,
+        detail: isWriteMethod
+          ? '当前处于离线状态，无法保存更改，请联网后重试。'
+          : '当前处于离线状态，暂无已缓存的最新数据，请联网后重试。',
+        path,
+        payload: { offline: true },
+      });
+    }
+    const isBrowserGenericNetworkError =
+      reason instanceof TypeError &&
+      /^(failed to fetch|load failed|networkerror)/i.test(reason.message.trim());
+    if (isWriteMethod && isBrowserGenericNetworkError && !path.startsWith('/api/auth/')) {
+      throw new ApiError({
+        status: 0,
+        detail: '网络连接失败，暂时无法保存更改，请稍后重试。',
+        path,
+        payload: { networkError: true },
+      });
+    }
+    throw reason;
+  }
 }
 
 function assertResponseIdentity(
@@ -232,6 +276,14 @@ export function assertAuthorizedResponseIdentity(response: Response): void {
   }
 }
 
+function extractFamilyIdFromIdentity(identity: string | null): string | null {
+  if (!identity) return null;
+  const sepIndex = identity.indexOf(':');
+  if (sepIndex < 0) return null;
+  const familyId = identity.slice(sepIndex + 1).trim();
+  return familyId.length > 0 ? familyId : null;
+}
+
 export async function authorizedFetch(
   path: string,
   init: RequestInit = {},
@@ -245,6 +297,13 @@ export async function authorizedFetch(
   if (response.status === 401 && tokenUsed && canRefreshAfterUnauthorized(path)) {
     if (authToken === tokenUsed) {
       await refreshAuthSession(behavior);
+    } else if (authIdentity) {
+      // Another concurrent request already rotated the token; re-sync SW family scope in case
+      // this late 401 arrived in the Service Worker before SET_FAMILY_SCOPE settled.
+      const currentFamilyId = extractFamilyIdFromIdentity(authIdentity);
+      if (currentFamilyId) {
+        void syncServiceWorkerFamilyScope(currentFamilyId);
+      }
     }
     tokenUsed = authToken;
     identityUsed = authIdentity;

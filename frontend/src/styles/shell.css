@@ -1154,3 +1154,45 @@
   font-size: var(--text-meta);
   font-weight: 600;
 }
+
+.app-content:has(> .app-offline-banner) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.app-offline-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1.45;
+  box-shadow: var(--shadow-sm);
+}
+
+.app-offline-banner-ai {
+  margin: var(--space-3) var(--space-4) 0;
+}
+
+.app-offline-banner-floating {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + var(--control-height-touch) + var(--space-4));
+  left: var(--space-4);
+  right: var(--space-4);
+  z-index: var(--z-notification);
+  margin: 0;
+  pointer-events: none;
+}
+
+.app-offline-banner-dot {
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--warning);
+}

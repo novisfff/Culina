@@ -83,6 +83,44 @@ def test_nginx_emits_browser_security_headers() -> None:
     assert "X-Frame-Options" in config
 
 
+def test_nginx_static_cache_locations_preserve_all_security_headers() -> None:
+    config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text()
+    required_security_headers = (
+        "add_header Content-Security-Policy",
+        "add_header Strict-Transport-Security",
+        "add_header Referrer-Policy",
+        "add_header Permissions-Policy",
+        "add_header X-Content-Type-Options",
+        "add_header X-Frame-Options",
+    )
+    expected_blocks = (
+        ("location = /sw.js {", 'add_header Cache-Control "no-cache, no-store, must-revalidate" always;'),
+        ("location = /sw-precache-manifest.json {", 'add_header Cache-Control "no-cache, no-store, must-revalidate" always;'),
+        ("location = /index.html {", 'add_header Cache-Control "no-cache" always;'),
+        ("location = /manifest.webmanifest {", 'add_header Cache-Control "no-cache" always;'),
+        (
+            r'location ~* "^/assets/.*-[A-Za-z0-9_-]{8,}\.(?:js|css)$" {',
+            'add_header Cache-Control "public, max-age=31536000, immutable";',
+        ),
+        ("location /assets/ {", 'add_header Cache-Control "public, max-age=3600, must-revalidate";'),
+    )
+    for marker, expected_cache_control in expected_blocks:
+        start = config.index(marker)
+        end = config.index("\n    }", start)
+        block = config[start:end]
+        assert expected_cache_control in block, f"Missing expected Cache-Control in {marker}"
+        for header in required_security_headers:
+            assert f"{header} " in block and 'always;' in block, f"Missing {header} inside {marker}"
+    hashed_start = config.index(r'location ~* "^/assets/.*-[A-Za-z0-9_-]{8,}\.(?:js|css)$" {')
+    hashed_block = config[hashed_start:config.index("\n    }", hashed_start)]
+    assert "try_files $uri =404;" in hashed_block
+    assert 'immutable" always;' not in hashed_block
+    assets_start = config.index("location /assets/ {")
+    assets_block = config[assets_start:config.index("\n    }", assets_start)]
+    assert "try_files $uri =404;" in assets_block
+    assert "immutable" not in assets_block
+
+
 def test_nginx_only_honors_forwarded_ips_from_an_explicit_trusted_proxy() -> None:
     config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text()
     compose = yaml.safe_load((REPOSITORY_ROOT / "deploy" / "docker-compose.yml").read_text())

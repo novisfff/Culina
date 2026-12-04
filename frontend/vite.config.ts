@@ -2,11 +2,16 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import bundleEntrypoints from './scripts/bundle-entrypoints.json';
 
-// The manifest builder is a Node ESM script so it can be tested independently of Vite.
+// The manifest builders are Node ESM scripts so they can be tested independently of Vite.
 import { viteFrontendHealthManifestPlugin } from './scripts/bundle-manifest.mjs';
+import { viteSwPrecacheManifestPlugin } from './scripts/sw-precache-manifest.mjs';
 
 export default defineConfig({
-  plugins: [react(), viteFrontendHealthManifestPlugin({ entryConfig: bundleEntrypoints })],
+  plugins: [
+    react(),
+    viteFrontendHealthManifestPlugin({ entryConfig: bundleEntrypoints }),
+    viteSwPrecacheManifestPlugin(),
+  ],
   build: {
     manifest: true,
     rollupOptions: {

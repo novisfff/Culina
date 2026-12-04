@@ -2,8 +2,8 @@
   "name": "Culina 家庭厨房",
   "short_name": "Culina",
   "description": "家庭菜谱、库存和每日饮食管理工具",
-  "theme_color": "#f28f60",
-  "background_color": "#fff7ef",
+  "theme_color": "#FAF8F5",
+  "background_color": "#FAF8F5",
   "display": "standalone",
   "start_url": "/",
   "icons": [
