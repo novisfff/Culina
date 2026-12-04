@@ -409,11 +409,6 @@
   color: rgba(140, 107, 75, 0.72);
 }
 
-.ui-media-placeholder-category svg {
-  width: clamp(28px, 34%, 56px);
-  stroke-width: 1.85;
-}
-
 .media-placeholder.state-loading::after {
   position: absolute;
   top: -42%;
@@ -471,6 +466,11 @@
   stroke-width: 1.65;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.ui-media-placeholder-category svg {
+  width: clamp(28px, 34%, 56px);
+  stroke-width: 1.85;
 }
 
 .media-placeholder.state-loading svg {

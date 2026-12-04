@@ -1890,7 +1890,7 @@
 }
 
 .ui-search-field input,
-.ui-search-field input.text-input {
+.ui-search-field .ui-search-field-input {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -1905,7 +1905,7 @@
   height: 100%;
 }
 
-.ui-search-field input.text-input:focus-visible {
+.ui-search-field .ui-search-field-input:focus-visible {
   border-color: transparent;
   outline: 0;
 }
@@ -1920,7 +1920,7 @@
 }
 
 .ui-search-field input::placeholder,
-.ui-search-field input.text-input::placeholder {
+.ui-search-field .ui-search-field-input::placeholder {
   color: var(--text-faint);
   font-weight: 600;
 }
@@ -2145,12 +2145,6 @@
   .ui-quantity-unit-select .ui-dropdown-select-trigger {
     min-height: var(--control-height-touch);
     height: var(--control-height-touch);
-  }
-
-  .ui-option-chip,
-  .ui-option-chip-group.size-small .ui-option-chip,
-  .ui-option-chip-group.size-medium .ui-option-chip {
-    min-height: var(--tap-min);
   }
 
   .ui-combobox-field input,
@@ -2556,11 +2550,13 @@
     height: 44px;
     flex-basis: 44px;
   }
+}
 
-.ui-option-chip,
+@media (max-width: 1023px), (pointer: coarse) {
+  .ui-option-chip,
   .ui-option-chip-group.size-small .ui-option-chip,
   .ui-option-chip-group.size-medium .ui-option-chip {
-    min-height: 44px;
+    min-height: var(--tap-min);
   }
 }
 

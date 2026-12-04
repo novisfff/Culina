@@ -28,6 +28,13 @@
   box-shadow: none;
 }
 
+.model-usage-ledger .model-usage-back:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-warm);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
+}
+
 .model-usage-ledger .model-usage-header-main-row {
   align-items: center;
   gap: var(--space-5);

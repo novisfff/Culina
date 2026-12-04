@@ -61,6 +61,8 @@ describe('SearchField', () => {
 
     expect(onChange).toHaveBeenCalledWith('鸡蛋');
     expect(onClear).toHaveBeenCalled();
+    expect(input?.classList.contains('ui-search-field-input')).toBe(true);
+    expect(input?.classList.contains('text-input')).toBe(false);
     expect(view.querySelector('button[aria-label="清空搜索"] > span')?.getAttribute('aria-hidden')).toBe('true');
   });
 

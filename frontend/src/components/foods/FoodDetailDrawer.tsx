@@ -282,7 +282,6 @@ export function FoodDetailDrawer(props: Props) {
               {canArchiveFood ? (
                 <ActionButton
                   tone="danger-soft"
-                  size="compact"
                   type="button"
                   className="food-detail-archive-trigger"
                   onClick={() => setConfirmArchiveOpen(true)}

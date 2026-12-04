@@ -103,9 +103,9 @@ export function useAiThreadAutoScroll({
   }, [scheduleScrollToThreadBottom]);
 
   const scrollToBottomIfPinned = useCallback(() => {
-    if (!isPinnedToBottomRef.current) return;
+    if (!enabled || !isPinnedToBottomRef.current) return;
     scheduleScrollToThreadBottom();
-  }, [scheduleScrollToThreadBottom]);
+  }, [enabled, scheduleScrollToThreadBottom]);
 
   const pauseAutoScroll = useCallback(() => {
     cancelScheduledScrolls();
@@ -163,6 +163,7 @@ export function useAiThreadAutoScroll({
 
   useLayoutEffect(() => {
     if (!enabled) {
+      cancelScheduledScrolls();
       const node = threadScrollRef.current;
       if (node) {
         node.scrollTop = 0;
@@ -170,7 +171,7 @@ export function useAiThreadAutoScroll({
       return;
     }
     scheduleScrollToThreadBottom();
-  }, [enabled, resetKey, scheduleScrollToThreadBottom]);
+  }, [cancelScheduledScrolls, enabled, resetKey, scheduleScrollToThreadBottom]);
 
   useLayoutEffect(() => {
     if (!enabled || !activeOutputKey || !isPinnedToBottomRef.current) return;

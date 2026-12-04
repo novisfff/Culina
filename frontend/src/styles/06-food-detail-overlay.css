@@ -160,10 +160,8 @@
 }
 
 .food-detail-archive-trigger {
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: var(--text-xs);
-  border-radius: var(--radius-xs);
+  padding: 0 14px;
+  font-size: var(--text-meta);
 }
 
 .food-detail-section {

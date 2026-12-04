@@ -16,6 +16,7 @@ import {
   type IngredientSummaryViewModel,
   type ShoppingOverviewViewModel,
 } from './workspaceModel';
+import { normalizeCategoryFilterLabel } from './ingredientCategoryModel';
 import { businessDateKey } from '../../lib/date';
 import type { InventoryStorageFocus } from './ingredientWorkspaceForms';
 import type { InventoryEntryFilter } from './inventoryOverviewModel';
@@ -108,8 +109,9 @@ function matchesFoodPriorityCatalogFilters(
   search: string,
   categoryFilter: string,
 ): boolean {
-  const category = (row.food?.category || '').trim() || '未分类';
-  if (categoryFilter !== 'all' && category !== categoryFilter) {
+  const rawCategory = (row.food?.category || '').trim() || '未分类';
+  const category = normalizeCategoryFilterLabel(rawCategory);
+  if (categoryFilter !== 'all' && category !== normalizeCategoryFilterLabel(categoryFilter)) {
     return false;
   }
   const normalized = search.trim().toLowerCase();
@@ -121,6 +123,7 @@ function matchesFoodPriorityCatalogFilters(
   const notes = (row.food?.notes || '').toLowerCase();
   return (
     targetName.includes(normalized) ||
+    rawCategory.toLowerCase().includes(normalized) ||
     category.toLowerCase().includes(normalized) ||
     detail.includes(normalized) ||
     notes.includes(normalized)

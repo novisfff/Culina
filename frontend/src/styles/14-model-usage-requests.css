@@ -44,6 +44,12 @@
   color: var(--text-soft);
   box-shadow: none;
 }
+.model-usage-request-ledger .model-usage-request-page-back:hover {
+  border-color: var(--accent-line);
+  background: var(--surface-warm);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
+}
 .model-usage-request-ledger .model-usage-request-filters,
 .model-usage-request-ledger .model-usage-request-results {
   padding: var(--space-6);
