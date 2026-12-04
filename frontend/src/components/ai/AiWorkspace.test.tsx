@@ -1560,7 +1560,7 @@ describe('AiWorkspace pending approval restore', () => {
     const updatedMobileBody = mobileView.querySelector<HTMLElement>('.ai-message-assistant .ai-message-body') as HTMLElement;
     const updatedTextBlocks = Array.from(updatedMobileBody.querySelectorAll<HTMLElement>('.ai-message-text-block'));
     const updatedContinuationTextBlock = updatedTextBlocks.find((block) => block.textContent?.includes('接下来我继续整理第二份菜')) as HTMLElement;
-    const scriptActivityRows = Array.from(updatedMobileBody.querySelectorAll<HTMLElement>('.ai-run-activity'))
+    const scriptActivityRows = Array.from(updatedMobileBody.querySelectorAll<HTMLElement>('.ai-process-block'))
       .filter((activity) => activity.textContent?.includes('自动处理'));
     expect(scriptActivityRows.length).toBeGreaterThanOrEqual(1);
     const trailingScriptActivity = scriptActivityRows.at(-1) as HTMLElement;
@@ -1670,11 +1670,16 @@ describe('AiWorkspace pending approval restore', () => {
     await flushAsync();
     await flushAsync();
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
-    const activityText = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-run-activity')).map((item) => item.textContent).join('\n');
-    expect(activityText).toContain('餐食计划');
-    expect(activityText).toContain('调用「可用库存」');
-    expect(desktopView.querySelector('.ai-run-activity-toggle')).toBeNull();
-    expect(desktopView.querySelector('.ai-run-activity-detail')).toBeNull();
+    const processToggle = desktopView.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(processToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(processToggle.textContent).toContain('餐食计划');
+    expect(processToggle.textContent).toContain('完成 2 步处理');
+    await act(async () => {
+      processToggle.click();
+    });
+    const processText = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-block')).map((item) => item.textContent).join('\n');
+    expect(processText).toContain('餐食计划');
+    expect(processText).toContain('调用「可用库存」');
     rendered.unmount();
   });
 
@@ -2072,7 +2077,7 @@ describe('AiWorkspace pending approval restore', () => {
     await flushAsync();
     expect(rendered.container.textContent).toContain('餐食计划');
     expect(rendered.container.textContent).not.toContain('等待工具调用');
-    expect(rendered.container.querySelector('.ai-run-activity-row.kind-tool')).toBeNull();
+    expect(rendered.container.querySelector('.ai-process-step.kind-tool')).toBeNull();
     expect(rendered.container.querySelector('.ai-stream-progress-strip')).toBeNull();
     expect(rendered.container.querySelector<HTMLButtonElement>('.ai-send-button')?.getAttribute('aria-label')).toBe('中止生成');
     await act(async () => {
@@ -2343,7 +2348,7 @@ describe('AiWorkspace pending approval restore', () => {
     await advanceTimers(0);
     await advanceTimers(0);
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
-    const activity = desktopView.querySelector('.ai-run-activity') as HTMLElement;
+    const activity = desktopView.querySelector('.ai-process-block') as HTMLElement;
     expect(rendered.container.querySelectorAll('.ai-desktop-view .ai-message-assistant')).toHaveLength(1);
     expect(activity.textContent).toContain('正在处理：');
     expect(activity.textContent).toContain('餐食计划');
@@ -2357,31 +2362,27 @@ describe('AiWorkspace pending approval restore', () => {
     expect(markdown.compareDocumentPosition(draftCue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(desktopView.querySelector('.ai-run-progress-bar')).toBeNull();
     expect(desktopView.querySelector('.ai-run-tool-marquee')).toBeNull();
-    let activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    let activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['正在处理：餐食计划', '已完成：调用「可用库存」', '已生成「餐食计划确认表单」']);
     expect(activityRows[0]?.className).toContain('status-called');
     expect(activityRows[0]?.className).not.toContain('status-running');
     expect(activityRows[0]?.className).not.toContain('is-active');
-    expect(activityRows[0]?.querySelector('.ai-run-skill-icon')).not.toBeNull();
+    expect(activityRows[0]?.querySelector('.ai-process-step-icon.icon-skill')).not.toBeNull();
     await advanceTimers(1999);
-    activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['正在处理：餐食计划', '已完成：调用「可用库存」', '已生成「餐食计划确认表单」']);
     await advanceTimers(1);
-    activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['正在处理：餐食计划', '已完成：调用「可用库存」', '已生成「餐食计划确认表单」']);
     expect(activityRows[2]?.className).toContain('kind-draft');
-    expect(activityRows[2]?.querySelector('.ai-run-tool-icon.icon-form')).not.toBeNull();
+    expect(activityRows[2]?.querySelector('.ai-process-step-icon.icon-draft')).not.toBeNull();
     expect(activityRows[1]?.className).toContain('kind-tool');
-    expect(activityRows[1]?.querySelector('.ai-run-tool-icon.icon-tool')).not.toBeNull();
+    expect(activityRows[1]?.querySelector('.ai-process-step-icon.icon-completed')).not.toBeNull();
     expect(desktopView.textContent).not.toContain('meal_plan.create_draft');
-    expect(desktopView.querySelector('.ai-run-activity-toggle')).toBeNull();
-    expect(desktopView.querySelector('.ai-run-activity-detail')).toBeNull();
     expect(rendered.container.querySelector('.ai-stream-progress-strip')).toBeNull();
     expect(desktopView.querySelector('.ai-run-step-status')).toBeNull();
     expect(desktopView.querySelector('.ai-run-step-type')).toBeNull();
     expect(desktopView.textContent).not.toContain('复制执行日志');
-    expect(desktopView.textContent).not.toContain('展开执行细节');
-    expect(desktopView.textContent).not.toContain('收起执行细节');
     await act(async () => {
       resolveStream?.({
         conversation_id: 'conversation-1',
@@ -2417,14 +2418,21 @@ describe('AiWorkspace pending approval restore', () => {
     });
     await advanceTimers(0);
     expect(rendered.container.textContent).toContain('已安排好晚餐。');
-    const settledActivityText = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-run-activity')).map((item) => item.textContent).join('\n');
+    const settledToggles = Array.from(desktopView.querySelectorAll<HTMLButtonElement>('.ai-process-toggle'));
+    expect(settledToggles).toHaveLength(2);
+    expect(settledToggles.every((button) => button.getAttribute('aria-expanded') === 'false')).toBe(true);
+    for (const button of settledToggles) {
+      await act(async () => {
+        button.click();
+      });
+    }
+    const settledActivityText = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-block')).map((item) => item.textContent).join('\n');
     expect(settledActivityText).toContain('已完成：');
     expect(settledActivityText).not.toContain('已完成：餐食计划');
     expect(settledActivityText).toContain('餐食计划');
     expect(settledActivityText).toContain('已完成：调用「可用库存」');
     expect(settledActivityText).toContain('已生成「餐食计划确认表单」');
     expect(desktopView.textContent).not.toContain('正在准备待确认草稿');
-    expect(desktopView.querySelector('.ai-run-activity-detail')).toBeNull();
     rendered.unmount();
   });
 
@@ -2745,6 +2753,179 @@ describe('AiWorkspace pending approval restore', () => {
 
     expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input')?.value).toBe('新会话首条消息');
     expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')?.textContent).toContain('消息发送失败');
+    rendered.unmount();
+  });
+
+  it('clears queued steer feedback and renders inline steer notice once steer run_activity arrives', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    let emitTimeline: ((event: AiTimelineEvent) => void) | undefined;
+    let streamedRunId = 'agent_run-steer-live';
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      streamedRunId = payload.client_run_id ?? streamedRunId;
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      emitTimeline = handlers?.onTimelineEvent;
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-steer-live');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      return new Promise<AiChatResponse>(() => undefined);
+    });
+    vi.spyOn(api, 'steerAiRun').mockResolvedValue({
+      outcome: 'queued',
+      steer: { id: 'steer-1', content: '不要放香菜' },
+      run: {
+        id: streamedRunId,
+        agent_key: 'meal_plan_agent',
+        intent: 'meal_plan',
+        status: 'running',
+        model: 'rules',
+        created_at: '2026-12-04T00:00:00Z',
+      },
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '安排今晚晚餐');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    changeInput(textarea, '不要放香菜');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-composer-steer-note')?.textContent).toContain('补充指令已加入队列');
+
+    await act(async () => {
+      emitTimeline?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'part-steer-consumed',
+            type: 'run_activity',
+            activity: {
+              id: 'evt-steer-consumed',
+              run_id: streamedRunId,
+              type: 'steer',
+              internal_code: 'run.steer_consumed',
+              user_message: '已接收 1 条补充说明，正在按最新要求继续',
+              status: 'completed',
+              created_at: '2026-12-04T00:00:02Z',
+              payload: {
+                count: 1,
+                steers: [{ content: '不要放香菜' }],
+              },
+            },
+          },
+        },
+        {
+          conversation_id: 'conversation-1',
+          run_id: streamedRunId,
+          message_id: 'message-steer-live',
+          part_id: 'part-steer-consumed',
+        },
+      ));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-composer-steer-note')).toBeNull();
+    const steerNotice = rendered.container.querySelector<HTMLElement>('.ai-desktop-view .ai-steer-notice');
+    expect(steerNotice?.textContent).toContain('已采纳运行中补充');
+    expect(steerNotice?.textContent).toContain('「不要放香菜」');
+    rendered.unmount();
+  });
+
+  it('clears queued steer feedback on a brand-new pending conversation when steer run_activity arrives with server conversation id', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    let emitTimeline: ((event: AiTimelineEvent) => void) | undefined;
+    let streamedRunId = 'agent_run-new-steer';
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      streamedRunId = payload.client_run_id ?? streamedRunId;
+      emitTimeline = handlers?.onTimelineEvent;
+      const serverConversationId = 'conversation-created-by-server';
+      const assistant = assistantMessageForRun(serverConversationId, streamedRunId, 'message-new-steer');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: serverConversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      return new Promise<AiChatResponse>(() => undefined);
+    });
+    vi.spyOn(api, 'steerAiRun').mockResolvedValue({
+      outcome: 'queued',
+      steer: { id: 'steer-new-1', content: '偏清淡' },
+      run: {
+        id: streamedRunId,
+        agent_key: 'meal_plan_agent',
+        intent: 'meal_plan',
+        status: 'running',
+        model: 'rules',
+        created_at: '2026-12-04T00:00:00Z',
+      },
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement;
+    changeInput(textarea, '安排今晚晚餐');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    changeInput(textarea, '偏清淡');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-composer-steer-note')?.textContent).toContain('补充指令已加入队列');
+
+    await act(async () => {
+      emitTimeline?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'part-new-steer-consumed',
+            type: 'run_activity',
+            activity: {
+              id: 'evt-new-steer-consumed',
+              run_id: streamedRunId,
+              type: 'steer',
+              internal_code: 'run.steer_consumed',
+              user_message: '已接收 1 条补充说明，正在按最新要求继续',
+              status: 'completed',
+              created_at: '2026-12-04T00:00:02Z',
+              payload: { count: 1, steers: [{ content: '偏清淡' }] },
+            },
+          },
+        },
+        {
+          conversation_id: 'conversation-created-by-server',
+          run_id: streamedRunId,
+          message_id: 'message-new-steer',
+          part_id: 'part-new-steer-consumed',
+        },
+      ));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-composer-steer-note')).toBeNull();
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-steer-notice')?.textContent).toContain('「偏清淡」');
     rendered.unmount();
   });
 });

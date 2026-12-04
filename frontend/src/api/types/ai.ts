@@ -674,6 +674,15 @@ export interface AiRun {
   created_at: string;
 }
 
+export interface AiRunEventSteerPreview {
+  content?: string;
+}
+
+export interface AiRunEventPayload {
+  count?: number;
+  steers?: AiRunEventSteerPreview[];
+}
+
 export interface AiRunEvent {
   id: string;
   run_id: string;
@@ -682,6 +691,7 @@ export interface AiRunEvent {
   user_message: string;
   status: AiRunEventStatus;
   created_at: string;
+  payload?: AiRunEventPayload | null;
 }
 
 export interface AiRunCancellationResponse {

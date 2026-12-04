@@ -511,12 +511,25 @@ class WorkspaceOrchestratorAgent:
                         if count == 1
                         else f"已接收 {count} 条运行中补充指令，正在调整当前方案"
                     )
+                    steer_previews: list[dict[str, str]] = []
+                    for item in consumed_steers[:5]:
+                        content = str(item.get("content") or "").strip()
+                        if not content:
+                            continue
+                        if len(content) > 120:
+                            content = f"{content[:119]}…"
+                        steer_previews.append({"content": content})
+                    steer_payload: dict[str, Any] = {
+                        "count": count,
+                        "steers": steer_previews,
+                    }
                     try:
                         context.emit_progress(
                             "steer",
                             "run.steer_consumed",
                             msg,
                             status="completed",
+                            payload=steer_payload,
                         )
                         if context.db.in_transaction():
                             if context.db.new or context.db.dirty or context.db.deleted:

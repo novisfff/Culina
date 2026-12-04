@@ -2259,6 +2259,7 @@ class WorkspaceHarnessRunner:
             event_id = str(data.get("id") or create_id("ai_run_event"))
             event = self.db.get(AIRunEvent, event_id)
             is_new_event = event is None
+            event_payload = dict(data["payload"]) if isinstance(data.get("payload"), dict) else {}
             if is_new_event:
                 event = AIRunEvent(
                     id=event_id,
@@ -2269,7 +2270,7 @@ class WorkspaceHarnessRunner:
                     internal_code=str(data.get("internal_code") or "progress"),
                     user_message=str(data.get("user_message") or ""),
                     status=str(data.get("status") or "running"),
-                    payload={},
+                    payload=event_payload,
                     created_at=utcnow(),
                 )
                 self.db.add(event)
@@ -2279,6 +2280,8 @@ class WorkspaceHarnessRunner:
                 event.internal_code = str(data.get("internal_code") or event.internal_code or "progress")
                 event.user_message = str(data.get("user_message") or event.user_message or "")
                 event.status = str(data.get("status") or event.status or "running")
+                if event_payload:
+                    event.payload = event_payload
             serialized_event = serialize_ai_run_event(event)
             message_id = self._live_message_id(state, data)
             part = {

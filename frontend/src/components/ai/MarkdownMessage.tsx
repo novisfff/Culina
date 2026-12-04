@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 function CodeBlock({ className, children, ...props }: { className?: string; children: ReactNode }) {
   const [copied, setCopied] = useState(false);
@@ -67,13 +67,64 @@ function CodeBlock({ className, children, ...props }: { className?: string; chil
   );
 }
 
-function inlineMarkdown(value: string): ReactNode[] {
+/**
+ * Stabilize incomplete inline Markdown syntax on the active trailing block
+ * while streaming so users don't see raw `**` / `` ` `` / `~~` / `[text](url`
+ * flicker before closing tokens arrive.
+ */
+export function stabilizeStreamingInline(value: string): string {
+  if (!value) return value;
+  let result = value;
+
+  // Replace an incomplete trailing markdown link `[label](https://...` with plain label.
+  result = result.replace(/\[([^\]\n]+)\]\([^\s)\n]*$/, '$1');
+
+  // If there is an odd number of backticks, close the trailing inline code span
+  // unless the line ends with a lone opening backtick.
+  const backticks = result.match(/`/g)?.length ?? 0;
+  if (backticks % 2 === 1) {
+    if (result.endsWith('`')) {
+      result = result.slice(0, -1);
+    } else {
+      result = `${result}\``;
+    }
+    // Don't auto-close bold/strikethrough inside an unclosed code span.
+    return result;
+  }
+
+  // Mask completed inline code spans when counting outer ** / ~~ markers.
+  const outsideCode = result.replace(/`[^`]*`/g, '');
+  const boldMarkers = outsideCode.match(/\*\*/g)?.length ?? 0;
+  if (boldMarkers % 2 === 1) {
+    if (result.endsWith('**')) {
+      result = result.slice(0, -2);
+    } else if (result.endsWith('*') && !result.endsWith('**')) {
+      result = `${result}*`;
+    } else {
+      result = `${result}**`;
+    }
+  }
+
+  const strikeMarkers = outsideCode.match(/~~/g)?.length ?? 0;
+  if (strikeMarkers % 2 === 1) {
+    if (result.endsWith('~~')) {
+      result = result.slice(0, -2);
+    } else {
+      result = `${result}~~`;
+    }
+  }
+
+  return result;
+}
+
+function inlineMarkdown(value: string, stabilize = false): ReactNode[] {
+  const source = stabilize ? stabilizeStreamingInline(value) : value;
   const nodes: ReactNode[] = [];
   const pattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|~~[^~]+~~|\[[^\]]+\]\([^\s)]+\))/g;
   let cursor = 0;
   let match: RegExpExecArray | null;
-  while ((match = pattern.exec(value))) {
-    if (match.index > cursor) nodes.push(value.slice(cursor, match.index));
+  while ((match = pattern.exec(source))) {
+    if (match.index > cursor) nodes.push(source.slice(cursor, match.index));
     const token = match[0];
     if (token.startsWith('`')) nodes.push(<code key={`${match.index}-code`}>{token.slice(1, -1)}</code>);
     else if (token.startsWith('**') || token.startsWith('__')) nodes.push(<strong key={`${match.index}-strong`}>{token.slice(2, -2)}</strong>);
@@ -86,7 +137,7 @@ function inlineMarkdown(value: string): ReactNode[] {
     }
     cursor = match.index + token.length;
   }
-  if (cursor < value.length) nodes.push(value.slice(cursor));
+  if (cursor < source.length) nodes.push(source.slice(cursor));
   return nodes;
 }
 
@@ -126,116 +177,264 @@ function parseTableSeparator(line: string): TableAlign[] | null {
   return aligns;
 }
 
-function isTableStart(lines: string[], index: number) {
+function isTableStart(lines: string[], index: number, isStreaming: boolean) {
   if (index + 1 >= lines.length) return false;
   if (!lines[index].includes('|')) return false;
   const headerCells = splitTableRow(lines[index]);
+  if (headerCells.length === 0) return false;
   const aligns = parseTableSeparator(lines[index + 1]);
-  return Boolean(aligns && headerCells.length > 0 && aligns.length === headerCells.length);
+  if (aligns && aligns.length === headerCells.length) return true;
+  // While streaming, treat a partially typed separator line at the end of the
+  // document (e.g. `| ---` or `| --- | --`) as a table start so the header
+  // doesn't jump between <p> and <table>.
+  if (
+    isStreaming
+    && index + 1 === lines.length - 1
+    && /^\s*\|?[\s:|-]+$/.test(lines[index + 1])
+    && lines[index + 1].includes('-')
+  ) {
+    return true;
+  }
+  return false;
 }
 
-function renderMarkdownBlocks(text: string): ReactNode[] {
+export type MarkdownBlock =
+  | { key: string; kind: 'code'; startIndex: number; language: string; code: string; raw: string }
+  | { key: string; kind: 'table'; startIndex: number; headers: string[]; aligns: TableAlign[]; rows: string[][]; raw: string }
+  | { key: string; kind: 'heading'; startIndex: number; level: 1 | 2 | 3 | 4 | 5 | 6; text: string; raw: string }
+  | { key: string; kind: 'hr'; startIndex: number; raw: string }
+  | { key: string; kind: 'quote'; startIndex: number; text: string; raw: string }
+  | { key: string; kind: 'list'; startIndex: number; ordered: boolean; items: Array<{ lineIndex: number; text: string }>; raw: string }
+  | { key: string; kind: 'paragraph'; startIndex: number; text: string; raw: string };
+
+export function parseMarkdownBlocks(text: string, isStreaming = false): MarkdownBlock[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const blocks: ReactNode[] = [];
+  const blocks: MarkdownBlock[] = [];
   let index = 0;
   while (index < lines.length) {
+    const startIndex = index;
     const line = lines[index];
-    if (!line.trim()) { index += 1; continue; }
-    if (line.startsWith('```')) {
-      const language = line.slice(3).trim();
-      const code: string[] = [];
+    if (!line.trim()) {
       index += 1;
-      while (index < lines.length && !lines[index].startsWith('```')) code.push(lines[index++]);
-      if (index < lines.length) index += 1;
-      blocks.push(<CodeBlock key={`code-${index}`} className={language ? `language-${language}` : undefined}>{`${code.join('\n')}\n`}</CodeBlock>);
       continue;
     }
-    if (isTableStart(lines, index)) {
-      const tableKey = `table-${index}`;
-      const headers = splitTableRow(lines[index]);
-      const aligns = parseTableSeparator(lines[index + 1]) ?? [];
-      index += 2;
-      const bodyRows: string[][] = [];
-      while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
-        bodyRows.push(splitTableRow(lines[index]));
+    if (line.startsWith('```')) {
+      const language = line.slice(3).trim();
+      const codeLines: string[] = [];
+      index += 1;
+      while (index < lines.length && !lines[index].startsWith('```')) {
+        codeLines.push(lines[index]);
         index += 1;
       }
-      blocks.push(
-        <div key={tableKey} className="ai-markdown-table-wrap">
-          <table className="ai-markdown-table">
-            <thead>
-              <tr>
-                {headers.map((cell, cellIndex) => (
-                  <th key={`${tableKey}-h-${cellIndex}`} style={aligns[cellIndex] ? { textAlign: aligns[cellIndex] } : undefined}>
-                    {inlineMarkdown(cell)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            {bodyRows.length > 0 ? (
-              <tbody>
-                {bodyRows.map((row, rowIndex) => (
-                  <tr key={`${tableKey}-r-${rowIndex}`}>
-                    {headers.map((_, cellIndex) => (
-                      <td key={`${tableKey}-r-${rowIndex}-c-${cellIndex}`} style={aligns[cellIndex] ? { textAlign: aligns[cellIndex] } : undefined}>
-                        {inlineMarkdown(row[cellIndex] ?? '')}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            ) : null}
-          </table>
-        </div>,
-      );
+      if (index < lines.length) index += 1;
+      const code = `${codeLines.join('\n')}\n`;
+      blocks.push({
+        key: `code-${startIndex}`,
+        kind: 'code',
+        startIndex,
+        language,
+        code,
+        raw: lines.slice(startIndex, index).join('\n'),
+      });
+      continue;
+    }
+    if (isTableStart(lines, index, isStreaming)) {
+      const headers = splitTableRow(lines[index]);
+      const aligns = parseTableSeparator(lines[index + 1]) ?? headers.map(() => undefined);
+      index += 2;
+      const rows: string[][] = [];
+      while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
+        rows.push(splitTableRow(lines[index]));
+        index += 1;
+      }
+      blocks.push({
+        key: `table-${startIndex}`,
+        kind: 'table',
+        startIndex,
+        headers,
+        aligns,
+        rows,
+        raw: lines.slice(startIndex, index).join('\n'),
+      });
       continue;
     }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     if (heading) {
-      const Tag = `h${heading[1].length}` as keyof JSX.IntrinsicElements;
-      blocks.push(<Tag key={`heading-${index}`}>{inlineMarkdown(heading[2])}</Tag>);
+      const level = heading[1].length as 1 | 2 | 3 | 4 | 5 | 6;
+      blocks.push({
+        key: `heading-${startIndex}`,
+        kind: 'heading',
+        startIndex,
+        level,
+        text: heading[2],
+        raw: line,
+      });
       index += 1;
       continue;
     }
-    if (/^[-*_]{3,}\s*$/.test(line)) { blocks.push(<hr key={`hr-${index}`} />); index += 1; continue; }
-    if (/^>\s?/.test(line)) {
-      const quote: string[] = [];
-      while (index < lines.length && /^>\s?/.test(lines[index])) quote.push(lines[index++].replace(/^>\s?/, ''));
-      blocks.push(<blockquote key={`quote-${index}`}>{inlineMarkdown(quote.join('\n'))}</blockquote>);
+    if (/^[-*_]{3,}\s*$/.test(line)) {
+      blocks.push({
+        key: `hr-${startIndex}`,
+        kind: 'hr',
+        startIndex,
+        raw: line,
+      });
+      index += 1;
       continue;
     }
-    if (/^\s*[-*+]\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]\s+/.test(line);
-      const items: ReactNode[] = [];
+    if (/^>\s?/.test(line)) {
+      const quote: string[] = [];
+      while (index < lines.length && /^>\s?/.test(lines[index])) {
+        quote.push(lines[index].replace(/^>\s?/, ''));
+        index += 1;
+      }
+      blocks.push({
+        key: `quote-${startIndex}`,
+        kind: 'quote',
+        startIndex,
+        text: quote.join('\n'),
+        raw: lines.slice(startIndex, index).join('\n'),
+      });
+      continue;
+    }
+    if (/^\s*[-*+]\s+\S/.test(line) || /^\s*\d+[.)]\s+\S/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+\S/.test(line);
+      const items: Array<{ lineIndex: number; text: string }> = [];
       while (index < lines.length) {
         const item = ordered ? /^\s*\d+[.)]\s+(.+)$/.exec(lines[index]) : /^\s*[-*+]\s+(.+)$/.exec(lines[index]);
         if (!item) break;
-        items.push(<li key={`li-${index}`}>{inlineMarkdown(item[1])}</li>);
+        items.push({ lineIndex: index, text: item[1] });
         index += 1;
       }
-      blocks.push(ordered ? <ol key={`ol-${index}`}>{items}</ol> : <ul key={`ul-${index}`}>{items}</ul>);
-      continue;
+      if (items.length > 0) {
+        blocks.push({
+          key: `${ordered ? 'ol' : 'ul'}-${startIndex}`,
+          kind: 'list',
+          startIndex,
+          ordered,
+          items,
+          raw: lines.slice(startIndex, index).join('\n'),
+        });
+        continue;
+      }
     }
     const paragraph: string[] = [line];
     index += 1;
     while (
       index < lines.length
       && lines[index].trim()
-      && !isTableStart(lines, index)
-      && !/^(#{1,6})\s|^```|^\s*[-*+]\s+|^\s*\d+[.)]\s+|^>\s?/.test(lines[index])
+      && !isTableStart(lines, index, isStreaming)
+      && !/^(#{1,6})\s|^```|^\s*[-*+]\s+\S|^\s*\d+[.)]\s+\S|^>\s?/.test(lines[index])
     ) {
-      paragraph.push(lines[index++]);
+      paragraph.push(lines[index]);
+      index += 1;
     }
-    blocks.push(<p key={`p-${index}`}>{inlineMarkdown(paragraph.join('\n'))}</p>);
+    blocks.push({
+      key: `p-${startIndex}`,
+      kind: 'paragraph',
+      startIndex,
+      text: paragraph.join('\n'),
+      raw: lines.slice(startIndex, index).join('\n'),
+    });
   }
   return blocks;
 }
 
-export default function MarkdownMessage({ text }: { text: string }) {
-  const blocks = useMemo(() => renderMarkdownBlocks(text), [text]);
+const MarkdownBlockView = memo(function MarkdownBlockView({
+  block,
+  isStreamingTail,
+}: {
+  block: MarkdownBlock;
+  isStreamingTail: boolean;
+}) {
+  if (block.kind === 'code') {
+    return (
+      <CodeBlock className={block.language ? `language-${block.language}` : undefined}>
+        {block.code}
+      </CodeBlock>
+    );
+  }
+  if (block.kind === 'table') {
+    return (
+      <div className="ai-markdown-table-wrap">
+        <table className="ai-markdown-table">
+          <thead>
+            <tr>
+              {block.headers.map((cell, cellIndex) => (
+                <th key={`${block.key}-h-${cellIndex}`} style={block.aligns[cellIndex] ? { textAlign: block.aligns[cellIndex] } : undefined}>
+                  {inlineMarkdown(cell, isStreamingTail && block.rows.length === 0)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {block.rows.length > 0 ? (
+            <tbody>
+              {block.rows.map((row, rowIndex) => {
+                const isLastRow = isStreamingTail && rowIndex === block.rows.length - 1;
+                const activeCellIndex = Math.min(row.length, block.headers.length) - 1;
+                return (
+                  <tr key={`${block.key}-r-${rowIndex}`}>
+                    {block.headers.map((_, cellIndex) => (
+                      <td key={`${block.key}-r-${rowIndex}-c-${cellIndex}`} style={block.aligns[cellIndex] ? { textAlign: block.aligns[cellIndex] } : undefined}>
+                        {inlineMarkdown(row[cellIndex] ?? '', isLastRow && activeCellIndex >= 0 && cellIndex === activeCellIndex)}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          ) : null}
+        </table>
+      </div>
+    );
+  }
+  if (block.kind === 'heading') {
+    const Tag = `h${block.level}` as keyof JSX.IntrinsicElements;
+    return <Tag>{inlineMarkdown(block.text, isStreamingTail)}</Tag>;
+  }
+  if (block.kind === 'hr') {
+    return <hr />;
+  }
+  if (block.kind === 'quote') {
+    return <blockquote>{inlineMarkdown(block.text, isStreamingTail)}</blockquote>;
+  }
+  if (block.kind === 'list') {
+    const ListTag = block.ordered ? 'ol' : 'ul';
+    return (
+      <ListTag>
+        {block.items.map((item, itemIdx) => (
+          <li key={`li-${item.lineIndex}`}>
+            {inlineMarkdown(item.text, isStreamingTail && itemIdx === block.items.length - 1)}
+          </li>
+        ))}
+      </ListTag>
+    );
+  }
+  return <p>{inlineMarkdown(block.text, isStreamingTail)}</p>;
+}, (prev, next) => (
+  prev.isStreamingTail === next.isStreamingTail
+  && prev.block.key === next.block.key
+  && prev.block.raw === next.block.raw
+));
+
+export default function MarkdownMessage({
+  text,
+  isStreaming = false,
+}: {
+  text: string;
+  isStreaming?: boolean;
+}) {
+  const blocks = useMemo(() => parseMarkdownBlocks(text, isStreaming), [isStreaming, text]);
+  const lastIndex = blocks.length - 1;
   return (
     <div className="ai-message-markdown">
-      {blocks.map((node, index) => <Fragment key={index}>{node}</Fragment>)}
+      {blocks.map((block, idx) => (
+        <MarkdownBlockView
+          key={block.key}
+          block={block}
+          isStreamingTail={isStreaming && idx === lastIndex}
+        />
+      ))}
     </div>
   );
 }

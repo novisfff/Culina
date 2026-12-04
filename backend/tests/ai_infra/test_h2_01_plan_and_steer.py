@@ -1088,3 +1088,85 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
             ]
             self.assertEqual(len(reminder_notes), 1)
             self.assertEqual(reminder_notes[0].step_index, 4)
+
+    def test_steer_progress_payload_allowlist_and_dto_contract(self) -> None:
+        from app.ai.skills.base import SkillContext
+        from app.core.utils import utcnow
+        from app.models.domain import AIRunEvent
+        from app.schemas.ai import AIRunEventDTO
+        from app.services.serializers import serialize_ai_run_event
+
+        emitted: list[dict] = []
+        with self.SessionLocal() as db:
+            ctx = SkillContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-steer-payload",
+                run_id="run-steer-payload",
+                conversation=[],
+                current_message="安排晚餐",
+                tool_executor=None,  # type: ignore[arg-type]
+                stream_writer=emitted.append,
+            )
+            ctx.emit_progress(
+                "steer",
+                "run.steer_consumed",
+                "已接收运行中补充指令，正在调整当前方案",
+                status="completed",
+                payload={
+                    "count": 1,
+                    "steers": [{"content": "把周三改成两人份，不要香菜"}],
+                },
+            )
+        self.assertEqual(len(emitted), 1)
+        self.assertEqual(emitted[0]["data"]["payload"], {
+            "count": 1,
+            "steers": [{"content": "把周三改成两人份，不要香菜"}],
+        })
+
+        long_text = "超" * 150
+        steer_event = AIRunEvent(
+            id="evt-steer-safe",
+            family_id=self.family.id,
+            conversation_id="conv-steer-payload",
+            run_id="run-steer-payload",
+            type="steer",
+            internal_code="run.steer_consumed",
+            user_message="已接收运行中补充指令，正在调整当前方案",
+            status="completed",
+            payload={
+                "count": 2,
+                "secretInternal": "must-not-leak",
+                "steers": [
+                    {"content": "少放盐", "steerId": "internal-id", "tapeSeq": 9},
+                    {"content": long_text},
+                ],
+            },
+            created_at=utcnow(),
+        )
+        serialized_steer = serialize_ai_run_event(steer_event)
+        self.assertEqual(serialized_steer["payload"]["count"], 2)
+        self.assertNotIn("secretInternal", serialized_steer["payload"])
+        self.assertEqual(serialized_steer["payload"]["steers"][0], {"content": "少放盐"})
+        self.assertEqual(len(serialized_steer["payload"]["steers"][1]["content"]), 120)
+        self.assertTrue(serialized_steer["payload"]["steers"][1]["content"].endswith("…"))
+        dto = AIRunEventDTO.model_validate(serialized_steer)
+        self.assertEqual(dto.payload, serialized_steer["payload"])
+
+        tool_event = AIRunEvent(
+            id="evt-tool-private",
+            family_id=self.family.id,
+            conversation_id="conv-steer-payload",
+            run_id="run-steer-payload",
+            type="tool",
+            internal_code="inventory.read",
+            user_message="查询库存",
+            status="completed",
+            payload={"internalArgs": {"token": "do-not-expose"}},
+            created_at=utcnow(),
+        )
+        serialized_tool = serialize_ai_run_event(tool_event)
+        self.assertNotIn("payload", serialized_tool)
+        dto_tool = AIRunEventDTO.model_validate(serialized_tool)
+        self.assertIsNone(dto_tool.payload)

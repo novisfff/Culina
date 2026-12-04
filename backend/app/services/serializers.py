@@ -811,8 +811,30 @@ def serialize_ai_run_cancel_request(item: AIRunCancelRequest) -> dict:
     }
 
 
+def _serialize_public_run_event_payload(item: AIRunEvent) -> dict | None:
+    if item.type != "steer" or not isinstance(item.payload, dict):
+        return None
+    raw_steers = item.payload.get("steers")
+    steers: list[dict[str, str]] = []
+    if isinstance(raw_steers, list):
+        for entry in raw_steers[:5]:
+            if not isinstance(entry, dict):
+                continue
+            content = str(entry.get("content") or "").strip()
+            if not content:
+                continue
+            if len(content) > 120:
+                content = f"{content[:119]}…"
+            steers.append({"content": content})
+    raw_count = item.payload.get("count")
+    count = int(raw_count) if isinstance(raw_count, int) and raw_count > 0 else len(steers)
+    if count <= 0 and not steers:
+        return None
+    return {"count": count, "steers": steers}
+
+
 def serialize_ai_run_event(item: AIRunEvent) -> dict:
-    return {
+    result: dict = {
         "id": item.id,
         "run_id": item.run_id,
         "type": item.type,
@@ -821,6 +843,10 @@ def serialize_ai_run_event(item: AIRunEvent) -> dict:
         "status": item.status,
         "created_at": _utc_datetime(item.created_at),
     }
+    public_payload = _serialize_public_run_event_payload(item)
+    if public_payload is not None:
+        result["payload"] = public_payload
+    return result
 
 
 def serialize_ai_task_draft(item: AITaskDraft) -> dict:

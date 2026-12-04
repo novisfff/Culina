@@ -754,7 +754,7 @@ describe('MessageBubble run activity rendering', () => {
 
     const body = rendered.container.querySelector('.ai-message-body') as HTMLElement;
     const resultCard = body.querySelector('.ai-operation-result-card') as HTMLElement;
-    const activity = body.querySelector('.ai-run-activity') as HTMLElement;
+    const activity = body.querySelector('.ai-process-block') as HTMLElement;
     const trailingText = Array.from(body.querySelectorAll<HTMLElement>('.ai-message-text-block'))
       .find((block) => block.textContent?.includes('结果之后还有补充')) as HTMLElement;
     expect(activity.compareDocumentPosition(resultCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -791,12 +791,13 @@ describe('MessageBubble run activity rendering', () => {
       />,
     );
 
-    const row = rendered.container.querySelector<HTMLElement>('.ai-run-activity-row');
-    expect(row?.textContent).toContain('已取消这次任务');
-    expect(row?.textContent).not.toContain('执行失败');
-    expect(row?.textContent).not.toContain('调用「');
-    expect(row?.classList.contains('status-cancelled')).toBe(true);
-    expect(row?.className).not.toContain('danger');
+    const notice = rendered.container.querySelector<HTMLElement>('.ai-run-cancelled-notice');
+    expect(notice?.textContent).toContain('已取消这次任务');
+    expect(notice?.textContent).not.toContain('执行失败');
+    expect(notice?.textContent).not.toContain('调用「');
+    expect(notice?.classList.contains('status-cancelled')).toBe(true);
+    expect(notice?.className).not.toContain('danger');
+    expect(rendered.container.querySelector('.ai-process-block')).toBeNull();
     rendered.unmount();
   });
 
@@ -883,7 +884,7 @@ describe('MessageBubble run activity rendering', () => {
     await flushAsync();
     const messageBody = rendered.container.querySelector('.ai-message-body') as HTMLElement;
     const textBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-message-text-block'));
-    const activities = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-run-activity'));
+    const activities = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-process-block'));
     const approvalTitle = Array.from(messageBody.querySelectorAll('h3')).find((title) => title.textContent === '确认更新食材信息') as HTMLElement;
     const approvalPanel = approvalTitle.closest('.ai-approval-panel') as HTMLElement;
     expect(textBlocks).toHaveLength(2);
@@ -957,7 +958,13 @@ describe('MessageBubble run activity rendering', () => {
       ]),
     );
     await flushAsync();
-    let activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent).toContain('已完成 2 步处理');
+    await act(async () => {
+      toggle.click();
+    });
+    let activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['自动处理已完成', '已完成：调用「可用库存」']);
     expect(rendered.container.textContent).not.toContain('执行完成');
 
@@ -967,7 +974,13 @@ describe('MessageBubble run activity rendering', () => {
       { id: 'tool-completed-part', type: 'run_activity', activity: toolCompleted },
     ]));
     await flushAsync();
-    activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    const rerenderedToggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    if (rerenderedToggle.getAttribute('aria-expanded') === 'false') {
+      await act(async () => {
+        rerenderedToggle.click();
+      });
+    }
+    activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['自动处理已完成', '已完成：调用「可用库存」']);
     expect(rendered.container.textContent).not.toContain('执行完成');
     rendered.unmount();
@@ -1016,12 +1029,17 @@ describe('MessageBubble run activity rendering', () => {
       />,
     );
     await flushAsync();
-    const activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.textContent).toContain('已完成 3 步处理');
+    await act(async () => {
+      toggle.click();
+    });
+    const activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['已完成：调用「食物资料」', '已完成：调用「食物资料」', '已完成：调用「食物资料」']);
     rendered.unmount();
   });
 
-  it('marks running tool activity rows as active for the execution animation', async () => {
+  it('marks running tool activity rows as active and auto-collapses when completed', async () => {
     const toolRunning: AiRunEvent = {
       id: 'tool-running-active',
       run_id: 'run-active-tool',
@@ -1051,13 +1069,18 @@ describe('MessageBubble run activity rendering', () => {
     );
     const rendered = await renderWithQuery(renderMessage());
     await flushAsync();
-    let row = rendered.container.querySelector<HTMLElement>('.ai-run-activity-row');
+    let row = rendered.container.querySelector<HTMLElement>('.ai-process-step');
     expect(row?.className).toContain('is-active');
     expect(row?.className).toContain('kind-draft');
 
     await rendered.rerender(renderMessage({ ...toolRunning, status: 'completed', created_at: '2026-05-30T00:00:04Z' }));
     await flushAsync();
-    row = rendered.container.querySelector<HTMLElement>('.ai-run-activity-row');
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      toggle.click();
+    });
+    row = rendered.container.querySelector<HTMLElement>('.ai-process-step');
     expect(row?.className).not.toContain('is-active');
     rendered.unmount();
   });
@@ -1099,8 +1122,93 @@ describe('MessageBubble run activity rendering', () => {
       />,
     );
     await flushAsync();
-    const activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-summary .ai-run-activity-row'));
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      toggle.click();
+    });
+    const activityRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(activityRows.map((row) => row.textContent)).toEqual(['已生成「菜谱确认表单」', '已生成「菜谱确认表单」']);
+    rendered.unmount();
+  });
+
+  it('renders mid-run steer notices inline without wrench icons and tags steered user messages', async () => {
+    const steerEvent: AiRunEvent = {
+      id: 'evt-steer-inline',
+      run_id: 'run-steer',
+      type: 'steer',
+      internal_code: 'run.steer_consumed',
+      user_message: '已接收 1 条补充说明，正在按最新要求继续',
+      status: 'completed',
+      created_at: '2026-12-04T00:00:01Z',
+      payload: {
+        count: 1,
+        steers: [{ content: '不要放香菜，加一道清汤' }],
+      },
+    };
+    const rendered = await renderWithQuery(
+      <>
+        <MessageBubble
+          message={{
+            id: 'user-steer-msg',
+            conversation_id: 'conversation-1',
+            role: 'user',
+            content: '不要放香菜，加一道清汤',
+            content_type: 'parts',
+            parts: [{ id: 'user-steer-text', type: 'text', text: '不要放香菜，加一道清汤' }],
+            run_id: null,
+            status: 'completed',
+            metadata: { steer: true, steerRunId: 'run-steer' },
+            created_at: '2026-12-04T00:00:00Z',
+          }}
+          user={testUser}
+          onApprovalDecision={() => undefined}
+        />
+        <MessageBubble
+          message={{
+            id: 'assistant-steer-msg',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '好的，已调整为不放香菜并加上紫菜蛋花汤。',
+            content_type: 'parts',
+            parts: [
+              { id: 'part-reasoning', type: 'reasoning', text: '先查看当前库存。', status: 'done', duration_ms: 1400 },
+              {
+                id: 'part-tool',
+                type: 'run_activity',
+                activity: {
+                  id: 'evt-inv',
+                  run_id: 'run-steer',
+                  type: 'tool',
+                  internal_code: 'inventory.read_available_items',
+                  user_message: '调用「可用库存」',
+                  status: 'completed',
+                  created_at: '2026-12-04T00:00:00Z',
+                },
+              },
+              { id: 'part-steer', type: 'run_activity', activity: steerEvent },
+              { id: 'part-final-text', type: 'text', text: '好的，已调整为不放香菜并加上紫菜蛋花汤。' },
+            ],
+            run_id: 'run-steer',
+            status: 'completed',
+            metadata: {},
+            created_at: '2026-12-04T00:00:02Z',
+          }}
+          user={testUser}
+          onApprovalDecision={() => undefined}
+        />
+      </>,
+    );
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-message-steer-tag')?.textContent).toBe('运行中补充');
+    const processToggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle');
+    expect(processToggle?.textContent).toContain('已思考 1.4 秒 · 完成 1 步处理');
+    const steerNotice = rendered.container.querySelector<HTMLElement>('.ai-steer-notice');
+    expect(steerNotice?.textContent).toContain('已采纳运行中补充');
+    expect(steerNotice?.textContent).toContain('「不要放香菜，加一道清汤」');
+    expect(steerNotice?.textContent).not.toContain('已完成：');
+    expect(steerNotice?.querySelector('.icon-tool')).toBeNull();
     rendered.unmount();
   });
 });
@@ -1521,7 +1629,12 @@ describe('MessageBubble error recovery rendering', () => {
     );
     await flushAsync();
 
-    const rows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-run-activity-row')).map((row) => row.textContent);
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      toggle.click();
+    });
+    const rows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-step')).map((row) => row.textContent);
     expect(rows.some((text) => text?.includes('餐食计划'))).toBe(true);
     expect(rows.some((text) => text?.includes('购物清单'))).toBe(true);
     rendered.unmount();

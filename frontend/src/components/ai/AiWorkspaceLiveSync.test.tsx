@@ -1608,7 +1608,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     const markdownBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-message-markdown'));
     const paragraphs = markdownBlocks.flatMap((block) => Array.from(block.querySelectorAll('p')).map((item) => item.textContent));
     expect(paragraphs).toEqual(['我先查一下库存。', '库存看完了，推荐番茄鸡蛋面。']);
-    const activity = messageBody.querySelector('.ai-run-activity') as HTMLElement;
+    const activity = messageBody.querySelector('.ai-process-block') as HTMLElement;
     expect(markdownBlocks[0]?.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(activity.compareDocumentPosition(markdownBlocks[1] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await act(async () => {
@@ -1703,7 +1703,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     const markdownBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-message-markdown'));
     const paragraphs = markdownBlocks.flatMap((block) => Array.from(block.querySelectorAll('p')).map((item) => item.textContent));
     expect(paragraphs).toEqual(['我查', '到当前显示已过期的有 3 项。']);
-    const activity = messageBody.querySelector('.ai-run-activity') as HTMLElement;
+    const activity = messageBody.querySelector('.ai-process-block') as HTMLElement;
     expect(markdownBlocks[0]?.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(activity.compareDocumentPosition(markdownBlocks[1] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await act(async () => {
@@ -1827,7 +1827,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     const messageBody = rendered.container.querySelector('.ai-desktop-view .ai-message-assistant .ai-message-body') as HTMLElement;
     const textBlock = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-message-markdown'))
       .find((block) => block.textContent?.includes('我先把“白切鸡”整理成菜谱草稿')) as HTMLElement;
-    const scriptActivities = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-run-activity'))
+    const scriptActivities = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-process-block'))
       .filter((activity) => activity.textContent?.includes('自动处理'));
     expect(scriptActivities).toHaveLength(1);
     expect(textBlock.compareDocumentPosition(scriptActivities[0] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
