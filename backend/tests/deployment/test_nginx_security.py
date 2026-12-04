@@ -99,7 +99,7 @@ def test_nginx_static_cache_locations_preserve_all_security_headers() -> None:
         ("location = /index.html {", 'add_header Cache-Control "no-cache" always;'),
         ("location = /manifest.webmanifest {", 'add_header Cache-Control "no-cache" always;'),
         (
-            r"location ~* ^/assets/.*-[A-Za-z0-9_-]{8,}\.(?:js|css)$ {",
+            r'location ~* "^/assets/.*-[A-Za-z0-9_-]{8,}\.(?:js|css)$" {',
             'add_header Cache-Control "public, max-age=31536000, immutable";',
         ),
         ("location /assets/ {", 'add_header Cache-Control "public, max-age=3600, must-revalidate";'),
@@ -111,7 +111,7 @@ def test_nginx_static_cache_locations_preserve_all_security_headers() -> None:
         assert expected_cache_control in block, f"Missing expected Cache-Control in {marker}"
         for header in required_security_headers:
             assert f"{header} " in block and 'always;' in block, f"Missing {header} inside {marker}"
-    hashed_start = config.index(r"location ~* ^/assets/.*-[A-Za-z0-9_-]{8,}\.(?:js|css)$ {")
+    hashed_start = config.index(r'location ~* "^/assets/.*-[A-Za-z0-9_-]{8,}\.(?:js|css)$" {')
     hashed_block = config[hashed_start:config.index("\n    }", hashed_start)]
     assert "try_files $uri =404;" in hashed_block
     assert 'immutable" always;' not in hashed_block

@@ -394,4 +394,38 @@ describe('public/sw.js (Option A offline kitchen PWA)', () => {
     expect(staleRes.status).toBe(401);
     expect(await sw.caches.keys()).toContain('culina-api-fam-1');
   });
+
+  it('serializes cold-restart meta hydration before SET_FAMILY_SCOPE so pre-switch requests cannot poison the new family cache', async () => {
+    const sharedCaches = new MemoryCacheStorage();
+    const sw1 = bootServiceWorker(
+      async () => makeBasicResponse('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      sharedCaches,
+    );
+    await sw1.dispatchMessage({ type: 'SET_FAMILY_SCOPE', familyId: 'fam-a' });
+
+    // Cold-restarted SW whose first request arrives immediately before SET_FAMILY_SCOPE('fam-b').
+    let resolvePreSwitchFetch: ((res: Response) => void) | undefined;
+    const sw2 = bootServiceWorker(
+      async () =>
+        await new Promise<Response>((resolve) => {
+          resolvePreSwitchFetch = resolve;
+        }),
+      sharedCaches,
+    );
+
+    const preSwitchReq = sw2.dispatchFetch(new Request('https://culina.local/api/shopping-list')).responsePromise!;
+    const switchPromise = sw2.dispatchMessage({ type: 'SET_FAMILY_SCOPE', familyId: 'fam-b' });
+    await switchPromise;
+
+    resolvePreSwitchFetch?.(
+      makeBasicResponse(JSON.stringify([{ id: 'fam-a-secret' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await preSwitchReq;
+
+    expect(sharedCaches.stores.get('culina-api-fam-b')?.entries.size ?? 0).toBe(0);
+    expect(await sharedCaches.keys()).not.toContain('culina-api-fam-a');
+  });
 });

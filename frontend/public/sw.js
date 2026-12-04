@@ -84,19 +84,16 @@ async function readMetaValue(metaUrl) {
   }
 }
 
-async function getActiveFamilyScope() {
-  // Wait for any queued SET_FAMILY_SCOPE / CLEAR_API_CACHE / purge to finish first.
-  await scopeMutationQueue;
-  if (memoryFamilyId !== undefined) {
+function getActiveFamilyScope() {
+  // Serialize cold-start meta hydration with SET_FAMILY_SCOPE / CLEAR_API_CACHE so an in-flight
+  // pre-switch request can never inherit the post-switch familyId or epoch.
+  return enqueueScopeMutation(async () => {
+    if (memoryFamilyId === undefined) {
+      const stored = await readMetaValue(FAMILY_SCOPE_META_URL);
+      memoryFamilyId = normalizeFamilyId(stored && stored.familyId);
+    }
     return { familyId: memoryFamilyId, epoch: scopeEpoch };
-  }
-  const readEpoch = scopeEpoch;
-  const stored = await readMetaValue(FAMILY_SCOPE_META_URL);
-  // Guard against a concurrent SET_FAMILY_SCOPE or CLEAR_API_CACHE that ran during the async read.
-  if (scopeEpoch === readEpoch && memoryFamilyId === undefined) {
-    memoryFamilyId = normalizeFamilyId(stored && stored.familyId);
-  }
-  return { familyId: memoryFamilyId === undefined ? null : memoryFamilyId, epoch: scopeEpoch };
+  });
 }
 
 async function deleteApiCachesMatching(predicate) {
@@ -180,7 +177,8 @@ async function precacheShell() {
     if (!response.ok) return null;
     const manifest = await response.json();
     const manifestVersion = manifest && typeof manifest.version === 'string' ? manifest.version.trim() : '';
-    const version = manifestVersion || (SW_BUILD_VERSION !== '__CULINA_SW_VERSION__' ? SW_BUILD_VERSION : '');
+    const stampedVersion = /^__CULINA_/.test(SW_BUILD_VERSION) ? '' : SW_BUILD_VERSION;
+    const version = manifestVersion || stampedVersion;
     const assets = Array.isArray(manifest && manifest.assets)
       ? manifest.assets.filter((item) => typeof item === 'string' && item.startsWith('/'))
       : [];

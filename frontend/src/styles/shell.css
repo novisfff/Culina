@@ -1181,7 +1181,7 @@
 
 .app-offline-banner-floating {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + var(--space-3));
+  top: calc(env(safe-area-inset-top, 0px) + var(--control-height-touch) + var(--space-4));
   left: var(--space-4);
   right: var(--space-4);
   z-index: var(--z-notification);
