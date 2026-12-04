@@ -70,11 +70,13 @@ function safeGetItem(storage: StorageLike, key: string): string | null {
   }
 }
 
-function safeSetItem(storage: StorageLike, key: string, value: string): void {
+function safeSetItem(storage: StorageLike, key: string, value: string): boolean {
   try {
     storage.setItem(key, value);
+    return true;
   } catch {
     // Ignore quota / private-mode / disabled storage failures.
+    return false;
   }
 }
 
@@ -670,14 +672,19 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
         mealType: legacyScopedRead.bundle.session.mealType,
       });
       const targetRead = readCookSessionV3(storage, legacyTargetKey, now);
+      let migrated = targetRead.kind !== 'missing';
       if (targetRead.kind === 'missing') {
         const raw = safeGetItem(storage, legacyScopedKey);
-        if (raw != null) safeSetItem(storage, legacyTargetKey, raw);
+        if (raw != null) {
+          migrated = safeSetItem(storage, legacyTargetKey, raw);
+        }
       }
-      removeStorage(legacyScopedKey, storage);
-      migratedScopedDirectKey = true;
+      if (migrated) {
+        removeStorage(legacyScopedKey, storage);
+        migratedScopedDirectKey = true;
+      }
       if (legacyTargetKey === sessionKey) {
-        readResult = readCookSessionV3(storage, sessionKey, now);
+        readResult = migrated ? readCookSessionV3(storage, sessionKey, now) : legacyScopedRead;
       }
     } else if (legacyScopedRead.kind === 'expired' || legacyScopedRead.kind === 'invalid') {
       removeStorage(legacyScopedKey, storage);

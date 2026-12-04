@@ -376,4 +376,87 @@ describe('useAppNavigationState', () => {
       }
     }
   });
+
+  it('strips stale pre-reload overlay sentinel and workspace guard markers before child mount', () => {
+    window.history.replaceState(
+      { culinaOverlaySentinel: true, culinaWorkspaceGuard: 'family-model-settings:stale' },
+      '',
+      '/eat',
+    );
+    const { result } = renderHook(() => useAppNavigationState());
+    expect(result.current.state.primaryTab).toBe('eat');
+    expect(isOverlaySentinelState(window.history.state)).toBe(false);
+    expect(window.history.state?.culinaWorkspaceGuard).toBeUndefined();
+
+    // New modal still pushes its own sentinel after reload.
+    const remove = registerOverlayBackEntry({
+      id: 'post-reload-modal',
+      isBusy: () => false,
+      onClose: vi.fn(),
+    });
+    expect(isOverlaySentinelState(window.history.state)).toBe(true);
+    remove();
+  });
+
+  it('chains closeTask behind an in-flight sentinel cleanup pop instead of overshooting history', async () => {
+    const { result } = renderHook(() => useAppNavigationState());
+    act(() => result.current.navigate({ workspace: 'eat', view: 'discover' }));
+    act(() => result.current.navigate({ workspace: 'eat', view: 'food', foodId: 'food-11' }));
+
+    const removeChild = registerOverlayBackEntry({
+      id: 'child-modal',
+      isBusy: () => false,
+      onClose: vi.fn(),
+    });
+    expect(isOverlaySentinelState(window.history.state)).toBe(true);
+
+    // Unmount child modal first and flush its cleanup microtask so history.back() is in flight.
+    removeChild();
+    await Promise.resolve();
+
+    const goSpy = vi.spyOn(window.history, 'go');
+    act(() => result.current.closeTask());
+    // Must wait for the sentinel pop to settle and then call go(-1), never go(-2) on top of back().
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/eat');
+    });
+    expect(goSpy).toHaveBeenCalledWith(-1);
+    expect(goSpy).not.toHaveBeenCalledWith(-2);
+  });
+
+  it('replaces /family/ai-services to /family cleanly for non-Owner redirect even after child workspace guard mounts', async () => {
+    window.history.replaceState(null, '', '/family/ai-services');
+
+    function NonOwnerRedirectHarness() {
+      const navigation = useAppNavigationState();
+      useLayoutEffect(() => {
+        if (navigation.state.primaryTab === 'family' && navigation.state.family.view === 'aiServices') {
+          window.history.pushState(
+            { ...(window.history.state ?? {}), culinaWorkspaceGuard: 'family-model-settings:fam-1' },
+            '',
+            window.location.href,
+          );
+        }
+      }, [navigation.state.family.view, navigation.state.primaryTab]);
+
+      return (
+        <button
+          type="button"
+          onClick={() => navigation.navigate({ workspace: 'family', view: 'profile' }, null, { replace: true })}
+        >
+          非主理人跳转
+        </button>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(<NonOwnerRedirectHarness />);
+    expect(window.history.state?.culinaWorkspaceGuard).toBe('family-model-settings:fam-1');
+
+    await user.click(screen.getByRole('button', { name: '非主理人跳转' }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/family');
+      expect(window.history.state?.culinaWorkspaceGuard).toBeUndefined();
+    });
+  });
 });

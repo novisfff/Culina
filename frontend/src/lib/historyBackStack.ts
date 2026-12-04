@@ -32,6 +32,7 @@ const overlayStack: OverlayBackEntry[] = [];
 const taskBackGuards: Array<{ id: string; guard: TaskBackGuard }> = [];
 const consumedPopStateEvents = new WeakSet<PopStateEvent>();
 const pendingSyntheticNavPopCallbacks: Array<(() => void) | undefined> = [];
+const pendingAfterSentinelPopCallbacks: Array<() => void> = [];
 
 let activeCoordinatorCount = 0;
 let pendingSyntheticSentinelPops = 0;
@@ -113,26 +114,38 @@ function scheduleSyntheticSentinelCleanup(): void {
 }
 
 function handlePopStateCapture(event: PopStateEvent): void {
-  // 1. Consume synthetic navigation pops issued by closeTask / aiServices exit.
-  if (pendingSyntheticNavPopCallbacks.length > 0) {
-    const callback = pendingSyntheticNavPopCallbacks.shift();
+  // 1. Consume synthetic sentinel cleanup pops first if a sentinel cleanup history.back() was issued,
+  //    then drain any navigation transitions queued behind it, and re-push a sentinel if needed.
+  if (pendingSyntheticSentinelPops > 0) {
+    pendingSyntheticSentinelPops -= 1;
     consumedPopStateEvents.add(event);
     event.stopImmediatePropagation();
-    callback?.();
-    if (overlayStack.length > 0 && !isOverlaySentinelState(window.history.state)) {
+    if (pendingSyntheticSentinelPops === 0 && pendingAfterSentinelPopCallbacks.length > 0) {
+      const queued = pendingAfterSentinelPopCallbacks.splice(0);
+      for (const callback of queued) {
+        callback();
+      }
+    }
+    if (
+      pendingSyntheticSentinelPops === 0 &&
+      pendingSyntheticNavPopCallbacks.length === 0 &&
+      overlayStack.length > 0 &&
+      !isOverlaySentinelState(window.history.state)
+    ) {
       pushOverlaySentinel();
     }
     return;
   }
 
-  // 2. Consume synthetic sentinel cleanup pops; re-push if a new overlay opened before it settled.
-  if (pendingSyntheticSentinelPops > 0) {
-    pendingSyntheticSentinelPops -= 1;
+  // 2. Consume synthetic navigation pops issued by closeTask / aiServices exit.
+  if (pendingSyntheticNavPopCallbacks.length > 0) {
+    const callback = pendingSyntheticNavPopCallbacks.shift();
     consumedPopStateEvents.add(event);
     event.stopImmediatePropagation();
+    callback?.();
     if (
-      pendingSyntheticSentinelPops === 0 &&
       pendingSyntheticNavPopCallbacks.length === 0 &&
+      pendingSyntheticSentinelPops === 0 &&
       overlayStack.length > 0 &&
       !isOverlaySentinelState(window.history.state)
     ) {
@@ -178,19 +191,25 @@ export function expectSyntheticNavPop(onLanded?: () => void): () => void {
   };
 }
 
-export function hasPendingSyntheticNavPop(): boolean {
-  return pendingSyntheticNavPopCallbacks.length > 0;
+export function hasPendingSyntheticPop(): boolean {
+  return pendingSyntheticNavPopCallbacks.length > 0 || pendingSyntheticSentinelPops > 0;
 }
 
-export function chainOnPendingSyntheticNavPop(onLanded: () => void): boolean {
-  if (pendingSyntheticNavPopCallbacks.length === 0) return false;
-  const lastIndex = pendingSyntheticNavPopCallbacks.length - 1;
-  const previous = pendingSyntheticNavPopCallbacks[lastIndex];
-  pendingSyntheticNavPopCallbacks[lastIndex] = () => {
-    previous?.();
-    onLanded();
-  };
-  return true;
+export function chainOnPendingSyntheticPop(onLanded: () => void): boolean {
+  if (pendingSyntheticNavPopCallbacks.length > 0) {
+    const lastIndex = pendingSyntheticNavPopCallbacks.length - 1;
+    const previous = pendingSyntheticNavPopCallbacks[lastIndex];
+    pendingSyntheticNavPopCallbacks[lastIndex] = () => {
+      previous?.();
+      onLanded();
+    };
+    return true;
+  }
+  if (pendingSyntheticSentinelPops > 0) {
+    pendingAfterSentinelPopCallbacks.push(onLanded);
+    return true;
+  }
+  return false;
 }
 
 export function isPopStateConsumed(event: PopStateEvent): boolean {
@@ -215,6 +234,7 @@ export function activateHistoryBackStack(): () => void {
       window.removeEventListener('popstate', handlePopStateCapture, true);
       pendingSyntheticSentinelPops = 0;
       pendingSyntheticNavPopCallbacks.length = 0;
+      pendingAfterSentinelPopCallbacks.length = 0;
       if (sentinelRecheckTimer !== null) {
         clearTimeout(sentinelRecheckTimer);
         sentinelRecheckTimer = null;
@@ -328,6 +348,7 @@ export function resetHistoryBackStackForTests(): void {
   taskBackGuards.length = 0;
   pendingSyntheticSentinelPops = 0;
   pendingSyntheticNavPopCallbacks.length = 0;
+  pendingAfterSentinelPopCallbacks.length = 0;
   cleanupMicrotaskScheduled = false;
   if (sentinelRecheckTimer !== null) {
     clearTimeout(sentinelRecheckTimer);

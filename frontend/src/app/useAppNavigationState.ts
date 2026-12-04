@@ -10,10 +10,11 @@ import {
 } from './appNavigationModel';
 import { decodeUrlToNavigation, encodeNavigationToUrl } from './appUrlCodec';
 import {
+  OVERLAY_SENTINEL_KEY,
   activateHistoryBackStack,
-  chainOnPendingSyntheticNavPop,
+  chainOnPendingSyntheticPop,
   expectSyntheticNavPop,
-  hasPendingSyntheticNavPop,
+  hasPendingSyntheticPop,
   isOverlaySentinelState,
   isPopStateConsumed,
   runTaskBackGuards,
@@ -146,7 +147,21 @@ function canGoBackSteps(steps: number): boolean {
   return true;
 }
 
+function sanitizePreReloadHistoryMarkers(): void {
+  if (!hasWindowHistory()) return;
+  const raw = window.history.state;
+  if (!isRecord(raw)) return;
+  if (!isOverlaySentinelState(raw) && !hasWorkspaceGuard(raw)) return;
+  const cleaned = { ...raw };
+  delete cleaned[OVERLAY_SENTINEL_KEY];
+  delete cleaned.culinaWorkspaceGuard;
+  safeReplaceState(cleaned, `${window.location.pathname}${window.location.search}`);
+}
+
 function restoreNavigationState(): AppNavigationState {
+  // Strip any stale overlay sentinel or workspace guard left in history.state across a browser reload
+  // BEFORE any child component (such as FamilyModelSettingsWorkspace) mounts its fresh guard.
+  sanitizePreReloadHistoryMarkers();
   if (typeof window !== 'undefined' && typeof window.location !== 'undefined') {
     const decoded = decodeUrlToNavigation(window.location.pathname, window.location.search);
     if (!decoded.isRoot) {
@@ -191,13 +206,17 @@ export function useAppNavigationState(): AppNavigationService {
     writeJsonStorage(NAVIGATION_V2_KEY, persistedNavigationFromState(state));
   }, [state.primaryTab, state.eat.baseView, state.eat.discoverSection, state.ai.view, state.family.view]);
 
-  // Seed the initial history entry once on mount without clobbering any child workspace guard.
+  // Seed the initial history entry once on mount without clobbering a freshly-mounted child workspace guard.
   useLayoutEffect(() => {
     if (!hasWindowHistory()) return;
     const initialState = stateRef.current;
     const initialUrl = encodeNavigationToUrl(initialState);
     currentMetaRef.current = { url: initialUrl, depth: 0, parentUrl: null };
-    const existing = isRecord(window.history.state) ? window.history.state : {};
+    const existing = isRecord(window.history.state) ? { ...window.history.state } : {};
+    delete existing[OVERLAY_SENTINEL_KEY];
+    if (!(initialState.primaryTab === 'family' && initialState.family.view === 'aiServices')) {
+      delete existing.culinaWorkspaceGuard;
+    }
     const entryState = buildHistoryEntryState(initialUrl, initialState, sessionIdRef.current, 0, null);
     safeReplaceState({ ...existing, ...entryState }, initialUrl);
   }, []);
@@ -210,8 +229,8 @@ export function useAppNavigationState(): AppNavigationService {
     ) => {
       if (!hasWindowHistory()) return;
 
-      if (hasPendingSyntheticNavPop()) {
-        chainOnPendingSyntheticNavPop(() => {
+      if (hasPendingSyntheticPop()) {
+        chainOnPendingSyntheticPop(() => {
           syncHistoryForTransition(prevState, nextState, mode);
         });
         return;

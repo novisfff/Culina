@@ -6,9 +6,10 @@ import {
   OVERLAY_SENTINEL_KEY,
   RouteBackedOverlayScope,
   activateHistoryBackStack,
-  chainOnPendingSyntheticNavPop,
+  chainOnPendingSyntheticPop,
   expectSyntheticNavPop,
   getActiveOverlayBackDepth,
+  hasPendingSyntheticPop,
   isOverlaySentinelState,
   isPopStateConsumed,
   registerOverlayBackEntry,
@@ -203,14 +204,43 @@ describe('historyBackStack', () => {
     window.addEventListener('popstate', bubbleListener);
 
     expectSyntheticNavPop(() => order.push('first'));
-    expect(chainOnPendingSyntheticNavPop(() => order.push('second'))).toBe(true);
+    expect(hasPendingSyntheticPop()).toBe(true);
+    expect(chainOnPendingSyntheticPop(() => order.push('second'))).toBe(true);
 
     const event = simulateUserBackPop(null);
     expect(isPopStateConsumed(event)).toBe(true);
     expect(order).toEqual(['first', 'second']);
+    expect(hasPendingSyntheticPop()).toBe(false);
     expect(bubbleListener).not.toHaveBeenCalled();
 
     window.removeEventListener('popstate', bubbleListener);
+    release();
+  });
+
+  it('queues navigation transitions behind an in-flight sentinel cleanup history.back()', async () => {
+    const release = activateHistoryBackStack();
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {
+      // Simulate delayed async popstate.
+    });
+    const removeOverlay = registerOverlayBackEntry({
+      id: 'closing-overlay',
+      isBusy: () => false,
+      onClose: vi.fn(),
+    });
+    removeOverlay();
+    await Promise.resolve();
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(hasPendingSyntheticPop()).toBe(true);
+
+    const ranAfterCleanup = vi.fn();
+    expect(chainOnPendingSyntheticPop(ranAfterCleanup)).toBe(true);
+    expect(ranAfterCleanup).not.toHaveBeenCalled();
+
+    const cleanupPop = simulateUserBackPop(null);
+    expect(isPopStateConsumed(cleanupPop)).toBe(true);
+    expect(ranAfterCleanup).toHaveBeenCalledTimes(1);
+    expect(hasPendingSyntheticPop()).toBe(false);
+
     release();
   });
 
