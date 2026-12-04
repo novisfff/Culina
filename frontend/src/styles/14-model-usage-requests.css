@@ -132,14 +132,14 @@
 .model-usage-request-ledger .model-usage-request-columns,
 .model-usage-request-ledger .model-usage-request-record {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) minmax(120px, .9fr) minmax(0, 1.9fr) minmax(96px, .65fr) minmax(128px, .9fr);
+  grid-template-columns: minmax(150px, 1fr) minmax(120px, .9fr) minmax(0, 1.85fr) minmax(96px, .65fr) minmax(136px, .95fr);
   gap: var(--space-4) var(--space-5);
   padding: var(--space-4) var(--space-6);
   align-items: center;
 }
 .model-usage-request-ledger .is-personal .model-usage-request-columns,
 .model-usage-request-ledger .model-usage-request-record.is-personal {
-  grid-template-columns: minmax(150px, 1fr) minmax(120px, .9fr) minmax(0, 1.9fr) minmax(128px, .9fr);
+  grid-template-columns: minmax(150px, 1fr) minmax(120px, .9fr) minmax(0, 1.85fr) minmax(136px, .95fr);
 }
 .model-usage-request-ledger .model-usage-request-columns {
   background: var(--surface-muted);
@@ -206,6 +206,18 @@
 .model-usage-request-ledger .model-usage-request-record-statuses {
   gap: var(--space-2);
   flex-wrap: nowrap;
+}
+.model-usage-request-status-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.model-usage-request-status-badges .ui-status-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .model-usage-request-expand-button {
   display: inline-grid;
@@ -315,6 +327,9 @@
     grid-row: 4;
     justify-content: space-between;
     max-width: none;
+  }
+  .model-usage-request-ledger .model-usage-request-status-badges {
+    justify-content: flex-start;
   }
   .model-usage-request-ledger .model-usage-request-record-statuses .model-usage-request-expand-button {
     margin-left: auto;

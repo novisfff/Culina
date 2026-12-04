@@ -2705,7 +2705,7 @@
 
 .meal-record-result-rating .ui-star-rating-stars {
   width: 112px;
-  height: 32px;
+  height: var(--tap-min);
   font-size: var(--text-lg);
 }
 

@@ -43,9 +43,12 @@ export function StarRatingInput(props: StarRatingInputProps) {
   function updateRatingFromClientX(element: HTMLDivElement, clientX: number) {
     if (props.disabled) return;
     const rect = element.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     const nextRating = Math.max(Math.max(0.5, minRating), Math.round(ratio * 10) / 2);
-    props.onChange(String(nextRating));
+    if (nextRating !== rating) {
+      props.onChange(String(nextRating));
+    }
   }
 
   function updateRatingFromPointer(event: PointerEvent<HTMLDivElement>) {

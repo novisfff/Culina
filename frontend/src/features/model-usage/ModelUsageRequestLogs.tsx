@@ -85,10 +85,12 @@ function RequestLogEntry(props: {
           : <span>{pricingKnown ? '费用待确认' : '未定价'}</span>}
       </div> : null}
       <div className="model-usage-request-record-statuses">
-        {item.measurement_status === 'exact' && pricingKnown
-          ? <StatusBadge tone="success" className="model-usage-request-record-normal">已记录</StatusBadge> : null}
-        {item.measurement_status === 'estimated' ? <StatusBadge tone="neutral">估算用量</StatusBadge> : null}
-        {!familyItem && !pricingKnown ? <StatusBadge tone="warning">未定价</StatusBadge> : null}
+        <span className="model-usage-request-status-badges">
+          {item.measurement_status === 'exact' && pricingKnown
+            ? <StatusBadge tone="success" className="model-usage-request-record-normal">已记录</StatusBadge> : null}
+          {item.measurement_status === 'estimated' ? <StatusBadge tone="neutral">估算用量</StatusBadge> : null}
+          {!familyItem && !pricingKnown ? <StatusBadge tone="warning">未定价</StatusBadge> : null}
+        </span>
         <button
           type="button"
           className="model-usage-request-expand-button"

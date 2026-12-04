@@ -122,6 +122,7 @@ export function MealRecordResultBar(props: MealRecordResultBarProps) {
               const value = Number(rawValue);
               if (!Number.isFinite(value) || value < 0.5) return;
               if (props.isReverting || props.isRating || isSubmittingRating) return;
+              if (value === compactRating && value === lastCommittedRatingRef.current) return;
               const previous = lastCommittedRatingRef.current;
               setCompactRating(value);
               setIsSubmittingRating(true);
