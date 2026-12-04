@@ -1439,20 +1439,22 @@ export function AiWorkspace({
     ) {
       return;
     }
+    const originConversationKey = activeConversationKey;
     const clientRunId = `agent_run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const sendThinkingTier = availableThinkingTiers.length > 1 ? activeThinkingTier : undefined;
     setPlanFeedback('');
     try {
       await startRetryRun({
         runId,
-        conversationKey: activeConversationKey,
+        conversationKey: originConversationKey,
         client_run_id: clientRunId,
         thinking_tier: sendThinkingTier,
       });
     } catch (reason) {
       const isExpectedAbort = isAiStreamAbortReason(reason);
       const isInaccessible = isApiError(reason) && reason.status === 404;
-      if (!isExpectedAbort && !isInaccessible) {
+      const hasPersistedResult = hasSuccessfulOperationResultForRunRef.current(clientRunId);
+      if (!isExpectedAbort && !isInaccessible && !hasPersistedResult && activeConversationKeyRef.current === originConversationKey) {
         setPlanFeedback(`重试失败：${streamFailureMessage(reason)}`, 'danger');
       }
     }

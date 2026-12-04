@@ -3045,4 +3045,61 @@ describe('AiWorkspace pending approval restore', () => {
     expect(rendered.container.querySelector('.ai-desktop-view .ai-message-retry-btn')).not.toBeNull();
     rendered.unmount();
   });
+
+  it('does not leak retry failure banner across conversations when user switches away while retry is in flight', async () => {
+    const convA = conversation({ id: 'conversation-1', title: '会话 A' });
+    const convB = conversation({ id: 'conversation-2', title: '会话 B' });
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async (conversationId) => (
+      conversationId === 'conversation-1'
+        ? [
+          {
+            id: 'assistant-failed-a',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '会话 A 失败',
+            content_type: 'parts',
+            parts: [{ id: 'part-a', type: 'text', text: '会话 A 失败' }],
+            run_id: 'run-failed-a',
+            status: 'failed',
+            metadata: {},
+            created_at: '2026-12-04T00:00:01Z',
+          },
+        ]
+        : []
+    ));
+
+    let rejectRetry!: (reason: unknown) => void;
+    vi.spyOn(api, 'streamRetryAiRun').mockImplementation(() => new Promise<AiChatResponse>((_resolve, reject) => {
+      rejectRetry = reject;
+    }));
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[convA, convB]} isLoading={false} />);
+    await flushAsync();
+    await flushAsync();
+
+    const retryButton = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-message-retry-btn') as HTMLButtonElement;
+    await act(async () => {
+      retryButton.click();
+    });
+
+    const convBButton = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-desktop-view .ai-conversation-main'))
+      .find((button) => button.closest('.ai-conversation-item')?.getAttribute('data-conversation-id') === 'conversation-2');
+    await act(async () => {
+      convBButton?.click();
+    });
+    await flushAsync();
+
+    await act(async () => {
+      rejectRetry(new ApiError({
+        status: 409,
+        detail: '当前会话已有进行中的任务',
+        path: '/api/ai/runs/run-failed-a/retry/stream',
+        payload: { detail: '当前会话已有进行中的任务' },
+      }));
+    });
+    await flushAsync();
+
+    expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')).toBeNull();
+    rendered.unmount();
+  });
 });

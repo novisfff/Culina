@@ -209,4 +209,54 @@ describe('useAiRetryStream', () => {
     expect(hook.current.retryingRunIds.has('run-failed-3')).toBe(false);
     await hook.unmount();
   });
+
+  it('passes client_run_id to applyChatResponse even when backend draft_replay returns the original run id', async () => {
+    const context = createContext();
+    const replayedResponse = createResponse('run-original-draft-1');
+    vi.spyOn(api, 'streamRetryAiRun').mockResolvedValue(replayedResponse);
+
+    const hook = await mountHook(context);
+    await act(async () => {
+      await hook.current.startRetryRun({
+        runId: 'run-original-draft-1',
+        conversationKey: 'conv-1',
+        client_run_id: 'agent_run-client-replay-1',
+      });
+    });
+
+    expect(context.applyChatResponse).toHaveBeenCalledWith(
+      replayedResponse,
+      'conv-1',
+      'agent_run-client-replay-1',
+    );
+    expect(hook.current.retryingRunIds.has('run-original-draft-1')).toBe(false);
+    await hook.unmount();
+  });
+
+  it('resolves cleanly without rethrowing when a trailing stream error occurs after a persisted operation_result', async () => {
+    const context = createContext();
+    context.hasSuccessfulOperationResultForRun = vi.fn(() => true);
+    vi.spyOn(api, 'streamRetryAiRun').mockRejectedValue(
+      new ApiError({
+        status: 500,
+        detail: '流尾部断开',
+        path: '/api/ai/runs/run-failed-4/retry/stream',
+        payload: { detail: '流尾部断开' },
+      }),
+    );
+
+    const hook = await mountHook(context);
+    const result = await act(async () =>
+      hook.current.startRetryRun({
+        runId: 'run-failed-4',
+        conversationKey: 'conv-1',
+        client_run_id: 'agent_run-persisted-op',
+      }),
+    );
+
+    expect(result).toBeNull();
+    expect(context.markStreamingAssistantStopped).not.toHaveBeenCalled();
+    expect(hook.current.retryingRunIds.has('run-failed-4')).toBe(false);
+    await hook.unmount();
+  });
 });

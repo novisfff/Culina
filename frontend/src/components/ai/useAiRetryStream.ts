@@ -63,7 +63,7 @@ export function useAiRetryStream(context: StreamMutationContext) {
           },
         },
       );
-      context.applyChatResponse(response, payload.conversationKey, response.run?.id || payload.client_run_id);
+      context.applyChatResponse(response, payload.conversationKey, payload.client_run_id);
       return response;
     } catch (error) {
       if (isExpectedAiStreamAbort(error, controller.signal)) {
@@ -92,7 +92,10 @@ export function useAiRetryStream(context: StreamMutationContext) {
         // Keep the original retry failure intact if refresh fails.
       }
       context.stopThinking(payload.client_run_id);
-      if (sawCanonicalTimelineEvent && !operationResultPersisted) {
+      if (operationResultPersisted) {
+        return null;
+      }
+      if (sawCanonicalTimelineEvent) {
         context.markStreamingAssistantStopped(
           payload.conversationKey,
           streamedRunId,
