@@ -436,3 +436,161 @@ def test_patch_conversation_thinking_tier_persists_and_enforces_visibility(
     )
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["context"]["thinking_tier"] == "fast"
+
+
+def test_cancelled_or_failed_run_closes_reasoning_part_in_engine_and_timeline() -> None:
+    import pytest
+    from app.ai.errors import AIExecutionCancelled
+    from app.services.ai_contracts.timeline import reduce_message_snapshot
+
+    db, factory, family, user = _make_memory_db()
+    try:
+        conv = AIConversation(
+            id=create_id("ai_conv"),
+            family_id=family.id,
+            owner_user_id=user.id,
+            visibility=AIConversationVisibility.PRIVATE,
+            mode=AiMode.RECOMMENDATION,
+            prompt="中途取消测试",
+            response="",
+            context={},
+            created_by=user.id,
+        )
+        db.add(conv)
+        run = AIAgentRun(
+            id=create_id("agent_run"),
+            family_id=family.id,
+            conversation_id=conv.id,
+            agent_key="workspace_orchestrator",
+            feature_key="ai_workspace_chat",
+            intent="",
+            input_summary="测试",
+            context_summary={},
+            output_summary="",
+            status="running",
+            model="fake-model",
+            input={},
+            output={},
+            tool_calls=[],
+            execution_state={},
+            created_by=user.id,
+        )
+        db.add(run)
+        db.flush()
+        lease = claim_execution(db, family_id=family.id, run_id=run.id)
+        db.commit()
+
+        class _CancellingReasoningProvider:
+            model_name = "fake-model"
+            trace_protocol_name = "chat_completions"
+            capabilities = ModelCapabilities(
+                protocol="openai_chat",
+                supports_vision=False,
+                supports_prompt_cache=False,
+                supports_temperature=False,
+                supports_strict_tools=True,
+                reasoning_mode="chat_reasoning_content",
+                max_context_tokens=128000,
+                max_output_tokens=256,
+            )
+
+            def effective_strict_tools(self, strict_tools: bool) -> bool:
+                return False
+
+            def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:
+                yield ModelStreamEvent(kind="reasoning_delta", text="正在思考一半")
+                raise AIExecutionCancelled("user cancelled")
+
+        closed_events: list[tuple[int, str, bool]] = []
+        engine = AgentLoopEngine(
+            session_factory=factory,
+            provider=_CancellingReasoningProvider(),  # type: ignore[arg-type]
+            lease=lease,
+            family_id=family.id,
+            run_id=run.id,
+            conversation_id=conv.id,
+            system_prompt_builder=lambda _s: "sys",
+            user_input_builder=lambda _s: "usr",
+            tools_provider=lambda _s: [],
+            tool_handler=lambda _name, _args: {},
+            reasoning_delta_handler=lambda _step, _delta: None,
+            reasoning_done_handler=lambda step, text, dur: closed_events.append((step, text, dur >= 0)),
+        )
+        with pytest.raises(AIExecutionCancelled):
+            engine.run()
+        assert closed_events == [(1, "正在思考一半", True)]
+
+        # TimelineWriter.terminal + reduce_message_snapshot must close lingering thinking parts.
+        timeline = AITimelineService(db)
+        created = timeline.create_message(
+            family_id=family.id,
+            conversation_id=conv.id,
+            role="assistant",
+            run_id=run.id,
+            created_by=user.id,
+        )
+        assert created.message_id is not None
+        e1 = timeline.append_reasoning_delta(
+            family_id=family.id,
+            conversation_id=conv.id,
+            message_id=created.message_id,
+            part_id="reasoning-open",
+            delta="突然中断的思考",
+            run_id=run.id,
+            created_by=user.id,
+        )
+        e2 = timeline.terminal(
+            family_id=family.id,
+            conversation_id=conv.id,
+            message_id=created.message_id,
+            status="cancelled",
+            run_id=run.id,
+            created_by=user.id,
+        )
+        assert e2.message is not None
+        assert e2.message.parts[0]["status"] == "done"
+        assert e2.event.payload["message"]["parts"][0]["status"] == "done"
+
+        replayed: list[dict[str, Any]] = []
+        replayed = reduce_message_snapshot(replayed, e1.event)
+        replayed = reduce_message_snapshot(replayed, e2.event)
+        assert replayed[0]["status"] == "done"
+    finally:
+        db.close()
+
+
+def test_chat_stream_flushes_think_buffer_before_tool_preview_and_explicit_reasoning() -> None:
+    sse_lines = [
+        b'data: {"id":"c1","model":"hybrid-m","choices":[{"index":0,"delta":{"content":"<thi"}}]}\n\n',
+        'data: {"id":"c1","model":"hybrid-m","choices":[{"index":0,"delta":{"reasoning_content":"显式思考"}}]}\n\n'.encode("utf-8"),
+        'data: {"id":"c1","model":"hybrid-m","choices":[{"index":0,"delta":{"content":"正文"}}]}\n\n'.encode("utf-8"),
+        b"data: [DONE]\n\n",
+    ]
+    transport = _StreamTransport(sse_lines=sse_lines)
+    provider = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="hybrid-m"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_cred_resolver(),
+    )
+    events = list(provider.stream_turn(SingleTurnRequest(messages=[{"role": "user", "content": "hi"}])))
+    kinds_and_text = [(e.kind, e.text) for e in events if e.kind in {"reasoning_delta", "text_delta"}]
+    # Buffered "<thi" prefix must not be silently dropped when explicit reasoning_content arrives.
+    assert ("text_delta", "<thi") in kinds_and_text
+    assert ("reasoning_delta", "显式思考") in kinds_and_text
+    assert ("text_delta", "正文") in kinds_and_text
+
+    sse_tool_lines = [
+        'data: {"id":"c2","model":"tool-think","choices":[{"index":0,"delta":{"content":"<think>先查库</th"}}]}\n\n'.encode("utf-8"),
+        b'data: {"id":"c2","model":"tool-think","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"read_fridge","arguments":"{}"}}]}}]}\n\n',
+        b"data: [DONE]\n\n",
+    ]
+    transport2 = _StreamTransport(sse_lines=sse_tool_lines)
+    provider2 = OpenAIChatSingleTurnProvider(
+        binding=_binding(model="tool-think"),
+        transport=transport2,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_cred_resolver(),
+    )
+    tool_events = list(provider2.stream_turn(SingleTurnRequest(messages=[{"role": "user", "content": "hi"}])))
+    event_kinds = [e.kind for e in tool_events if e.kind != "turn_completed"]
+    # Trailing buffered reasoning must flush BEFORE tool_call_preview, never after!
+    assert event_kinds.index("tool_call_preview") == len(event_kinds) - 1

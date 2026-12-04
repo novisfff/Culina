@@ -414,10 +414,12 @@ def _run_llm_reasoning_probe(
     credential: DispatchCredential,
     transport: ProviderTransport,
     now: datetime,
+    billable_responses: list[ProviderResponse] | None = None,
 ) -> _LlmReasoningProbeOutcome:
     """Probe an LLM binding's supported reasoning tiers once during capability testing."""
 
-    billable_responses: list[ProviderResponse] = []
+    if billable_responses is None:
+        billable_responses = []
     any_reasoning_text = False
     is_responses = (
         binding.adapter_kind != "dashscope"
@@ -527,13 +529,14 @@ def _run_llm_reasoning_probe(
             fast_off_ok, stop = try_variant(enable_thinking=False)
             if stop:
                 return abort_outcome()
+            fast_val: FastEffortValue | None
             if fast_off_ok:
-                fast_val: FastEffortValue = "dashscope_off"
+                fast_val = "dashscope_off"
             else:
                 low_ok, stop = try_variant(enable_thinking=True, reasoning_effort="low")
                 if stop:
                     return abort_outcome()
-                fast_val = "low" if low_ok else "dashscope_off"
+                fast_val = "low" if low_ok else None
             return make_profile(
                 supported=True,
                 protocol_flavor="dashscope_hybrid",
@@ -1334,49 +1337,17 @@ def run_family_capability_test(
     credential: DispatchCredential | None = None
     provider_response: ProviderResponse | None = None
     reasoning_outcome: _LlmReasoningProbeOutcome | None = None
+    probe_billable_responses: list[ProviderResponse] = []
     probe_llm_reasoning = (
         binding.capability == "llm"
         and binding.options.get("supports_reasoning_effort") is True
     )
-    try:
-        credential = resolver.resolve_dispatch_credential(binding, None)
-        runner = CAPABILITY_TEST_RUNNERS[binding.capability]
-        if binding.capability == "realtime_audio":
-            runner(binding=binding, credential=credential, transport=dependencies.transport)
-            response_status = 200
-        elif probe_llm_reasoning:
-            reasoning_outcome = _run_llm_reasoning_probe(
-                binding=binding,
-                credential=credential,
-                transport=dependencies.transport,
-                now=now,
-            )
-            provider_response = reasoning_outcome.final_response
-            response_status = provider_response.status_code
-        else:
-            provider_response = runner(
-                binding=binding,
-                credential=credential,
-                transport=dependencies.transport,
-            )
-            response_status = provider_response.status_code
-    except (FamilyModelSecretUnavailable, FamilyModelProviderProtocolUnsupported):
-        result = _safe_result(command, status="failed", now=dependencies.now())
-        return _complete_result(db, claim=claim, result=result, result_id=None)
-    except Exception as exc:
-        raise FamilyModelProviderTransportError(
-            "family_model_capability_test_transport_failed"
-        ) from exc
-    finally:
-        credential = None
 
-    # Record usage for any billable 2xx responses from a multi-step reasoning probe
-    # even if a subsequent step failed with HTTP 4xx/5xx or malformed content.
-    usage_event_id: str | None = None
-    if reasoning_outcome is not None and reasoning_outcome.billable_responses:
-        for idx, _resp in enumerate(reasoning_outcome.billable_responses):
+    def _record_probe_billable_responses() -> str | None:
+        last_event_id: str | None = None
+        for idx, _resp in enumerate(probe_billable_responses):
             attempt_suffix = "" if idx == 0 else f":probe-{idx}"
-            usage_event_id = record_simple_usage(
+            last_event_id = record_simple_usage(
                 build_simple_usage_record_for_binding(
                     binding=binding,
                     attribution=UsageAttribution(
@@ -1399,6 +1370,51 @@ def run_family_capability_test(
                 ),
                 session_factory=dependencies.session_factory,
             )
+        return last_event_id
+
+    try:
+        credential = resolver.resolve_dispatch_credential(binding, None)
+        runner = CAPABILITY_TEST_RUNNERS[binding.capability]
+        if binding.capability == "realtime_audio":
+            runner(binding=binding, credential=credential, transport=dependencies.transport)
+            response_status = 200
+        elif probe_llm_reasoning:
+            reasoning_outcome = _run_llm_reasoning_probe(
+                binding=binding,
+                credential=credential,
+                transport=dependencies.transport,
+                now=now,
+                billable_responses=probe_billable_responses,
+            )
+            provider_response = reasoning_outcome.final_response
+            response_status = provider_response.status_code
+        else:
+            provider_response = runner(
+                binding=binding,
+                credential=credential,
+                transport=dependencies.transport,
+            )
+            response_status = provider_response.status_code
+    except (FamilyModelSecretUnavailable, FamilyModelProviderProtocolUnsupported):
+        result = _safe_result(command, status="failed", now=dependencies.now())
+        return _complete_result(db, claim=claim, result=result, result_id=None)
+    except Exception as exc:
+        if probe_billable_responses:
+            try:
+                _record_probe_billable_responses()
+            except Exception:
+                pass
+        raise FamilyModelProviderTransportError(
+            "family_model_capability_test_transport_failed"
+        ) from exc
+    finally:
+        credential = None
+
+    # Record usage for any billable 2xx responses from a multi-step reasoning probe
+    # even if a subsequent step failed with HTTP 4xx/5xx or malformed content.
+    usage_event_id: str | None = None
+    if probe_billable_responses:
+        usage_event_id = _record_probe_billable_responses()
 
     if not 200 <= response_status < 300 and response_status not in {400, 401, 403, 404, 405, 406, 413, 415, 422, 429}:
         raise FamilyModelProviderTransportError("family_model_capability_test_transport_failed")

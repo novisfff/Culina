@@ -1135,6 +1135,18 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                     if not isinstance(reasoning_piece, str) or not reasoning_piece:
                         reasoning_piece = delta.get("reasoning")
                     if isinstance(reasoning_piece, str) and reasoning_piece:
+                        if not saw_explicit_reasoning_field:
+                            for kind, piece in think_splitter.finish():
+                                if kind == "reasoning":
+                                    reasoning_chunks.append(piece)
+                                    yield ModelStreamEvent(kind="reasoning_delta", text=piece)
+                                else:
+                                    if think_splitter.saw_think and not chunks:
+                                        piece = piece.lstrip("\r\n")
+                                        if not piece:
+                                            continue
+                                    chunks.append(piece)
+                                    yield ModelStreamEvent(kind="text_delta", text=piece)
                         saw_explicit_reasoning_field = True
                         reasoning_chunks.append(reasoning_piece)
                         yield ModelStreamEvent(kind="reasoning_delta", text=reasoning_piece)
@@ -1170,6 +1182,18 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                         if arg_delta:
                             current["args"] += arg_delta
                         if current["name"] and index not in previewed_indices:
+                            if not saw_explicit_reasoning_field:
+                                for kind, piece in think_splitter.finish():
+                                    if kind == "reasoning":
+                                        reasoning_chunks.append(piece)
+                                        yield ModelStreamEvent(kind="reasoning_delta", text=piece)
+                                    else:
+                                        if think_splitter.saw_think and not chunks:
+                                            piece = piece.lstrip("\r\n")
+                                            if not piece:
+                                                continue
+                                        chunks.append(piece)
+                                        yield ModelStreamEvent(kind="text_delta", text=piece)
                             previewed_indices.add(index)
                             yield ModelStreamEvent(
                                 kind="tool_call_preview",

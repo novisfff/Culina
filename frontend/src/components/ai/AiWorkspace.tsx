@@ -373,6 +373,26 @@ export function AiWorkspace({
   const clearingInaccessibleConversationRef = useRef<string | null>(null);
   const { thinkingRunIds, startThinking, stopThinking } = useAiThinkingState();
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
+  const [thinkingTierByScope, setThinkingTierByScope] = useState<Record<string, AiThinkingTier>>({});
+  const moveThinkingTierScope = useCallback((fromScope: string, toScope: string) => {
+    if (!fromScope || !toScope || fromScope === toScope) return;
+    setThinkingTierByScope((current) => {
+      const value = current[fromScope];
+      if (!value) return current;
+      const next = { ...current, [toScope]: value };
+      delete next[fromScope];
+      return next;
+    });
+  }, []);
+  const clearThinkingTierScope = useCallback((scope: string) => {
+    if (!scope) return;
+    setThinkingTierByScope((current) => {
+      if (!(scope in current)) return current;
+      const next = { ...current };
+      delete next[scope];
+      return next;
+    });
+  }, []);
   const [pendingDeleteConversation, setPendingDeleteConversation] = useState<AiConversation | null>(null);
   const [isMobileHistoryOpen, setIsMobileHistoryOpen] = useState(false);
   useEffect(() => {
@@ -454,8 +474,9 @@ export function AiWorkspace({
     for (const migration of migrations) {
       moveComposerScope(migration.pendingKey, migration.conversationId);
       moveAttachmentScope(migration.pendingKey, migration.conversationId);
+      moveThinkingTierScope(migration.pendingKey, migration.conversationId);
     }
-  }, [conversations, localMessagesByConversationKey, moveAttachmentScope, moveComposerScope]);
+  }, [conversations, localMessagesByConversationKey, moveAttachmentScope, moveComposerScope, moveThinkingTierScope]);
   function clearInaccessibleConversation(conversationId: string) {
     if (clearingInaccessibleConversationRef.current === conversationId) return;
     clearingInaccessibleConversationRef.current = conversationId;
@@ -476,6 +497,7 @@ export function AiWorkspace({
     });
     clearComposerScope(conversationId);
     clearAttachmentScope(conversationId);
+    clearThinkingTierScope(conversationId);
     setActiveStreamRunIdsByConversationKey((current) => {
       const next = { ...current };
       delete next[conversationId];
@@ -1097,6 +1119,7 @@ export function AiWorkspace({
     if (conversationKey !== response.conversation_id) {
       moveComposerScope(conversationKey, response.conversation_id);
       moveAttachmentScope(conversationKey, response.conversation_id);
+      moveThinkingTierScope(conversationKey, response.conversation_id);
     }
     setLocalMessagesByConversationKey((current) => {
       const currentItems = current[conversationKey] ?? [];
@@ -1324,6 +1347,7 @@ export function AiWorkspace({
       }
       clearComposerScope(conversationId);
       clearAttachmentScope(conversationId);
+      clearThinkingTierScope(conversationId);
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
       queryClient.removeQueries({ queryKey: queryKeys.aiMessages(conversationId) });
       queryClient.removeQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
@@ -1344,7 +1368,6 @@ export function AiWorkspace({
         : error instanceof Error ? error.message : '更新公开状态失败');
     },
   });
-  const [thinkingTierByScope, setThinkingTierByScope] = useState<Record<string, AiThinkingTier>>({});
   const availableThinkingTiers = useMemo<AiThinkingTier[]>(() => {
     const raw = aiStatusQuery.data?.available_thinking_tiers;
     return Array.isArray(raw) ? raw : [];
@@ -1367,22 +1390,16 @@ export function AiWorkspace({
   const thinkingTierMutation = useMutation({
     mutationFn: ({ conversationId, tier }: { conversationId: string; tier: AiThinkingTier }) =>
       api.updateAiConversationThinkingTier(conversationId, tier),
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.aiConversations });
+    },
     onSuccess: (updated) => {
       queryClient.setQueryData<AiConversation[]>(queryKeys.aiConversations, (items = []) =>
         items.map((item) => (item.id === updated.id ? updated : item)));
-      setThinkingTierByScope((current) => {
-        if (!(updated.id in current)) return current;
-        const next = { ...current };
-        delete next[updated.id];
-        return next;
-      });
+      clearThinkingTierScope(updated.id);
     },
     onError: (error, variables) => {
-      setThinkingTierByScope((current) => {
-        const next = { ...current };
-        delete next[variables.conversationId];
-        return next;
-      });
+      clearThinkingTierScope(variables.conversationId);
       setPlanFeedback(
         isApiError(error) && error.status === 409
           ? '会话正在生成回复，请先等待完成或取消当前任务'
@@ -1390,6 +1407,22 @@ export function AiWorkspace({
       );
     },
   });
+  useEffect(() => {
+    if (thinkingTierMutation.isPending) return;
+    setThinkingTierByScope((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const conversation of conversations) {
+        const localTier = next[conversation.id];
+        if (!localTier) continue;
+        if (conversation.context?.thinking_tier === localTier) {
+          delete next[conversation.id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [conversations, thinkingTierMutation.isPending]);
   const handleChangeThinkingTier = useCallback((tier: AiThinkingTier) => {
     const scope = activeConversationKeyRef.current ?? NEW_AI_CONVERSATION_SCOPE;
     setThinkingTierByScope((current) => ({ ...current, [scope]: tier }));

@@ -1552,7 +1552,11 @@
 }
 
 .ai-main-panel:has(.ai-composer-footer-bar) .ai-thread-scroll {
-  padding-bottom: 144px;
+  padding-bottom: 156px;
+}
+
+.ai-main-panel:has(.ai-composer-footer-bar) .ai-thread-follow-button {
+  bottom: 148px;
 }
 
 .ai-composer-footer-bar {

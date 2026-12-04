@@ -541,6 +541,23 @@ class AITimelineService:
         if existing_terminal is not None:
             return self._mutation_from_row(existing_terminal)
         sequence = self._next_sequence(conversation)
+        if message.parts:
+            closed_parts: list[Any] = []
+            parts_changed = False
+            for part in message.parts:
+                if (
+                    isinstance(part, dict)
+                    and part.get("type") == "reasoning"
+                    and part.get("status") == "thinking"
+                ):
+                    closed_part = dict(part)
+                    closed_part["status"] = "done"
+                    closed_parts.append(closed_part)
+                    parts_changed = True
+                else:
+                    closed_parts.append(part)
+            if parts_changed:
+                message.parts = self._json(closed_parts)
         if content is not None:
             message.content = content
         elif message.parts:

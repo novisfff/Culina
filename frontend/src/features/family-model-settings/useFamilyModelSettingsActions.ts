@@ -98,10 +98,23 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   const pendingPromiseRef = useRef<Promise<unknown> | null>(null);
   const queuedActionRef = useRef<FamilyModelSettingsBusyAction | null>(null);
   const latestDraftVersionRef = useRef<number | null>(args.draft?.draft_version_number ?? null);
+  const latestFamilyIdRef = useRef<string>(args.familyId);
   const { keyFor, clearKey } = useInputIdempotencyKeys();
 
   useEffect(() => {
-    latestDraftVersionRef.current = args.draft?.draft_version_number ?? null;
+    const serverVersion = args.draft?.draft_version_number ?? null;
+    if (latestFamilyIdRef.current !== args.familyId) {
+      latestFamilyIdRef.current = args.familyId;
+      latestDraftVersionRef.current = serverVersion;
+      return;
+    }
+    if (serverVersion === null) {
+      latestDraftVersionRef.current = null;
+      return;
+    }
+    latestDraftVersionRef.current = latestDraftVersionRef.current === null
+      ? serverVersion
+      : Math.max(latestDraftVersionRef.current, serverVersion);
   }, [args.familyId, args.draft?.draft_version_number]);
 
   const idempotentRequest = useCallback(async <T,>(
@@ -204,9 +217,16 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   ) => {
     requireContext();
     return run(options.background ? 'autosave' : 'save', async () => {
-      const input = { draft, confirmInitialSearchIndex: Boolean(options.confirmInitialSearchIndex) };
+      const effectiveVersion = Math.max(
+        draft.base_draft_version_number,
+        latestDraftVersionRef.current ?? 0,
+      );
+      const versionedDraft: FamilyModelSettingsDraft = effectiveVersion === draft.base_draft_version_number
+        ? draft
+        : { ...draft, base_draft_version_number: effectiveVersion };
+      const input = { draft: versionedDraft, confirmInitialSearchIndex: Boolean(options.confirmInitialSearchIndex) };
       const result = await idempotentRequest('save-draft', input, (key) => (
-        familyModelSettingsApi.saveDraft(toSaveDraftPayload(draft, key, options))
+        familyModelSettingsApi.saveDraft(toSaveDraftPayload(versionedDraft, key, options))
       ));
       latestDraftVersionRef.current = result.draft_version_number;
       refreshSettingsInBackground();
@@ -217,10 +237,11 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   const validateDraft = useCallback(async (baseDraftVersionNumber?: number) => {
     const context = requireContext();
     return run('validate', () => familyModelSettingsApi.validateDraft({
-      base_draft_version_number:
-        baseDraftVersionNumber
-        ?? latestDraftVersionRef.current
-        ?? context.draft.draft_version_number,
+      base_draft_version_number: Math.max(
+        baseDraftVersionNumber ?? 0,
+        latestDraftVersionRef.current ?? 0,
+        context.draft.draft_version_number,
+      ),
     }));
   }, [requireContext, run]);
 
@@ -305,18 +326,31 @@ export function useFamilyModelSettingsActions(args: UseFamilyModelSettingsAction
   ) => {
     requireContext();
     if (!confirmBillable) throw new Error('请先确认这会产生真实模型费用。');
-    const input = { capability, variantKey, confirmBillable, baseDraftVersionNumber, ...override };
+    const effectiveDraftVersion = Math.max(
+      baseDraftVersionNumber,
+      latestDraftVersionRef.current ?? 0,
+    );
+    const input = {
+      capability,
+      variantKey,
+      confirmBillable,
+      baseDraftVersionNumber: effectiveDraftVersion,
+      ...override,
+    };
     return run('test', async () => {
       const operation = `test-capability:${capability}:${variantKey}`;
       const result = await idempotentRequest(operation, input, (key) => familyModelSettingsApi.testCapability(capability, {
         variant_key: variantKey,
         confirm_billable: true,
-        base_draft_version_number: baseDraftVersionNumber,
+        base_draft_version_number: effectiveDraftVersion,
         idempotency_key: key,
         ...override,
       }));
       if (typeof result.updated_draft_version_number === 'number') {
-        latestDraftVersionRef.current = result.updated_draft_version_number;
+        latestDraftVersionRef.current = Math.max(
+          latestDraftVersionRef.current ?? 0,
+          result.updated_draft_version_number,
+        );
       }
       refreshSettingsInBackground();
       return result;

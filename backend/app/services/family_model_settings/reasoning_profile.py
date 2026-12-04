@@ -159,13 +159,12 @@ def resolve_reasoning_wire_params(
         return ResolvedReasoningWireParams()
 
     flavor = profile["protocol_flavor"]
-    raw_effort = (
-        profile["fast_effort"]
-        if tier == "fast"
-        else profile["deep_effort"]
-        if tier == "deep"
-        else profile["standard_effort"]
-    )
+    if tier == "fast":
+        raw_effort = profile["fast_effort"] or profile["standard_effort"]
+    elif tier == "deep":
+        raw_effort = profile["deep_effort"] or profile["standard_effort"]
+    else:
+        raw_effort = profile["standard_effort"]
     if not isinstance(raw_effort, str) or not raw_effort:
         return ResolvedReasoningWireParams()
 
@@ -301,11 +300,13 @@ def summarize_reasoning_profile_zh(profile: Mapping[str, Any]) -> str:
 
     labels: list[str] = []
     for effort in (fast_effort, standard_effort, deep_effort):
-        label = format_reasoning_effort_label(effort if isinstance(effort, str) else None)
+        if not isinstance(effort, str) or not effort:
+            continue
+        label = format_reasoning_effort_label(effort)
         if not labels or labels[-1] != label:
             labels.append(label)
 
-    tier_summary = " / ".join(labels)
+    tier_summary = " / ".join(labels) if labels else "默认"
     if profile.get("returns_reasoning_text"):
         return f"已识别思考档位：{tier_summary}（支持展示思考过程）。"
     return f"已识别思考档位：{tier_summary}（服务未返回可读思考文本，对话时仅显示思考状态）。"

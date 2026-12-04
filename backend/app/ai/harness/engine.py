@@ -319,9 +319,11 @@ class AgentLoopEngine:
             reasoning_parts: list[str] = []
             reasoning_started_at: float | None = None
             reasoning_closed = False
+            lease_lost = False
+            active_stream: Any = None
 
-            def _close_reasoning_if_open(stream_obj: Any) -> None:
-                nonlocal reasoning_closed
+            def _close_reasoning_if_open(stream_obj: Any, *, suppress_non_lease_errors: bool = False) -> None:
+                nonlocal reasoning_closed, lease_lost
                 if reasoning_closed or not reasoning_parts:
                     return
                 reasoning_closed = True
@@ -339,6 +341,7 @@ class AgentLoopEngine:
                         duration_ms,
                     )
                 except ExecutionLeaseLost as lease_exc:
+                    lease_lost = True
                     throw_fn = getattr(stream_obj, "throw", None)
                     if callable(throw_fn):
                         try:
@@ -346,6 +349,9 @@ class AgentLoopEngine:
                         except ExecutionLeaseLost:
                             pass
                     raise
+                except Exception:
+                    if not suppress_non_lease_errors:
+                        raise
 
             try:
                 stream = self.provider.stream_turn(
@@ -368,16 +374,21 @@ class AgentLoopEngine:
                         send_explicit_none_effort=self.send_explicit_none_effort,
                     )
                 )
+                active_stream = stream
                 with closing_provider_stream(stream):
                     for event in stream:
                         if event.kind == "reasoning_delta" and event.text:
                             if reasoning_started_at is None:
                                 reasoning_started_at = perf_counter()
+                            # Re-open close guard if a follow-up reasoning segment arrives
+                            # in the same step so it is guaranteed to be closed cleanly.
+                            reasoning_closed = False
                             reasoning_parts.append(event.text)
                             try:
                                 if self.reasoning_delta_handler is not None:
                                     self.reasoning_delta_handler(step_index, event.text)
                             except ExecutionLeaseLost as lease_exc:
+                                lease_lost = True
                                 throw_fn = getattr(stream, "throw", None)
                                 if callable(throw_fn):
                                     try:
@@ -392,6 +403,7 @@ class AgentLoopEngine:
                                 if self.message_handler is not None:
                                     self.message_handler(event.text)
                             except ExecutionLeaseLost as lease_exc:
+                                lease_lost = True
                                 throw_fn = getattr(stream, "throw", None)
                                 if callable(throw_fn):
                                     try:
@@ -404,7 +416,10 @@ class AgentLoopEngine:
                         elif event.kind == "turn_completed" and event.result is not None:
                             _close_reasoning_if_open(stream)
                             turn_result = event.result
-            except (AIExecutionCancelled, ExecutionLeaseLost):
+            except ExecutionLeaseLost:
+                lease_lost = True
+                raise
+            except AIExecutionCancelled:
                 raise
             except ModelUsageError as exc:
                 self._clear_provider_started()
@@ -437,6 +452,9 @@ class AgentLoopEngine:
                     tool_calls=requested_calls,
                     execution_state=execution_state,
                 )
+            finally:
+                if not lease_lost:
+                    _close_reasoning_if_open(active_stream, suppress_non_lease_errors=True)
 
             if turn_result is None or (not turn_result.text.strip() and not turn_result.tool_calls):
                 self._clear_provider_started()

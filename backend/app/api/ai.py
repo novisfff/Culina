@@ -321,7 +321,7 @@ def update_ai_conversation_thinking_tier(
             family_id=membership.family_id,
             user_id=user.id,
             conversation_id=conversation_id,
-            capability="participate",
+            capability="contribute",
             for_update=True,
         )
     except LookupError as exc:

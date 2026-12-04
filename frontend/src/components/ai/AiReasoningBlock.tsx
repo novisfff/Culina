@@ -24,9 +24,11 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
   text,
   status,
   durationMs,
-  isMessageRunning = false,
+  isMessageRunning,
 }: AiReasoningBlockProps) {
-  const isThinking = status === 'thinking' || (status !== 'done' && isMessageRunning);
+  const isThinking = isMessageRunning === undefined
+    ? status === 'thinking'
+    : (isMessageRunning && status !== 'done');
   const [expanded, setExpanded] = useState<boolean>(isThinking);
   const userToggledRef = useRef(false);
   const wasThinkingRef = useRef(isThinking);

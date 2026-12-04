@@ -495,7 +495,8 @@ export const MessageBubble = memo(function MessageBubble({
     if (part.type === 'error_recovery') return Boolean(part.card || part.text?.trim());
     return Boolean(part.card || part.approval || part.draft || part.request);
   });
-  const hasLiveReasoningPart = displayParts.some(
+  const isAssistantRunning = !isUser && (isUnfinishedAssistantMessage(message) || isAssistantResponseActive);
+  const hasLiveReasoningPart = isAssistantRunning && displayParts.some(
     (part) => part.type === 'reasoning' && Boolean(part.text?.trim()) && part.status !== 'done',
   );
   const isGeneratingDraft = !isUser && message.status === 'running' && runEvents.some(isDraftToolEvent) && !hasDraftOutcome(message);
@@ -595,7 +596,7 @@ export const MessageBubble = memo(function MessageBubble({
                   text={item.text}
                   status={item.status}
                   durationMs={item.durationMs}
-                  isMessageRunning={isUnfinishedAssistantMessage(message) || isAssistantResponseActive}
+                  isMessageRunning={isAssistantRunning}
                 />
               );
             }

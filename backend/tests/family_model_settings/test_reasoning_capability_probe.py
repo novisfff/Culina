@@ -366,3 +366,169 @@ def test_dashscope_hybrid_probe_and_non_reasoning_fallback(
     assert plain_detected["protocol_flavor"] == "none"
     family_model_api.use_member()
     assert family_model_api.client.get("/api/ai/status").json()["available_thinking_tiers"] == []
+
+
+def test_dashscope_hybrid_fast_failure_falls_back_to_standard_and_reuses_revision_on_price_save(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    from app.models.family_model_settings import FamilyModelSettings
+    from app.services.family_model_settings.reasoning_profile import (
+        resolve_reasoning_wire_params,
+        summarize_reasoning_profile_zh,
+    )
+
+    ds_profile = family_model_api.create_profile(
+        adapter_kind="dashscope",
+        api_base_url="https://dashscope.aliyuncs.com/api/v1",
+        idempotency_key="probe-ds-nofast-profile",
+    )
+    draft_ver = _save_llm_draft(
+        family_model_api,
+        profile_id=ds_profile["id"],
+        model="qwen-reasoning-nofast",
+        key="probe-ds-nofast-draft-1",
+    )
+    # Step 1 (medium) succeeds, but both enable_thinking=False and low return HTTP 400.
+    family_model_api.transport.responses.extend(
+        [
+            _chat_tool_ok(reasoning_content="深度推演"),
+            _http_400("enable_thinking cannot be false"),
+            _http_400("reasoning_effort low is not supported"),
+        ]
+    )
+    tested = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/llm/test",
+        json={
+            "variant_key": "primary",
+            "confirm_billable": True,
+            "base_draft_version_number": draft_ver,
+            "idempotency_key": "probe-ds-nofast-test-1",
+        },
+    )
+    assert tested.status_code == 200, tested.text
+    body = tested.json()
+    detected = body["detected_reasoning_profile"]
+    assert detected["protocol_flavor"] == "dashscope_hybrid"
+    assert detected.get("fast_effort") is None
+    assert detected["standard_effort"] == "medium"
+    assert detected["deep_effort"] == "high"
+    # Owner summary must not claim "默认" for unprobed fast_effort=None.
+    summary = summarize_reasoning_profile_zh(detected)
+    assert "默认" not in summary
+    assert "medium / high" in summary
+    # Runtime fallback for "fast" must use verified standard_effort, not empty wire params.
+    wire_fast = resolve_reasoning_wire_params(
+        provider_profile_id=ds_profile["id"],
+        requested_model="qwen-reasoning-nofast",
+        options={
+            "supports_reasoning_effort": True,
+            "runtime_protocol": "chat_completions",
+            "reasoning_profile": detected,
+        },
+        tier="fast",
+    )
+    assert wire_fast.enable_thinking is True
+    assert wire_fast.reasoning_effort == "medium"
+
+    # Member status must expose ONLY standard & deep (no placebo fast tier).
+    family_model_api.use_member()
+    status = family_model_api.client.get("/api/ai/status").json()
+    assert status["available_thinking_tiers"] == ["standard", "deep"]
+
+    # Price-only save with nested None (fast_effort=None) in reasoning_profile must reuse active revision.
+    family_model_api.use_owner()
+    with family_model_api.session_factory() as db:
+        settings = db.get(FamilyModelSettings, "family-a")
+        assert settings is not None
+        probed_revision_id = settings.active_config_revision_id
+    current_draft = family_model_api.client.get("/api/family/model-settings/draft").json()
+    resaved = family_model_api.client.put(
+        "/api/family/model-settings/draft",
+        json={
+            "bindings": current_draft["payload"]["bindings"],
+            "price_rates": [
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "meter": "uncached_input_tokens",
+                    "unit_price": "0.02",
+                    "unit_quantity": 1000,
+                    "source_currency": "CNY",
+                    "fx_to_cny": "1",
+                },
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "meter": "cached_input_tokens",
+                    "unit_price": "0.005",
+                    "unit_quantity": 1000,
+                    "source_currency": "CNY",
+                    "fx_to_cny": "1",
+                },
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "meter": "output_tokens",
+                    "unit_price": "0.04",
+                    "unit_quantity": 1000,
+                    "source_currency": "CNY",
+                    "fx_to_cny": "1",
+                },
+            ],
+            "change_note": "仅更新价格",
+            "base_draft_version_number": current_draft["draft_version_number"],
+            "idempotency_key": "probe-ds-nofast-price-save-1",
+        },
+    )
+    assert resaved.status_code == 200, resaved.text
+    with family_model_api.session_factory() as db:
+        settings = db.get(FamilyModelSettings, "family-a")
+        assert settings is not None
+        assert settings.active_config_revision_id == probed_revision_id
+
+
+def test_mid_probe_transport_error_still_records_earlier_billable_usage(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    from sqlalchemy import select
+    from app.models.model_usage import ModelUsageEvent
+
+    profile = family_model_api.create_profile(idempotency_key="probe-mid-err-profile")
+    draft_ver = _save_llm_draft(
+        family_model_api,
+        profile_id=profile["id"],
+        model="gpt-6-mid-err",
+        key="probe-mid-err-draft",
+    )
+
+    class _FlakyResponseQueue(list):
+        def pop(self, index: int = -1):  # type: ignore[override]
+            item = super().pop(index)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+    original_responses = family_model_api.transport.responses
+    family_model_api.transport.responses = _FlakyResponseQueue(
+        [
+            _chat_tool_ok(reasoning_content="第一步成功"),
+            TimeoutError("simulated upstream timeout on probe step 2"),
+        ]
+    )
+    try:
+        res = family_model_api.client.post(
+            "/api/family/model-settings/capabilities/llm/test",
+            json={
+                "variant_key": "primary",
+                "confirm_billable": True,
+                "base_draft_version_number": draft_ver,
+                "idempotency_key": "probe-mid-err-test-1",
+            },
+        )
+        assert res.status_code == 503, res.text
+    finally:
+        family_model_api.transport.responses = original_responses
+
+    with family_model_api.session_factory() as db:
+        events = list(db.scalars(select(ModelUsageEvent).where(ModelUsageEvent.family_id == "family-a")))
+        assert len(events) >= 1

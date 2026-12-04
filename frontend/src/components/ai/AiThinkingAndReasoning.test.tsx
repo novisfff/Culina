@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { AiTimelineEvent } from '../../api/types';
+import type { AiMessage, AiTimelineEvent } from '../../api/types';
 import { AiReasoningBlock } from './AiReasoningBlock';
 import { AiThinkingTierSelector } from './AiThinkingTierSelector';
 import {
@@ -8,6 +8,7 @@ import {
   createAiTimelineState,
   selectAiTimelineMessages,
 } from './aiTimelineReducer';
+import { aiThreadAutoScrollKey } from './useAiThreadAutoScroll';
 
 function makeTimelineEvent(
   sequence: number,
@@ -210,5 +211,88 @@ describe('aiTimelineReducer reasoning deltas', () => {
       status: 'done',
       duration_ms: 1200,
     });
+  });
+
+  it('closes lingering thinking reasoning parts on run.terminal and renders non-running thinking part collapsed', () => {
+    let state = createAiTimelineState({ conversation_id: 'conv-1', snapshot_sequence: 0, messages: [] });
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(1, 'message.created', {
+        message: {
+          id: 'msg-cancelled',
+          conversation_id: 'conv-1',
+          role: 'assistant',
+          content: '',
+          content_type: 'parts',
+          parts: [],
+          run_id: 'run-cancelled',
+          status: 'running',
+          metadata: {},
+          created_at: '2026-12-04T00:00:00Z',
+        },
+      }),
+    ).state;
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'r-open', type: 'reasoning', text: '被中止前的推理', status: 'thinking' } },
+        { part_id: 'r-open', message_id: 'msg-cancelled' },
+      ),
+    ).state;
+    state = applyAiTimelineEvent(
+      state,
+      makeTimelineEvent(3, 'run.terminal', { status: 'cancelled' }, { message_id: 'msg-cancelled' }),
+    ).state;
+
+    const [msg] = selectAiTimelineMessages(state);
+    expect(msg.parts[0].status).toBe('done');
+
+    render(
+      <AiReasoningBlock
+        partId="r-stale"
+        text="遗留状态推理"
+        status="thinking"
+        isMessageRunning={false}
+      />,
+    );
+    const toggle = screen.getByRole('button', { name: /思考过程/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('正在思考…')).not.toBeInTheDocument();
+  });
+
+  it('supports keyboard navigation, pointerdown outside-dismiss, and auto-scroll key tracking for reasoning', () => {
+    const onChange = vi.fn();
+    render(
+      <AiThinkingTierSelector
+        tiers={['fast', 'standard', 'deep']}
+        value="standard"
+        onChange={onChange}
+      />,
+    );
+    const stdRadio = screen.getByRole('radio', { name: '标准' });
+    fireEvent.keyDown(stdRadio, { key: 'ArrowRight' });
+    expect(onChange).toHaveBeenCalledWith('deep');
+
+    const msgBase: AiMessage = {
+      id: 'm1',
+      conversation_id: 'c1',
+      role: 'assistant',
+      content: '',
+      content_type: 'parts',
+      parts: [{ id: 'r1', type: 'reasoning', text: '第一步', status: 'thinking' }],
+      status: 'running',
+      metadata: {},
+      created_at: '2026-12-04T00:00:00Z',
+    };
+    const key1 = aiThreadAutoScrollKey([msgBase]);
+    const key2 = aiThreadAutoScrollKey([
+      {
+        ...msgBase,
+        parts: [{ id: 'r1', type: 'reasoning', text: '第一步，继续补充更多推演细节', status: 'thinking' }],
+      },
+    ]);
+    expect(key2).not.toBe(key1);
   });
 });

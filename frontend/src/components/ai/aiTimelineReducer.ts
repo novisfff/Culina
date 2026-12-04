@@ -188,7 +188,13 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const terminalMessage = messageFromPayload(event.payload?.message);
     const status = typeof event.payload?.status === 'string' ? event.payload.status : undefined;
     const nextState = replaceMessage(state, messageId, (message) => {
-      const next = terminalMessage ?? (status ? { ...message, status } : message);
+      const base = terminalMessage ?? (status ? { ...message, status } : message);
+      const closedParts = base.parts.map((part) => (
+        part.type === 'reasoning' && part.status === 'thinking'
+          ? { ...part, status: 'done' }
+          : part
+      ));
+      const next = { ...base, parts: closedParts };
       const content = aggregateText(next.parts);
       return content ? { ...next, content, content_type: 'parts' } : next;
     });

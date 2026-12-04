@@ -170,7 +170,13 @@ def reduce_message_snapshot(
         current[index] = next_part
         return current
 
-    if event_type in {"message.status", "run.terminal"}:
+    if event_type == "message.status":
+        return current
+
+    if event_type == "run.terminal":
+        for part in current:
+            if part.get("type") == "reasoning" and part.get("status") == "thinking":
+                part["status"] = "done"
         return current
 
     raise TimelineIntegrityError(f"unknown timeline event type: {event_type}")

@@ -454,6 +454,7 @@ def _default_binding_record(
                 "max_output_tokens": DEFAULT_LLM_OUTPUT_TOKENS,
                 "supports_vision": False,
                 "supports_reasoning_effort": False,
+                "reasoning_profile": None,
                 "prompt_cache_enabled": True,
                 "runtime_protocol": "chat_completions",
             }
@@ -1262,6 +1263,18 @@ def _active_runtime_baseline(
     return payload, tuple(normalized_binding_rows)
 
 
+def _strip_none_values(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _strip_none_values(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_strip_none_values(item) for item in value]
+    return value
+
+
 def _baseline_validated_binding(
     binding: FamilyModelCapabilityBinding,
     *,
@@ -1318,7 +1331,7 @@ def _baseline_validated_binding(
     if not isinstance(billing_scheme_key, str):
         billing_scheme_key = _DEFAULT_BILLING_SCHEMES[capability]
     options = {
-        key: value
+        key: _strip_none_values(value)
         for key, value in (normalized or {}).items()
         if key in _ACTIVE_BINDING_OPTION_FIELDS.get(capability, frozenset())
         and value is not None
