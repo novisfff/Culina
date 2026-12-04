@@ -11,9 +11,9 @@
     { "id": "inventory", "sources": ["frontend/src/styles/10-inventory-actions.css", "frontend/src/styles/11-inventory-maintenance.css", "frontend/src/styles/inventory-responsive.css"], "prefixes": ["inventory-", "destroy-expired-", "shopping-intake-"] },
     { "id": "food", "sources": ["frontend/src/styles/06-food-detail-overlay.css", "frontend/src/styles/06-food-workspace.css", "frontend/src/styles/food-responsive.css"], "prefixes": ["food-", "mobile-food-"] },
     { "id": "meal", "sources": ["frontend/src/styles/08-meal-log.css", "frontend/src/styles/13-meal-composer.css", "frontend/src/styles/meal-responsive.css"], "prefixes": ["meal-", "mobile-log-"] },
-    { "id": "ai", "sources": ["frontend/src/styles/09-ai-draft-ui.css", "frontend/src/styles/09-ai-workspace.css", "frontend/src/styles/09-global-search.css"], "prefixes": ["ai-", "global-search-"] },
-    { "id": "family", "sources": ["frontend/src/styles/02-family-settings.css", "frontend/src/styles/15-family-model-settings.css", "frontend/src/styles/family-responsive.css"], "prefixes": ["family-", "mobile-family-"] },
-    { "id": "model-usage", "sources": ["frontend/src/styles/14-model-usage.css"], "prefixes": ["model-usage-"] },
+    { "id": "ai", "sources": ["frontend/src/styles/09-ai-draft-ui.css", "frontend/src/styles/09-ai-workspace.css", "frontend/src/styles/09-global-search.css"], "prefixes": ["ai-", "global-search-", "app-content-ai", "app-shell-ai"] },
+    { "id": "family", "sources": ["frontend/src/styles/02-family-settings.css", "frontend/src/styles/08-family-memories.css", "frontend/src/styles/15-family-model-settings.css", "frontend/src/styles/family-responsive.css"], "prefixes": ["family-", "mobile-family-"] },
+    { "id": "model-usage", "sources": ["frontend/src/styles/14-model-usage.css", "frontend/src/styles/14-model-usage-overview.css", "frontend/src/styles/14-model-usage-requests.css"], "prefixes": ["model-usage-"] },
     { "id": "compatibility", "sources": ["frontend/src/styles/05-workspace-overlays.css", "frontend/src/styles/compatibility-responsive.css"], "prefixes": ["workspace-modal", "workspace-overlay-"] }
   ],
   "selectors": [
@@ -33,9 +33,9 @@
     { "selector": ".workspace-modal", "owner": "compatibility", "source": "frontend/src/styles/05-workspace-overlays.css", "consumers": ["frontend/src/components"], "sharedWith": ["home", "food", "ingredients", "recipe"], "dynamic": false, "deleteWhen": "All domain overlays use owned primitives", "test": "frontend/scripts/dead-selectors.test.mjs" }
   ],
   "baseline": {
-    "unused": 1068,
-    "duplicate": 62,
-    "ownerMissing": 447,
+    "unused": 549,
+    "duplicate": 41,
+    "ownerMissing": 365,
     "dynamic": 17
   }
 }

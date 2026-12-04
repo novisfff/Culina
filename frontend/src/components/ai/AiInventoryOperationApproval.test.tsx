@@ -140,7 +140,7 @@ describe('inventory operation approval', () => {
       quantity?.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    const approve = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === '确认消耗');
+    const approve = Array.from(container.querySelectorAll<HTMLButtonElement>('.ai-approval-actions button')).find((button) => button.textContent === '确认消耗');
     await act(async () => approve?.click());
 
     const submitted = onDecision.mock.calls[0][2] as { draft: { operations: Array<Record<string, unknown>> } };
@@ -401,7 +401,7 @@ describe('inventory operation approval', () => {
       root?.render(<ApprovalPanel approval={approval} onDecision={onDecision} />);
     });
 
-    const approve = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === '确认消耗');
+    const approve = Array.from(container.querySelectorAll<HTMLButtonElement>('.ai-approval-actions button')).find((button) => button.textContent === '确认消耗');
     await act(async () => approve?.click());
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('请从库存列表中选择要处理的番茄库存');
     expect(onDecision).not.toHaveBeenCalled();

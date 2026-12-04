@@ -23,9 +23,9 @@ function AutoScrollHarness({
       <div className="ai-thread-scroll" ref={autoScroll.threadScrollRef}>
         <p>{contentKey}</p>
       </div>
-      {autoScroll.isAutoScrollPaused ? (
+      {autoScroll.showScrollToBottom ? (
         <button type="button" className="ai-thread-follow-button" onClick={autoScroll.resumeAutoScroll}>
-          最新回复
+          {autoScroll.isAutoScrollPaused ? '最新回复' : '回到底部'}
         </button>
       ) : null}
     </div>
@@ -112,6 +112,19 @@ describe('Ai thread auto scroll', () => {
 
     expect(thread.scrollTop).toBe(320);
     expect(rendered.container.querySelector('.ai-thread-follow-button')).not.toBeNull();
+    rendered.unmount();
+  });
+
+  it('does not show scroll-to-bottom button on upward wheel when the thread has no scrollable overflow', async () => {
+    const rendered = await renderWithQuery(<AutoScrollHarness contentKey="welcome" activeOutputKey={null} />);
+    const thread = rendered.container.querySelector<HTMLElement>('.ai-thread-scroll') as HTMLElement;
+    setThreadScrollMetrics(thread, { scrollHeight: 300, clientHeight: 300, scrollTop: 0 });
+
+    await act(async () => {
+      thread.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
+    });
+
+    expect(rendered.container.querySelector('.ai-thread-follow-button')).toBeNull();
     rendered.unmount();
   });
 });

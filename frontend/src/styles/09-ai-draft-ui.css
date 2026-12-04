@@ -1,6 +1,50 @@
+.ai-draft-remove-button {
+  justify-self: end;
+  padding: 6px 14px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.ai-ingredient-profile-remove-conversion {
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  align-self: end;
+}
+
+.ai-multi-select-trigger {
+  overflow: hidden;
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 780;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-single-select-trigger:not(.ui-dropdown-select-trigger) {
+  overflow: hidden;
+  padding: 0;
+  font-size: 1rem;
+  font-weight: 780;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  min-height: 28px;
+}
+
+.ai-resource-select input {
+  font-size: 1rem;
+  font-weight: 780;
+}
+
 /* Shared semantic structure for AI approval Drafts.
  * Type-specific layouts remain in their owning Draft View styles.
  */
+
 .ai-draft-summary-card,
 .ai-draft-item-card,
 .ai-draft-impact-note,
@@ -377,15 +421,18 @@
 
 .ai-draft-item-card .ai-inventory-dispose-reason textarea.compact-reason-textarea {
   width: 100%;
-  min-height: 6rem;
-  border: 1px solid var(--line-soft);
+  height: var(--control-height);
+  min-height: var(--control-height);
+  border: 1px solid var(--danger-line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  padding: var(--space-3);
+  padding: 8px 12px;
   font: inherit;
-  line-height: 1.5;
-  resize: vertical;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  box-sizing: border-box;
+  resize: none;
 }
 
 .ai-draft-item-card .ai-inventory-dispose-reason textarea.compact-reason-textarea:hover {
@@ -411,34 +458,20 @@
 /* Keep every single-line approval control on one shared rhythm. ComboboxField
  * also carries the legacy .ai-resource-select shell, so its inner input must
  * fill that shell instead of contributing a second control height. */
+
 .ai-approval-panel {
   --ai-draft-control-height: var(--control-height);
 }
 
-.ai-approval-panel :is(
-  .ai-resource-field,
-  .ai-inventory-intake-field,
-  .ai-draft-field
-) {
+.ai-approval-panel :is( .ai-resource-field, .ai-inventory-intake-field, .ai-draft-field ) {
   gap: var(--space-3);
 }
 
-.ai-approval-panel :is(
-  .ai-confirmation-grid,
-  .ai-ingredient-profile-conversion-fields,
-  .ai-inventory-intake-quantity-grid,
-  .ai-inventory-intake-advanced-grid,
-  .ai-specialized-form-grid
-) {
+.ai-approval-panel :is( .ai-confirmation-grid, .ai-ingredient-profile-conversion-fields, .ai-inventory-intake-quantity-grid, .ai-inventory-intake-advanced-grid, .ai-specialized-form-grid ) {
   align-items: end;
 }
 
-.ai-approval-panel :is(
-  input.text-input,
-  select.text-input,
-  .ui-dropdown-select-trigger,
-  .ui-combobox-field.ai-resource-select
-) {
+.ai-approval-panel :is( input.text-input, select.text-input, .ui-dropdown-select-trigger, .ui-combobox-field.ai-resource-select ) {
   min-height: var(--ai-draft-control-height);
   height: var(--ai-draft-control-height);
 }
@@ -520,10 +553,13 @@
 }
 
 .ai-resource-select select {
+  font-size: 1rem;
+  font-weight: 780;
   appearance: none;
 }
 
 .ai-resource-select input::placeholder {
+  font-weight: 700;
   color: var(--text-faint);
 }
 
@@ -547,6 +583,8 @@
 }
 
 .ai-confirmation-copy-field textarea.text-input {
+  line-height: 1.45;
+  padding: 10px 12px;
   min-height: 4rem;
   resize: vertical;
 }
@@ -1149,6 +1187,8 @@
 }
 
 .ai-meal-plan-ingredient-row {
+  display: grid;
+  align-items: end;
   grid-template-columns: minmax(0, 1fr) minmax(13.5rem, 0.42fr);
   gap: var(--space-3);
 }
@@ -1158,34 +1198,56 @@
 }
 
 .ai-ingredient-unit-combobox {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 10px;
-  align-items: center;
-  padding-inline-end: var(--space-3);
+  min-width: 0;
+  border-left: 1px solid rgba(181, 198, 175, 0.72);
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  padding-inline-end: 0;
+}
+
+.ai-ingredient-unit-combobox > input {
+  min-height: 0;
+  height: 100%;
+  padding-inline-end: var(--space-5);
+}
+
+.ai-ingredient-unit-combobox::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--text-faint);
+  border-bottom: 1.5px solid var(--text-faint);
+  pointer-events: none;
+  transform: translateY(-65%) rotate(45deg);
+  transition: border-color var(--motion-fast) ease, transform var(--motion-fast) ease;
+}
+
+.ai-ingredient-unit-combobox:focus-within::after {
+  border-color: var(--accent);
 }
 
 .ai-ingredient-quantity-control {
+  display: grid;
+  grid-template-columns: minmax(54px, 0.9fr) minmax(44px, 0.7fr);
+  overflow: visible;
+  border: 1px solid rgba(181, 198, 175, 0.9);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.88);
   min-height: var(--ai-draft-control-height);
   height: var(--ai-draft-control-height);
 }
 
-.ai-ingredient-unit-chevron {
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  color: var(--text-faint);
-  pointer-events: none;
-  transform: rotate(45deg) translateY(-1px);
-  transition: color var(--motion-fast) ease, transform var(--motion-fast) ease;
-}
-
-.ai-ingredient-unit-combobox.is-open .ai-ingredient-unit-chevron {
-  color: var(--accent);
-  transform: rotate(225deg) translate(-1px, -1px);
-}
-
 .ai-ingredient-remove-button {
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
   width: auto;
   min-width: 3.5rem;
   height: var(--ai-draft-control-height);
@@ -1343,6 +1405,7 @@ fieldset.ai-inventory-intake-conversion {
 }
 
 .ai-inventory-operation-details {
+  border-top: 1px dashed var(--line-soft);
   margin: 0;
   padding-top: var(--space-4);
 }
@@ -1521,8 +1584,7 @@ fieldset.ai-inventory-intake-conversion {
 
   .ai-draft-item-card.ai-inventory-operation-item .ai-inventory-operation-main-row {
     display: grid;
-    grid-template-areas:
-      "image detail"
+    grid-template-areas: "image detail"
       "inputs inputs";
     grid-template-columns: auto minmax(0, 1fr);
     align-items: start;
@@ -1567,6 +1629,13 @@ fieldset.ai-inventory-intake-conversion {
   }
 
   .ai-meal-plan-ingredient-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+    background: var(--surface, #ffffff);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-sm);
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
   }
@@ -1576,17 +1645,137 @@ fieldset.ai-inventory-intake-conversion {
   }
 }
 
-@media (max-width: 359px) {
-  .ai-ingredient-profile-conversion-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 /* Composite Changeset Bundle Approval View (PR-H2-02) */
+
 .ai-changeset-bundle-view {
   display: grid;
   gap: var(--space-5);
   min-width: 0;
+  padding: var(--space-6);
+}
+
+/* Specialized Approval Editors (Tracking Transition & Meal Composition Correction) */
+
+.ai-specialized-summary-hint,
+.ai-specialized-boundary-copy {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.ai-specialized-form-grid {
+  min-width: 0;
+}
+
+.ai-specialized-full {
+  grid-column: 1 / -1;
+}
+
+.ai-specialized-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-specialized-checkbox input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ai-meal-composition-compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.ai-meal-composition-compare-col {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+}
+
+.ai-meal-composition-compare-label {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.ai-meal-composition-compare-col p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--text);
+}
+
+.ai-meal-composition-compare-col em {
+  font-style: normal;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.ai-meal-composition-compare-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.ai-meal-composition-edit-list {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.ai-meal-composition-resolved-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-meal-composition-resolved-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+
+.ai-meal-composition-resolved-list li span {
+  color: var(--text-soft);
 }
 
 .ai-changeset-bundle-summary {
@@ -1762,6 +1951,10 @@ fieldset.ai-inventory-intake-conversion {
 }
 
 @media (max-width: 767px) {
+  .ai-changeset-bundle-view {
+    padding: var(--space-5);
+  }
+
   .ai-changeset-item-controls {
     width: 100%;
     justify-content: space-between;
@@ -1773,5 +1966,14 @@ fieldset.ai-inventory-intake-conversion {
 
   .ai-changeset-recovery-button {
     width: 100%;
+    min-height: var(--control-height-touch);
+  }
+
+  .ai-meal-composition-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ai-meal-composition-compare-arrow {
+    transform: rotate(90deg);
   }
 }

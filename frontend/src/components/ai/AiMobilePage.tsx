@@ -17,6 +17,7 @@ import { AiComposerAttachments } from './AiComposerAttachments';
 import { AiMobileChrome } from './AiMobileChrome';
 import { AiVoiceInputButton } from './AiVoiceInputButton';
 import { AiWelcomePrompt } from './AiWelcomePrompt';
+import { resolveMessageBubbleState } from './aiWorkspaceHelpers';
 import type { AiComposerAttachment } from './useAiAttachmentState';
 import { aiThreadAutoScrollKey, latestUserMessageScrollKey, useAiThreadAutoScroll } from './useAiThreadAutoScroll';
 
@@ -28,6 +29,10 @@ type Props = {
   waitingConversationKeys: Set<string>;
   updatingConversationId: string | null;
   isMobileHistoryOpen: boolean;
+  aiStatusLabel?: string;
+  isAiUnavailable?: boolean;
+  isVisionUnavailableForAttachments?: boolean;
+  onOpenQualityDiagnostics?: () => void;
   currentUser: UserSummary | null;
   resourceOptionLoader: AiResourceOptionLoader;
   messages: AiMessage[];
@@ -44,6 +49,7 @@ type Props = {
   hasUploadingAttachment: boolean;
   hasFailedAttachment: boolean;
   isSending: boolean;
+  isPromptActionPending?: boolean;
   canSteerActiveRun?: boolean;
   isSteering?: boolean;
   steerFeedback?: string;
@@ -67,6 +73,7 @@ type Props = {
   onDraftChange: (value: string) => void;
   onAttachmentFiles: (files: File[]) => void;
   onRemoveAttachment: (clientAttachmentId: string) => void;
+  onRetryAttachment?: (clientAttachmentId: string) => void;
   voiceButtonRef?: RefObject<HTMLButtonElement>;
   onVoiceTranscript?: (text: string, context?: { interaction: 'tap' | 'hold' }) => void;
   onVoiceStateChange?: (state: { status: 'idle' | 'recording' | 'recognizing'; interaction: 'tap' | 'hold' | null }) => void;
@@ -102,8 +109,13 @@ function isTextEntryElement(element: Element | null) {
   return element.matches('input, textarea, select');
 }
 
-function useAiMobileViewport(composerDockRef: RefObject<HTMLDivElement>) {
+function useAiMobileViewport(
+  composerDockRef: RefObject<HTMLDivElement>,
+  onKeyboardOpen?: () => void,
+) {
   const pageRef = useRef<HTMLElement | null>(null);
+  const onKeyboardOpenRef = useRef(onKeyboardOpen);
+  onKeyboardOpenRef.current = onKeyboardOpen;
 
   useLayoutEffect(() => {
     const page = pageRef.current;
@@ -113,12 +125,22 @@ function useAiMobileViewport(composerDockRef: RefObject<HTMLDivElement>) {
     const raf = window.requestAnimationFrame ?? ((callback: FrameRequestCallback) => window.setTimeout(callback, 16));
     const cancelRaf = window.cancelAnimationFrame ?? window.clearTimeout;
     let frameId: number | undefined;
+    let transitionTimers: number[] = [];
+    let wasKeyboardOpen = false;
+
+    const clearTransitionTimers = () => {
+      for (const timerId of transitionTimers) {
+        window.clearTimeout(timerId);
+      }
+      transitionTimers = [];
+    };
 
     const updateViewportVars = () => {
       if (frameId !== undefined) {
         cancelRaf(frameId);
       }
       frameId = raf(() => {
+        frameId = undefined;
         const currentViewport = window.visualViewport;
         const layoutHeight = window.innerHeight || document.documentElement.clientHeight || 0;
         const viewportHeight = currentViewport?.height ?? layoutHeight;
@@ -139,13 +161,20 @@ function useAiMobileViewport(composerDockRef: RefObject<HTMLDivElement>) {
           '--ai-mobile-composer-safe-bottom',
           isKeyboardOpen ? '0px' : 'env(safe-area-inset-bottom, 0px)',
         );
+        if (isKeyboardOpen && !wasKeyboardOpen) {
+          onKeyboardOpenRef.current?.();
+        }
+        wasKeyboardOpen = isKeyboardOpen;
       });
     };
 
     const updateAfterKeyboardTransition = () => {
+      clearTransitionTimers();
       updateViewportVars();
-      window.setTimeout(updateViewportVars, 80);
-      window.setTimeout(updateViewportVars, 260);
+      transitionTimers = [
+        window.setTimeout(updateViewportVars, 80),
+        window.setTimeout(updateViewportVars, 260),
+      ];
     };
 
     updateViewportVars();
@@ -164,6 +193,7 @@ function useAiMobileViewport(composerDockRef: RefObject<HTMLDivElement>) {
     }
 
     return () => {
+      clearTransitionTimers();
       if (frameId !== undefined) {
         cancelRaf(frameId);
       }
@@ -190,7 +220,6 @@ export function AiMobilePage(props: Props) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerDockRef = useRef<HTMLDivElement | null>(null);
-  const pageRef = useAiMobileViewport(composerDockRef);
   const threadAutoScroll = useAiThreadAutoScroll({
     contentKey: aiThreadAutoScrollKey(
       props.messages,
@@ -201,6 +230,8 @@ export function AiMobilePage(props: Props) {
     activeOutputKey: props.activeStreamRunId ?? props.activeAssistantRunId,
     forceScrollKey: latestUserMessageScrollKey(props.messages),
   });
+  const pageRef = useAiMobileViewport(composerDockRef, threadAutoScroll.scrollToBottomIfPinned);
+  const latestAssistantMessageId = [...props.messages].reverse().find((message) => message.role === 'assistant')?.id ?? null;
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -219,6 +250,9 @@ export function AiMobilePage(props: Props) {
         waitingConversationKeys={props.waitingConversationKeys}
         updatingConversationId={props.updatingConversationId}
         isMobileHistoryOpen={props.isMobileHistoryOpen}
+        aiStatusLabel={props.aiStatusLabel}
+        isAiUnavailable={props.isAiUnavailable}
+        onOpenQualityDiagnostics={props.onOpenQualityDiagnostics}
         onBackHome={props.onBackHome}
         onOpenMobileHistory={props.onOpenMobileHistory}
         onCloseMobileHistory={props.onCloseMobileHistory}
@@ -240,57 +274,55 @@ export function AiMobilePage(props: Props) {
           </div>
         ) : props.messages.length > 0 ? (
           <>
-            {props.messages.map((message, index) => (
-              <MessageBubble
-                key={message.id}
-                message={message}
-                user={props.currentUser}
-                resourceOptionLoader={props.resourceOptionLoader}
-                runEvents={
-                  message.run_id && message.run_id === props.activeAssistantRunId
-                    ? props.streamProgress
-                    : message.run_id
-                      ? props.runEventsById[message.run_id] ?? (message.id.startsWith('local-') ? props.streamProgress : [])
-                      : message.id.startsWith('local-')
-                        ? props.streamProgress
-                        : []
-                }
-                isThinking={Boolean((message.run_id && props.thinkingRunIds.has(message.run_id)) || props.thinkingMessageIds.has(message.id))}
-                isLatestAssistant={message.role === 'assistant' && index === props.messages.length - 1}
-                activeStreamRunId={props.activeStreamRunId}
-                submittingApprovalId={props.submittingApprovalId}
-                isAssistantResponseActive={
-                  message.role === 'assistant'
-                  && Boolean(
-                    (message.run_id && message.run_id === props.activeAssistantRunId)
-                    || (message.id.startsWith('local-') && props.activeAssistantRunId),
-                  )
-                }
-                onApprovalDecision={props.onApprovalDecision}
-                onHumanInputResponse={props.onHumanInputResponse}
-                onAddRecommendationToPlan={props.onAddRecommendationToPlan}
-                onInventoryAction={props.onInventoryAction}
-                isInventoryActionPending={props.isInventoryActionPending}
-                onPromptAction={props.onPromptAction}
-                onProductLoopPrompt={props.onProductLoopPrompt}
-                isPromptActionPending={props.isSending}
-                onOpenRunDebug={props.onOpenRunDebug}
-                onNavigate={props.onNavigate}
-              />
-            ))}
+            {props.messages.map((message) => {
+              const bubbleState = resolveMessageBubbleState({
+                message,
+                latestAssistantMessageId,
+                activeVisibleRunId: props.activeAssistantRunId,
+                activeStreamRunId: props.activeStreamRunId,
+                runEventsById: props.runEventsById,
+                streamProgress: props.streamProgress,
+                thinkingRunIds: props.thinkingRunIds,
+                thinkingMessageIds: props.thinkingMessageIds,
+              });
+              return (
+                <MessageBubble
+                  key={message.id}
+                  message={message}
+                  user={props.currentUser}
+                  resourceOptionLoader={props.resourceOptionLoader}
+                  runEvents={bubbleState.runEvents}
+                  isThinking={bubbleState.isThinking}
+                  isLatestAssistant={bubbleState.isLatestAssistant}
+                  activeStreamRunId={props.activeStreamRunId}
+                  submittingApprovalId={props.submittingApprovalId}
+                  isAssistantResponseActive={bubbleState.isAssistantResponseActive}
+                  onApprovalDecision={props.onApprovalDecision}
+                  onHumanInputResponse={props.onHumanInputResponse}
+                  onAddRecommendationToPlan={props.onAddRecommendationToPlan}
+                  onInventoryAction={props.onInventoryAction}
+                  isInventoryActionPending={props.isInventoryActionPending}
+                  onPromptAction={props.onPromptAction}
+                  onProductLoopPrompt={props.onProductLoopPrompt}
+                  isPromptActionPending={props.isPromptActionPending ?? props.isSending}
+                  onOpenRunDebug={props.onOpenRunDebug}
+                  onNavigate={props.onNavigate}
+                />
+              );
+            })}
           </>
         ) : (
           <AiWelcomePrompt onPickSuggestion={props.onPickSuggestion} />
         )}
       </div>
 
-      {threadAutoScroll.isAutoScrollPaused ? (
+      {threadAutoScroll.showScrollToBottom ? (
         <button className="ai-thread-follow-button" type="button" onClick={threadAutoScroll.resumeAutoScroll}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 5v14" />
             <path d="m6 13 6 6 6-6" />
           </svg>
-          <span>最新回复</span>
+          <span>{threadAutoScroll.isAutoScrollPaused ? '最新回复' : '回到底部'}</span>
         </button>
       ) : null}
 
@@ -304,7 +336,15 @@ export function AiMobilePage(props: Props) {
         {props.steerFeedback ? (
           <p className="ai-composer-steer-note" role="status" aria-live="polite">{props.steerFeedback}</p>
         ) : null}
-        <AiComposerAttachments attachments={props.attachments} disabled={props.isComposerPaused || props.isSending} onRemove={props.onRemoveAttachment} />
+        {props.isVisionUnavailableForAttachments ? (
+          <p className="ai-composer-pause-note" role="alert">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>
+        ) : null}
+        <AiComposerAttachments
+          attachments={props.attachments}
+          disabled={props.isComposerPaused || props.isSending}
+          onRemove={props.onRemoveAttachment}
+          onRetry={props.onRetryAttachment}
+        />
         <form className="ai-composer" onSubmit={props.onSubmit} onDrop={props.onDropFiles} onDragOver={(event) => event.preventDefault()}>
           <input
             ref={fileInputRef}
@@ -325,11 +365,12 @@ export function AiMobilePage(props: Props) {
             disabled={props.isComposerPaused || props.isSending || !props.canAddAttachment}
             onClick={() => fileInputRef.current?.click()}
           >
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           </button>
           <textarea
             ref={textareaRef}
             className="text-input"
+            aria-label="输入消息"
             rows={1}
             value={props.draft}
             placeholder={
@@ -353,7 +394,9 @@ export function AiMobilePage(props: Props) {
               onStateChange={props.onVoiceStateChange}
               onTranscript={(text, context) => {
                 props.onVoiceTranscript?.(text, context);
-                window.requestAnimationFrame(() => textareaRef.current?.focus());
+                if (context?.interaction !== 'hold') {
+                  window.requestAnimationFrame(() => textareaRef.current?.focus());
+                }
               }}
             />
             {props.canSteerActiveRun && props.draft.trim() ? (

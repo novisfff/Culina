@@ -12,10 +12,15 @@ const staleAiClasses = [
   'ai-editor-grid',
   'ai-editor-section',
   'ai-ingredient-row',
+  'ai-ingredient-profile-intent',
+  'ai-inventory-resolved-card',
   'ai-retry-action',
   'ai-run-activity-dot',
   'ai-select-option-mark',
+  'ai-shopping-list-before-after',
+  'ai-shopping-list-card-head',
   'ai-step-row',
+  'ai-tag-preview',
 ];
 
 function collectNonTestSourceFiles(dir: string): string[] {
@@ -66,7 +71,6 @@ describe('AI legacy style cleanup', () => {
     expect(aiWorkspaceStyles).not.toMatch(/^\.ai-confirmation-item\s*\{/m);
     expect(aiWorkspaceStyles).not.toMatch(/^\.ai-resource-field\s*\{/m);
     expect(aiWorkspaceStyles).not.toMatch(/^\.ai-resource-select\s*\{/m);
-    expect(aiWorkspaceStyles).toContain('.ai-confirmation-item .compact-input');
     expect(mobileStyles).not.toContain('ai-confirmation-item');
   });
 
@@ -230,16 +234,13 @@ describe('AI legacy style cleanup', () => {
     expect(aiStyles).toContain('.ai-approval-failure-summary');
     expect(aiStyles).toContain('.ai-meal-log-summary-card');
     expect(aiStyles).toContain('.ai-meal-log-reference-grid');
-    expect(aiStyles).toContain('.ai-ingredient-profile-intent');
     expect(aiStyles).toContain('.ai-ingredient-profile-summary-card');
     expect(aiStyles).toContain('.ai-inline-unit-input');
     expect(aiStyles).toContain('.ai-recipe-summary-card');
     expect(aiStyles).toContain('.ai-recipe-cook-preview-card');
-    expect(aiStyles).toContain('.ai-tag-preview');
     expect(aiStyles).toContain('.ai-food-profile-favorite-card');
     expect(aiStyles).toContain('.ai-inventory-operation-summary-card');
     expect(aiStyles).toContain('.ai-inventory-operation-main-row');
-    expect(aiStyles).toContain('.ai-inventory-resolved-card');
     expect(draftStyles).toContain('.ai-draft-editor-head');
     expect(draftStyles).toContain('.ai-confirmation-grid');
     expect(draftStyles).toContain('.ai-resource-field');
@@ -282,8 +283,6 @@ describe('AI legacy style cleanup', () => {
     const aiStyles = readFileSync(resolve(repoRoot, 'src/styles/09-ai-workspace.css'), 'utf8');
 
     expect(aiStyles).toContain('.ai-shopping-list-summary-card');
-    expect(aiStyles).toContain('.ai-shopping-list-card-head');
-    expect(aiStyles).toContain('.ai-shopping-list-before-after');
     expect(aiStyles).toContain('.ai-food-profile-summary-card');
     expect(aiStyles).toContain('.ai-food-profile-section');
     expect(aiStyles).toContain('.ai-food-profile-tag-presets');

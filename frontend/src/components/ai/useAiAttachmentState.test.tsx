@@ -316,4 +316,45 @@ describe('useAiAttachmentState', () => {
     rendered.unmount();
   });
 
+  it('uploads once outside state updater and supports retrying failed uploads', async () => {
+    const stateBox: { current: AiAttachmentState | null } = { current: null };
+    const uploadSpy = vi.spyOn(api, 'uploadMedia')
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce({
+        id: 'media-retried',
+        kind: 'upload',
+        url: '/media/retried.png',
+        alt: 'retried.png',
+        width: 100,
+        height: 100,
+        mime_type: 'image/png',
+      } as never);
+
+    function Harness() {
+      stateBox.current = useAiAttachmentState('conv-retry');
+      return <span data-testid="status">{stateBox.current.attachments[0]?.status ?? 'none'}</span>;
+    }
+
+    const rendered = await renderWithQuery(<Harness />);
+    await act(async () => {
+      stateBox.current?.uploadFiles([new File(['img'], 'fail-once.png', { type: 'image/png' })]);
+    });
+    await flushAsync();
+
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(rendered.container.querySelector('[data-testid="status"]')?.textContent).toBe('failed');
+    const attachmentId = stateBox.current?.attachments[0]?.clientAttachmentId;
+    expect(attachmentId).toBeTruthy();
+
+    await act(async () => {
+      stateBox.current?.retryAttachment(attachmentId as string);
+    });
+    await flushAsync();
+
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
+    expect(rendered.container.querySelector('[data-testid="status"]')?.textContent).toBe('ready');
+    expect(stateBox.current?.readyAttachments).toHaveLength(1);
+    rendered.unmount();
+  });
+
 });

@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useId, useMemo, useRef } from 'react';
 import type { AiConversation, AiConversationVisibility } from '../../api/types';
-import { EmptyState } from '../ui-kit';
+import { EmptyState, WorkspaceOverlayFrame } from '../ui-kit';
 import { AiConversationActions, AiConversationSharingMeta } from './AiConversationActions';
 import { AiHistoryStatusIcon, groupConversationsByDate } from './AiConversationHistory';
 
@@ -12,6 +12,9 @@ export function AiMobileChrome(props: {
   waitingConversationKeys: Set<string>;
   updatingConversationId: string | null;
   isMobileHistoryOpen: boolean;
+  aiStatusLabel?: string;
+  isAiUnavailable?: boolean;
+  onOpenQualityDiagnostics?: () => void;
   onBackHome?: () => void;
   onOpenMobileHistory: () => void;
   onCloseMobileHistory: () => void;
@@ -22,24 +25,39 @@ export function AiMobileChrome(props: {
   onDeleteConversation: (conversation: AiConversation) => void;
 }) {
   const groupedConversations = useMemo(() => groupConversationsByDate(props.conversations), [props.conversations]);
+  const historyTitleId = useId();
+  const historyCloseButtonRef = useRef<HTMLButtonElement | null>(null);
+  const historyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const statusLabel = props.aiStatusLabel || 'AI 助手';
 
   return (
     <>
       {props.isMobileHistoryOpen && (
-        <div className="ai-mobile-history-root">
-          <button
-            className="ai-mobile-history-backdrop"
-            type="button"
-            aria-label="关闭历史记录"
-            onClick={props.onCloseMobileHistory}
-          />
-          <aside className="ai-mobile-history-panel" aria-label="AI 历史记录">
+        <WorkspaceOverlayFrame
+          onClose={props.onCloseMobileHistory}
+          labelledBy={historyTitleId}
+          initialFocusRef={historyCloseButtonRef}
+          restoreFocusTo={historyTriggerRef.current}
+          rootClassName="ai-mobile-history-root"
+          backdropClassName="ai-mobile-history-backdrop"
+        >
+          <aside
+            className="ai-mobile-history-panel"
+            data-workspace-overlay-panel="true"
+            aria-label="AI 历史记录"
+          >
             <div className="ai-mobile-history-head">
               <div>
-                <span>历史记录</span>
+                <span id={historyTitleId}>历史记录</span>
                 <strong>AI 厨房助手</strong>
               </div>
-              <button className="ai-mobile-icon-button" type="button" aria-label="关闭" onClick={props.onCloseMobileHistory}>
+              <button
+                ref={historyCloseButtonRef}
+                className="ai-mobile-icon-button"
+                type="button"
+                aria-label="关闭历史记录"
+                onClick={props.onCloseMobileHistory}
+              >
                 ×
               </button>
             </div>
@@ -109,9 +127,8 @@ export function AiMobileChrome(props: {
                 <EmptyState title="还没有会话" description="先发起一个问题。" />
               )}
             </div>
-
           </aside>
-        </div>
+        </WorkspaceOverlayFrame>
       )}
 
       <div className="ai-mobile-topbar">
@@ -119,11 +136,37 @@ export function AiMobileChrome(props: {
           ‹
         </button>
         <div className="ai-mobile-title">
-          <strong>AI 厨房助手</strong>
-          <span><i aria-hidden="true" />AI 助手</span>
+          {props.onOpenQualityDiagnostics ? (
+            <button
+              type="button"
+              className={`ai-mobile-status-trigger${props.isAiUnavailable ? ' is-disabled' : ''}`}
+              aria-label={`查看 AI 使用情况（${statusLabel}）`}
+              onClick={props.onOpenQualityDiagnostics}
+            >
+              <strong>AI 厨房助手</strong>
+              <span className="ai-mobile-status-line">
+                <i aria-hidden="true" />
+                <span className="ai-mobile-status-text">{statusLabel}</span>
+              </span>
+            </button>
+          ) : (
+            <>
+              <strong>AI 厨房助手</strong>
+              <span className={props.isAiUnavailable ? 'is-disabled' : undefined}>
+                <i aria-hidden="true" />
+                {statusLabel}
+              </span>
+            </>
+          )}
         </div>
         <div className="ai-mobile-actions">
-          <button className="ai-mobile-history-trigger" type="button" aria-label="打开历史记录" onClick={props.onOpenMobileHistory}>
+          <button
+            ref={historyTriggerRef}
+            className="ai-mobile-history-trigger"
+            type="button"
+            aria-label="打开历史记录"
+            onClick={props.onOpenMobileHistory}
+          >
             <span className="ai-mobile-menu-mark" aria-hidden="true" />
           </button>
           <button className="ai-mobile-new-session" type="button" aria-label="新会话" onClick={props.onStartNewConversation}>

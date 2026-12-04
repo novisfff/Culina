@@ -18,6 +18,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const QUANTITY_MODE_OPTIONS = [
   { value: 'track_quantity', label: '记录数量' },
@@ -140,17 +141,13 @@ function summaryItems(items: Record<string, unknown>[], operations: Record<strin
 }
 
 function resolvedTitle(status: AiApprovalRequest['status'], hasOperations: boolean) {
-  if (status === 'approved') return hasOperations ? '采购清单变更已确认' : '采购清单已确认';
-  if (status === 'rejected') return '未保存的采购清单草稿';
-  if (status === 'expired') return '已过期的采购清单草稿';
-  return hasOperations ? '待确认采购清单变更' : '待确认采购清单';
-}
-
-function resolvedStatus(status: string): 'approved' | 'rejected' | 'expired' | 'cancelled' | 'canceled' {
-  if (status === 'approved' || status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'canceled') {
-    return status;
-  }
-  return 'expired';
+  if (status === 'pending') return hasOperations ? '待确认采购清单变更' : '待确认采购清单';
+  return resolveDraftStatusCopy(status, {
+    approved: hasOperations ? '采购清单变更已确认' : '采购清单已确认',
+    rejected: '未保存的采购清单草稿',
+    expired: '已过期的采购清单草稿',
+    cancelled: '已取消的采购清单草稿',
+  });
 }
 
 export function AiShoppingListDraftView(props: {
@@ -425,9 +422,14 @@ export function AiShoppingListDraftView(props: {
     return (
       <div className="ai-recipe-editor ai-confirmation-editor ai-shopping-list-draft-editor">
         <AiDraftResolvedSummary
-          status={resolvedStatus(props.status)}
+          status={normalizeDraftResolvedStatus(props.status)}
           title={resolvedTitle(props.status, hasOperations)}
-          summary={hasOperations ? `${operations.length} 项采购清单变更` : `${items.length} 项采购内容`}
+          summary={resolveDraftStatusCopy(props.status, {
+            approved: hasOperations ? `已按确认执行 ${operations.length} 项采购清单变更` : `已按确认保存 ${items.length} 项采购内容`,
+            rejected: hasOperations ? `已拒绝，${operations.length} 项采购清单变更未执行` : `已拒绝，${items.length} 项采购内容未保存`,
+            expired: hasOperations ? `已过期，${operations.length} 项采购清单变更未执行` : `已过期，${items.length} 项采购内容未保存`,
+            cancelled: hasOperations ? `已取消，${operations.length} 项采购清单变更未执行` : `已取消，${items.length} 项采购内容未保存`,
+          })}
           className="ai-shopping-list-summary-card"
         >
           <dl className="ai-draft-summary-items">

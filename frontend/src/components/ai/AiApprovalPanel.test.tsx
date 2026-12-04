@@ -1616,7 +1616,7 @@ describe('ApprovalPanel', () => {
     const ingredientActions = firstIngredientRow?.querySelector('.ai-meal-plan-ingredient-actions');
     expect(ingredientActions).not.toBeNull();
     expect(ingredientActions?.querySelector('.ai-ingredient-quantity-field')).not.toBeNull();
-    expect(ingredientActions?.querySelector('.ai-ingredient-unit-chevron')).not.toBeNull();
+    expect(ingredientActions?.querySelector('.ai-ingredient-unit-combobox')).not.toBeNull();
     expect(ingredientActions?.querySelector('.ai-ingredient-remove-button')?.textContent).toBe('移除');
 
     const beefQuantityInput = rendered.container.querySelector<HTMLInputElement>('input[aria-label="牛肉数量"]');
@@ -3385,6 +3385,30 @@ describe('ApprovalPanel', () => {
       },
       '',
     );
+    rendered.unmount();
+  });
+
+  it('uses a native button for approval header, marks collapsed body inert, and hides empty readonly comments', async () => {
+    const resolved = approval({
+      status: 'rejected',
+      comment: '',
+    });
+    const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} isLatest={false} onDecision={() => undefined} />);
+    const heading = rendered.container.querySelector('h3.ai-approval-heading');
+    const head = heading?.querySelector('button.ai-approval-head');
+    expect(heading).not.toBeNull();
+    expect(head).not.toBeNull();
+    expect(head?.querySelector('div, h3, p')).toBeNull();
+    expect(head?.getAttribute('aria-expanded')).toBe('false');
+    const wrapper = rendered.container.querySelector('.ai-approval-body-wrapper');
+    expect(wrapper?.hasAttribute('inert')).toBe(true);
+    expect(rendered.container.querySelector('.ai-approval-comment-field')).toBeNull();
+
+    await act(async () => {
+      (head as HTMLButtonElement).click();
+    });
+    expect(head?.getAttribute('aria-expanded')).toBe('true');
+    expect(wrapper?.hasAttribute('inert')).toBe(false);
     rendered.unmount();
   });
 });
