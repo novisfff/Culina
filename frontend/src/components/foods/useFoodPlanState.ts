@@ -6,6 +6,7 @@ import type {
   UpdateFoodPlanItemPayload,
 } from '../../api/types/food';
 import type { CompleteFoodPlanItemPayload, MealLog } from '../../api/types/meal';
+import { usePauseCollaborativeRefresh } from '../../app/collaborativeRefreshState';
 import type { FoodPlanNavigationRequest } from '../../app/useAppGlobalSearchNavigation';
 import type { NoticeState } from '../../hooks/useNotice';
 import { addDateKeyDays, todayKey } from '../../lib/date';
@@ -66,6 +67,7 @@ export function useFoodPlanState(input: {
     baseRowVersion: 1,
   }));
   const [isPlanDetailEditing, setIsPlanDetailEditingState] = useState(false);
+  usePauseCollaborativeRefresh('foodPlan', isPlanDialogOpen || isPlanDetailEditing);
   const handledNavigationRequestIdRef = useRef<number | null>(null);
 
   function buildPlanDetailForm(item: FoodPlanItem): FoodPlanDetailFormState {

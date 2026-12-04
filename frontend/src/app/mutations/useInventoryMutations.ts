@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { queryKeys } from '../../api/queryKeys';
 import { isApiError } from '../../api/request';
 import {
   invalidateAfterInventoryChanged,
@@ -36,7 +37,7 @@ export function useInventoryMutations() {
   const snoozeStateExpiryAlertMutation = useMutation({ mutationFn: ({ ingredientId, payload }: { ingredientId: string; payload: Parameters<typeof api.snoozeStateExpiryAlert>[1] }) => api.snoozeStateExpiryAlert(ingredientId, payload), retry: false, onSuccess: operation, onError: onOperationConflict });
   const correctStateExpiryDateMutation = useMutation({ mutationFn: ({ ingredientId, payload }: { ingredientId: string; payload: Parameters<typeof api.correctStateExpiryDate>[1] }) => api.correctStateExpiryDate(ingredientId, payload), retry: false, onSuccess: operation, onError: onOperationConflict });
   const setInventoryStateAbsentMutation = useMutation({ mutationFn: ({ ingredientId, payload }: { ingredientId: string; payload: Parameters<typeof api.setInventoryStateAbsent>[1] }) => api.setInventoryStateAbsent(ingredientId, payload), retry: false, onSuccess: operation, onError: onOperationConflict });
-  const submitShoppingIntakeMutation = useMutation({ mutationFn: api.submitShoppingIntake, retry: false, onSuccess: operation, onError: onOperationConflict });
+  const submitShoppingIntakeMutation = useMutation({ mutationKey: [...queryKeys.shoppingList, 'intake'], mutationFn: api.submitShoppingIntake, retry: false, onSuccess: operation, onError: onOperationConflict });
   const submitInventoryReconciliationMutation = useMutation({ mutationFn: api.submitInventoryReconciliation, retry: false, onSuccess: operation, onError: onOperationConflict });
   const revertInventoryOperationMutation = useMutation({ mutationFn: api.revertInventoryOperation, retry: false, onSuccess: operationReverted, onError: onRevertConflict });
   return { createInventoryMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation, setInventoryStateAbsentMutation, submitShoppingIntakeMutation, submitInventoryReconciliationMutation, revertInventoryOperationMutation };

@@ -11,6 +11,7 @@ import type {
   RecordMealTarget,
   UpdateMealLogPayload,
 } from '../../../api/types/meal';
+import { usePauseCollaborativeRefresh } from '../../../app/collaborativeRefreshState';
 import { FoodPlanDetailModal, type FoodPlanDetailFormState } from '../../../components/foods/FoodPlanDetailModal';
 import { ActionButton } from '../../../components/ui-kit';
 import { resolveAssetUrl } from '../../../lib/assets';
@@ -60,6 +61,7 @@ export function EatPlanTaskBody(props: {
   onStartCook?: (recipeId: string, foodPlanItemId: string) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
+  usePauseCollaborativeRefresh('foodPlan', isEditing);
   const [recordedMeal, setRecordedMeal] = useState<MealLog | null>(null);
   const [completionError, setCompletionError] = useState<string | null>(null);
   const activeItemIdRef = useRef(props.item.id);

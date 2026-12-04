@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Food, Ingredient, ShoppingListItem } from '../../api/types';
+import { usePauseCollaborativeRefresh } from '../../app/collaborativeRefreshState';
 import {
   getActionGroupTargetType,
   type ExpiryInventoryActionGroup,
@@ -192,6 +193,7 @@ export function resolveExpiryInventoryActionGroup(args: {
 
 export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
   const [overlayMode, setOverlayMode] = useState<IngredientOverlayMode>(null);
+  usePauseCollaborativeRefresh('shopping', overlayMode === 'shopping');
   const [inventoryForm, setInventoryForm] = useState<InventoryDrawerFormState>(
     buildInventoryForm(args.ingredientOptions)
   );

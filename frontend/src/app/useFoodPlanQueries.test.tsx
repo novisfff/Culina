@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
+import { queryKeys } from '../api/queryKeys';
 import type { FoodPlanItem } from '../api/types';
+import {
+  acquireCollaborativeRefreshPause,
+  COLLABORATIVE_REFRESH_INTERVAL_MS,
+} from './collaborativeRefreshState';
 import { useFoodPlanQueries } from './useFoodPlanQueries';
 
 function makePlanItem(id: string, foodName: string): FoodPlanItem {
@@ -28,6 +33,7 @@ function makePlanItem(id: string, foodName: string): FoodPlanItem {
 
 describe('useFoodPlanQueries family-scoped placeholderData', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -181,6 +187,100 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
 
     resolveFamilyB?.([makePlanItem('b-1', '家庭B晚餐')]);
     await waitFor(() => expect(result.current.foodPlanQuery.data?.[0]?.food_name).toBe('家庭B晚餐'));
+
+    unmount();
+    queryClient.clear();
+  });
+
+  it('polls food plan every 15s when collaborativeRefresh is active and pauses during editing or mutation', async () => {
+    vi.useFakeTimers();
+    const getFoodPlanSpy = vi.spyOn(api, 'getFoodPlan').mockResolvedValue([makePlanItem('a-1', '家庭A晚餐')]);
+    let resolveMutation: (() => void) | undefined;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { result, rerender, unmount } = renderHook(
+      ({ collaborativeRefresh }: { collaborativeRefresh: boolean }) => ({
+        queries: useFoodPlanQueries({
+          isAuthenticated: true,
+          enabled: true,
+          needsDetail: false,
+          needsScenes: false,
+          needsRecommendations: false,
+          weekRange: { start: '2026-06-01', end: '2026-06-07' },
+          planDetailId: null,
+          collaborativeRefresh,
+          familyId: 'family-a',
+        }),
+        planMutation: useMutation({
+          mutationKey: queryKeys.foodPlanRoot,
+          mutationFn: () =>
+            new Promise<void>((resolve) => {
+              resolveMutation = resolve;
+            }),
+        }),
+      }),
+      { wrapper, initialProps: { collaborativeRefresh: false } },
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(1);
+
+    // Disabled collaborativeRefresh does not poll.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(1);
+
+    // Enabling collaborativeRefresh polls every 15s.
+    rerender({ collaborativeRefresh: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(2);
+
+    // Active editing pause suppresses polling.
+    const releasePause = acquireCollaborativeRefreshPause('foodPlan');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      releasePause();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(3);
+
+    // Pending food-plan mutation suppresses polling until settled.
+    let pendingMutation: Promise<void> | undefined;
+    await act(async () => {
+      pendingMutation = result.current.planMutation.mutateAsync();
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      resolveMutation?.();
+      await pendingMutation;
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(4);
 
     unmount();
     queryClient.clear();
