@@ -1,11 +1,12 @@
 import { DatePickerField } from '../ui-kit';
-import { ApprovalSelectField } from './AiApprovalFields';
+import { ApprovalSelectField, type AiResourceOption } from './AiApprovalFields';
 import { asDraftArray, asNumber, asText } from './aiDraftValueUtils';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftItemCard } from './draft-ui/AiDraftItemCard';
 import { AiDraftResolvedSummary } from './draft-ui/AiDraftResolvedSummary';
 import { AiDraftSection } from './draft-ui/AiDraftSection';
 import { AiDraftSummaryCard } from './draft-ui/AiDraftSummaryCard';
+import { AiDraftEntityThumb, findResourceOption } from './draft-ui/AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from './draft-ui/aiDraftStatusModel';
 
 type DraftRecord = Record<string, unknown>;
@@ -332,11 +333,13 @@ export function AiMealCompositionCorrectionApproval({
   draft,
   readonly,
   status = 'pending',
+  foodOptions,
   onChange,
 }: {
   draft: DraftRecord;
   readonly: boolean;
   status?: string;
+  foodOptions?: readonly AiResourceOption[];
   onChange: (draft: DraftRecord) => void;
 }) {
   const payload = payloadRecord(draft);
@@ -424,30 +427,43 @@ export function AiMealCompositionCorrectionApproval({
       </AiDraftSection>
       <AiDraftSection title="调整后食物项" description="可调整每项食物的实际份数和备注，或移除多余条目。">
         <div className="ai-meal-composition-edit-list">
-          {foods.map((food, index) => (
-            <AiDraftItemCard
-              key={asText(food.entryId) || `${asText(food.foodId)}-${index}`}
-              title={asText(food.name, '未命名食物')}
-              summary={`${asNumber(food.servings, 1)} 份`}
-              status={`食物 ${index + 1}`}
-              footer={!readonly && foods.length > 1 ? (
-                <button type="button" className="ghost-button ai-draft-remove-button" onClick={() => updateFoods(foods.filter((_, itemIndex) => itemIndex !== index))}>
-                  移除
-                </button>
-              ) : undefined}
-            >
-              <div className="ai-confirmation-grid ai-specialized-form-grid">
-                <label className="ai-resource-field">
-                  <span>实际份数</span>
-                  <input className="text-input" type="number" min="0.1" step="0.1" value={String(food.servings ?? 1)} disabled={readonly} onChange={(event) => updateFoods(foods.map((item, itemIndex) => itemIndex === index ? { ...item, servings: Number(event.target.value) } : item))} />
-                </label>
-                <label className="ai-resource-field">
-                  <span>食物备注</span>
-                  <input className="text-input" value={asText(food.note)} disabled={readonly} onChange={(event) => updateFoods(foods.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} />
-                </label>
-              </div>
-            </AiDraftItemCard>
-          ))}
+          {foods.map((food, index) => {
+            const foodOption = findResourceOption(foodOptions, {
+              id: asText(food.foodId),
+              name: asText(food.name),
+            });
+            return (
+              <AiDraftItemCard
+                key={asText(food.entryId) || `${asText(food.foodId)}-${index}`}
+                title={asText(food.name, '未命名食物')}
+                summary={`${asNumber(food.servings, 1)} 份`}
+                leading={(
+                  <AiDraftEntityThumb
+                    imageUrl={foodOption?.imageUrl}
+                    category={foodOption?.description}
+                    name={asText(food.name)}
+                  />
+                )}
+                status={`食物 ${index + 1}`}
+                footer={!readonly && foods.length > 1 ? (
+                  <button type="button" className="ghost-button ai-draft-remove-button" onClick={() => updateFoods(foods.filter((_, itemIndex) => itemIndex !== index))}>
+                    移除
+                  </button>
+                ) : undefined}
+              >
+                <div className="ai-confirmation-grid ai-specialized-form-grid">
+                  <label className="ai-resource-field">
+                    <span>实际份数</span>
+                    <input className="text-input" type="number" min="0.1" step="0.1" value={String(food.servings ?? 1)} disabled={readonly} onChange={(event) => updateFoods(foods.map((item, itemIndex) => itemIndex === index ? { ...item, servings: Number(event.target.value) } : item))} />
+                  </label>
+                  <label className="ai-resource-field">
+                    <span>食物备注</span>
+                    <input className="text-input" value={asText(food.note)} disabled={readonly} onChange={(event) => updateFoods(foods.map((item, itemIndex) => itemIndex === index ? { ...item, note: event.target.value } : item))} />
+                  </label>
+                </div>
+              </AiDraftItemCard>
+            );
+          })}
         </div>
       </AiDraftSection>
       <AiDraftImpactNote tone="warning" title="库存影响说明" className="ai-meal-composition-inventory-boundary">

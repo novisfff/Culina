@@ -5,6 +5,7 @@ import type { AiDraftTone } from './types';
 export function AiDraftDisclosureRow(props: {
   title: string;
   summary?: ReactNode;
+  leading?: ReactNode;
   badge?: ReactNode;
   tone?: AiDraftTone;
   expanded: boolean;
@@ -22,6 +23,7 @@ export function AiDraftDisclosureRow(props: {
         'ai-draft-disclosure-row',
         `tone-${tone}`,
         props.expanded ? 'is-expanded' : 'is-collapsed',
+        props.leading ? 'has-leading' : '',
         props.className,
       ].filter(Boolean).join(' ')}
     >
@@ -32,6 +34,7 @@ export function AiDraftDisclosureRow(props: {
         aria-controls={panelId}
         onClick={props.onToggle}
       >
+        {props.leading ? <span className="ai-draft-disclosure-leading">{props.leading}</span> : null}
         <span className="ai-draft-disclosure-copy">
           <strong>{props.title}</strong>
           {props.summary ? <small>{props.summary}</small> : null}

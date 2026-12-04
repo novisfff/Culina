@@ -600,7 +600,7 @@ export function AiFoodProfileDraftView(props: {
           <span>备注</span>
           <textarea
             className="text-input"
-            rows={3}
+            rows={2}
             value={record.notes}
             disabled={props.readonly}
             placeholder="补充食用场景或偏好"
@@ -608,7 +608,7 @@ export function AiFoodProfileDraftView(props: {
           />
         </label>
         {isReadyLikeFoodProfileType(record.type) ? (
-          <div className="ai-confirmation-grid">
+          <div className="ai-confirmation-grid ai-confirmation-grid-three">
             <label className="ai-resource-field">
               <span>默认单位</span>
               <input

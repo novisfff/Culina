@@ -20,6 +20,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const COMPACT_LIST_THRESHOLD = 3;
@@ -270,11 +271,18 @@ export function AiShoppingListDraftView(props: {
 
   const renderShoppingPreviewCard = (item: Record<string, unknown>, index: number, badge: string) => {
     const record = itemRecord(item);
+    const previewOption = record.targetType === 'food'
+      ? findResourceOption(foodOptions, { id: record.foodId, name: record.title })
+      : findResourceOption(props.ingredientOptions, { id: record.ingredientId, name: record.title });
+    const previewLeading = record.targetType === 'free_text'
+      ? <AiDraftVisualBadge icon="shopping_other" tone="neutral" />
+      : <AiDraftEntityThumb imageUrl={previewOption?.imageUrl} category={previewOption?.description} name={record.title} />;
     return (
       <AiDraftItemCard
         key={`${badge}-${record.title}-${index}`}
         title={record.title || '未填写待买名称'}
         summary={quantitySummary(record)}
+        leading={previewLeading}
         status={(
           <StatusBadge size="compact" tone={record.targetType === 'free_text' ? 'neutral' : 'plan'}>
             {badge}
@@ -466,12 +474,22 @@ export function AiShoppingListDraftView(props: {
       </>
     );
 
+    const boundOption = isBoundFood
+      ? (selectedFood ?? findResourceOption(foodOptions, { id: record.foodId, name: record.title }))
+      : (selectedIngredient ?? findResourceOption(props.ingredientOptions, { id: record.ingredientId, name: record.title }));
+    const leading = needsAttention
+      ? <AiDraftVisualBadge icon="missing" tone="warning" />
+      : isFreeText
+        ? <AiDraftVisualBadge icon="shopping_other" tone="neutral" />
+        : <AiDraftEntityThumb imageUrl={boundOption?.imageUrl} category={boundOption?.description} name={itemTitle} />;
+
     if (useCompactRows) {
       return (
         <AiDraftDisclosureRow
           key={`${options.badge}-${index}`}
           title={itemTitle}
           summary={[itemSummary, record.reason].filter(Boolean).join(' · ')}
+          leading={leading}
           tone={needsAttention ? 'warning' : (isFreeText ? 'neutral' : 'plan')}
           badge={(
             <StatusBadge size="compact" tone={needsAttention ? 'warning' : (isFreeText ? 'neutral' : 'plan')}>
@@ -493,6 +511,7 @@ export function AiShoppingListDraftView(props: {
         key={`${options.badge}-${index}`}
         title={itemTitle}
         summary={itemSummary}
+        leading={leading}
         status={(
           <StatusBadge size="compact" tone={isFreeText ? 'neutral' : 'plan'}>
             {badgeLabel}

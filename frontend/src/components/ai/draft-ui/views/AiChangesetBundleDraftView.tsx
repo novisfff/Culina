@@ -16,6 +16,7 @@ import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftDomainIcon, draftTypeToIconKind } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AiFoodProfileDraftView } from './AiFoodProfileDraftView';
 import { AiGeneratedRecipeDraftView } from './AiGeneratedRecipeDraftView';
@@ -169,6 +170,8 @@ function renderChildDraftEditor(
           draft={item.payload}
           readonly={props.readonly}
           status={props.status}
+          foodOptions={props.foodOptions}
+          ingredientOptions={props.ingredientOptions}
           onChange={onPayloadChange}
         />
       );
@@ -179,6 +182,8 @@ function renderChildDraftEditor(
           draft={draft}
           readonly={props.readonly}
           status={props.status}
+          foodOptions={props.foodOptions}
+          ingredientOptions={props.ingredientOptions}
           onUpdateItem={(index, patch) => {
             const operations = asDraftArray(item.payload.operations);
             onPayloadChange({
@@ -206,6 +211,59 @@ function renderChildDraftEditor(
         </p>
       );
   }
+}
+
+function extractRefDisplayLabel(item: AiChangesetBundleItem): string {
+  const payload = item.payload;
+  const nestedPayload = (
+    payload.payload && typeof payload.payload === 'object' && !Array.isArray(payload.payload)
+      ? payload.payload as Record<string, unknown>
+      : null
+  );
+  const directName = (
+    asText(payload.name)
+    || asText(payload.title)
+    || asText(nestedPayload?.name)
+    || asText(nestedPayload?.title)
+  ).trim();
+  if (directName) return directName;
+
+  const summary = asText(item.previewSummary).trim();
+  if (summary) {
+    const strippedParens = summary.replace(/[（(][^）)]*[）)]/g, '').trim();
+    const parts = strippedParens.split('·').map((part) => part.trim()).filter(Boolean);
+    if (parts.length >= 2 && /^(创建|新增|修改|更新|删除)/.test(parts[0])) {
+      return parts[1];
+    }
+    if (parts.length > 0) return parts[0];
+  }
+  return draftTypeDisplayLabel(item.draftType);
+}
+
+function splitChangesetItemSummary(item: AiChangesetBundleItem, typeLabel: string): {
+  headline: string;
+  detail: string;
+} {
+  const raw = asText(item.previewSummary).trim();
+  if (!raw) {
+    return { headline: typeLabel, detail: '' };
+  }
+  const parenMatch = raw.match(/^(.*?)\s*[（(]([^）)]+)[）)]\s*$/);
+  if (parenMatch) {
+    const base = parenMatch[1].trim();
+    const detail = parenMatch[2].trim();
+    if (base) {
+      return { headline: base, detail };
+    }
+  }
+  const segments = raw.split(' · ').map((part) => part.trim()).filter(Boolean);
+  if (segments.length >= 3) {
+    return {
+      headline: segments[0],
+      detail: segments.slice(1).join(' · '),
+    };
+  }
+  return { headline: raw, detail: '' };
 }
 
 function shouldAutoExpandItem(
@@ -362,6 +420,16 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
       ? 'warning'
       : 'plan';
 
+  const refProducerByKey = new Map<string, { seq: number; label: string }>();
+  for (const item of bundle.items) {
+    if (item.tempRefKey) {
+      refProducerByKey.set(item.tempRefKey, {
+        seq: item.seq,
+        label: extractRefDisplayLabel(item),
+      });
+    }
+  }
+
   return (
     <div className="ai-changeset-bundle-view">
       <AiDraftSummaryCard
@@ -370,12 +438,12 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
         items={[
           { label: '勾选执行', value: `${selectedCount} / ${bundle.items.length} 组` },
           {
-            label: '提交方式',
-            value: bundle.bundleKind === 'generic_ref_dag' ? '单事务按依赖序提交' : '单事务整包提交',
+            label: '保存方式',
+            value: bundle.bundleKind === 'generic_ref_dag' ? '按依赖顺序一并保存' : '整包一并保存',
           },
           {
             label: '校验状态',
-            value: warningOrErrorCount > 0 ? `${warningOrErrorCount} 组需留意` : '全部校验通过',
+            value: warningOrErrorCount > 0 ? `${warningOrErrorCount} 组需留意` : '全部就绪',
           },
         ]}
       >
@@ -435,8 +503,8 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
       <AiDraftSection
         title="包含变更分组"
         description={bundle.items.length > 1
-          ? '默认折叠展示各组摘要，点击任意条目可展开修改；确认后会一次性原子写入。'
-          : '你可以勾选要执行的分组，也可以在每组内直接微调数量、日期或理由；确认后会一次性原子写入。'}
+          ? '点击任意步骤可展开核对或微调，确认后将按顺序一并保存。'
+          : '你可以勾选要保存的内容，也可以直接微调数量、日期或备注。'}
         action={bundle.items.length > 1 ? (
           <button
             type="button"
@@ -466,8 +534,14 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                   : 'plan';
 
             const effectiveDepends = effectiveItemDependsOnRefs(item);
-            const hasRefs = Boolean(item.tempRefKey || effectiveDepends.length > 0);
+            const resolvedDeps = effectiveDepends.map((refKey) => {
+              const producer = refProducerByKey.get(refKey);
+              return producer ? `${producer.seq}. ${producer.label}` : `#${refKey}`;
+            });
+            const { headline, detail } = splitChangesetItemSummary(item, typeLabel);
             const hasDiagnostics = itemConflicts.length > 0 || (item.diagnostics ?? []).length > 0;
+            const hasSubRow = Boolean(detail || resolvedDeps.length > 0 || !item.selected);
+            const isReadyStatus = item.selected && !hasConflict && item.dryRunStatus !== 'warning' && item.dryRunStatus !== 'error';
 
             return (
               <article
@@ -482,15 +556,31 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                 ].filter(Boolean).join(' ')}
               >
                 <div className="ai-changeset-item-header">
-                  <label className="ai-changeset-item-toggle">
-                    <input
-                      type="checkbox"
-                      checked={item.selected}
-                      disabled={readonly}
-                      aria-label={`勾选执行 ${typeLabel}`}
-                      onChange={(event) => toggleItemSelected(item.draftId, event.target.checked)}
-                    />
-                    <span>{item.selected ? '执行' : '跳过'}</span>
+                  <label className="ai-changeset-item-toggle" title={item.selected ? '取消勾选将跳过此步' : '勾选以执行此步'}>
+                    <span className="ai-changeset-checkbox">
+                      <input
+                        className="ai-changeset-checkbox-input"
+                        type="checkbox"
+                        checked={item.selected}
+                        disabled={readonly}
+                        aria-label={`勾选执行 ${typeLabel}`}
+                        onChange={(event) => toggleItemSelected(item.draftId, event.target.checked)}
+                      />
+                      <span className="ai-changeset-checkbox-box" aria-hidden="true">
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="12"
+                          height="12"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.15"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M3.4 8.3 6.5 11.4 12.6 4.9" />
+                        </svg>
+                      </span>
+                    </span>
                   </label>
                   <button
                     type="button"
@@ -501,35 +591,68 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                     disabled={!item.selected}
                     onClick={() => toggleItemExpanded(item.draftId)}
                   >
+                    <span className={`ai-changeset-step-index${item.selected ? '' : ' is-muted'}`} aria-hidden="true">
+                      {item.seq}
+                    </span>
                     <span className="ai-changeset-item-copy">
                       <span className="ai-changeset-item-title-row">
-                        <strong className="ai-changeset-item-title">{`${item.seq}. ${typeLabel}`}</strong>
-                        {item.previewSummary ? (
-                          <span className="ai-changeset-item-summary">{item.previewSummary}</span>
-                        ) : null}
-                      </span>
-                      {hasRefs ? (
-                        <span className="ai-changeset-item-refs" aria-label="依赖关系">
-                          {item.tempRefKey ? (
-                            <StatusBadge tone="plan" size="compact">
-                              {`产出 #${item.tempRefKey}`}
-                            </StatusBadge>
-                          ) : null}
-                          {effectiveDepends.map((refKey) => (
-                            <StatusBadge key={refKey} tone="neutral" size="compact">
-                              {`依赖 #${refKey}`}
-                            </StatusBadge>
-                          ))}
+                        <span className="ai-changeset-domain-tag">
+                          <AiDraftDomainIcon kind={draftTypeToIconKind(item.draftType)} size={12} />
+                          <span>{typeLabel}</span>
                         </span>
-                      ) : null}
-                      {!item.selected ? (
-                        <span className="ai-changeset-item-skipped-note">已取消勾选，本次确认不会执行此项。</span>
+                        <strong className="ai-changeset-item-title">{headline}</strong>
+                      </span>
+                      {hasSubRow ? (
+                        <span className="ai-changeset-item-subrow">
+                          {detail ? <span className="ai-changeset-item-detail">{detail}</span> : null}
+                          {resolvedDeps.length > 0 ? (
+                            <span className="ai-changeset-item-deps" aria-label="依赖关系">
+                              <svg
+                                viewBox="0 0 16 16"
+                                width="12"
+                                height="12"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.6"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                aria-hidden="true"
+                              >
+                                <polyline points="9 11 13 7 9 3" />
+                                <path d="M3 13V9a2 2 0 0 1 2-2h8" />
+                              </svg>
+                              <span>{`依赖 ${resolvedDeps.join('、')}`}</span>
+                            </span>
+                          ) : null}
+                          {!item.selected ? (
+                            <span className="ai-changeset-item-skipped-note">已跳过，本次不会执行</span>
+                          ) : null}
+                        </span>
                       ) : null}
                     </span>
                     <span className="ai-changeset-item-controls">
-                      <StatusBadge tone={item.selected ? statusMeta.tone : 'neutral'} size="compact">
-                        {item.selected ? statusMeta.label : '不执行'}
-                      </StatusBadge>
+                      {isReadyStatus ? (
+                        <span className="ai-changeset-status-ready">
+                          <svg
+                            viewBox="0 0 16 16"
+                            width="13"
+                            height="13"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <polyline points="3.5 8.5 6.5 11.5 12.5 4.5" />
+                          </svg>
+                          <span>{statusMeta.label}</span>
+                        </span>
+                      ) : (
+                        <StatusBadge tone={item.selected ? statusMeta.tone : 'neutral'} size="compact">
+                          {item.selected ? statusMeta.label : '不执行'}
+                        </StatusBadge>
+                      )}
                       {item.selected ? (
                         <svg
                           className={`ai-changeset-item-chevron${isExpanded ? ' is-expanded' : ''}`}

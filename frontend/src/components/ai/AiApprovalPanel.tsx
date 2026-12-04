@@ -21,6 +21,7 @@ import { validateInventoryIntakeDraftForSubmit } from './AiInventoryIntakeApprov
 import { validateIngredientTrackingTransitionForSubmit, validateMealCompositionCorrectionForSubmit } from './AiSpecializedApprovalEditors';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
+import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from './draft-ui/AiDraftVisualBadge';
 import { validateFamilyMemoryDraftForSubmit } from './draft-ui/views/AiFamilyMemoryDraftView';
 import { normalizeAiDraftTagValues } from './draft-ui/AiDraftTagInput';
 import { RECIPE_DIFFICULTY_OPTIONS as DIFFICULTY_OPTIONS, recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
@@ -1176,7 +1177,13 @@ export function ApprovalPanel({
         const action = asText(structuredDraft.action);
         if (action) {
           const before = typeof structuredDraft.before === 'object' && structuredDraft.before !== null && !Array.isArray(structuredDraft.before) ? (structuredDraft.before as Record<string, unknown>) : {};
-          const actionLabel = action === 'update_details' ? '补充' : action === 'rate_food' ? '评分' : '新增';
+          const actionLabel = action === 'update_details'
+            ? '补充'
+            : action === 'rate_food'
+              ? '评分'
+              : action === 'update_composition'
+                ? '纠正组成'
+                : '新增';
           return [actionLabel, asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ');
         }
         const date = asText(structuredDraft.date);
@@ -1211,7 +1218,11 @@ export function ApprovalPanel({
         const name = asText(record.name) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.name);
         const category = asText(record.category) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.category);
         const unit = asText(record.default_unit) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.default_unit);
-        const actionLabel = action === 'update' ? '修改' : '新增';
+        const actionLabel = action === 'update'
+          ? '修改'
+          : action === 'transition_tracking_mode'
+            ? '切换管理方式'
+            : '新增';
         return [name, actionLabel, category, unit ? `单位：${unit}` : ''];
       }
       if (draftType === 'recipe') {
@@ -1244,6 +1255,15 @@ export function ApprovalPanel({
   const headInstructionText = isQueuedLocked && !isExpanded && submitDisabledReason
     ? submitDisabledReason
     : approvalInstruction;
+  const headerIconKind: AiDraftIconKind = changesetApproval
+    ? 'changeset'
+    : recipeApproval
+      ? 'recipe'
+      : draftType === 'ingredient_profile' && asText(structuredDraft.action) === 'transition_tracking_mode'
+        ? 'tracking_transition'
+        : draftType === 'meal_log' && asText(structuredDraft.action) === 'update_composition'
+          ? 'meal_composition'
+          : draftTypeToIconKind(draftType);
 
   return (
     <section className={`ai-approval-panel${isExpanded ? ' is-expanded' : ' is-collapsed'}${isQueuedLocked ? ' is-queued-locked' : ''}`}>
@@ -1258,7 +1278,13 @@ export function ApprovalPanel({
                 >
                   {`${queuePosition.index}/${queuePosition.total}`}
                 </span>
-              ) : null}
+              ) : (
+                <AiDraftVisualBadge
+                  icon={headerIconKind}
+                  tone={headerIconKind === 'tracking_transition' ? 'warning' : 'accent'}
+                  size="sm"
+                />
+              )}
               <h3 className="ai-approval-heading">
                 <button
                   id={headingTitleId}

@@ -861,11 +861,12 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     );
 
     expect(el.textContent).toContain('跨模块联动方案概览');
-    expect(el.textContent).toContain('单事务按依赖序提交');
-    expect(el.textContent).toContain('产出 #ing_miso');
-    expect(el.textContent).toContain('依赖 #ing_miso');
-    expect(el.textContent).toContain('产出 #recipe_miso');
-    expect(el.textContent).toContain('依赖 #recipe_miso');
+    expect(el.textContent).toContain('按依赖顺序一并保存');
+    expect(el.textContent).toContain('依赖 1. 白味噌');
+    expect(el.textContent).toContain('依赖 2. 味噌汤');
+    expect(el.textContent).not.toContain('产出 #ing_miso');
+    expect(el.textContent).not.toContain('依赖 #ing_miso');
+    expect(el.textContent).not.toContain('依赖 #recipe_miso');
 
     // Unchecking upstream `ing_miso` cascades to uncheck recipe_miso, meal_plan, and shopping_list!
     const checkboxes = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'));

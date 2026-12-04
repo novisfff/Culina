@@ -17,6 +17,7 @@ import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 const COMPACT_LIST_THRESHOLD = 3;
@@ -212,11 +213,37 @@ export function AiMealPlanDraftView(props: {
       )),
     });
   };
-  const renderMissingIngredients = (item: Record<string, unknown>, onChange: (nextItems: MissingIngredient[]) => void) => {
+  const [expandedMissingIndices, setExpandedMissingIndices] = useState<number[]>([]);
+  const toggleMissingExpanded = (index: number) => {
+    setExpandedMissingIndices((current) => (
+      current.includes(index) ? current.filter((item) => item !== index) : [...current, index]
+    ));
+  };
+  const renderMissingIngredients = (
+    item: Record<string, unknown>,
+    index: number,
+    onChange: (nextItems: MissingIngredient[]) => void,
+  ) => {
     const normalizedItems = normalizeMealPlanIngredientItems(
       item.missingIngredientItems ?? item.missing_ingredient_items ?? item.missingIngredients ?? item.missing_ingredients,
       [...props.ingredientOptions],
     );
+    const isMissingOpen = normalizedItems.length > 0 || expandedMissingIndices.includes(index);
+    if (!isMissingOpen) {
+      return (
+        <div className="ai-meal-plan-missing-collapsed">
+          <button
+            type="button"
+            className="ghost-button ai-meal-plan-missing-toggle"
+            aria-expanded={false}
+            onClick={() => toggleMissingExpanded(index)}
+          >
+            <span>缺少食材提醒（无）</span>
+            <small>{props.readonly ? '查看' : '按需补充'}</small>
+          </button>
+        </div>
+      );
+    }
     return (
       <AiDraftImpactNote tone={normalizedItems.length > 0 ? 'warning' : 'neutral'} title="缺少食材提醒">
         <p>这里只提醒计划中缺少的食材，不会修改库存或加入采购清单。</p>
@@ -233,11 +260,15 @@ export function AiMealPlanDraftView(props: {
   };
   const renderPlanPreviewCard = (item: Record<string, unknown>, index: number, badge: string) => {
     const record = mealPlanItemRecord(item);
+    const previewOption = findResourceOption(props.foodOptions, { id: record.foodId, name: record.title });
     return (
       <AiDraftItemCard
         key={`${badge}-${record.date}-${record.title}-${index}`}
         title={record.title || '未选择食物'}
         summary={[record.date, mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '未安排餐食'}
+        leading={record.foodId || record.title
+          ? <AiDraftEntityThumb imageUrl={previewOption?.imageUrl} category={previewOption?.description} name={record.title || previewOption?.label} />
+          : <AiDraftVisualBadge icon="missing" tone="warning" />}
         status={badge}
         className="ai-meal-plan-preview-card"
       >
@@ -300,7 +331,7 @@ export function AiMealPlanDraftView(props: {
           loadOptions={props.onLoadResourceOptions}
           onSelect={(option) => patchItem({ foodId: option.id, food_id: undefined, recipeId: undefined, recipe_id: undefined, title: option.label })}
         />
-        {renderMissingIngredients(item, (nextItems) => patchItem({
+        {renderMissingIngredients(item, index, (nextItems) => patchItem({
           missingIngredientItems: nextItems,
           missingIngredients: nextItems.map((ingredient) => ingredient.name),
         }))}
@@ -311,12 +342,18 @@ export function AiMealPlanDraftView(props: {
       </>
     );
 
+    const foodOption = selectedFood ?? findResourceOption(props.foodOptions, { id: record.foodId, name: itemTitle });
+    const leading = needsAttention
+      ? <AiDraftVisualBadge icon="missing" tone="warning" />
+      : <AiDraftEntityThumb imageUrl={foodOption?.imageUrl} category={foodOption?.description} name={itemTitle} />;
+
     if (useCompactRows) {
       return (
         <AiDraftDisclosureRow
           key={`${options.badge}-${index}`}
           title={itemTitle}
           summary={compactSummary}
+          leading={leading}
           tone={needsAttention ? 'warning' : 'plan'}
           badge={(
             <StatusBadge size="compact" tone={needsAttention ? 'warning' : 'plan'}>
@@ -338,6 +375,7 @@ export function AiMealPlanDraftView(props: {
         key={`${options.badge}-${record.date}-${record.title}-${index}`}
         title={itemTitle}
         summary={itemSummary}
+        leading={leading}
         status={options.badge}
         className="ai-meal-plan-item-card"
         footer={footer}
