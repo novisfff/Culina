@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
-import { api } from '../../api/client';
+import { api, isApiError } from '../../api/client';
 import type { AiChatResponse } from '../../api/types/ai';
 import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
+import { isPendingConversationKey } from './AiConversationHistory';
 import {
   buildStreamProgressEvent,
   clearActiveStreamRun,
@@ -17,7 +18,7 @@ export function useAiHumanInputStream(context: StreamMutationContext) {
     Record<string, { messageId: string; conversationId: string; runId: string | null }>
   >({});
 
-  const startHumanInput = useCallback(async (payload: HumanInputStreamPayload): Promise<AiChatResponse> => {
+  const startHumanInput = useCallback(async (payload: HumanInputStreamPayload): Promise<AiChatResponse | null> => {
     const controller = new AbortController();
     const conversationKey = payload.message.conversation_id;
     const runId = payload.message.run_id;
@@ -33,10 +34,22 @@ export function useAiHumanInputStream(context: StreamMutationContext) {
       context.setActiveStreamRunIdsByConversationKey((current) => ({ ...current, [conversationKey]: runId }));
       context.startThinking(runId);
     }
+    let sawCanonicalTimelineEvent = false;
+    let sawTerminalEvent = false;
+    let streamedConversationId: string | null = !isPendingConversationKey(conversationKey) ? conversationKey : null;
     try {
       const response = await api.streamAiHumanInputResponse(conversationKey, requestId, payload.response, {
         signal: controller.signal,
-        onTimelineEvent: (event) => context.onTimelineEvent?.(event, conversationKey),
+        onTimelineEvent: (event) => {
+          sawCanonicalTimelineEvent = true;
+          if (event.conversation_id && !isPendingConversationKey(event.conversation_id)) {
+            streamedConversationId = event.conversation_id;
+          }
+          if (event.is_terminal || event.event_type === 'run.terminal') {
+            sawTerminalEvent = true;
+          }
+          context.onTimelineEvent?.(event, conversationKey);
+        },
         onProgress: (event) => {
           const nextEvent = buildStreamProgressEvent(event, runId, 'human-input-stream');
           if (!context.streamMessageTargetRef.current[nextEvent.run_id]) {
@@ -55,10 +68,19 @@ export function useAiHumanInputStream(context: StreamMutationContext) {
         await context.refreshAfterApprovalSettled();
         throw error;
       }
-      if (!handleInaccessibleStreamError(context, error, conversationKey)) {
-        context.stopThinking(runId);
-        context.markStreamingAssistantStopped(runId ?? null, `AI 处理失败：${context.streamFailureMessage(error)}`);
+      if (handleInaccessibleStreamError(context, error, conversationKey)) {
+        throw error;
       }
+      if (sawCanonicalTimelineEvent && streamedConversationId && !isApiError(error)) {
+        if (sawTerminalEvent) {
+          context.completeStreamFromTimeline(streamedConversationId, conversationKey, runId ?? null);
+          return null;
+        }
+        context.handoffStreamToLiveTail(streamedConversationId, conversationKey, runId ?? null);
+        return null;
+      }
+      context.stopThinking(runId);
+      context.markStreamingAssistantStopped(runId ?? null, `AI 处理失败：${context.streamFailureMessage(error)}`);
       throw error;
     } finally {
       if (runId) {

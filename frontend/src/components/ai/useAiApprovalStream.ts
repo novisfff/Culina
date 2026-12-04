@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react';
 import { aiChangesetCommitConflictFromError } from '../../api/aiApi';
-import { api } from '../../api/client';
+import { api, isApiError } from '../../api/client';
 import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
+import { isPendingConversationKey } from './AiConversationHistory';
 import { isSuccessfulOperationResultCard } from './aiWorkspaceHelpers';
 import {
   buildStreamProgressEvent,
@@ -76,10 +77,21 @@ export function useAiApprovalStream(context: StreamMutationContext) {
     };
 
     let successfulOperationResultReceived = false;
+    let sawCanonicalTimelineEvent = false;
+    let sawTerminalEvent = false;
+    let handedOffToLiveTail = false;
+    let streamedConversationId: string | null = !isPendingConversationKey(conversationKey) ? conversationKey : null;
     try {
       void api.streamAiApprovalDecision(conversationKey, approvalId, decisionPayload, {
         signal: controller.signal,
         onTimelineEvent: (event) => {
+          sawCanonicalTimelineEvent = true;
+          if (event.conversation_id && !isPendingConversationKey(event.conversation_id)) {
+            streamedConversationId = event.conversation_id;
+          }
+          if (event.is_terminal || event.event_type === 'run.terminal') {
+            sawTerminalEvent = true;
+          }
           context.onTimelineEvent?.(event, conversationKey);
           const part = event.payload?.part;
           if (part && typeof part === 'object' && !Array.isArray(part)) {
@@ -128,6 +140,17 @@ export function useAiApprovalStream(context: StreamMutationContext) {
           reject(error);
           return;
         }
+        if (sawCanonicalTimelineEvent && streamedConversationId && !isApiError(error)) {
+          if (sawTerminalEvent) {
+            context.completeStreamFromTimeline(streamedConversationId, conversationKey, runId ?? null);
+            settle();
+            return;
+          }
+          handedOffToLiveTail = true;
+          context.handoffStreamToLiveTail(streamedConversationId, conversationKey, runId ?? null);
+          settle();
+          return;
+        }
         let operationResultPersisted = successfulOperationResultReceived || context.hasSuccessfulOperationResultForRun(runId);
         if (!operationResultPersisted) {
           try {
@@ -153,7 +176,9 @@ export function useAiApprovalStream(context: StreamMutationContext) {
           removeRunController(context.chatAbortByRunIdRef, runId);
           clearActiveStreamRun(context.setActiveStreamRunIdsByConversationKey, conversationKey, runId);
         }
-        void context.refreshAfterApprovalSettled();
+        if (!handedOffToLiveTail) {
+          void context.refreshAfterApprovalSettled();
+        }
       });
       await decisionResultVisible;
     } finally {
@@ -162,7 +187,9 @@ export function useAiApprovalStream(context: StreamMutationContext) {
         next.delete(approvalId);
         return next;
       });
-      void context.refreshAfterApprovalSettled();
+      if (!handedOffToLiveTail) {
+        void context.refreshAfterApprovalSettled();
+      }
     }
   }, [context]);
 

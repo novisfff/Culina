@@ -11,6 +11,7 @@ export type AiTimelineState = {
   messagesById: Record<string, AiMessage>;
   messageOrder: string[];
   lastSequence: number;
+  lastEventId: string | null;
   seenEventIds: Set<string>;
   activeRunId: string | null;
   gap: { from: number; to: number } | null;
@@ -92,6 +93,12 @@ function eventPart(event: AiTimelineEvent) {
   return { ...candidate, id: partId };
 }
 
+const ACTIVE_RUN_MESSAGE_STATUSES = new Set(['pending', 'running', 'cancelling']);
+
+function isActiveRunMessageStatus(status: string | null | undefined) {
+  return ACTIVE_RUN_MESSAGE_STATUSES.has((status ?? '').toLowerCase());
+}
+
 function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelineApplyResult {
   const messageId = event.message_id ?? '';
   if (event.event_type === 'message.created') {
@@ -103,11 +110,18 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const existing = state.messagesById[message.id];
     const messagesById = { ...state.messagesById, [message.id]: message };
     const nextState = { ...state, messagesById };
+    const nextActiveRunId = message.role !== 'assistant'
+      ? state.activeRunId
+      : isActiveRunMessageStatus(message.status) && message.run_id
+        ? message.run_id
+        : state.activeRunId === message.run_id
+          ? null
+          : state.activeRunId;
     return {
       state: {
         ...nextState,
         messageOrder: existing ? state.messageOrder : insertMessageOrder(nextState, message),
-        activeRunId: message.run_id ?? state.activeRunId,
+        activeRunId: nextActiveRunId,
       },
       needsReplay: false,
     };
@@ -180,8 +194,29 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
   if (event.event_type === 'message.status') {
     const status = event.payload?.status;
     if (typeof status !== 'string') return withIntegrityError(state, 'message.status missing status payload');
+    const current = state.messagesById[messageId];
     const nextState = replaceMessage(state, messageId, (message) => ({ ...message, status }));
-    return nextState ? { state: nextState, needsReplay: false } : withIntegrityError(state, `unknown message: ${messageId}`);
+    if (!nextState) return withIntegrityError(state, `unknown message: ${messageId}`);
+    if (current.role !== 'assistant') {
+      return { state: nextState, needsReplay: false };
+    }
+    const runId = current.run_id ?? event.run_id ?? null;
+    const normalizedStatus = status.toLowerCase();
+    const nextActiveRunId = isActiveRunMessageStatus(normalizedStatus)
+      ? (runId ?? nextState.activeRunId)
+      : runId && nextState.activeRunId === runId
+        ? null
+        : nextState.activeRunId;
+    // Do NOT add messageId to terminalMessageIds here: backend update_message_status
+    // is non-terminal and run_finalizer/run_cancellation may still emit trailing parts
+    // before run.terminal seals the message.
+    return {
+      state: {
+        ...nextState,
+        activeRunId: nextActiveRunId,
+      },
+      needsReplay: false,
+    };
   }
 
   if (event.event_type === 'run.terminal') {
@@ -238,8 +273,9 @@ export function createAiTimelineState(
     messagesById,
     messageOrder: orderedMessages.map((message) => message.id),
     lastSequence,
+    lastEventId: null,
     seenEventIds: new Set(),
-    activeRunId: messages.find((message) => message.status === 'running' && message.run_id)?.run_id ?? null,
+    activeRunId: messages.find((message) => ['pending', 'running', 'cancelling'].includes(message.status) && message.run_id)?.run_id ?? null,
     gap: null,
     integrityError: null,
     terminalMessageIds: new Set(messages.filter((message) => ['completed', 'failed', 'cancelled'].includes(message.status) && message.role === 'assistant' && message.run_id).map((message) => message.id)),
@@ -265,6 +301,7 @@ export function applyAiTimelineEvent(state: AiTimelineState, event: AiTimelineEv
     state: {
       ...result.state,
       lastSequence: event.sequence,
+      lastEventId: event.event_id,
       seenEventIds,
       gap: result.state.gap && event.sequence >= result.state.gap.to ? null : result.state.gap,
       integrityError: null,
