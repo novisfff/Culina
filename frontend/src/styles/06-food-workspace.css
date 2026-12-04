@@ -375,11 +375,14 @@
 }
 
 .food-library-insight span {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.82rem;
-  font-weight: 850;
-  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+  text-align: left;
 }
 
 .food-library-insight strong {
@@ -419,18 +422,18 @@
 
 .food-library-next-task button {
   min-height: 36px;
-  border: 1px solid var(--accent-line);
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--accent-soft) 58%, var(--butter-soft) 42%);
   color: var(--accent-strong);
   font-size: var(--text-meta);
   font-weight: 700;
-  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .food-library-next-task button:hover:not(:disabled) {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface);
 }
 
 .food-library-next-task button:disabled {
@@ -2222,8 +2225,8 @@
 
 .food-type-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-3);
 }
 
 .food-type-card {
@@ -2941,6 +2944,18 @@
   box-shadow: none;
 }
 
+.food-editor-embedded .food-editor-layout {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.food-editor-embedded .food-form-panel {
+  border-color: var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  box-shadow: none;
+}
+
 .food-editor-embedded .food-editor-summary {
   top: 0;
 }
@@ -3026,11 +3041,12 @@
 
   .food-sidebar-quick-section .food-library-insight button {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-height: 64px;
     align-content: center;
     justify-items: start;
     gap: 4px;
-    padding: 9px 11px;
+    padding: 9px 10px;
   }
 
   .food-sidebar-quick-section .food-library-insight strong {

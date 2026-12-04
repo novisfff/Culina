@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Food, MealLog, MediaAsset, Member, UpdateMealLogPayload } from '../../api/types/meal';
-import { OptionChipGroup, SearchField, StateBlock } from '../../components/ui-kit';
+import { MobileWorkspaceTopbar, OptionChipGroup, SearchField, StateBlock } from '../../components/ui-kit';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealCover, type MealCoverFood } from './MealCover';
 import { MealInlineRating } from './MealInlineRating';
@@ -180,18 +180,12 @@ export function MealLogMobileView(props: Props) {
 
   return (
     <main className="mobile-log-page" aria-label="用餐记录">
-      <div className="mobile-log-topbar">
-        <div className="mobile-log-brand">
-          <strong>Culina</strong>
-          <small>家庭厨房工作台</small>
-        </div>
-        <div className="mobile-log-top-actions">
-          {props.notificationCenter}
-          <button className="mobile-log-home-button" type="button" onClick={props.onBackHome} aria-label="返回首页">
-            首页
-          </button>
-        </div>
-      </div>
+      <MobileWorkspaceTopbar
+        className="mobile-log-topbar"
+        onBrandClick={props.onBackHome}
+        brandAriaLabel="返回首页"
+        actions={props.notificationCenter}
+      />
 
       <header className="mobile-log-hero">
         <div className="mobile-log-hero-copy">

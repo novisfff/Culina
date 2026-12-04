@@ -332,7 +332,7 @@ describe('InventoryReconciliationDialog', () => {
     expect(container!.querySelector('.inventory-reconciliation-batch-workspace')).not.toBeNull();
     expect(container!.textContent).toContain('建议处理');
     expect(container!.textContent).toContain('建议保留');
-    expect(container!.querySelectorAll('input[type="date"]')).toHaveLength(0);
+    expect(container!.querySelectorAll('.ui-date-picker-trigger')).toHaveLength(0);
 
     const detailButtons = Array.from(container!.querySelectorAll('button')).filter(
       (button) => button.textContent === '修改详情',
@@ -341,7 +341,7 @@ describe('InventoryReconciliationDialog', () => {
     act(() => {
       detailButtons[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(container!.querySelectorAll('input[type="date"]')).toHaveLength(2);
+    expect(container!.querySelectorAll('.ui-date-picker-trigger')).toHaveLength(2);
     expect(container!.textContent).toContain('返回盘点');
   });
 
@@ -749,5 +749,49 @@ describe('InventoryReconciliationDialog', () => {
       refrigerated!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(props.onChangeScope).toHaveBeenCalledWith('refrigerated');
+  });
+
+  it('renders revert confirmation as a sibling overlay outside the reconciliation modal', () => {
+    const onRevertResult = vi.fn();
+    renderDialog({
+      step: 'result',
+      onRevertResult,
+      result: {
+        operation_id: 'op-revert-sibling',
+        operation_type: 'reconciliation',
+        status: 'applied',
+        applied_at: '2026-07-11T10:00:00.000Z',
+        revertible_until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        can_revert: true,
+        summary: {
+          title: '盘点已完成',
+          description: '确认 1 项',
+          confirmed_count: 1,
+          adjusted_count: 0,
+          completed_count: 0,
+          partial_count: 0,
+        },
+      },
+    });
+
+    const revertTrigger = Array.from(container!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.includes('撤销本次盘点'),
+    );
+    expect(revertTrigger).toBeTruthy();
+    act(() => revertTrigger?.click());
+
+    expect(onRevertResult).not.toHaveBeenCalled();
+    const reconciliationModal = container!.querySelector('.inventory-reconciliation-modal');
+    const confirmModal = Array.from(document.body.querySelectorAll('.workspace-modal')).find((node) =>
+      node.textContent?.includes('确认撤销本次盘点？'),
+    );
+    expect(confirmModal).toBeTruthy();
+    expect(reconciliationModal?.contains(confirmModal ?? null)).toBe(false);
+
+    const confirmBtn = Array.from(confirmModal!.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.includes('确认撤销'),
+    );
+    act(() => confirmBtn?.click());
+    expect(onRevertResult).toHaveBeenCalledWith('op-revert-sibling');
   });
 });

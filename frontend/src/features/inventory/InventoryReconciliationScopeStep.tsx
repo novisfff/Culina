@@ -23,7 +23,6 @@ export function InventoryReconciliationScopeStep(props: {
     <section className="inventory-maintenance-section inventory-reconciliation-scope" aria-label="盘点范围">
       <div className="inventory-maintenance-section-head">
         <span>盘点范围</span>
-        <em>{props.checkedCount}/{props.totalCount} 已核对</em>
       </div>
       <OptionChipGroup
         ariaLabel="盘点范围"
@@ -35,10 +34,12 @@ export function InventoryReconciliationScopeStep(props: {
         }}
         options={SCOPE_OPTIONS.map((scope) => ({ value: scope, label: SCOPE_LABELS[scope] }))}
       />
-      <div className="inventory-reconciliation-progress" aria-live="polite">
-        <progress value={props.checkedCount} max={Math.max(props.totalCount, 1)} aria-label={`盘点进度 ${props.checkedCount} / ${props.totalCount}`} />
-        <span>进度 {props.checkedCount} / {props.totalCount}</span>
-      </div>
+      {props.totalCount > 0 ? (
+        <div className="inventory-reconciliation-progress" aria-live="polite">
+          <progress value={props.checkedCount} max={props.totalCount} aria-label={`盘点进度 ${props.checkedCount} / ${props.totalCount}`} />
+          <span>进度 {props.checkedCount} / {props.totalCount}</span>
+        </div>
+      ) : null}
     </section>
   );
 }

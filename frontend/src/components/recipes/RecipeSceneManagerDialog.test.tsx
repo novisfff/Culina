@@ -62,4 +62,54 @@ describe('RecipeSceneManagerDialog', () => {
 
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it('requires confirmation before deleting a scene', () => {
+    const onDeleteScene = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <RecipeSceneManagerDialog
+          categoryCards={[
+            {
+              name: '夜宵加餐',
+              count: 2,
+              description: '晚上加餐',
+              custom: true,
+            },
+          ]}
+          managedScenes={[]}
+          sceneFormMode={null}
+          editingSceneName={null}
+          sceneDraft={{ name: '', description: '', imagePrompt: '' }}
+          sceneImageState={{ isGenerating: false, errorMessage: null, jobId: null }}
+          generatingSceneName={null}
+          isUpdatingScene={false}
+          onClose={vi.fn()}
+          onOpenCreateForm={vi.fn()}
+          onCloseForm={vi.fn()}
+          onChangeDraft={vi.fn()}
+          onSubmitDraft={vi.fn()}
+          onGenerateImage={vi.fn()}
+          onOpenEditForm={vi.fn()}
+          onDeleteScene={onDeleteScene}
+          onRestoreScene={vi.fn()}
+        />,
+      );
+    });
+
+    const deleteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '删除',
+    );
+    act(() => deleteBtn?.click());
+    expect(onDeleteScene).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('删除场景「夜宵加餐」？');
+
+    const confirmBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '确认删除',
+    );
+    act(() => confirmBtn?.click());
+    expect(onDeleteScene).toHaveBeenCalledWith('夜宵加餐');
+  });
 });

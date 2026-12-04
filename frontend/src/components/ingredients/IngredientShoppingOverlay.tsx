@@ -1,7 +1,7 @@
 import { useMemo, type FormEvent } from 'react';
 import type { Food, Ingredient, IngredientUnitConversion } from '../../api/types';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton, Badge, FormActions, OperationLoadingOverlay, QuantityUnitField, SearchableResourceSelect, WorkspaceModal } from '../ui-kit';
+import { ActionButton, Badge, FormActions, InlineBanner, OperationLoadingOverlay, QuantityUnitField, SearchableResourceSelect, WorkspaceModal } from '../ui-kit';
 import { resolvePreferredIngredientUnit } from '../../lib/ingredientUnits';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { resolveMediaUrl } from '../../lib/assets';
@@ -255,15 +255,13 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
             </div>
           )}
 
-          <section className="ingredients-restock-field-group ingredients-restock-quantity-section">
-            <div className="ingredients-restock-quantity-row">
+          {tracksQuantity ? (
+            <section className="ingredients-restock-field-group ingredients-restock-quantity-section">
               <QuantityUnitField
                 className="ingredients-shopping-quantity-field"
                 quantity={props.shoppingForm.quantity}
                 unit={props.shoppingForm.unit || props.selectedShoppingFood?.default_unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '份'}
                 unitOptions={shoppingQuantityUnitOptions}
-                quantityDisabled={!tracksQuantity}
-                        quantityDisabledReason={!tracksQuantity ? '只记录是否有库存，不填写具体数量。' : undefined}
                 onQuantityChange={(quantity) =>
                   props.setShoppingForm({
                     ...props.shoppingForm,
@@ -277,21 +275,12 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
                   })
                 }
               />
-              <section className="ingredients-restock-unit-card">
-                <div className="ingredients-restock-unit-card-head">
-                  <span>单位</span>
-                  <strong>{props.shoppingForm.unit || props.selectedShoppingFood?.default_unit || props.selectedShoppingFood?.stock_unit || props.selectedShoppingIngredient?.default_unit || '个'}</strong>
-                </div>
-                <p className="subtle">
-                  {props.selectedShoppingFood
-                    ? '成品买回后可以补充到库存。'
-                    : props.selectedShoppingIngredient
-                      ? '默认使用食材单位，支持随时切换其他常用单位。'
-                      : '其他采购默认按 1 份记录，你可以根据需要修改数量和单位。'}
-                </p>
-              </section>
-            </div>
-          </section>
+            </section>
+          ) : (
+            <InlineBanner tone="info" role="note">
+              这项食材按“有没有库存”记录，无需填写具体采购数量；买回后可直接标记为充足。
+            </InlineBanner>
+          )}
 
           <section className="ingredients-restock-field-group">
             <div className="ingredients-restock-field-head">

@@ -52,7 +52,7 @@ export function InventoryReconciliationResultStep(props: {
       </p>
       {(props.onViewResult || (canRevert && props.onRevertResult)) ? <div className="inventory-operation-result-actions inventory-reconciliation-result-actions">
         {props.onViewResult ? <ActionButton tone="secondary" size="compact" type="button" disabled={Boolean(props.busy)} onClick={() => props.onViewResult?.(props.result.operation_id)}>查看详情</ActionButton> : null}
-        {canRevert && props.onRevertResult ? <ActionButton tone="secondary" size="compact" type="button" className="inventory-reconciliation-result-revert" disabled={Boolean(props.busy)} onClick={() => props.onRevertResult?.(props.result.operation_id)}>撤销本次盘点</ActionButton> : null}
+        {canRevert && props.onRevertResult ? <ActionButton tone="danger-soft" size="compact" type="button" className="inventory-reconciliation-result-revert" disabled={Boolean(props.busy)} onClick={() => props.onRevertResult?.(props.result.operation_id)}>撤销本次盘点</ActionButton> : null}
       </div> : null}
     </section>
   );

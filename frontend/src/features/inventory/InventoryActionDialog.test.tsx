@@ -190,11 +190,19 @@ function selectedIds(view: HTMLElement) {
 }
 
 
-function setInputValue(input: HTMLInputElement, value: string) {
-  const prototype = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
-  prototype?.set?.call(input, value);
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  input.dispatchEvent(new Event('change', { bubbles: true }));
+function navigatePickerToMonth(targetYear: number, targetMonth: number) {
+  const targetOrdinal = targetYear * 12 + targetMonth;
+  for (let i = 0; i < 24; i += 1) {
+    const label = document.body.querySelector('.ui-date-picker-month-head strong')?.textContent ?? '';
+    const match = /(\d{4})年(\d{1,2})月/.exec(label);
+    if (!match) break;
+    const currentOrdinal = Number(match[1]) * 12 + Number(match[2]);
+    if (currentOrdinal === targetOrdinal) return;
+    const btnLabel = currentOrdinal > targetOrdinal ? '上个月' : '下个月';
+    act(() => {
+      document.body.querySelector<HTMLButtonElement>(`button[aria-label="${btnLabel}"]`)?.click();
+    });
+  }
 }
 
 function clickButton(view: HTMLElement, label: string) {
@@ -308,11 +316,15 @@ describe('InventoryActionDialog', () => {
     act(() => correctButtons[0]?.click());
 
     expect(view.textContent).toMatch(/更正.+到期日/);
-    const dateInput = view.querySelector<HTMLInputElement>('input[type="date"][name="corrected-expiry-date"]');
-    expect(dateInput).not.toBeNull();
+    const dateTrigger = view.querySelector<HTMLButtonElement>('button[data-field-key="corrected-expiry-date"]');
+    expect(dateTrigger).not.toBeNull();
     act(() => {
-      if (!dateInput) return;
-      setInputValue(dateInput, '2026-07-20');
+      dateTrigger?.click();
+    });
+    const targetDay = document.body.querySelector<HTMLButtonElement>('button[data-date-key="2026-07-20"]');
+    expect(targetDay).not.toBeNull();
+    act(() => {
+      targetDay?.click();
     });
 
     await act(async () => {
@@ -361,12 +373,24 @@ describe('InventoryActionDialog', () => {
     expect(view.textContent).toContain('自定义日期');
     expect(view.textContent).toContain('原到期日');
 
-    const customInput = view.querySelector<HTMLInputElement>('input[type="date"][name="custom-snooze-date"]');
-    expect(customInput?.min).toBe('2026-07-12');
-    expect(customInput?.max).toBe('2026-08-10');
+    clickButton(view, '自定义日期');
+    const customTrigger = view.querySelector<HTMLButtonElement>('button[data-field-key="custom-snooze-date"]');
+    expect(customTrigger).not.toBeNull();
+    act(() => {
+      customTrigger?.click();
+    });
+    navigatePickerToMonth(2026, 7);
+    expect(document.body.querySelector<HTMLButtonElement>('button[data-date-key="2026-07-11"]')?.disabled).toBe(true);
+    expect(document.body.querySelector<HTMLButtonElement>('button[data-date-key="2026-07-12"]')?.disabled).toBe(false);
+    navigatePickerToMonth(2026, 8);
+    expect(document.body.querySelector<HTMLButtonElement>('button[data-date-key="2026-08-10"]')?.disabled).toBe(false);
+    expect(document.body.querySelector<HTMLButtonElement>('button[data-date-key="2026-08-11"]')?.disabled).toBe(true);
+    act(() => {
+      customTrigger?.click();
+    });
 
+    clickButton(view, '明天');
     await act(async () => {
-      clickButton(view, '明天');
       clickButton(view, '确认暂时保留');
     });
 
@@ -386,31 +410,23 @@ describe('InventoryActionDialog', () => {
 
     clickButton(view, '暂时保留');
     clickButton(view, '自定义日期');
-    const customInput = view.querySelector<HTMLInputElement>('input[type="date"][name="custom-snooze-date"]');
-    expect(customInput).not.toBeNull();
-
+    const customTrigger = view.querySelector<HTMLButtonElement>('button[data-field-key="custom-snooze-date"]');
+    expect(customTrigger).not.toBeNull();
     act(() => {
-      if (!customInput) return;
-      setInputValue(customInput, REFERENCE_DATE);
+      customTrigger?.click();
     });
+    navigatePickerToMonth(2026, 7);
 
-    await act(async () => {
-      clickButton(view, '确认暂时保留');
-    });
-    expect(onSnooze).not.toHaveBeenCalled();
-
+    const todayBtn = document.body.querySelector<HTMLButtonElement>(`button[data-date-key="${REFERENCE_DATE}"]`);
+    expect(todayBtn?.disabled).toBe(true);
     act(() => {
-      if (!customInput) return;
-      setInputValue(customInput, '2026-08-11');
+      todayBtn?.click();
     });
-    await act(async () => {
-      clickButton(view, '确认暂时保留');
-    });
-    expect(onSnooze).not.toHaveBeenCalled();
 
+    const validBtn = document.body.querySelector<HTMLButtonElement>('button[data-date-key="2026-07-20"]');
+    expect(validBtn?.disabled).toBe(false);
     act(() => {
-      if (!customInput) return;
-      setInputValue(customInput, '2026-07-20');
+      validBtn?.click();
     });
     await act(async () => {
       clickButton(view, '确认暂时保留');

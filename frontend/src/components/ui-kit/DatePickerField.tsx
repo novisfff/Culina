@@ -117,7 +117,14 @@ export function DatePickerField({
     const isMobile = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
       && window.matchMedia(MOBILE_QUERY).matches;
-    const initialDate = selectedIsValid ? value : currentTodayKey;
+    let initialDate = selectedIsValid ? value : currentTodayKey;
+    if (!selectedIsValid && !invalidRange) {
+      if (min && parseValidDateKey(min) && initialDate < min) {
+        initialDate = min;
+      } else if (max && parseValidDateKey(max) && initialDate > max) {
+        initialDate = max;
+      }
+    }
     setMobile(isMobile);
     setViewDateKey(initialDate);
     setFocusDateKey(initialDate);
@@ -174,16 +181,21 @@ export function DatePickerField({
         return;
       }
       if (event.key !== 'Tab' || !panelRef.current) return;
+      event.stopPropagation();
       const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
         'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
       )).filter((element) => element.tabIndex >= 0);
       if (focusable.length === 0) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const active = document.activeElement;
+      if (!active || !panelRef.current.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && active === last) {
         event.preventDefault();
         first.focus();
       }

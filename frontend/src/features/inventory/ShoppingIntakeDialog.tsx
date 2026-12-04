@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject, type React
 import type { ShoppingIntakeResult } from '../../api/types/inventory';
 import {
   ActionButton,
+  DatePickerField,
   DropdownSelect,
   FormActions,
   OptionChipGroup,
@@ -818,20 +819,22 @@ function ExceptionEditor(props: {
         </div>
         {storageError ? <p className="inventory-maintenance-field-error">{storageError.message}</p> : null}
         {item.requiresManualExpiry || item.expiryDate !== null ? (
-          <label className="inventory-maintenance-date-field">
+          <div className="inventory-maintenance-date-field">
             <span>到期日{item.requiresManualExpiry ? '（必填）' : ''}</span>
-            <input
-              type="date"
+            <DatePickerField
+              ariaLabel={`${item.title}到期日`}
               value={item.expiryDate ?? ''}
+              required={item.requiresManualExpiry}
+              allowClear={!item.requiresManualExpiry}
               disabled={props.busy}
-              data-field-key={`${item.shoppingItemId}:expiryDate`}
-              onChange={(event) =>
+              triggerFieldKey={`${item.shoppingItemId}:expiryDate`}
+              onChange={(expiryDate) =>
                 props.onPatchItem(item.shoppingItemId, {
-                  expiryDate: event.target.value ? event.target.value : null,
+                  expiryDate: expiryDate || null,
                 })
               }
             />
-          </label>
+          </div>
         ) : null}
         {expiryError ? <p className="inventory-maintenance-field-error">{expiryError.message}</p> : null}
       </div>
@@ -900,36 +903,39 @@ function ExceptionEditor(props: {
       {storageError ? <p className="inventory-maintenance-field-error">{storageError.message}</p> : null}
 
       {item.kind === 'exact_ingredient' && (item.requiresManualExpiry || item.expiryDate !== null) ? (
-        <label className="inventory-maintenance-date-field">
+        <div className="inventory-maintenance-date-field">
           <span>到期日{item.requiresManualExpiry ? '（必填）' : ''}</span>
-          <input
-            type="date"
+          <DatePickerField
+            ariaLabel={`${item.title}到期日`}
             value={item.expiryDate ?? ''}
+            required={item.requiresManualExpiry}
+            allowClear={!item.requiresManualExpiry}
             disabled={props.busy}
-            data-field-key={`${item.shoppingItemId}:expiryDate`}
-            onChange={(event) =>
+            triggerFieldKey={`${item.shoppingItemId}:expiryDate`}
+            onChange={(expiryDate) =>
               props.onPatchItem(item.shoppingItemId, {
-                expiryDate: event.target.value ? event.target.value : null,
+                expiryDate: expiryDate || null,
               })
             }
           />
-        </label>
+        </div>
       ) : null}
       {item.kind === 'food' ? (
-        <label className="inventory-maintenance-date-field">
+        <div className="inventory-maintenance-date-field">
           <span>到期日（可选）</span>
-          <input
-            type="date"
+          <DatePickerField
+            ariaLabel={`${item.title}到期日`}
             value={item.expiryDate ?? ''}
+            allowClear
             disabled={props.busy}
-            data-field-key={`${item.shoppingItemId}:expiryDate`}
-            onChange={(event) =>
+            triggerFieldKey={`${item.shoppingItemId}:expiryDate`}
+            onChange={(expiryDate) =>
               props.onPatchItem(item.shoppingItemId, {
-                expiryDate: event.target.value ? event.target.value : null,
+                expiryDate: expiryDate || null,
               })
             }
           />
-        </label>
+        </div>
       ) : null}
       {expiryError ? <p className="inventory-maintenance-field-error">{expiryError.message}</p> : null}
     </div>

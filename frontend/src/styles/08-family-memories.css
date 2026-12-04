@@ -93,9 +93,9 @@
 
 .family-memories-textarea {
   width: 100%;
-  min-height: 88px;
+  min-height: 96px;
   padding: var(--space-4);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--text);
@@ -305,7 +305,7 @@
   text-align: left;
   cursor: pointer;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
   column-gap: var(--space-3);
   row-gap: var(--space-1);
@@ -320,11 +320,13 @@
 }
 
 .mobile-family-memories-entry strong {
+  grid-column: 2;
   font-size: var(--text-body);
   color: var(--text);
 }
 
 .mobile-family-memories-entry small {
+  grid-column: 2;
   font-size: var(--text-xs);
   color: var(--text-soft);
 }
@@ -346,5 +348,11 @@
 
   .family-memories-item-actions {
     justify-content: flex-end;
+    gap: var(--space-3);
+  }
+
+  .family-memories-item-actions button {
+    min-height: var(--tap-min);
+    padding: 0 var(--space-4);
   }
 }

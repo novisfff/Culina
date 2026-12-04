@@ -94,11 +94,12 @@ describe('Ingredient legacy style cleanup', () => {
     const foodStyleSource = readFileSync(foodStylePath, 'utf8');
 
     expect(shoppingOverlaySource).toContain('QuantityUnitField');
-    expect(shoppingOverlaySource).toContain('ingredients-restock-quantity-row');
+    expect(shoppingOverlaySource).toContain('InlineBanner');
     expect(workspacePanelsSource).toContain('ingredients-inventory-mixed-group');
     expect(workspacePanelsSource).toContain('ingredients-inventory-mixed-grid');
     expect(shoppingHistorySource).toContain('shopping-history-row');
     expect(ingredientsStyleSource).toContain('.ingredients-restock-quantity-row');
+    expect(ingredientsStyleSource).not.toContain('var(--tap-large)');
 
   });
 

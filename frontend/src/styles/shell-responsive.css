@@ -78,7 +78,8 @@
     font-size: var(--text-2xl);
   }
 
-  .app-login-field .text-input {
+  .app-login-field .text-input,
+  .app-login-submit {
     min-height: var(--control-height-touch);
   }
 

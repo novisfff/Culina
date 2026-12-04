@@ -138,21 +138,52 @@ export function DateRangePickerField({
     const previousOverflow = document.body.style.overflow;
     if (mobile) document.body.style.overflow = 'hidden';
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') closePicker();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closePicker();
+        return;
+      }
+      if (event.key !== 'Tab' || !panelRef.current) return;
+      event.stopPropagation();
+      const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.tabIndex >= 0);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!active || !panelRef.current.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     }
     function onPointerDown(event: PointerEvent) {
       if (mobile) return;
       const target = event.target as Node;
       if (!panelRef.current?.contains(target) && !triggerRef.current?.contains(target)) closePicker(false);
     }
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('pointerdown', onPointerDown);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('pointerdown', onPointerDown);
       if (mobile) document.body.style.overflow = previousOverflow;
     };
   }, [mobile, open]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const target = panelRef.current?.querySelector<HTMLButtonElement>('.ui-date-range-picker-grid button:not(:disabled)')
+      ?? panelRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    target?.focus({ preventScroll: true });
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open || mobile) return undefined;
@@ -198,7 +229,11 @@ export function DateRangePickerField({
       >
         <div className="ui-date-range-picker-head">
           <div><p>日期筛选</p><h3 id={titleId}>选择日期范围</h3></div>
-          <button type="button" aria-label="关闭日期范围选择器" onClick={() => closePicker()}>×</button>
+          <button type="button" aria-label="关闭日期范围选择器" onClick={() => closePicker()}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
         </div>
         <div className="ui-date-range-picker-selection" aria-live="polite">
           <button type="button" className={selecting === 'start' ? 'is-active' : ''} onClick={() => setSelecting('start')}><small>开始日期</small><strong>{pendingStart ? displayDate(pendingStart) : '请选择'}</strong></button>
@@ -206,9 +241,17 @@ export function DateRangePickerField({
           <button type="button" className={selecting === 'end' ? 'is-active' : ''} onClick={() => pendingStart && setSelecting('end')}><small>结束日期</small><strong>{pendingEnd ? displayDate(pendingEnd) : '请选择'}</strong></button>
         </div>
         <div className="ui-date-range-picker-month-head">
-          <button type="button" aria-label="上个月" onClick={() => setViewDateKey(moveDateKeyByMonths(viewMonthKey, -1))}>‹</button>
+          <button type="button" aria-label="上个月" onClick={() => setViewDateKey(moveDateKeyByMonths(viewMonthKey, -1))}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m15 18-6-6 6-6" />
+            </svg>
+          </button>
           <strong>{monthLabel(viewMonthKey)}</strong>
-          <button type="button" aria-label="下个月" onClick={() => setViewDateKey(moveDateKeyByMonths(viewMonthKey, 1))}>›</button>
+          <button type="button" aria-label="下个月" onClick={() => setViewDateKey(moveDateKeyByMonths(viewMonthKey, 1))}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m9 18 6-6-6-6" />
+            </svg>
+          </button>
         </div>
         <div className="ui-date-range-picker-weekdays" aria-hidden="true">{WEEKDAYS.map((day) => <span key={day}>{day}</span>)}</div>
         <div className="ui-date-range-picker-grid" role="grid" aria-label={monthLabel(viewMonthKey)}>

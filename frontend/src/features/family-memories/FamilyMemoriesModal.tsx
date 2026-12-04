@@ -221,7 +221,7 @@ export function FamilyMemoriesModal(props: {
                   <span>显示已过期</span>
                 </label>
                 {editorMode.kind === 'closed' ? (
-                  <ActionButton type="button" tone="primary" size="compact" onClick={openCreateForm}>
+                  <ActionButton type="button" tone="primary" onClick={openCreateForm}>
                     新增一条记忆
                   </ActionButton>
                 ) : null}
@@ -366,6 +366,7 @@ export function FamilyMemoriesModal(props: {
               <div className="family-memories-list">
                 {visibleItems.map((memory) => {
                   const expiryLabel = formatMemoryExpiryLabel(memory.expires_at, memory.is_expired);
+                  const categoryLabel = FAMILY_MEMORY_CATEGORY_LABELS[memory.category];
                   return (
                     <article
                       key={memory.id}
@@ -375,9 +376,11 @@ export function FamilyMemoriesModal(props: {
                         <StatusBadge tone={memory.scope === 'family' ? 'info' : 'plan'}>
                           {FAMILY_MEMORY_SCOPE_LABELS[memory.scope]}
                         </StatusBadge>
-                        <StatusBadge tone="neutral">
-                          {FAMILY_MEMORY_CATEGORY_LABELS[memory.category]}
-                        </StatusBadge>
+                        {categoryLabel ? (
+                          <StatusBadge tone="neutral">
+                            {categoryLabel}
+                          </StatusBadge>
+                        ) : null}
                         {memory.is_expired ? (
                           <StatusBadge tone="warning">已过期</StatusBadge>
                         ) : null}
@@ -393,7 +396,7 @@ export function FamilyMemoriesModal(props: {
                           {memory.can_edit ? (
                             <ActionButton
                               type="button"
-                              tone="tertiary"
+                              tone="secondary"
                               size="compact"
                               disabled={isMutating}
                               onClick={() => openEditForm(memory)}
@@ -404,7 +407,7 @@ export function FamilyMemoriesModal(props: {
                           {memory.can_delete ? (
                             <ActionButton
                               type="button"
-                              tone="tertiary"
+                              tone="danger-soft"
                               size="compact"
                               disabled={isMutating}
                               onClick={() => setPendingDelete(memory)}

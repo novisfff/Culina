@@ -46,6 +46,7 @@ export function AiMobileChrome(props: {
             data-workspace-overlay-panel="true"
             aria-label="AI 历史记录"
           >
+            <span className="ai-mobile-history-handle" aria-hidden="true" />
             <div className="ai-mobile-history-head">
               <div>
                 <span id={historyTitleId}>历史记录</span>
@@ -58,7 +59,9 @@ export function AiMobileChrome(props: {
                 aria-label="关闭历史记录"
                 onClick={props.onCloseMobileHistory}
               >
-                ×
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
               </button>
             </div>
             <div className="ai-mobile-history-actions">
@@ -133,7 +136,9 @@ export function AiMobileChrome(props: {
 
       <div className="ai-mobile-topbar">
         <button className="ai-mobile-icon-button" type="button" aria-label="返回首页" onClick={props.onBackHome}>
-          ‹
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
         </button>
         <div className="ai-mobile-title">
           {props.onOpenQualityDiagnostics ? (
@@ -170,7 +175,9 @@ export function AiMobileChrome(props: {
             <span className="ai-mobile-menu-mark" aria-hidden="true" />
           </button>
           <button className="ai-mobile-new-session" type="button" aria-label="新会话" onClick={props.onStartNewConversation}>
-            <span aria-hidden="true">⊕</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
             新会话
           </button>
         </div>

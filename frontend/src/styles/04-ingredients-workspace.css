@@ -6083,6 +6083,25 @@
   align-items: start;
 }
 
+.ingredients-restock-date-field,
+.ingredients-editor-date-field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ingredients-restock-date-field > span,
+.ingredients-editor-date-field > span {
+  color: var(--text-soft);
+  font-size: var(--text-meta);
+  font-weight: 700;
+}
+
+.ingredients-restock-date-field .ui-date-picker,
+.ingredients-editor-date-field .ui-date-picker {
+  width: 100%;
+}
+
 .ingredients-restock-result-card {
   display: grid;
   gap: 6px;
@@ -6165,7 +6184,7 @@
 .consume-quick-actions .ghost-button {
   flex: 0 0 auto;
   min-width: 108px;
-  min-height: var(--tap-large);
+  min-height: var(--control-height);
   font-size: var(--text-body);
 }
 .ingredients-restock-actions .solid-button,
@@ -6173,7 +6192,7 @@
 .consume-quick-actions .solid-button {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: var(--tap-large);
+  min-height: var(--control-height);
   padding-inline: 22px;
   font-size: var(--text-body);
 }

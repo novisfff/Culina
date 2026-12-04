@@ -258,6 +258,11 @@ export function HomeDashboard(props: HomeDashboardProps) {
   }
 
   const selectedPlanDate = selectedDashboardPlanDay?.date ?? compactPlanDays[0]?.date ?? '';
+  const expiredRequiredGroups = requiredActions
+    .filter((action): action is { kind: 'inventory'; group: InventoryActionGroup } =>
+      action.kind === 'inventory' && action.group.kind === 'expiry' && action.group.severity === 'expired',
+    )
+    .map((action) => action.group);
   const resolvePlanItemCoverUrl = (item: FoodPlanItem) => {
     const planFood = foods.find((food) => food.id === item.food_id);
     return resolveAssetUrl(planFood ? getFoodCover(planFood, recipes) : undefined);
@@ -392,6 +397,34 @@ export function HomeDashboard(props: HomeDashboardProps) {
               </button>
             ))}
           </div>
+
+          {expiredRequiredGroups.length > 0 && (
+            <section className="home-urgent-strip" aria-label="优先处理已过期食材">
+              <div className="home-urgent-strip-copy">
+                <span className="home-urgent-strip-dot" aria-hidden="true" />
+                <strong>{expiredRequiredGroups.length} 项食材已过期</strong>
+                <span>优先确认「{expiredRequiredGroups[0].title}」等过期批次，避免误用或浪费。</span>
+              </div>
+              <div className="home-urgent-strip-actions">
+                <button
+                  type="button"
+                  className="warning-soft-button button-compact"
+                  onClick={() => handleOpenInventoryAction(expiredRequiredGroups[0])}
+                >
+                  优先处理
+                </button>
+                {expiredRequiredGroups.length > 1 && (
+                  <button
+                    type="button"
+                    className="tertiary-button button-compact"
+                    onClick={onOpenIngredientPriority}
+                  >
+                    查看全部
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
           <section
             className="home-question-one home-recommendations-section"

@@ -390,29 +390,31 @@ export function FoodEditorForm(props: Props) {
             </div>
           </section>
 
-          <aside className="food-editor-side">
-            <div className="food-editor-summary sticky-panel">
-              <h3>保存前检查</h3>
-              <p className="subtle">{props.isSelfMade ? '菜谱名称、主图和用料会自动带入，无需重复填写。' : '保存后可从卡片直接加入今天的餐食计划。'}</p>
-              {props.isSelfMade && !props.form.recipeId && <div className="workspace-inline-note">先补一份菜谱和用料，保存后会自动出现在食物库。</div>}
-              <FoodEditorCompletion
-                completionItems={props.completionItems}
-                completionPercent={props.completionPercent}
-              />
-              {showActions && (
-                <div className="workspace-rail-actions">
-                  <ActionButton tone="primary" type="submit" disabled={!props.canSubmit}>
-                    <FoodUiIcon name="save" />
-                    <span>{props.isSavingFood ? '保存中…' : props.submitLabel ?? (props.view === 'create' ? '保存食物' : '保存修改')}</span>
-                  </ActionButton>
-                  <ActionButton tone="secondary" type="button" onClick={props.onBack} disabled={props.isSavingFood}>
-                    <FoodUiIcon name="arrowLeft" />
-                    <span>返回食物库</span>
-                  </ActionButton>
-                </div>
-              )}
-            </div>
-          </aside>
+          {(!props.embedded || showActions) && (
+            <aside className="food-editor-side">
+              <div className="food-editor-summary sticky-panel">
+                <h3>保存前检查</h3>
+                <p className="subtle">{props.isSelfMade ? '菜谱名称、主图和用料会自动带入，无需重复填写。' : '保存后可从卡片直接加入今天的餐食计划。'}</p>
+                {props.isSelfMade && !props.form.recipeId && <div className="workspace-inline-note">先补一份菜谱和用料，保存后会自动出现在食物库。</div>}
+                <FoodEditorCompletion
+                  completionItems={props.completionItems}
+                  completionPercent={props.completionPercent}
+                />
+                {showActions && (
+                  <div className="workspace-rail-actions">
+                    <ActionButton tone="primary" type="submit" disabled={!props.canSubmit}>
+                      <FoodUiIcon name="save" />
+                      <span>{props.isSavingFood ? '保存中…' : props.submitLabel ?? (props.view === 'create' ? '保存食物' : '保存修改')}</span>
+                    </ActionButton>
+                    <ActionButton tone="secondary" type="button" onClick={props.onBack} disabled={props.isSavingFood}>
+                      <FoodUiIcon name="arrowLeft" />
+                      <span>返回食物库</span>
+                    </ActionButton>
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
       </form>
     </WorkspaceSubpageShell>
   );

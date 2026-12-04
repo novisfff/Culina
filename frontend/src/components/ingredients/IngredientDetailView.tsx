@@ -212,17 +212,6 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
             ) : (
               <>
                 <button
-                  className="ghost-button ingredient-detail-edit-action"
-                  type="button"
-                  onClick={() => props.openEditView(ingredient)}
-                >
-                  <span className="ingredient-detail-button-icon" aria-hidden="true">
-                    {props.renderIcon('edit')}
-                  </span>
-                  编辑食材信息
-                </button>
-
-                <button
                   className="solid-button ingredient-detail-restock-action"
                   type="button"
                   onClick={() => props.openInventoryOverlay(ingredient.id)}
@@ -235,7 +224,7 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
 
                 {tracksQuantity ? (
                   <button
-                    className="ghost-button ingredient-detail-consume-action"
+                    className="soft-button ingredient-detail-consume-action"
                     type="button"
                     onClick={() => props.openConsumeOverlay(ingredient.id)}
                     disabled={isOutOfStock}
@@ -248,7 +237,7 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
                 ) : null}
 
                 <button
-                  className="tertiary-button ingredient-detail-shopping-action"
+                  className="ghost-button ingredient-detail-shopping-action"
                   type="button"
                   onClick={() =>
                     props.openShoppingOverlay({
@@ -263,9 +252,20 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
                   加入采购清单
                 </button>
 
+                <button
+                  className="ghost-button ingredient-detail-edit-action"
+                  type="button"
+                  onClick={() => props.openEditView(ingredient)}
+                >
+                  <span className="ingredient-detail-button-icon" aria-hidden="true">
+                    {props.renderIcon('edit')}
+                  </span>
+                  编辑食材信息
+                </button>
+
                 {props.onArchiveIngredient ? (
                   <ActionButton
-                    tone="secondary"
+                    tone="danger-soft"
                     type="button"
                     className="ingredient-detail-archive-action"
                     disabled={isArchiveBusy}

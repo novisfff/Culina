@@ -7,6 +7,7 @@ import {
   ActionButton,
   Badge,
   ComboboxField,
+  DatePickerField,
   DropdownSelect,
   OptionChipGroup,
   QuantityUnitField,
@@ -133,16 +134,15 @@ export function IngredientRestockPurchaseSection(props: {
         }
       />
       {props.purchaseDatePreset === 'custom' ? (
-        <label>
+        <div className="ingredients-restock-date-field">
           <span>购买日期</span>
-          <input
-            className="text-input"
-            type="date"
+          <DatePickerField
+            ariaLabel="购买日期"
             required
             value={props.purchaseDate}
-            onChange={(event) => props.onChange({ purchaseDate: event.target.value, purchaseDatePreset: 'custom' })}
+            onChange={(purchaseDate) => props.onChange({ purchaseDate, purchaseDatePreset: 'custom' })}
           />
-        </label>
+        </div>
       ) : null}
     </section>
   );
@@ -233,16 +233,15 @@ export function IngredientRestockExpirySection(props: {
           </div>
         </div>
       ) : props.expiryInputMode === 'manual_date' ? (
-        <label>
+        <div className="ingredients-restock-date-field">
           <span>包装到期日</span>
-          <input
-            className="text-input"
-            type="date"
+          <DatePickerField
+            ariaLabel="包装到期日"
             required
             value={props.expiryDate}
-            onChange={(event) => props.onChange({ expiryDate: event.target.value })}
+            onChange={(expiryDate) => props.onChange({ expiryDate })}
           />
-        </label>
+        </div>
       ) : (
         <p className="ingredients-restock-field-note">这份库存不设置到期日。</p>
       )}

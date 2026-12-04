@@ -594,7 +594,7 @@ export function RecipeDetailView({
                   <div><dt>来源或备注</dt><dd>{selectedCard.linkedFood ? selectedCard.linkedFood.name : '家庭自制菜谱'}</dd></div>
                 </dl>
                 {showDeleteAction && (
-                  <ActionButton tone="tertiary" size="compact" type="button" onClick={() => void onDelete()} disabled={isDeletingRecipe}>
+                  <ActionButton tone="danger-soft" type="button" onClick={() => void onDelete()} disabled={isDeletingRecipe}>
                     删除菜谱
                   </ActionButton>
                 )}

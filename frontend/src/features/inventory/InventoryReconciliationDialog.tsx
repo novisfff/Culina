@@ -7,6 +7,7 @@ import type {
 } from '../../api/types/inventory';
 import {
   ActionButton,
+  ConfirmDialog,
   DropdownSelect,
   FormActions,
   OptionChipGroup,
@@ -170,9 +171,11 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
   };
 
   const [resultNowMs, setResultNowMs] = useState(() => Date.now());
+  const [pendingRevertOperationId, setPendingRevertOperationId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!props.open || props.step !== 'result' || !props.result) {
+      setPendingRevertOperationId(null);
       return undefined;
     }
     const current = Date.now();
@@ -307,11 +310,12 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
   );
 
   return (
+    <>
     <WorkspaceOverlayFrame
       rootClassName={['inventory-maintenance-overlay-root', props.overlayRootClassName]
         .filter(Boolean)
         .join(' ')}
-      closeOnBackdrop={!closeLocked}
+      closeOnBackdrop={!closeLocked && pendingRevertOperationId === null}
       busy={closeLocked}
       labelledBy="inventory-reconciliation-title"
       onClose={closeIfAllowed}
@@ -434,13 +438,30 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
             <InventoryReconciliationResultStep
               result={props.result}
               busy={busy}
-              onRevertResult={props.onRevertResult}
+              onRevertResult={props.onRevertResult ? (operationId) => setPendingRevertOperationId(operationId) : undefined}
               onViewResult={props.onViewResult}
             />
           ) : null}
         </div>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>
+    <ConfirmDialog
+      open={pendingRevertOperationId !== null}
+      title="确认撤销本次盘点？"
+      description="撤销后会将本次盘点确认和调整的库存恢复到变更前的状态，此操作不可恢复。"
+      confirmLabel="确认撤销"
+      cancelLabel="暂不撤销"
+      tone="danger"
+      isSubmitting={busy}
+      onConfirm={() => {
+        if (!pendingRevertOperationId) return;
+        const operationId = pendingRevertOperationId;
+        setPendingRevertOperationId(null);
+        props.onRevertResult?.(operationId);
+      }}
+      onCancel={() => setPendingRevertOperationId(null)}
+    />
+    </>
   );
 }
 

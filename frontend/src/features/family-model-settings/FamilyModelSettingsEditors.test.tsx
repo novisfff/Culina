@@ -231,10 +231,11 @@ describe('Family model settings editors', () => {
     await user.click(screen.getByRole('button', { name: '删除服务' }));
 
     expect(screen.getByRole('dialog')).toHaveTextContent('正在检查“家庭主服务”');
-    expect(screen.getByRole('button', { name: '处理中…' })).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('正在检查关联功能与价格配置');
+    expect(screen.getByRole('button', { name: '关闭弹窗' })).toBeDisabled();
 
     resolveCheck?.({ can_delete: true, blocking_references: [] });
-    expect(await screen.findByRole('dialog')).toHaveTextContent('删除“家庭主服务”？');
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('删除“家庭主服务”？'));
   });
 
   it('shows every blocking binding instead of opening a destructive confirmation', async () => {
