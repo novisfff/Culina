@@ -35,7 +35,7 @@ from app.schemas.recipes import (
 from app.services.clock import today_for_family
 from app.services.food_plan_locking import FoodPlanConflict, food_plan_conflict_detail
 from app.services.ingredient_units import UnitConversionError
-from app.services.inventory_usage import build_cook_inventory_plan, load_available_inventory_by_ingredient, recipe_availability_rank, recipe_availability_summary, serialize_cook_preview_item
+from app.services.inventory_usage import build_cook_inventory_plan, recipe_availability_rank, recipe_availability_summary, serialize_cook_preview_item
 from app.services.meal_log_references import MealLogReferenceError, meal_log_reference_error_detail
 from app.services.meal_log_versions import MealLogConflictError, build_meal_log_conflict_detail
 from app.services.recipe_cook_completion import (
@@ -94,10 +94,30 @@ def _load_recipe(db: Session, *, family_id: str, recipe_id: str, for_update: boo
     return recipe
 
 
+def _safe_recipe_availability(db: Session, *, family_id: str, recipe: Recipe) -> dict | None:
+    if getattr(recipe, "archived_at", None) is not None:
+        return None
+    try:
+        return recipe_availability_summary(
+            db,
+            family_id=family_id,
+            recipe=recipe,
+            today=today_for_family(family_id),
+        )
+    except UnitConversionError:
+        logger.warning(
+            "Skipping availability summary for recipe %s in family %s due to unit conversion error",
+            recipe.id,
+            family_id,
+        )
+        return None
+
+
 def _serialize_discovery_section(
     recipes: list[Recipe],
     media_map: dict[tuple[str, str], list[object]],
     *,
+    availability_by_recipe_id: dict[str, dict] | None = None,
     user_id: str | None = None,
     user_role: object | None = None,
     now: object | None = None,
@@ -111,6 +131,7 @@ def _serialize_discovery_section(
                 user_id=user_id,
                 user_role=user_role,
                 now=now,  # type: ignore[arg-type]
+                availability=availability_by_recipe_id.get(recipe.id) if availability_by_recipe_id else None,
             )
             for recipe in recipes
         ],
@@ -207,20 +228,20 @@ def list_recipes(
         recipes = [recipe for recipe in recipes if normalized_scene in (recipe.scene_tags or [])]
 
     availability_map: dict[str, dict] = {}
+    computed_availability = False
     if normalized_availability or sort == "availability":
         today = today_for_family(membership.family_id)
-        ingredient_ids = [item.ingredient_id for recipe in recipes for item in recipe.ingredient_items if item.ingredient_id]
-        inventory_by_ingredient = load_available_inventory_by_ingredient(db, family_id=membership.family_id, ingredient_ids=ingredient_ids, today=today)
+        active_recipes = [recipe for recipe in recipes if recipe.archived_at is None]
         try:
             availability_map = build_availability_map(
                 db,
                 family_id=membership.family_id,
-                recipes=recipes,
+                recipes=active_recipes,
                 today=today,
-                inventory_by_ingredient=inventory_by_ingredient,
             )
         except UnitConversionError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        computed_availability = True
     if normalized_availability:
         recipes = [recipe for recipe in recipes if availability_map.get(recipe.id, {}).get("availability") == normalized_availability]
 
@@ -239,6 +260,20 @@ def list_recipes(
     if needs_python_pagination and limit is not None:
         recipes = recipes[:limit]
 
+    if not computed_availability and recipes:
+        active_page_recipes = [recipe for recipe in recipes if recipe.archived_at is None]
+        if active_page_recipes:
+            today = today_for_family(membership.family_id)
+            try:
+                availability_map = build_availability_map(
+                    db,
+                    family_id=membership.family_id,
+                    recipes=active_page_recipes,
+                    today=today,
+                )
+            except UnitConversionError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=[recipe.id for recipe in recipes]))
     now = utcnow()
     return [
@@ -248,6 +283,7 @@ def list_recipes(
             user_id=user.id,
             user_role=membership.role,
             now=now,
+            availability=availability_map.get(item.id),
         )
         for item in recipes
     ]
@@ -262,15 +298,12 @@ def discover_recipes(
     user, membership = auth
     today = today_for_family(membership.family_id)
     recipes = load_recipes_for_family(db, membership.family_id)
-    ingredient_ids = [item.ingredient_id for recipe in recipes for item in recipe.ingredient_items if item.ingredient_id]
-    inventory_by_ingredient = load_available_inventory_by_ingredient(db, family_id=membership.family_id, ingredient_ids=ingredient_ids, today=today)
     try:
         availability_by_recipe_id = build_availability_map(
             db,
             family_id=membership.family_id,
             recipes=recipes,
             today=today,
-            inventory_by_ingredient=inventory_by_ingredient,
         )
     except UnitConversionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -287,10 +320,10 @@ def discover_recipes(
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=section_recipe_ids))
     now = utcnow()
     return {
-        "recommended": _serialize_discovery_section(sections["recommended"], media_map, user_id=user.id, user_role=membership.role, now=now),
-        "ready": _serialize_discovery_section(sections["ready"], media_map, user_id=user.id, user_role=membership.role, now=now),
-        "quick": _serialize_discovery_section(sections["quick"], media_map, user_id=user.id, user_role=membership.role, now=now),
-        "missing": _serialize_discovery_section(sections["missing"], media_map, user_id=user.id, user_role=membership.role, now=now),
+        "recommended": _serialize_discovery_section(sections["recommended"], media_map, availability_by_recipe_id=availability_by_recipe_id, user_id=user.id, user_role=membership.role, now=now),
+        "ready": _serialize_discovery_section(sections["ready"], media_map, availability_by_recipe_id=availability_by_recipe_id, user_id=user.id, user_role=membership.role, now=now),
+        "quick": _serialize_discovery_section(sections["quick"], media_map, availability_by_recipe_id=availability_by_recipe_id, user_id=user.id, user_role=membership.role, now=now),
+        "missing": _serialize_discovery_section(sections["missing"], media_map, availability_by_recipe_id=availability_by_recipe_id, user_id=user.id, user_role=membership.role, now=now),
     }
 
 
@@ -383,7 +416,8 @@ def create_recipe(
             entity_ids=[recipe.id],
         )
     )
-    return serialize_recipe(recipe, media_map)
+    availability = _safe_recipe_availability(db, family_id=family_id, recipe=recipe)
+    return serialize_recipe(recipe, media_map, availability=availability)
 
 
 @router.patch("/api/recipes/{recipe_id}", response_model=RecipeOut)
@@ -443,7 +477,8 @@ def update_recipe(
             entity_ids=[recipe.id],
         )
     )
-    return serialize_recipe(recipe, media_map, user_id=user_id, user_role=user_role, now=utcnow())
+    availability = _safe_recipe_availability(db, family_id=family_id, recipe=recipe)
+    return serialize_recipe(recipe, media_map, user_id=user_id, user_role=user_role, now=utcnow(), availability=availability)
 
 
 @router.delete("/api/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -747,7 +782,8 @@ def archive_recipe(
     media_map = build_media_map(
         get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[loaded.id])
     )
-    return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow())
+    availability = _safe_recipe_availability(db, family_id=family_id, recipe=loaded)
+    return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow(), availability=availability)
 
 
 @router.post("/api/recipes/{recipe_id}/restore", response_model=RecipeOut)
@@ -799,4 +835,5 @@ def restore_recipe(
     media_map = build_media_map(
         get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[loaded.id])
     )
-    return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow())
+    availability = _safe_recipe_availability(db, family_id=family_id, recipe=loaded)
+    return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow(), availability=availability)

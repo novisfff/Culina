@@ -614,6 +614,7 @@ describe('cacheInvalidation', () => {
       queryKeys.inventory,
       queryKeys.inventoryStates,
       queryKeys.inventoryOverviewRoot,
+      queryKeys.recipes,
       queryKeys.recipeDiscovery,
       queryKeys.foodRecommendations,
       queryKeys.searchRoot,
@@ -644,6 +645,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(ingredientKeys, queryKeys.inventory)).toBe(true);
     expect(containsKey(ingredientKeys, queryKeys.inventoryStates)).toBe(true);
     expect(containsKey(ingredientKeys, queryKeys.inventoryOverviewRoot)).toBe(true);
+    expect(containsKey(ingredientKeys, queryKeys.recipes)).toBe(true);
     expect(containsKey(ingredientKeys, queryKeys.recipeDiscovery)).toBe(true);
     expect(containsKey(ingredientKeys, queryKeys.foodRecommendations)).toBe(true);
     expect(containsKey(ingredientKeys, queryKeys.searchRoot)).toBe(true);

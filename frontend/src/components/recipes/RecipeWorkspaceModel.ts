@@ -1100,11 +1100,14 @@ export function applyRecipeIngredientRequirement(note: string, requirement: Reci
 
 export function buildShoppingDraftsFromShortages(card: Pick<RecipeCardViewModel, 'recipe' | 'shortages'>): RecipeShoppingDraftItem[] {
   return card.shortages.map((item, index) => {
-    const recipeIngredient = card.recipe.ingredient_items.find((entry) => entry.id === item.ingredientId || entry.ingredient_id === item.ingredientId);
+    const recipeIngredient = (item.recipeIngredientId
+      ? card.recipe.ingredient_items.find((entry) => entry.id === item.recipeIngredientId)
+      : undefined)
+      ?? card.recipe.ingredient_items.find((entry) => entry.id === item.ingredientId || (item.ingredientId != null && entry.ingredient_id === item.ingredientId));
     const usesPresenceQuantity = item.shortageType === 'presence';
     return {
       // Repeated ingredients still need independent, stable draft identities.
-      id: `shortage-${index}-${item.ingredientId || item.ingredientName}`,
+      id: `shortage-${index}-${item.recipeIngredientId || item.ingredientId || item.ingredientName}`,
       ingredientId: item.ingredientId ?? null,
       title: item.ingredientName,
       quantity: usesPresenceQuantity ? '' : formatShoppingQuantity(Math.max(item.missingQuantity, 1)),
@@ -1114,7 +1117,7 @@ export function buildShoppingDraftsFromShortages(card: Pick<RecipeCardViewModel,
       reason: `来自菜谱：${card.recipe.title}`,
       source: 'shortage',
       requirement: recipeIngredient ? getRecipeShoppingRequirement(recipeIngredient) : 'required',
-      recipeIngredientId: recipeIngredient?.id,
+      recipeIngredientId: recipeIngredient?.id ?? item.recipeIngredientId ?? undefined,
     };
   });
 }

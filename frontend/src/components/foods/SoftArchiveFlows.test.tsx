@@ -245,7 +245,7 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
       .mockRejectedValueOnce(makeConflictError('关联食物仍有待完成菜单计划，无法归档', '/api/recipes/rec-1/archive'));
     const onRestore = vi.fn().mockResolvedValue(undefined);
 
-    const makeCard = (recipe: Recipe) => buildRecipeCards([recipe], [], [], [], [], [])[0];
+    const makeCard = (recipe: Recipe) => buildRecipeCards([recipe], [], [], [])[0];
 
     const baseProps = {
       selectedReadyCount: 0,

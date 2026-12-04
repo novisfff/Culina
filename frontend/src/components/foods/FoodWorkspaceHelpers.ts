@@ -346,7 +346,7 @@ export function buildFoodCookingSummaryFromRecipeCards(
     availabilityDetail: linkedRecipeCard?.availabilityDetail || recipe.tips || '这份家常菜谱已与食物信息关联。',
     metaLabel,
     shortagePreview,
-    isReady: Boolean(linkedRecipeCard && linkedRecipeCard.shortages.length === 0),
+    isReady: linkedRecipeCard?.availability === 'ready',
   };
 }
 
@@ -354,14 +354,14 @@ export function buildFoodRelationViewModel(
   food: Food,
   recipes: Recipe[],
   ingredients: Ingredient[],
-  inventoryItems: InventoryItem[],
+  _inventoryItems: InventoryItem[],
   mealLogs: MealLog[],
   foods: Food[],
-  inventoryStates: IngredientInventoryState[] = []
+  _inventoryStates: IngredientInventoryState[] = []
 ): FoodRelationViewModel {
   return buildFoodRelationViewModelFromRecipeCards(
     food,
-    buildRecipeCards(recipes, ingredients, inventoryItems, mealLogs, foods, inventoryStates),
+    buildRecipeCards(recipes, ingredients, mealLogs, foods),
     mealLogs
   );
 }

@@ -311,6 +311,7 @@ def serialize_recipe(
     user_id: str | None = None,
     user_role: object | None = None,
     now: datetime | None = None,
+    availability: dict | None = None,
 ) -> dict:
     active_cook_logs = [
         item
@@ -371,6 +372,11 @@ def serialize_recipe(
             )
             for item in recent_cook_logs
         ],
+        "availability": (
+            {key: value for key, value in availability.items() if key != "plan_count"}
+            if availability is not None
+            else None
+        ),
         "archived_at": _utc_datetime(getattr(recipe, "archived_at", None)),
         "row_version": 1 if recipe.row_version is None else int(recipe.row_version),
         "created_at": _utc_datetime(recipe.created_at),

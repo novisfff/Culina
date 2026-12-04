@@ -37,10 +37,8 @@ export function buildFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
   const recipeCards = buildRecipeCards(
     args.recipes,
     args.ingredients,
-    args.inventoryItems,
     args.mealLogs,
     args.foods,
-    args.inventoryStates ?? [],
   );
   const repeatFoods = activeFoodUsageCards
     .filter(({ food, usage }) => food.favorite || usage.count >= 2)

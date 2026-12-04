@@ -16,6 +16,8 @@ from app.services.dietary_avoidances import (
 from app.services.ingredient_inventory_state import state_is_physically_present
 from app.services.inventory_usage import (
     inventory_has_remaining_clause,
+    load_available_inventory_by_ingredient,
+    load_presence_states_for_ingredients,
     recipe_availability_summary,
     remaining_quantity,
     tracks_quantity,
@@ -417,15 +419,61 @@ def build_availability_map(
     family_id: str,
     recipes: list[Recipe],
     today: date,
-    inventory_by_ingredient: dict[str, list[InventoryItem]] | None,
+    inventory_by_ingredient: dict[str, list[InventoryItem]] | None = None,
 ) -> dict[str, dict]:
+    if not recipes:
+        return {}
+    ingredient_ids = list(
+        dict.fromkeys(
+            item.ingredient_id
+            for recipe in recipes
+            for item in recipe.ingredient_items
+            if item.ingredient_id
+        )
+    )
+    ingredients_by_id: dict[str, Ingredient] = (
+        {
+            ingredient.id: ingredient
+            for ingredient in db.scalars(
+                select(Ingredient).where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.id.in_(ingredient_ids),
+                )
+            )
+        }
+        if ingredient_ids
+        else {}
+    )
+    presence_ids = [
+        ingredient_id
+        for ingredient_id, ingredient in ingredients_by_id.items()
+        if not tracks_quantity(ingredient)
+    ]
+    presence_states_by_ingredient = load_presence_states_for_ingredients(
+        db,
+        family_id=family_id,
+        ingredient_ids=presence_ids,
+    )
+    resolved_inventory = (
+        inventory_by_ingredient
+        if inventory_by_ingredient is not None
+        else load_available_inventory_by_ingredient(
+            db,
+            family_id=family_id,
+            ingredient_ids=ingredient_ids,
+            today=today,
+            ingredients_by_id=ingredients_by_id,
+        )
+    )
     return {
         recipe.id: recipe_availability_summary(
             db,
             family_id=family_id,
             recipe=recipe,
             today=today,
-            inventory_by_ingredient=inventory_by_ingredient,
+            inventory_by_ingredient=resolved_inventory,
+            ingredients_by_id=ingredients_by_id,
+            presence_states_by_ingredient=presence_states_by_ingredient,
         )
         for recipe in recipes
     }

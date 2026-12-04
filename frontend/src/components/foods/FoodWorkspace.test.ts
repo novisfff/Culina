@@ -892,7 +892,7 @@ describe('food workspace helpers', () => {
     expect(recommendations[0].reasons).toContain('今天需要处理');
   });
 
-  it('builds home-cooked recipe relation with availability and shortages', () => {
+  it('builds home-cooked recipe relation with backend availability and shortages', () => {
     const linkedRecipe: Recipe = {
       ...recipe,
       id: 'recipe-linked',
@@ -901,6 +901,25 @@ describe('food workspace helpers', () => {
         { id: 'recipe-ingredient-tomato', ingredient_id: tomato.id, ingredient_name: tomato.name, quantity: 1, unit: '个', note: '' },
         { id: 'recipe-ingredient-egg', ingredient_id: egg.id, ingredient_name: egg.name, quantity: 2, unit: '个', note: '' },
       ],
+      availability: {
+        recipe_id: 'recipe-linked',
+        availability: 'partial',
+        availability_score: 0.5,
+        ready_count: 1,
+        total_count: 2,
+        shortages: [
+          {
+            recipe_ingredient_id: 'recipe-ingredient-egg',
+            ingredient_id: egg.id,
+            ingredient_name: egg.name,
+            required_quantity: 2,
+            available_quantity: 0,
+            missing_quantity: 2,
+            unit: '个',
+            shortage_type: 'quantity',
+          },
+        ],
+      },
     };
     const food: Food = { ...baseFood, id: 'food-home', name: '家常番茄炒蛋', type: 'selfMade', recipe_id: linkedRecipe.id, stock_quantity: null, stock_unit: '' };
 
@@ -911,7 +930,7 @@ describe('food workspace helpers', () => {
     expect(relation.shortagePreview).toEqual(['鸡蛋 2 个']);
   });
 
-  it('uses inventoryStates for presence-only ingredients in home-cooked food availability', () => {
+  it('projects backend presence-only availability in home-cooked food relation', () => {
     const salt: Ingredient = {
       ...tomato,
       id: 'ingredient-salt',
@@ -920,7 +939,7 @@ describe('food workspace helpers', () => {
       default_unit: '克',
       unit_conversions: [],
     };
-    const linkedRecipe: Recipe = {
+    const missingPresenceRecipe: Recipe = {
       ...recipe,
       id: 'recipe-linked-presence',
       title: '清炒番茄',
@@ -928,36 +947,46 @@ describe('food workspace helpers', () => {
         { id: 'recipe-ingredient-tomato', ingredient_id: tomato.id, ingredient_name: tomato.name, quantity: 1, unit: '个', note: '' },
         { id: 'recipe-ingredient-salt', ingredient_id: salt.id, ingredient_name: salt.name, quantity: 1, unit: '克', note: '适量' },
       ],
+      availability: {
+        recipe_id: 'recipe-linked-presence',
+        availability: 'partial',
+        availability_score: 0.5,
+        ready_count: 1,
+        total_count: 2,
+        shortages: [
+          {
+            recipe_ingredient_id: 'recipe-ingredient-salt',
+            ingredient_id: salt.id,
+            ingredient_name: salt.name,
+            required_quantity: 1,
+            available_quantity: 0,
+            missing_quantity: 1,
+            unit: '克',
+            shortage_type: 'presence',
+          },
+        ],
+      },
     };
-    const food: Food = { ...baseFood, id: 'food-home-presence', name: '清炒番茄', type: 'selfMade', recipe_id: linkedRecipe.id, stock_quantity: null, stock_unit: '' };
-    const saltState: IngredientInventoryState = {
-      id: 'state-salt',
-      family_id: 'family-1',
-      ingredient_id: salt.id,
-      availability_level: 'sufficient',
-      inventory_status: 'fresh',
-      purchase_date: null,
-      expiry_date: null,
-      storage_location: 'pantry',
-      notes: '',
-      expiry_alert_snoozed_until: null,
-      expiry_reviewed_at: null,
-      expiry_reviewed_by: null,
-      last_confirmed_at: '2026-05-01T10:00:00Z',
-      last_confirmed_by: 'user-1',
-      last_confirmation_source: 'manual_entry',
-      row_version: 1,
-      created_at: '2026-05-01T10:00:00Z',
-      updated_at: '2026-05-01T10:00:00Z',
+    const readyPresenceRecipe: Recipe = {
+      ...missingPresenceRecipe,
+      availability: {
+        recipe_id: 'recipe-linked-presence',
+        availability: 'ready',
+        availability_score: 1,
+        ready_count: 2,
+        total_count: 2,
+        shortages: [],
+      },
     };
+    const food: Food = { ...baseFood, id: 'food-home-presence', name: '清炒番茄', type: 'selfMade', recipe_id: missingPresenceRecipe.id, stock_quantity: null, stock_unit: '' };
 
-    const withoutStates = buildFoodRelationViewModel(food, [linkedRecipe], [tomato, salt], [tomatoInventory], [], [food]);
-    expect(withoutStates.linkedRecipeCard?.availabilityLabel).toBe('缺少 1 项');
+    const missingRelation = buildFoodRelationViewModel(food, [missingPresenceRecipe], [tomato, salt], [tomatoInventory], [], [food]);
+    expect(missingRelation.linkedRecipeCard?.availabilityLabel).toBe('缺少 1 项');
 
-    const withStates = buildFoodRelationViewModel(food, [linkedRecipe], [tomato, salt], [tomatoInventory], [], [food], [saltState]);
-    expect(withStates.linkedRecipeCard?.availabilityLabel).toBe('可直接做');
-    expect(withStates.relationFacts).toContainEqual({ label: '可做情况', value: '可直接做' });
-    expect(withStates.shortagePreview).toEqual([]);
+    const readyRelation = buildFoodRelationViewModel(food, [readyPresenceRecipe], [tomato, salt], [tomatoInventory], [], [food]);
+    expect(readyRelation.linkedRecipeCard?.availabilityLabel).toBe('可直接做');
+    expect(readyRelation.relationFacts).toContainEqual({ label: '可做情况', value: '可直接做' });
+    expect(readyRelation.shortagePreview).toEqual([]);
   });
 
   it('summarizes home-cooked food cooking state for mobile food cards', () => {
@@ -973,9 +1002,28 @@ describe('food workspace helpers', () => {
         { id: 'step-1', title: '炒蛋', text: '先炒鸡蛋', icon: 'pan', summary: '鸡蛋炒散', estimated_minutes: 3, tip: '', key_points: [] },
         { id: 'step-2', title: '合炒', text: '番茄和鸡蛋合炒', icon: 'pan', summary: '合炒入味', estimated_minutes: 5, tip: '', key_points: [] },
       ],
+      availability: {
+        recipe_id: 'recipe-mobile-linked',
+        availability: 'partial',
+        availability_score: 0.5,
+        ready_count: 1,
+        total_count: 2,
+        shortages: [
+          {
+            recipe_ingredient_id: 'recipe-ingredient-egg',
+            ingredient_id: egg.id,
+            ingredient_name: egg.name,
+            required_quantity: 2,
+            available_quantity: 0,
+            missing_quantity: 2,
+            unit: '个',
+            shortage_type: 'quantity',
+          },
+        ],
+      },
     };
     const food: Food = { ...baseFood, id: 'food-mobile-home', name: '家常番茄炒蛋', type: 'selfMade', recipe_id: linkedRecipe.id, stock_quantity: null, stock_unit: '' };
-    const cards = buildRecipeCards([linkedRecipe], [tomato, egg], [tomatoInventory], [], [food]);
+    const cards = buildRecipeCards([linkedRecipe], [tomato, egg], [], [food]);
 
     expect(buildFoodCookingSummaryFromRecipeCards(food, cards)).toMatchObject({
       title: '家常番茄炒蛋',
@@ -985,6 +1033,10 @@ describe('food workspace helpers', () => {
       isReady: false,
     });
     expect(buildFoodCookingSummaryFromRecipeCards(baseFood, cards)).toBeNull();
+
+    // Neutral missing availability (null) must never report isReady: true even when shortages is empty.
+    const unknownCards = buildRecipeCards([{ ...linkedRecipe, availability: null }], [tomato, egg], [], [food]);
+    expect(buildFoodCookingSummaryFromRecipeCards(food, unknownCards)?.isReady).toBe(false);
   });
 
   it('builds meal record relation with count and latest meal', () => {
