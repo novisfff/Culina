@@ -992,6 +992,7 @@ export function AiWorkspace({
     conversationId: activeConversationId,
     activeRunId: serverActiveRunId,
     shouldTail: shouldTailActiveConversation,
+    hasLocalPostStream: hasLocalPostStreamForActive,
     handoffToken: activeConversationId ? (handoffTokensByConversationId[activeConversationId] ?? 0) : 0,
     getCursor: getLiveTailCursor,
     onTimelineEvent: (event) => applyTimelineEvent(event),

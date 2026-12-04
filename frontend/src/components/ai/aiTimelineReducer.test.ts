@@ -174,4 +174,48 @@ describe('aiTimelineReducer', () => {
     expect(state.activeRunId).toBe('run-1');
     expect(state.messagesById['assistant-1']?.status).toBe('running');
   });
+
+  it('allows trailing part.appended and run.terminal after message.status completed, and ignores steer user message.created for activeRunId', () => {
+    const assistant: AiMessage = {
+      ...message('assistant-1', 'assistant', 1),
+      run_id: 'run-1',
+      status: 'running',
+    };
+    let state = createAiTimelineState({ ...snapshot([assistant]), snapshot_sequence: 1 });
+
+    // Mid-run steer emits a completed user message carrying run_id: must NOT clear activeRunId.
+    const steerUserMessage: AiMessage = {
+      ...message('user-steer-1', 'user', 2),
+      run_id: 'run-1',
+      status: 'completed',
+      content: '换个清淡点的',
+    };
+    const afterSteer = applyAiTimelineEvent(
+      state,
+      event(2, 'message.created', { message: steerUserMessage }, { message_id: 'user-steer-1', run_id: 'run-1' }),
+    );
+    expect(afterSteer.needsReplay).toBe(false);
+    expect(afterSteer.state.activeRunId).toBe('run-1');
+    state = afterSteer.state;
+
+    // Backend run_finalizer can emit message.status=completed BEFORE a fallback text part.appended + run.terminal.
+    const afterStatus = applyAiTimelineEvent(state, event(3, 'message.status', { status: 'completed' }));
+    expect(afterStatus.needsReplay).toBe(false);
+    expect(afterStatus.state.activeRunId).toBeNull();
+    expect(afterStatus.state.terminalMessageIds.has('assistant-1')).toBe(false);
+
+    const afterFallbackPart = applyAiTimelineEvent(
+      afterStatus.state,
+      event(4, 'part.appended', { part: { id: 'fallback-1', type: 'text', text: '已处理完成。' } }, { part_id: 'fallback-1' }),
+    );
+    expect(afterFallbackPart.needsReplay).toBe(false);
+    expect(afterFallbackPart.state.messagesById['assistant-1']?.content).toBe('已处理完成。');
+
+    const afterTerminal = applyAiTimelineEvent(
+      afterFallbackPart.state,
+      event(5, 'run.terminal', { status: 'completed' }, { is_terminal: true }),
+    );
+    expect(afterTerminal.needsReplay).toBe(false);
+    expect(afterTerminal.state.terminalMessageIds.has('assistant-1')).toBe(true);
+  });
 });

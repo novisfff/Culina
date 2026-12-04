@@ -94,7 +94,6 @@ function eventPart(event: AiTimelineEvent) {
 }
 
 const ACTIVE_RUN_MESSAGE_STATUSES = new Set(['pending', 'running', 'cancelling']);
-const TERMINAL_ASSISTANT_MESSAGE_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 function isActiveRunMessageStatus(status: string | null | undefined) {
   return ACTIVE_RUN_MESSAGE_STATUSES.has((status ?? '').toLowerCase());
@@ -111,11 +110,13 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const existing = state.messagesById[message.id];
     const messagesById = { ...state.messagesById, [message.id]: message };
     const nextState = { ...state, messagesById };
-    const nextActiveRunId = isActiveRunMessageStatus(message.status) && message.run_id
-      ? message.run_id
-      : state.activeRunId === message.run_id
-        ? null
-        : state.activeRunId;
+    const nextActiveRunId = message.role !== 'assistant'
+      ? state.activeRunId
+      : isActiveRunMessageStatus(message.status) && message.run_id
+        ? message.run_id
+        : state.activeRunId === message.run_id
+          ? null
+          : state.activeRunId;
     return {
       state: {
         ...nextState,
@@ -196,6 +197,9 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const current = state.messagesById[messageId];
     const nextState = replaceMessage(state, messageId, (message) => ({ ...message, status }));
     if (!nextState) return withIntegrityError(state, `unknown message: ${messageId}`);
+    if (current.role !== 'assistant') {
+      return { state: nextState, needsReplay: false };
+    }
     const runId = current.run_id ?? event.run_id ?? null;
     const normalizedStatus = status.toLowerCase();
     const nextActiveRunId = isActiveRunMessageStatus(normalizedStatus)
@@ -203,15 +207,13 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
       : runId && nextState.activeRunId === runId
         ? null
         : nextState.activeRunId;
-    const nextTerminalMessageIds =
-      TERMINAL_ASSISTANT_MESSAGE_STATUSES.has(normalizedStatus) && current.role === 'assistant' && runId
-        ? new Set([...nextState.terminalMessageIds, messageId])
-        : nextState.terminalMessageIds;
+    // Do NOT add messageId to terminalMessageIds here: backend update_message_status
+    // is non-terminal and run_finalizer/run_cancellation may still emit trailing parts
+    // before run.terminal seals the message.
     return {
       state: {
         ...nextState,
         activeRunId: nextActiveRunId,
-        terminalMessageIds: nextTerminalMessageIds,
       },
       needsReplay: false,
     };

@@ -379,4 +379,89 @@ describe('useAiConversationLiveTail', () => {
     hookAbort.unmount();
     expect(capturedSignal?.aborted).toBe(true);
   });
+
+  it('drains trailing async SSE events to EOF without aborting when shouldTail flips false mid-stream', async () => {
+    const receivedEvents: AiTimelineEvent[] = [];
+    const onStreamSettled = vi.fn();
+    let emitEvent: ((event: AiTimelineEvent) => void) | null = null;
+    let resolveStream: ((value: { receivedCount: number; lastSequence: number; lastEventId: string | null; receivedTerminal: boolean }) => void) | null = null;
+    let capturedSignal: AbortSignal | undefined;
+
+    vi.spyOn(api, 'streamAiConversationEvents').mockImplementation((_conversationId, options) => {
+      capturedSignal = options?.signal;
+      emitEvent = (event) => options?.onTimelineEvent?.(event);
+      options?.onOpen?.();
+      return new Promise((resolve) => {
+        resolveStream = resolve;
+      });
+    });
+
+    const hook = renderLiveTailHook({
+      conversationId: 'conv-drain',
+      activeRunId: 'run-drain',
+      shouldTail: true,
+      hasLocalPostStream: false,
+      handoffToken: 1,
+      getCursor: () => ({ lastSequence: 2, lastEventId: 'evt-2' }),
+      onTimelineEvent: (event) => receivedEvents.push(event),
+      onStreamSettled,
+    });
+    await flushMicrotasks();
+
+    // Chunk 1 delivers message.status=completed, causing caller to flip shouldTail to false before chunk 2 arrives.
+    act(() => {
+      emitEvent?.({
+        event_id: 'evt-3',
+        conversation_id: 'conv-drain',
+        run_id: 'run-drain',
+        message_id: 'msg-1',
+        sequence: 3,
+        event_type: 'message.status',
+        operation: 'status',
+        payload: { status: 'completed' },
+        is_terminal: false,
+      });
+    });
+    hook.rerender({
+      conversationId: 'conv-drain',
+      activeRunId: null,
+      shouldTail: false,
+      hasLocalPostStream: false,
+      handoffToken: 1,
+      getCursor: () => ({ lastSequence: 3, lastEventId: 'evt-3' }),
+      onTimelineEvent: (event) => receivedEvents.push(event),
+      onStreamSettled,
+    });
+    await flushMicrotasks();
+
+    // Stream must NOT be aborted while draining same-conversation trailing events.
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Chunk 2 delivers run.terminal and closes EOF cleanly.
+    await act(async () => {
+      emitEvent?.({
+        event_id: 'evt-4',
+        conversation_id: 'conv-drain',
+        run_id: 'run-drain',
+        message_id: 'msg-1',
+        sequence: 4,
+        event_type: 'run.terminal',
+        operation: 'terminal',
+        payload: { status: 'completed' },
+        is_terminal: true,
+      });
+      resolveStream?.({
+        receivedCount: 2,
+        lastSequence: 4,
+        lastEventId: 'evt-4',
+        receivedTerminal: true,
+      });
+      await Promise.resolve();
+    });
+
+    expect(receivedEvents.map((item) => item.event_type)).toEqual(['message.status', 'run.terminal']);
+    expect(onStreamSettled).toHaveBeenCalledTimes(1);
+    expect(hook.current.liveSyncStatus).toBe('idle');
+    hook.unmount();
+  });
 });
