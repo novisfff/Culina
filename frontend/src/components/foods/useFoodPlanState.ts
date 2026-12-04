@@ -67,7 +67,6 @@ export function useFoodPlanState(input: {
     baseRowVersion: 1,
   }));
   const [isPlanDetailEditing, setIsPlanDetailEditingState] = useState(false);
-  usePauseCollaborativeRefresh('foodPlan', isPlanDialogOpen || isPlanDetailEditing);
   const handledNavigationRequestIdRef = useRef<number | null>(null);
 
   function buildPlanDetailForm(item: FoodPlanItem): FoodPlanDetailFormState {
@@ -84,6 +83,10 @@ export function useFoodPlanState(input: {
   const activePlanDetailItem = planDetailItemId
     ? input.foodPlanItems.find((item) => item.id === planDetailItemId) ?? null
     : null;
+  usePauseCollaborativeRefresh(
+    'foodPlan',
+    isPlanDialogOpen || (isPlanDetailEditing && Boolean(activePlanDetailItem)),
+  );
   const activePlanDetailFood = activePlanDetailItem
     ? input.foods.find((food) => food.id === activePlanDetailItem.food_id) ?? null
     : null;

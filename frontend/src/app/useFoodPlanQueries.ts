@@ -29,6 +29,10 @@ export function useFoodPlanQueries(args: {
     && Boolean(args.collaborativeRefresh)
     && !isFoodPlanRefreshPaused
     && !isFoodPlanMutating;
+  const shouldPollFoodPlanDetail =
+    shouldPollFoodPlan
+    && args.needsDetail
+    && Boolean(args.planDetailId);
   const keepFamilyPreviousData = useMemo(
     () => keepPreviousDataForFamily(familyScope),
     [familyScope],
@@ -40,12 +44,15 @@ export function useFoodPlanQueries(args: {
     placeholderData: keepFamilyPreviousData,
     refetchInterval: shouldPollFoodPlan ? COLLABORATIVE_REFRESH_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: shouldPollFoodPlan,
   });
   const foodPlanDetailQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodPlanDetail(args.planDetailId ?? '')),
     queryFn: () => api.getFoodPlanItem(args.planDetailId as string),
     enabled: args.isAuthenticated && args.needsDetail && Boolean(args.planDetailId),
+    refetchInterval: shouldPollFoodPlanDetail ? COLLABORATIVE_REFRESH_INTERVAL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: shouldPollFoodPlanDetail,
   });
   const foodScenesQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.foodScenes),

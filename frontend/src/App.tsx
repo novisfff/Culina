@@ -338,8 +338,10 @@ function App() {
     foods,
     createShopping: (payload) => createShoppingMutation.mutateAsync(payload as never),
   });
-  usePauseCollaborativeRefresh('shopping', shoppingIntakeState.open || homeShoppingState.open);
-  usePauseCollaborativeRefresh('foodPlan', isHomePlanDetailEditing || isHomePlanAddDialogOpen);
+  usePauseCollaborativeRefresh(
+    'shopping',
+    workspaceQueriesAuthenticated && (shoppingIntakeState.open || homeShoppingState.open),
+  );
   const openHomeIngredientShoppingDialog = useCallback(
     (ingredientId: string) => homeShoppingState.openForIngredient(ingredientId, showNotice),
     [homeShoppingState, showNotice],
@@ -505,6 +507,12 @@ function App() {
     selectedDashboardPlanDay,
     selectedDashboardPlanDateLabel,
   } = homeViewModel;
+  usePauseCollaborativeRefresh(
+    'foodPlan',
+    workspaceQueriesAuthenticated
+      && navigation.state.primaryTab === 'home'
+      && ((isHomePlanDetailEditing && Boolean(homePlanDetailItem)) || isHomePlanAddDialogOpen),
+  );
 
   const familyActivityQuery = {
     data: activityLogsQuery.data,

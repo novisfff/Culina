@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
@@ -185,21 +185,37 @@ describe('useIngredientQueries collaborative refresh & fingerprint guard', () =>
     });
     expect(getShoppingSpy).toHaveBeenCalledTimes(1);
 
-    // Editing pause token blocks 15s polling.
+    // Editing pause token blocks 15s polling and window-focus refetches.
     const releasePause = acquireCollaborativeRefreshPause('shopping');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
-    });
-    expect(getShoppingSpy).toHaveBeenCalledTimes(1);
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+      });
+      expect(getShoppingSpy).toHaveBeenCalledTimes(1);
 
-    // Releasing editing pause resumes polling.
-    act(() => {
-      releasePause();
-    });
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(getShoppingSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => {
+        releasePause();
+      });
+    }
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
     });
     expect(getShoppingSpy).toHaveBeenCalledTimes(2);
+
+    // Window focus refetches when active and unpaused.
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(getShoppingSpy).toHaveBeenCalledTimes(3);
 
     // Pending shopping mutation blocks 15s polling until it settles.
     let mutationPromise: Promise<void> | undefined;
@@ -210,7 +226,7 @@ describe('useIngredientQueries collaborative refresh & fingerprint guard', () =>
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
     });
-    expect(getShoppingSpy).toHaveBeenCalledTimes(2);
+    expect(getShoppingSpy).toHaveBeenCalledTimes(3);
 
     await act(async () => {
       resolveMutation?.();
@@ -220,7 +236,94 @@ describe('useIngredientQueries collaborative refresh & fingerprint guard', () =>
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
     });
-    expect(getShoppingSpy).toHaveBeenCalledTimes(3);
+    expect(getShoppingSpy).toHaveBeenCalledTimes(4);
+
+    unmount();
+    queryClient.clear();
+  });
+
+  it('pauses polling while loadMoreDoneShopping is in flight and survives an overlapping unchanged base-page refetch', async () => {
+    vi.useFakeTimers();
+    const baseMeta: ShoppingPaginationMeta = {
+      total: 3,
+      hasMore: true,
+      doneTotal: 2,
+      doneHasMore: true,
+    };
+    const baseItems = [
+      makeShoppingItem({ id: 'open-1', title: '番茄', done: false, row_version: 1 }),
+      makeShoppingItem({ id: 'done-1', title: '鸡蛋', done: true, row_version: 1 }),
+    ];
+    const extraDone = makeShoppingItem({ id: 'done-2', title: '牛奶', done: true, row_version: 1 });
+    const getShoppingSpy = vi
+      .spyOn(api, 'getShoppingList')
+      .mockImplementation(async () => withMeta(baseItems, baseMeta));
+    let resolvePage: ((page: Awaited<ReturnType<typeof api.getShoppingListPage>>) => void) | undefined;
+    vi.spyOn(api, 'getShoppingListPage').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePage = resolve;
+        }),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+
+    const { result, unmount } = renderHook(
+      () =>
+        useIngredientQueries({
+          isAuthenticated: true,
+          enabled: false,
+          needsInventory: false,
+          needsShopping: true,
+          includeOperations: false,
+          collaborativeRefresh: true,
+          familyId: 'family-a',
+        }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(getShoppingSpy).toHaveBeenCalledTimes(1);
+
+    // Start loadMoreDoneShopping and keep it pending.
+    let loadMorePromise: Promise<void> | undefined;
+    act(() => {
+      loadMorePromise = result.current.loadMoreDoneShopping();
+    });
+    expect(result.current.isLoadingMoreDoneShopping).toBe(true);
+
+    // 15s polling pauses while loadMoreDoneShopping is in flight.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+    });
+    expect(getShoppingSpy).toHaveBeenCalledTimes(1);
+
+    // Even if an overlapping manual/invalidation base-page refetch delivers unchanged data,
+    // loadMoreDoneShopping is NOT cancelled and appends page 2 cleanly.
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: queryKeys.shoppingList });
+    });
+    expect(getShoppingSpy).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      resolvePage?.({
+        items: [extraDone],
+        total: 2,
+        hasMore: false,
+        doneTotal: 2,
+        doneHasMore: false,
+      });
+      await loadMorePromise;
+    });
+    expect(result.current.isLoadingMoreDoneShopping).toBe(false);
+    expect(result.current.shoppingItems.map((i) => i.id)).toEqual(['open-1', 'done-1', 'done-2']);
 
     unmount();
     queryClient.clear();

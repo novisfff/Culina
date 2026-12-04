@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider, useMutation } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
@@ -192,9 +192,11 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
     queryClient.clear();
   });
 
-  it('polls food plan every 15s when collaborativeRefresh is active and pauses during editing or mutation', async () => {
+  it('polls food plan and active detail every 15s when collaborativeRefresh is active and pauses polling + focus refetch during editing or mutation', async () => {
     vi.useFakeTimers();
-    const getFoodPlanSpy = vi.spyOn(api, 'getFoodPlan').mockResolvedValue([makePlanItem('a-1', '家庭A晚餐')]);
+    const planItem = makePlanItem('a-1', '家庭A晚餐');
+    const getFoodPlanSpy = vi.spyOn(api, 'getFoodPlan').mockResolvedValue([planItem]);
+    const getFoodPlanItemSpy = vi.spyOn(api, 'getFoodPlanItem').mockResolvedValue(planItem);
     let resolveMutation: (() => void) | undefined;
 
     const queryClient = new QueryClient({
@@ -205,15 +207,15 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
     );
 
     const { result, rerender, unmount } = renderHook(
-      ({ collaborativeRefresh }: { collaborativeRefresh: boolean }) => ({
+      ({ collaborativeRefresh, needsDetail }: { collaborativeRefresh: boolean; needsDetail: boolean }) => ({
         queries: useFoodPlanQueries({
           isAuthenticated: true,
           enabled: true,
-          needsDetail: false,
+          needsDetail,
           needsScenes: false,
           needsRecommendations: false,
           weekRange: { start: '2026-06-01', end: '2026-06-07' },
-          planDetailId: null,
+          planDetailId: needsDetail ? 'a-1' : null,
           collaborativeRefresh,
           familyId: 'family-a',
         }),
@@ -225,7 +227,7 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
             }),
         }),
       }),
-      { wrapper, initialProps: { collaborativeRefresh: false } },
+      { wrapper, initialProps: { collaborativeRefresh: false, needsDetail: false } },
     );
 
     await act(async () => {
@@ -233,33 +235,59 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
     });
     expect(getFoodPlanSpy).toHaveBeenCalledTimes(1);
 
-    // Disabled collaborativeRefresh does not poll.
+    // Disabled collaborativeRefresh does not poll or focus-refetch.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(50);
     });
     expect(getFoodPlanSpy).toHaveBeenCalledTimes(1);
 
-    // Enabling collaborativeRefresh polls every 15s.
-    rerender({ collaborativeRefresh: true });
+    // Enabling collaborativeRefresh + detail polls both list and detail every 15s.
+    rerender({ collaborativeRefresh: true, needsDetail: true });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(1);
+
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
     });
     expect(getFoodPlanSpy).toHaveBeenCalledTimes(2);
+    expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(2);
 
-    // Active editing pause suppresses polling.
+    // Active editing pause suppresses both 15s polling and window-focus refetches.
     const releasePause = acquireCollaborativeRefreshPause('foodPlan');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
-    });
-    expect(getFoodPlanSpy).toHaveBeenCalledTimes(2);
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(getFoodPlanSpy).toHaveBeenCalledTimes(2);
+      expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      act(() => {
+        releasePause();
+      });
+    }
 
-    act(() => {
-      releasePause();
-    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
     });
     expect(getFoodPlanSpy).toHaveBeenCalledTimes(3);
+    expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(3);
+
+    // Window focus refetches when active and unpaused.
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(4);
+    expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(4);
 
     // Pending food-plan mutation suppresses polling until settled.
     let pendingMutation: Promise<void> | undefined;
@@ -270,7 +298,8 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS * 2);
     });
-    expect(getFoodPlanSpy).toHaveBeenCalledTimes(3);
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(4);
+    expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(4);
 
     await act(async () => {
       resolveMutation?.();
@@ -280,7 +309,8 @@ describe('useFoodPlanQueries family-scoped placeholderData', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(COLLABORATIVE_REFRESH_INTERVAL_MS + 50);
     });
-    expect(getFoodPlanSpy).toHaveBeenCalledTimes(4);
+    expect(getFoodPlanSpy).toHaveBeenCalledTimes(5);
+    expect(getFoodPlanItemSpy).toHaveBeenCalledTimes(5);
 
     unmount();
     queryClient.clear();

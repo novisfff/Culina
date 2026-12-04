@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.http_cache import build_weak_etag, if_none_match_matches
+from app.api.http_cache import build_weak_etag, extract_if_none_match, if_none_match_matches
 from app.core.deps import get_current_auth
 from app.core.enums import FoodType, MembershipStatus, UserRole
 from app.db.session import get_db
@@ -30,6 +30,14 @@ def test_weak_etag_matching_follows_rfc9110_weak_comparison() -> None:
     assert if_none_match_matches('W/"different"', etag) is False
     assert if_none_match_matches("", etag) is False
     assert if_none_match_matches(None, etag) is False
+
+    class MultiHeaders(dict):
+        def getlist(self, key: str) -> list[str]:
+            return ['W/"first"', etag] if key == "if-none-match" else []
+
+    combined = extract_if_none_match(MultiHeaders())
+    assert combined == f'W/"first", {etag}'
+    assert if_none_match_matches(combined, etag) is True
 
 
 def test_cors_exposed_headers_include_etag() -> None:

@@ -33,6 +33,16 @@ def _strip_weak_prefix(tag: str) -> str:
     return stripped
 
 
+def extract_if_none_match(headers: Mapping[str, str]) -> str | None:
+    """Combine multiple RFC 9110 §5.3 If-None-Match header lines into one list."""
+    getlist = getattr(headers, "getlist", None)
+    if callable(getlist):
+        values = [str(value).strip() for value in getlist("if-none-match") if str(value).strip()]
+        return ", ".join(values) if values else None
+    raw = headers.get("if-none-match")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
 def if_none_match_matches(if_none_match: str | None, etag: str) -> bool:
     """RFC 9110 §13.1.2 weak comparison for If-None-Match header values."""
     if not if_none_match:

@@ -11,6 +11,7 @@ from app.api.http_cache import (
     apply_private_etag_headers,
     build_not_modified_response,
     build_weak_etag,
+    extract_if_none_match,
     if_none_match_matches,
 )
 from app.core.deps import get_current_auth
@@ -389,7 +390,7 @@ def list_food_plan(
             serialized,
         )
     )
-    if if_none_match_matches(request.headers.get("if-none-match"), etag):
+    if if_none_match_matches(extract_if_none_match(request.headers), etag):
         return build_not_modified_response(etag=etag)
 
     apply_private_etag_headers(response, etag=etag)

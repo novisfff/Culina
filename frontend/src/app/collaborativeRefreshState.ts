@@ -61,12 +61,24 @@ export function usePauseCollaborativeRefresh(
   }, [domain, paused]);
 }
 
+const SUBSCRIBE_BY_DOMAIN: Record<CollaborativeRefreshDomain, (listener: () => void) => () => void> = {
+  shopping: (listener) => subscribeCollaborativeRefreshPause('shopping', listener),
+  foodPlan: (listener) => subscribeCollaborativeRefreshPause('foodPlan', listener),
+};
+
+const SNAPSHOT_BY_DOMAIN: Record<CollaborativeRefreshDomain, () => boolean> = {
+  shopping: () => isCollaborativeRefreshPaused('shopping'),
+  foodPlan: () => isCollaborativeRefreshPaused('foodPlan'),
+};
+
+const SERVER_SNAPSHOT = () => false;
+
 export function useIsCollaborativeRefreshPaused(
   domain: CollaborativeRefreshDomain,
 ): boolean {
   return useSyncExternalStore(
-    (listener) => subscribeCollaborativeRefreshPause(domain, listener),
-    () => isCollaborativeRefreshPaused(domain),
-    () => false,
+    SUBSCRIBE_BY_DOMAIN[domain],
+    SNAPSHOT_BY_DOMAIN[domain],
+    SERVER_SNAPSHOT,
   );
 }

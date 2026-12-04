@@ -86,7 +86,7 @@ export function useIngredientQueries(args: {
     structuralSharing: false,
     refetchInterval: shouldPollShopping ? COLLABORATIVE_REFRESH_INTERVAL_MS : false,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: shouldPollShopping,
   });
   const inventoryOperationsQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.inventoryOperationList(20)),
