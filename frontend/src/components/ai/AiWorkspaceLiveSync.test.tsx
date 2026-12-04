@@ -2236,4 +2236,108 @@ describe('AiWorkspace live sync and conversation migration', () => {
     expect(textarea.value).toBe('');
     rendered.unmount();
   });
+
+  it('clears busy state and refreshes caches when Live-Tail pauses at waiting_approval and settles cleanly', async () => {
+    const runningConversation: AiConversation = {
+      ...conversation(),
+      id: 'conv-wait-pause',
+      last_run_status: 'running',
+      context: { activeRunId: 'run-wait-pause' },
+    };
+    const getMessagesSpy = vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+      conversation_id: 'conv-wait-pause',
+      snapshot_sequence: 2,
+      messages: [
+        {
+          id: 'msg-assistant-wait',
+          conversation_id: 'conv-wait-pause',
+          role: 'assistant',
+          content: '我准备好了草稿',
+          content_type: 'parts',
+          parts: [{ id: 'text-wait', type: 'text', text: '我准备好了草稿' }],
+          run_id: 'run-wait-pause',
+          status: 'running',
+          metadata: {},
+          timeline_position: 2,
+          snapshot_sequence: 2,
+          created_at: '2026-05-30T00:00:01Z',
+        },
+      ],
+    });
+    const getApprovalsSpy = vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+    vi.spyOn(api, 'streamAiConversationEvents').mockImplementation(async (_conversationId, options) => {
+      options?.onOpen?.();
+      options?.onTimelineEvent?.({
+        event_id: 'evt-3',
+        conversation_id: 'conv-wait-pause',
+        run_id: 'run-wait-pause',
+        message_id: 'msg-assistant-wait',
+        sequence: 3,
+        event_type: 'message.status',
+        operation: 'status',
+        payload: { status: 'waiting_approval' },
+        is_terminal: false,
+      });
+      return {
+        receivedCount: 1,
+        lastSequence: 3,
+        lastEventId: 'evt-3',
+        receivedTerminal: false,
+      };
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[runningConversation]} isLoading={false} />);
+    await flushAsync();
+    await flushAsync();
+
+    // Settled Live-Tail refreshes both messages and pending approvals caches.
+    expect(getMessagesSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(getApprovalsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Rerender with updated conversation status from aiConversations refresh: send button must not remain stuck on abort.
+    const waitingConversation: AiConversation = {
+      ...runningConversation,
+      last_run_status: 'waiting_approval',
+    };
+    await act(async () => {
+      rendered.rerender(<AiWorkspace conversations={[waitingConversation]} isLoading={false} />);
+    });
+    await flushAsync();
+    expect(rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-send-button')?.getAttribute('aria-label')).not.toBe('中止生成');
+    rendered.unmount();
+  });
+
+  it('refreshes messages and pending approvals when another device transitions a waiting conversation directly to completed', async () => {
+    const waitingConversation: AiConversation = {
+      ...conversation(),
+      id: 'conv-cross-device',
+      last_run_status: 'waiting_approval',
+      last_message_at: '2026-05-30T00:01:00Z',
+    };
+    const getMessagesSpy = vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+      conversation_id: 'conv-cross-device',
+      snapshot_sequence: 4,
+      messages: [],
+    });
+    const getApprovalsSpy = vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[waitingConversation]} isLoading={false} />);
+    await flushAsync();
+    const initialMessageCalls = getMessagesSpy.mock.calls.length;
+    const initialApprovalCalls = getApprovalsSpy.mock.calls.length;
+
+    const completedConversation: AiConversation = {
+      ...waitingConversation,
+      last_run_status: 'completed',
+      last_message_at: '2026-05-30T00:02:00Z',
+    };
+    await act(async () => {
+      rendered.rerender(<AiWorkspace conversations={[completedConversation]} isLoading={false} />);
+    });
+    await flushAsync();
+
+    expect(getMessagesSpy.mock.calls.length).toBeGreaterThan(initialMessageCalls);
+    expect(getApprovalsSpy.mock.calls.length).toBeGreaterThan(initialApprovalCalls);
+    rendered.unmount();
+  });
 });

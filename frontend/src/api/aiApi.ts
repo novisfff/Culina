@@ -355,6 +355,7 @@ export type AiTimelineStreamOptions = {
   signal?: AbortSignal;
   onTimelineEvent?: (event: AiTimelineEvent) => void;
   onOpen?: () => void;
+  onKeepalive?: () => void;
 };
 
 export type AiTimelineStreamResult = {
@@ -445,10 +446,16 @@ function throwSseErrorFrame(url: string, data: unknown, fallback: string): never
   });
 }
 
+function isSseCommentBlock(block: string): boolean {
+  const lines = block.split('\n').filter((line) => line.length > 0);
+  return lines.length > 0 && lines.every((line) => line.startsWith(':'));
+}
+
 async function readSseFrames(
   response: Response,
   onFrame: (frame: ParsedSseFrame) => void,
   fallbackErrorMessage: string,
+  onComment?: () => void,
 ): Promise<void> {
   if (!response.body) {
     throw new Error(response.statusText || fallbackErrorMessage);
@@ -469,7 +476,11 @@ async function readSseFrames(
         const trimmed = block.trim();
         if (!trimmed) continue;
         const frame = parseSseFrame(block);
-        if (frame) onFrame(frame);
+        if (frame) {
+          onFrame(frame);
+        } else if (isSseCommentBlock(block)) {
+          onComment?.();
+        }
       }
       if (done) {
         streamCompleted = true;
@@ -478,8 +489,13 @@ async function readSseFrames(
     }
     const trailing = buffer.replace(/\r/g, '\n').trim();
     if (trailing) {
-      const frame = parseSseFrame(buffer.replace(/\r/g, '\n'));
-      if (frame) onFrame(frame);
+      const normalizedTrailing = buffer.replace(/\r/g, '\n');
+      const frame = parseSseFrame(normalizedTrailing);
+      if (frame) {
+        onFrame(frame);
+      } else if (isSseCommentBlock(normalizedTrailing)) {
+        onComment?.();
+      }
     }
     assertAuthorizedResponseIdentity(response);
   } finally {
@@ -612,7 +628,7 @@ async function streamAiConversationEvents(
       receivedTerminal = true;
     }
     options.onTimelineEvent?.(timelineEvent);
-  }, '实时事件流连接失败');
+  }, '实时事件流连接失败', options.onKeepalive);
 
   return {
     receivedCount,

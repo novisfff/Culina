@@ -372,8 +372,11 @@ export function AiWorkspace({
   const [handedOffLiveTail, setHandedOffLiveTail] = useState<{
     conversationId: string;
     runId: string | null;
-    token: number;
+    handoffSequence: number;
+    baselineStatus: string | null;
+    baselineLastMessageAt: string | null;
   } | null>(null);
+  const [handoffTokensByConversationId, setHandoffTokensByConversationId] = useState<Record<string, number>>({});
   const [useLiveTailFallbackPolling, setUseLiveTailFallbackPolling] = useState(false);
   const [activeStreamRunIdsByConversationKey, setActiveStreamRunIdsByConversationKey] = useState<Record<string, string>>({});
   const chatAbortByRunIdRef = useRef<Record<string, AbortController>>({});
@@ -600,6 +603,19 @@ export function AiWorkspace({
       [activeConversationId]: mergedIncoming,
     };
     setTimelineByConversationId((current) => ({ ...current, [activeConversationId]: mergedIncoming }));
+    setHandedOffLiveTail((current) => {
+      if (!current || current.conversationId !== activeConversationId) return current;
+      const matchedMessage = current.runId
+        ? Object.values(mergedIncoming.messagesById).find(
+            (message) => message.role === 'assistant' && message.run_id === current.runId,
+          )
+        : undefined;
+      const isRunSettledInSnapshot = Boolean(
+        (matchedMessage && !['pending', 'running', 'cancelling'].includes(matchedMessage.status.toLowerCase()))
+        || (mergedIncoming.lastSequence > current.handoffSequence && mergedIncoming.activeRunId === null),
+      );
+      return isRunSettledInSnapshot ? null : current;
+    });
   }, [activeConversationId, messagesQuery.data, messagesQuery.isError, remoteSnapshotSequence]);
   const aiStatusQuery = useQuery({
     queryKey: queryKeys.aiStatus(familyId),
@@ -863,9 +879,9 @@ export function AiWorkspace({
     });
   }
 
-  function applyTimelineEvent(nextEvent: AiTimelineEvent, sourceConversationKey?: string) {
-    const conversationId = nextEvent.conversation_id;
-    const eventPart = nextEvent.payload?.part;
+  function applyTimelineEventSideEffects(event: AiTimelineEvent) {
+    const conversationId = event.conversation_id;
+    const eventPart = event.payload?.part;
     if (
       eventPart
       && typeof eventPart === 'object'
@@ -874,14 +890,25 @@ export function AiWorkspace({
     ) {
       invalidateSettledOperationBusinessScopes(conversationId, (eventPart as { card?: AiResultCard }).card);
     }
-    if (nextEvent.run_id && (nextEvent.event_type === 'part.delta' || nextEvent.event_type === 'run.terminal')) {
-      stopThinking(nextEvent.run_id);
+    if (event.run_id && (event.event_type === 'part.delta' || event.event_type === 'run.terminal')) {
+      stopThinking(event.run_id);
     }
-    if (nextEvent.event_type === 'run.terminal' || nextEvent.is_terminal) {
+    const statusPayload = event.event_type === 'message.status' && typeof event.payload?.status === 'string'
+      ? event.payload.status.toLowerCase()
+      : '';
+    const isSettledStatusEvent = Boolean(
+      statusPayload && !['pending', 'running', 'cancelling'].includes(statusPayload),
+    );
+    if (event.event_type === 'run.terminal' || event.is_terminal || isSettledStatusEvent) {
       setHandedOffLiveTail((current) => (
         current && current.conversationId === conversationId ? null : current
       ));
     }
+  }
+
+  function applyTimelineEvent(nextEvent: AiTimelineEvent, sourceConversationKey?: string) {
+    const conversationId = nextEvent.conversation_id;
+    applyTimelineEventSideEffects(nextEvent);
     let state = timelineByConversationRef.current[conversationId];
     if (!state) {
       state = createAiTimelineState(timelineSeedForConversation(conversationId), conversationId);
@@ -899,6 +926,9 @@ export function AiWorkspace({
     if (!gap || replayingTimelineConversationRef.current.has(conversationId)) return;
     replayingTimelineConversationRef.current.add(conversationId);
     void api.getAiConversationEvents(conversationId, state.lastSequence).then((replay) => {
+      for (const replayedEvent of replay.events) {
+        applyTimelineEventSideEffects(replayedEvent);
+      }
       const current = timelineByConversationRef.current[conversationId] ?? state;
       const replayed = mergeAiTimelineReplay(current, replay);
       const applied = applyAiTimelineEvent(replayed, nextEvent);
@@ -944,31 +974,86 @@ export function AiWorkspace({
     const snapshotSequence = cached && !Array.isArray(cached) ? Number(cached.snapshot_sequence || 0) : 0;
     return { lastSequence: snapshotSequence, lastEventId: null };
   }, [queryClient]);
-  const handleLiveTailSettled = useCallback((conversationId: string, result: AiTimelineStreamResult) => {
+  const handleLiveTailSettled = useCallback((conversationId: string, _result: AiTimelineStreamResult) => {
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
-    if (!result.receivedTerminal && result.receivedCount === 0) {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
   }, [queryClient]);
+  const handleLiveTailStopped = useCallback((conversationId: string) => {
+    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
+  }, []);
   const handleVisibilityResync = useCallback((conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
   }, [queryClient]);
   const liveTail = useAiConversationLiveTail({
     conversationId: activeConversationId,
     activeRunId: serverActiveRunId,
     shouldTail: shouldTailActiveConversation,
-    handoffToken: handedOffLiveTail?.conversationId === activeConversationId ? handedOffLiveTail.token : 0,
+    handoffToken: activeConversationId ? (handoffTokensByConversationId[activeConversationId] ?? 0) : 0,
     getCursor: getLiveTailCursor,
     onTimelineEvent: (event) => applyTimelineEvent(event),
     onStreamSettled: handleLiveTailSettled,
+    onStreamStopped: handleLiveTailStopped,
     onInaccessibleConversation: clearInaccessibleConversation,
     onVisibilityResync: handleVisibilityResync,
   });
   useEffect(() => {
     setUseLiveTailFallbackPolling(liveTail.shouldUseFallbackPolling);
   }, [liveTail.shouldUseFallbackPolling]);
+  useEffect(() => {
+    if (!handedOffLiveTail) return;
+    const record = conversations.find((item) => item.id === handedOffLiveTail.conversationId) ?? null;
+    if (!record) return;
+    const normalizedStatus = (record.last_run_status ?? '').toLowerCase();
+    const isSettledStatus = Boolean(
+      normalizedStatus && !['pending', 'running', 'cancelling'].includes(normalizedStatus),
+    );
+    const progressedAfterHandoff =
+      record.last_run_status !== handedOffLiveTail.baselineStatus
+      || record.last_message_at !== handedOffLiveTail.baselineLastMessageAt;
+    if (isSettledStatus && progressedAfterHandoff) {
+      setHandedOffLiveTail((current) => (
+        current?.conversationId === record.id ? null : current
+      ));
+    }
+  }, [conversations, handedOffLiveTail]);
+  const lastObservedConversationMetaRef = useRef<{
+    id: string;
+    lastRunStatus: string | null | undefined;
+    lastMessageAt: string | null | undefined;
+  } | null>(null);
+  useEffect(() => {
+    if (!activeConversationId) {
+      lastObservedConversationMetaRef.current = null;
+      return;
+    }
+    const record = conversations.find((item) => item.id === activeConversationId) ?? null;
+    if (!record) return;
+    const previous = lastObservedConversationMetaRef.current;
+    lastObservedConversationMetaRef.current = {
+      id: record.id,
+      lastRunStatus: record.last_run_status,
+      lastMessageAt: record.last_message_at,
+    };
+    if (!previous || previous.id !== record.id) return;
+    const statusChanged = previous.lastRunStatus !== record.last_run_status;
+    const messageTimeChanged = previous.lastMessageAt !== record.last_message_at;
+    if (!statusChanged && !messageTimeChanged) return;
+    const normalizedStatus = (record.last_run_status ?? '').toLowerCase();
+    if (
+      normalizedStatus
+      && !['pending', 'running', 'cancelling'].includes(normalizedStatus)
+    ) {
+      setHandedOffLiveTail((current) => (current?.conversationId === record.id ? null : current));
+    }
+    if (!hasLocalPostStreamForActive && !liveTail.isLiveTailStreaming) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(record.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(record.id) });
+    }
+  }, [activeConversationId, conversations, hasLocalPostStreamForActive, liveTail.isLiveTailStreaming, queryClient]);
 
   // These adapters are intentionally limited to streams that explicitly emit
   // unsequenced message events (for example the ephemeral cooking assistant).
@@ -1276,10 +1361,18 @@ export function AiWorkspace({
       stopThinking(runId);
     }
     migratePendingConversationScope(sourceConversationKey, conversationId);
-    setHandedOffLiveTail((current) => ({
+    const handoffSequence = timelineByConversationRef.current[conversationId]?.lastSequence ?? 0;
+    const baselineRecord = conversations.find((item) => item.id === conversationId) ?? null;
+    setHandedOffLiveTail({
       conversationId,
       runId,
-      token: (current?.token ?? 0) + 1,
+      handoffSequence,
+      baselineStatus: baselineRecord?.last_run_status ?? null,
+      baselineLastMessageAt: baselineRecord?.last_message_at ?? null,
+    });
+    setHandoffTokensByConversationId((current) => ({
+      ...current,
+      [conversationId]: (current[conversationId] ?? 0) + 1,
     }));
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
   }
@@ -1359,6 +1452,9 @@ export function AiWorkspace({
         return { ...current, [runId]: nextEvents };
       });
       stopThinking(runId);
+      setHandedOffLiveTail((current) => (
+        current && (current.runId === runId || current.conversationId === activeConversationId) ? null : current
+      ));
       delete streamMessageTargetRef.current[runId];
       delete chatAbortByRunIdRef.current[runId];
       void refreshAfterApprovalSettled();

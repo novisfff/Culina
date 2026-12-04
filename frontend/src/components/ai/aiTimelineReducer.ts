@@ -93,6 +93,13 @@ function eventPart(event: AiTimelineEvent) {
   return { ...candidate, id: partId };
 }
 
+const ACTIVE_RUN_MESSAGE_STATUSES = new Set(['pending', 'running', 'cancelling']);
+const TERMINAL_ASSISTANT_MESSAGE_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+
+function isActiveRunMessageStatus(status: string | null | undefined) {
+  return ACTIVE_RUN_MESSAGE_STATUSES.has((status ?? '').toLowerCase());
+}
+
 function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelineApplyResult {
   const messageId = event.message_id ?? '';
   if (event.event_type === 'message.created') {
@@ -104,11 +111,16 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const existing = state.messagesById[message.id];
     const messagesById = { ...state.messagesById, [message.id]: message };
     const nextState = { ...state, messagesById };
+    const nextActiveRunId = isActiveRunMessageStatus(message.status) && message.run_id
+      ? message.run_id
+      : state.activeRunId === message.run_id
+        ? null
+        : state.activeRunId;
     return {
       state: {
         ...nextState,
         messageOrder: existing ? state.messageOrder : insertMessageOrder(nextState, message),
-        activeRunId: message.run_id ?? state.activeRunId,
+        activeRunId: nextActiveRunId,
       },
       needsReplay: false,
     };
@@ -181,8 +193,28 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
   if (event.event_type === 'message.status') {
     const status = event.payload?.status;
     if (typeof status !== 'string') return withIntegrityError(state, 'message.status missing status payload');
+    const current = state.messagesById[messageId];
     const nextState = replaceMessage(state, messageId, (message) => ({ ...message, status }));
-    return nextState ? { state: nextState, needsReplay: false } : withIntegrityError(state, `unknown message: ${messageId}`);
+    if (!nextState) return withIntegrityError(state, `unknown message: ${messageId}`);
+    const runId = current.run_id ?? event.run_id ?? null;
+    const normalizedStatus = status.toLowerCase();
+    const nextActiveRunId = isActiveRunMessageStatus(normalizedStatus)
+      ? (runId ?? nextState.activeRunId)
+      : runId && nextState.activeRunId === runId
+        ? null
+        : nextState.activeRunId;
+    const nextTerminalMessageIds =
+      TERMINAL_ASSISTANT_MESSAGE_STATUSES.has(normalizedStatus) && current.role === 'assistant' && runId
+        ? new Set([...nextState.terminalMessageIds, messageId])
+        : nextState.terminalMessageIds;
+    return {
+      state: {
+        ...nextState,
+        activeRunId: nextActiveRunId,
+        terminalMessageIds: nextTerminalMessageIds,
+      },
+      needsReplay: false,
+    };
   }
 
   if (event.event_type === 'run.terminal') {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AiTimelineStreamResult } from '../../api/aiApi';
-import { api, isApiError } from '../../api/client';
+import { api, isApiError, refreshAuthSession } from '../../api/client';
 import type { AiTimelineEvent } from '../../api/types';
 
 export type AiLiveSyncStatus = 'idle' | 'streaming' | 'reconnecting' | 'fallback';
@@ -13,6 +13,7 @@ export type AiLiveTailCursor = {
 const BASE_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 10_000;
 const FALLBACK_THRESHOLD_ATTEMPTS = 4;
+const STABLE_CONNECTION_MS = 5000;
 
 export function useAiConversationLiveTail(args: {
   conversationId: string | null;
@@ -22,6 +23,7 @@ export function useAiConversationLiveTail(args: {
   getCursor: (conversationId: string) => AiLiveTailCursor;
   onTimelineEvent: (event: AiTimelineEvent) => void;
   onStreamSettled?: (conversationId: string, result: AiTimelineStreamResult) => void;
+  onStreamStopped?: (conversationId: string) => void;
   onInaccessibleConversation?: (conversationId: string) => void;
   onVisibilityResync?: (conversationId: string) => void;
 }) {
@@ -33,6 +35,7 @@ export function useAiConversationLiveTail(args: {
     getCursor,
     onTimelineEvent,
     onStreamSettled,
+    onStreamStopped,
     onInaccessibleConversation,
     onVisibilityResync,
   } = args;
@@ -48,6 +51,8 @@ export function useAiConversationLiveTail(args: {
   onTimelineEventRef.current = onTimelineEvent;
   const onStreamSettledRef = useRef(onStreamSettled);
   onStreamSettledRef.current = onStreamSettled;
+  const onStreamStoppedRef = useRef(onStreamStopped);
+  onStreamStoppedRef.current = onStreamStopped;
   const onInaccessibleConversationRef = useRef(onInaccessibleConversation);
   onInaccessibleConversationRef.current = onInaccessibleConversation;
   const onVisibilityResyncRef = useRef(onVisibilityResync);
@@ -63,22 +68,15 @@ export function useAiConversationLiveTail(args: {
   useEffect(() => {
     const settled = settledGuardRef.current;
     if (!settled) return;
-    if (!conversationId || settled.conversationId !== conversationId) {
+    if (!conversationId || settled.conversationId !== conversationId || !shouldTail) {
       settledGuardRef.current = null;
       return;
     }
-    if (!shouldTail) {
-      settledGuardRef.current = null;
-      return;
-    }
-    if (
-      (activeRunId && activeRunId !== settled.runId)
-      || handoffToken !== settled.handoffToken
-    ) {
+    if (activeRunId && activeRunId !== settled.runId) {
       settledGuardRef.current = null;
       setReopenSeq((current) => current + 1);
     }
-  }, [activeRunId, conversationId, handoffToken, shouldTail]);
+  }, [activeRunId, conversationId, shouldTail]);
 
   const retryNow = useCallback(() => {
     settledGuardRef.current = null;
@@ -98,18 +96,23 @@ export function useAiConversationLiveTail(args: {
     if (
       settled
       && settled.conversationId === conversationId
-      && settled.handoffToken === handoffToken
+      && handoffToken <= settled.handoffToken
       && (!activeRunIdRef.current || activeRunIdRef.current === settled.runId)
     ) {
       triggerImmediateReconnectRef.current = null;
       setLiveSyncStatus('idle');
       return undefined;
     }
+    if (settled && settled.conversationId === conversationId && handoffToken > settled.handoffToken) {
+      settledGuardRef.current = null;
+    }
 
     let isDisposed = false;
     let attempt = 0;
+    let authRefreshedForCurrentFailure = false;
     let activeController: AbortController | null = null;
     let reconnectTimer: number | null = null;
+    let stabilityTimer: number | null = null;
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
@@ -118,9 +121,24 @@ export function useAiConversationLiveTail(args: {
       }
     };
 
+    const clearStabilityTimer = () => {
+      if (stabilityTimer !== null) {
+        window.clearTimeout(stabilityTimer);
+        stabilityTimer = null;
+      }
+    };
+
+    const markConnectionStable = () => {
+      clearStabilityTimer();
+      attempt = 0;
+      authRefreshedForCurrentFailure = false;
+      setLiveSyncStatus('streaming');
+    };
+
     const connect = async () => {
       if (isDisposed) return;
       clearReconnectTimer();
+      clearStabilityTimer();
       const controller = new AbortController();
       activeController = controller;
       const cursor = getCursorRef.current(conversationId);
@@ -132,14 +150,31 @@ export function useAiConversationLiveTail(args: {
           signal: controller.signal,
           onOpen: () => {
             if (isDisposed || controller.signal.aborted) return;
-            attempt = 0;
-            setLiveSyncStatus('streaming');
+            if (attempt === 0) {
+              setLiveSyncStatus('streaming');
+            }
+            // FastAPI StreamingResponse sends HTTP 200 before executing the SSE
+            // generator. Only reset backoff once a data/keepalive frame arrives
+            // or the stream remains healthy past STABLE_CONNECTION_MS.
+            clearStabilityTimer();
+            stabilityTimer = window.setTimeout(() => {
+              stabilityTimer = null;
+              if (!isDisposed && !controller.signal.aborted) {
+                markConnectionStable();
+              }
+            }, STABLE_CONNECTION_MS);
+          },
+          onKeepalive: () => {
+            if (isDisposed || controller.signal.aborted) return;
+            markConnectionStable();
           },
           onTimelineEvent: (event) => {
             if (isDisposed || controller.signal.aborted) return;
+            markConnectionStable();
             onTimelineEventRef.current(event);
           },
         });
+        clearStabilityTimer();
         if (isDisposed || controller.signal.aborted) return;
         settledGuardRef.current = {
           conversationId,
@@ -149,6 +184,7 @@ export function useAiConversationLiveTail(args: {
         setLiveSyncStatus('idle');
         onStreamSettledRef.current?.(conversationId, result);
       } catch (error) {
+        clearStabilityTimer();
         if (isDisposed || controller.signal.aborted) return;
         if (isApiError(error) && error.status === 404) {
           settledGuardRef.current = {
@@ -157,16 +193,41 @@ export function useAiConversationLiveTail(args: {
             handoffToken,
           };
           setLiveSyncStatus('idle');
+          onStreamStoppedRef.current?.(conversationId);
           onInaccessibleConversationRef.current?.(conversationId);
           return;
         }
-        if (isApiError(error) && (error.status === 401 || error.status === 403)) {
+        if (isApiError(error) && error.status === 401) {
+          if (!authRefreshedForCurrentFailure) {
+            authRefreshedForCurrentFailure = true;
+            setLiveSyncStatus('reconnecting');
+            try {
+              await refreshAuthSession();
+              if (!isDisposed && !controller.signal.aborted) {
+                void connect();
+              }
+              return;
+            } catch {
+              if (isDisposed || controller.signal.aborted) return;
+            }
+          }
           settledGuardRef.current = {
             conversationId,
             runId: activeRunIdRef.current,
             handoffToken,
           };
           setLiveSyncStatus('idle');
+          onStreamStoppedRef.current?.(conversationId);
+          return;
+        }
+        if (isApiError(error) && error.status === 403) {
+          settledGuardRef.current = {
+            conversationId,
+            runId: activeRunIdRef.current,
+            handoffToken,
+          };
+          setLiveSyncStatus('idle');
+          onStreamStoppedRef.current?.(conversationId);
           return;
         }
         attempt += 1;
@@ -191,7 +252,9 @@ export function useAiConversationLiveTail(args: {
     triggerImmediateReconnectRef.current = () => {
       if (isDisposed || reconnectTimer === null) return false;
       clearReconnectTimer();
+      clearStabilityTimer();
       attempt = 0;
+      authRefreshedForCurrentFailure = false;
       setLiveSyncStatus('reconnecting');
       void connect();
       return true;
@@ -203,6 +266,7 @@ export function useAiConversationLiveTail(args: {
       isDisposed = true;
       triggerImmediateReconnectRef.current = null;
       clearReconnectTimer();
+      clearStabilityTimer();
       activeController?.abort();
       activeController = null;
     };

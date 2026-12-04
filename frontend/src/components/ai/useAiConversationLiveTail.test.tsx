@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/request';
+import * as requestModule from '../../api/request';
 import { api } from '../../api/client';
 import type { AiTimelineEvent } from '../../api/types';
 import { useAiConversationLiveTail, type AiLiveSyncStatus, type AiLiveTailCursor } from './useAiConversationLiveTail';
@@ -230,7 +231,112 @@ describe('useAiConversationLiveTail', () => {
     hook.unmount();
   });
 
-  it('stops without retrying on 404 and 401 errors and aborts active stream on unmount', async () => {
+  it('preserves exponential backoff and fallback escalation when HTTP 200 onOpen is immediately followed by an in-stream error', async () => {
+    let callCount = 0;
+    vi.spyOn(api, 'streamAiConversationEvents').mockImplementation((_conversationId, options) => {
+      callCount += 1;
+      options?.onOpen?.();
+      if (callCount <= 4) {
+        return Promise.reject(new ApiError({
+          status: 500,
+          detail: 'db error',
+          path: '/api/ai/conversations/conv-1/events/stream',
+          payload: {},
+        }));
+      }
+      options?.onKeepalive?.();
+      return new Promise(() => undefined);
+    });
+
+    const hook = renderLiveTailHook({
+      conversationId: 'conv-1',
+      activeRunId: 'run-1',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => ({ lastSequence: 2, lastEventId: 'evt-2' }),
+      onTimelineEvent: vi.fn(),
+    });
+    await flushMicrotasks();
+    expect(callCount).toBe(1);
+    expect(hook.current.liveSyncStatus).toBe('reconnecting');
+
+    await act(async () => { vi.advanceTimersByTime(1000); await Promise.resolve(); });
+    expect(callCount).toBe(2);
+    await act(async () => { vi.advanceTimersByTime(2000); await Promise.resolve(); });
+    expect(callCount).toBe(3);
+    await act(async () => { vi.advanceTimersByTime(4000); await Promise.resolve(); });
+    expect(callCount).toBe(4);
+    expect(hook.current.liveSyncStatus).toBe('fallback');
+    expect(hook.current.shouldUseFallbackPolling).toBe(true);
+
+    // 4th backoff is 8000ms -> keepalive proves liveness and resets status to streaming
+    await act(async () => { vi.advanceTimersByTime(8000); await Promise.resolve(); });
+    expect(callCount).toBe(5);
+    expect(hook.current.liveSyncStatus).toBe('streaming');
+    expect(hook.current.shouldUseFallbackPolling).toBe(false);
+
+    hook.unmount();
+  });
+
+  it('refreshes auth session once on in-stream 401 and stops cleanly on 403 or repeated 401', async () => {
+    const onStreamStopped = vi.fn();
+    const refreshSpy = vi.spyOn(requestModule, 'refreshAuthSession').mockResolvedValue({
+      access_token: 'fresh-token',
+    } as never);
+    let attempts = 0;
+    const streamSpy = vi.spyOn(api, 'streamAiConversationEvents').mockImplementation((_conversationId, options) => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.reject(new ApiError({
+          status: 401,
+          detail: '登录已失效',
+          path: '/api/ai/conversations/conv-401/events/stream',
+          payload: {},
+        }));
+      }
+      options?.onOpen?.();
+      options?.onKeepalive?.();
+      return new Promise(() => undefined);
+    });
+
+    const hook401 = renderLiveTailHook({
+      conversationId: 'conv-401',
+      activeRunId: 'run-1',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => ({ lastSequence: 3, lastEventId: 'evt-3' }),
+      onTimelineEvent: vi.fn(),
+      onStreamStopped,
+    });
+    await flushMicrotasks();
+
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(streamSpy).toHaveBeenCalledTimes(2);
+    expect(hook401.current.liveSyncStatus).toBe('streaming');
+    expect(onStreamStopped).not.toHaveBeenCalled();
+    hook401.unmount();
+
+    // 403 stops immediately without retry or refresh
+    const stream403Spy = vi.spyOn(api, 'streamAiConversationEvents').mockRejectedValueOnce(
+      new ApiError({ status: 403, detail: '无权限', path: '/api/ai/conversations/conv-403/events/stream', payload: {} }),
+    );
+    const hook403 = renderLiveTailHook({
+      conversationId: 'conv-403',
+      activeRunId: 'run-2',
+      shouldTail: true,
+      handoffToken: 0,
+      getCursor: () => ({ lastSequence: 0, lastEventId: null }),
+      onTimelineEvent: vi.fn(),
+      onStreamStopped,
+    });
+    await flushMicrotasks();
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    expect(stream403Spy).toHaveBeenCalledTimes(1);
+    expect(onStreamStopped).toHaveBeenCalledWith('conv-403');
+    hook403.unmount();
+  });
+
+  it('stops without retrying on 404 and aborts active stream on unmount', async () => {
     const onInaccessible = vi.fn();
     const streamSpy = vi.spyOn(api, 'streamAiConversationEvents').mockRejectedValueOnce(
       new ApiError({ status: 404, detail: '会话不存在', path: '/api/ai/conversations/conv-404/events/stream', payload: {} }),

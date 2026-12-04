@@ -156,4 +156,22 @@ describe('aiTimelineReducer', () => {
     expect(result.state.conversationId).toBe('conversation-1');
     expect(result.state.messageOrder).toEqual(['user-1']);
   });
+
+  it('clears activeRunId when message.status pauses at waiting_approval and restores it when resumed', () => {
+    const assistant: AiMessage = {
+      ...message('assistant-1', 'assistant', 1),
+      run_id: 'run-1',
+      status: 'running',
+    };
+    let state = createAiTimelineState({ ...snapshot([assistant]), snapshot_sequence: 1 });
+    expect(state.activeRunId).toBe('run-1');
+
+    state = applyAiTimelineEvent(state, event(2, 'message.status', { status: 'waiting_approval' })).state;
+    expect(state.activeRunId).toBeNull();
+    expect(state.messagesById['assistant-1']?.status).toBe('waiting_approval');
+
+    state = applyAiTimelineEvent(state, event(3, 'message.status', { status: 'running' })).state;
+    expect(state.activeRunId).toBe('run-1');
+    expect(state.messagesById['assistant-1']?.status).toBe('running');
+  });
 });
