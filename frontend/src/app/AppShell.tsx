@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Avatar } from '../components/ui-kit';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { PrimaryTabKey } from './appNavigationModel';
 import {
   appNotificationStatusLabel,
@@ -426,6 +427,7 @@ export function AppShell({
   onLogout,
 }: AppShellProps) {
   const isAiActive = activeTab === 'ai';
+  const isOnline = useOnlineStatus();
   useMobileVisualViewportMetrics(activeTab);
 
   return (
@@ -540,6 +542,12 @@ export function AppShell({
         )}
 
         <div className={isAiActive ? 'app-content app-content-ai' : 'app-content'}>
+          {!isOnline && (
+            <div className="app-offline-banner" role="status" aria-live="polite">
+              <span className="app-offline-banner-dot" aria-hidden="true" />
+              <span>当前处于离线查看模式，可查看最近同步的购物清单与菜谱；新增或修改需联网后提交</span>
+            </div>
+          )}
           {children}
         </div>
       </div>

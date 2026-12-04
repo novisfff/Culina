@@ -747,4 +747,42 @@ describe('paged resource lists', () => {
     );
     expect(mealPage).toEqual({ items: [{ id: 'meal-51' }], total: 200, hasMore: true });
   });
+
+  it('surfaces clear Chinese offline errors on write and read misses while preserving AbortError', async () => {
+    const originalOnLine = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      get: () => false,
+    });
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }));
+
+      await expect(
+        request('/api/shopping-list', { method: 'POST', body: JSON.stringify({ title: '番茄' }) }),
+      ).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 0,
+        detail: '当前处于离线状态，无法保存更改，请联网后重试。',
+      });
+
+      await expect(request('/api/shopping-list')).rejects.toMatchObject({
+        name: 'ApiError',
+        status: 0,
+        detail: '当前处于离线状态，暂无已缓存的最新数据，请联网后重试。',
+      });
+
+      // AbortError is never rewritten into an offline ApiError.
+      const abortErr = new DOMException('Aborted', 'AbortError');
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        throw abortErr;
+      }));
+      await expect(request('/api/shopping-list')).rejects.toBe(abortErr);
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(navigator, 'onLine', originalOnLine);
+      }
+    }
+  });
 });

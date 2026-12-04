@@ -15,6 +15,10 @@ import {
   subscribeAuthSession,
 } from '../api/client';
 import { isQueryKeyFromOtherFamily, queryKeys } from '../api/queryKeys';
+import {
+  clearServiceWorkerApiCaches,
+  syncServiceWorkerFamilyScope,
+} from '../lib/serviceWorkerBridge';
 import type {
   AuthSnapshot,
   FamilyDetail,
@@ -84,9 +88,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setHasSession(Boolean(payload));
       setBootstrapError(false);
       if (payload) {
+        void syncServiceWorkerFamilyScope(payload.membership.family_id);
         queryClient.setQueryData(queryKeys.authMe, authSnapshot(payload));
         return;
       }
+      void clearServiceWorkerApiCaches();
       const cancelPromise = queryClient.cancelQueries();
       queryClient.clear();
       void cancelPromise.finally(() => {
@@ -127,6 +133,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const logoutMutation = useMutation({
     mutationFn: async () => {
       await api.logout();
+      await clearServiceWorkerApiCaches();
       await queryClient.cancelQueries();
       queryClient.clear();
     },

@@ -5,6 +5,7 @@ import App from './App';
 import { queryKeys } from './api/queryKeys';
 import { AppErrorBoundary } from './app/AppErrorBoundary';
 import { AuthProvider } from './auth/AuthContext';
+import { initServiceWorkerBridge } from './lib/serviceWorkerBridge';
 // Load foundation.css first so its canonical `@layer reset, tokens, primitives, ...`
 // declaration is always registered before primitives/shell/responsive stylesheets evaluate.
 const initialStyles = import.meta.env.VITE_LEGACY_GLOBAL_STYLES === '1'
@@ -29,6 +30,7 @@ resetInitialScrollPosition();
 window.addEventListener('pageshow', resetInitialScrollPosition, { once: true });
 
 if ('serviceWorker' in navigator) {
+  initServiceWorkerBridge();
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {
       // Ignore registration failures in local preview environments.

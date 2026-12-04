@@ -452,4 +452,34 @@ describe('AppShell mobile keyboard layout', () => {
       rafSpy.mockRestore();
     }
   });
+
+  it('shows the canonical offline status banner only while offline', () => {
+    const originalOnLine = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    let online = true;
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      get: () => online,
+    });
+    try {
+      renderAppShell(<div>主内容</div>);
+      expect(screen.queryByText(/当前处于离线查看模式/)).toBeNull();
+
+      act(() => {
+        online = false;
+        window.dispatchEvent(new Event('offline'));
+      });
+      const bannerText = screen.getByText(/当前处于离线查看模式/);
+      expect(bannerText.closest('[role="status"]')).not.toBeNull();
+
+      act(() => {
+        online = true;
+        window.dispatchEvent(new Event('online'));
+      });
+      expect(screen.queryByText(/当前处于离线查看模式/)).toBeNull();
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(navigator, 'onLine', originalOnLine);
+      }
+    }
+  });
 });
