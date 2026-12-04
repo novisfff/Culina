@@ -179,6 +179,8 @@ describe('GlobalSearchOverlay', () => {
 
     const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]');
     expect(document.activeElement).toBe(input);
+    expect(document.querySelector('button[aria-label="关闭全局搜索"]')).not.toBeNull();
+    expect(document.querySelectorAll('.global-search-guide-card')).toHaveLength(4);
   });
 
   it('keeps local results and explains a rerank quota fallback without showing family budget data', async () => {

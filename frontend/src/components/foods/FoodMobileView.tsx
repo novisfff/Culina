@@ -209,10 +209,12 @@ export function FoodMobileView(props: {
               <span>{visibleFoods.length}/{props.mobileLibraryFoods.length}</span>
             )}
           </h2>
-          <button type="button" onClick={props.hasFoodFilters ? props.onClearFoodFilters : props.onOpenCreate}>
-            {props.hasFoodFilters ? '查看全部' : '新增食物'}
-            <FoodUiIcon name="arrowRight" />
-          </button>
+          {props.hasFoodFilters ? (
+            <button type="button" onClick={props.onClearFoodFilters}>
+              查看全部
+              <FoodUiIcon name="arrowRight" />
+            </button>
+          ) : null}
         </div>
         <div className="mobile-food-library-filters">
           <SearchField

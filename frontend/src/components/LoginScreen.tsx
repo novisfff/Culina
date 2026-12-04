@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ShellIcon } from '../app/shellIcons';
 import { useAuth } from '../auth/AuthContext';
 
 export function AuthStatusScreen({
@@ -15,7 +16,14 @@ export function AuthStatusScreen({
   return (
     <main className="login-shell">
       <section className="login-card">
-        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+        {eyebrow && (
+          <div className="app-login-brand">
+            <span className="app-login-brand-mark" aria-hidden="true">
+              <ShellIcon name="logo" />
+            </span>
+            <p className="eyebrow">{eyebrow}</p>
+          </div>
+        )}
         <h1 className="app-login-title">{title}</h1>
         <p className="subtle">{description}</p>
         {children}
@@ -150,7 +158,7 @@ export function LoginScreen() {
             {error}
           </p>
         )}
-        <button className="solid-button span-two" type="submit" disabled={isLoading} aria-busy={isLoading || undefined}>
+        <button className="solid-button app-login-submit span-two" type="submit" disabled={isLoading} aria-busy={isLoading || undefined}>
           {isLoading ? '登录中…' : '进入家庭厨房'}
         </button>
       </form>

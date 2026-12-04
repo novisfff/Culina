@@ -200,7 +200,9 @@ export function HomeCompactCalendar(props: {
                   </span>
                   <span className="home-compact-day-status">
                     <i aria-hidden="true" />
-                    {progress.totalCount > 0 && <span>{progress.label}</span>}
+                    {progress.totalCount > 0 && (
+                      <span>{props.mobile ? `${progress.totalCount}项` : progress.label}</span>
+                    )}
                   </span>
                 </button>
               );

@@ -143,11 +143,15 @@
 }
 
 .inventory-action-snooze-panel,
-.inventory-action-batch-section,
-.inventory-action-correct-panel {
+.inventory-action-batch-section {
   display: grid;
   gap: 10px;
   padding: 12px 14px;
+}
+
+.inventory-action-correct-panel {
+  display: grid;
+  gap: 12px;
 }
 
 .inventory-action-snooze-presets .ui-option-chip {
@@ -165,13 +169,8 @@
   font-weight: 700;
 }
 
-.inventory-action-date-field input[type='date'] {
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-soft);
-  background: var(--surface-2);
-  color: var(--text);
+.inventory-action-date-field .ui-date-picker {
+  width: 100%;
 }
 
 .inventory-action-batch-list {

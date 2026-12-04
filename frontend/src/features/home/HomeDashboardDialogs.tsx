@@ -442,6 +442,7 @@ export function HomeDashboardDialogs(props: Props) {
           <WorkspaceModal
             title={props.completionSummary.title}
             description={props.completionSummary.message}
+            size="small"
             className="dashboard-todo-modal home-action-completion-modal"
             onClose={props.dismissCompletionSummary}
             footerActions={
@@ -484,7 +485,6 @@ export function HomeDashboardDialogs(props: Props) {
             }
           >
             <div className="dashboard-todo-dialog">
-              <p className="subtle">{props.completionSummary.message}</p>
               {props.nextGroupLabel ? (
                 <p>下一项：{props.nextGroupLabel}</p>
               ) : (

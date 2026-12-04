@@ -18,27 +18,21 @@
 
 .food-plan-modal .recipe-plan-dialog-hero {
   position: relative;
-  grid-template-columns: minmax(138px, 156px) minmax(0, 1fr) auto;
-  min-height: 132px;
+  grid-template-columns: minmax(120px, 136px) minmax(0, 1fr) auto;
+  min-height: 112px;
   align-items: center;
-  gap: 22px;
+  gap: var(--space-5);
   overflow: hidden;
-  padding: 12px 24px 12px 14px;
-  border: 1px solid rgba(228, 172, 133, 0.42);
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 92% 50%, rgba(254, 219, 196, 0.8), rgba(255, 248, 242, 0) 35%),
-    linear-gradient(135deg, #fffdfb 0%, #fff5ed 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 12px 28px rgba(74, 54, 40, 0.065);
-  transition: all 0.3s ease;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  box-shadow: none;
+  transition: border-color var(--motion-fast) ease;
 }
 .food-plan-modal .recipe-plan-dialog-hero:hover {
-  border-color: rgba(210, 107, 51, 0.38);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 16px 36px rgba(74, 54, 40, 0.095);
+  border-color: var(--line-strong);
+  box-shadow: none;
 }
 
 .recipe-plan-selected-cover,
@@ -318,15 +312,16 @@
 }
 
 .recipe-plan-date-strip button.active {
-  background: var(--brand-button-bg);
-  color: #fff;
-  box-shadow: 0 6px 15px rgba(210, 107, 51, 0.3);
-  transform: scale(1.04);
-  font-weight: 950;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
+  transform: none;
+  font-weight: 700;
 }
 
 .recipe-plan-date-strip button:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: none;
 }
 
 .recipe-plan-date-strip button:disabled {
@@ -390,14 +385,15 @@
 }
 
 .recipe-plan-meal-segment button.active {
-  background: var(--brand-button-bg);
-  color: #fff;
-  box-shadow: 0 6px 15px rgba(210, 107, 51, 0.3);
-  transform: scale(1.04);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
+  transform: none;
 }
 
 .recipe-plan-meal-segment button:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: none;
 }
 
 .recipe-plan-meal-segment button:disabled {
@@ -456,7 +452,8 @@
   }
 
   .food-plan-modal .recipe-plan-dialog-hero strong {
-    font-size: clamp(2rem, 10vw, 2.66rem);
+    font-size: var(--text-lg);
+    line-height: 1.3;
   }
 
   .recipe-plan-selected-meta {
@@ -572,9 +569,10 @@
   }
 
   .recipe-plan-meal-segment button.active {
-    border-color: transparent;
-    background: var(--brand-button-bg);
-    box-shadow: 0 12px 22px rgba(210, 107, 51, 0.2);
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    box-shadow: none;
   }
 
   .recipe-plan-dialog-actions .solid-button,

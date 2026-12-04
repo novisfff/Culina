@@ -96,7 +96,7 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
               </ActionButton>
             ) : null}
             {props.onDelete ? (
-              <ActionButton tone="tertiary" size="compact" type="button" className="shopping-work-row-delete-action" onClick={props.onDelete} disabled={props.isBusy}>
+              <ActionButton tone="danger-soft" size="compact" type="button" className="shopping-work-row-delete-action" onClick={props.onDelete} disabled={props.isBusy}>
                 删除
               </ActionButton>
             ) : null}

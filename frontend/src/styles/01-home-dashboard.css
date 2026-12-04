@@ -244,6 +244,53 @@
   font-weight: 700;
 }
 
+.home-urgent-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface-2) 45%);
+}
+
+.home-urgent-strip-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+
+.home-urgent-strip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  flex-shrink: 0;
+}
+
+.home-urgent-strip-copy strong {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.home-urgent-strip-copy span:last-child {
+  color: var(--text-soft);
+}
+
+.home-urgent-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
 .home-question-head h2,
 .home-compact-calendar-title h3 {
   margin: 0;

@@ -21,3 +21,5 @@ export * from './WorkspaceOverlay';
 export * from './WorkspaceOverlayFrame';
 export * from './DatePickerField';
 export * from './DateRangePickerField';
+export * from './InlineBanner';
+export * from './MobileWorkspaceTopbar';

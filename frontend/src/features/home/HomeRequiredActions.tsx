@@ -48,7 +48,7 @@ function HomeInventoryActionRow(props: {
       <button
         className={
           props.isPrimaryCta
-            ? 'danger-soft-button button-compact home-action-cta is-primary-cta'
+            ? 'warning-soft-button button-compact home-action-cta is-primary-cta'
             : 'ghost-button button-compact home-action-cta'
         }
         type="button"

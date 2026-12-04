@@ -198,7 +198,7 @@ function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onS
             </span>
           </article>
         </div>
-        <p className="family-model-settings-overview-summary">
+        <p className="family-model-settings-overview-summary sr-only">
           {overview.providerCount} 个服务 · {overview.enabledCapabilityCount} 类已启用功能 · {overview.pricedCapabilityCount}/{overview.enabledCapabilityCount} 类已填写价格
         </p>
       </div>
@@ -212,33 +212,6 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
 
   return (
     <main className="family-model-settings-workspace family-model-settings-desktop" aria-busy={busy || undefined}>
-      <nav className="family-model-settings-section-rail" aria-label="家庭 AI 服务设置分区">
-        <div className="family-model-settings-rail-head">
-          <span>家庭设置</span>
-          <strong>AI 服务</strong>
-        </div>
-        <div className="family-model-settings-rail-list">
-          {SECTIONS.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              className={`family-model-settings-rail-item ${props.state.section === section.id ? 'is-active' : ''}`}
-              aria-current={props.state.section === section.id ? 'page' : undefined}
-              disabled={busy}
-              onClick={() => props.onSelectSection(section.id)}
-            >
-              <span className="family-model-settings-rail-item-icon" aria-hidden="true">
-                {renderSectionIcon(section.id)}
-              </span>
-              <span className="family-model-settings-rail-item-copy">
-                <strong>{section.label}</strong>
-                <small>{section.description}</small>
-              </span>
-              <span className="family-model-settings-rail-item-indicator" aria-hidden="true" />
-            </button>
-          ))}
-        </div>
-      </nav>
       <section className="family-model-settings-main-panel" aria-labelledby="family-model-settings-title">
         <header className={`family-model-settings-page-head ${props.state.section !== 'overview' ? 'is-compact' : ''}`}>
           <div className="family-model-settings-page-head-top">
@@ -270,6 +243,28 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
           {props.stale ? <p className="family-model-settings-stale" role="status">刷新失败，正在显示上次成功的非敏感数据。</p> : null}
           <SettingsSaveStatus {...props} />
         </header>
+
+        <nav className="family-model-settings-section-rail" aria-label="家庭 AI 服务设置分区">
+          <div className="family-model-settings-rail-list">
+            {SECTIONS.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                className={`family-model-settings-rail-item ${props.state.section === section.id ? 'is-active' : ''}`}
+                aria-current={props.state.section === section.id ? 'page' : undefined}
+                disabled={busy}
+                onClick={() => props.onSelectSection(section.id)}
+              >
+                <span className="family-model-settings-rail-item-icon" aria-hidden="true">
+                  {renderSectionIcon(section.id)}
+                </span>
+                <span className="family-model-settings-rail-item-copy">
+                  <strong>{section.label}</strong>
+                </span>
+              </button>
+            ))}
+          </div>
+        </nav>
 
         {props.state.section === 'overview' ? <Overview overview={props.overview} onSelectSection={props.onSelectSection} /> : null}
         {props.state.section === 'providers' ? (

@@ -117,7 +117,14 @@ export function DatePickerField({
     const isMobile = typeof window !== 'undefined'
       && typeof window.matchMedia === 'function'
       && window.matchMedia(MOBILE_QUERY).matches;
-    const initialDate = selectedIsValid ? value : currentTodayKey;
+    let initialDate = selectedIsValid ? value : currentTodayKey;
+    if (!selectedIsValid && !invalidRange) {
+      if (min && parseValidDateKey(min) && initialDate < min) {
+        initialDate = min;
+      } else if (max && parseValidDateKey(max) && initialDate > max) {
+        initialDate = max;
+      }
+    }
     setMobile(isMobile);
     setViewDateKey(initialDate);
     setFocusDateKey(initialDate);

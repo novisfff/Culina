@@ -145,4 +145,13 @@ describe('DatePickerField', () => {
     act(() => selected?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
     expect(document.activeElement?.getAttribute('data-date-key')).toBe('2026-07-29');
   });
+
+  it('clamps the initial month into [min, max] when value is empty and today is outside the range', () => {
+    const { trigger } = renderDatePicker({ value: '', min: '2026-09-05', max: '2026-09-20' });
+    act(() => trigger?.click());
+
+    expect(document.querySelector('.ui-date-picker-month-head strong')?.textContent).toBe('2026年9月');
+    expect(document.querySelector<HTMLButtonElement>('[data-date-key="2026-09-04"]')?.disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('[data-date-key="2026-09-05"]')?.disabled).toBe(false);
+  });
 });

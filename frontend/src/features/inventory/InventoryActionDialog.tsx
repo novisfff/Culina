@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { VersionedInventoryItemRef } from '../../api/types/inventory';
 import {
   ActionButton,
+  DatePickerField,
   FormActions,
   OperationLoadingOverlay,
   OptionChipGroup,
@@ -707,30 +708,20 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
                     ]}
                   />
                   {snoozePreset === 'custom' ? (
-                    <label className="inventory-action-date-field">
+                    <div className="inventory-action-date-field">
                       <span>自定义日期</span>
-                      <input
-                        type="date"
-                        name="custom-snooze-date"
+                      <DatePickerField
+                        ariaLabel="自定义日期"
+                        value={customSnoozeDate}
                         min={tomorrowKey}
                         max={maxSnoozeKey}
-                        value={customSnoozeDate}
                         disabled={busy}
-                        onChange={(event) => setCustomSnoozeDate(event.target.value)}
+                        allowClear={false}
+                        triggerFieldKey="custom-snooze-date"
+                        onChange={setCustomSnoozeDate}
                       />
-                    </label>
-                  ) : (
-                    <input
-                      type="date"
-                      name="custom-snooze-date"
-                      min={tomorrowKey}
-                      max={maxSnoozeKey}
-                      value={customSnoozeDate}
-                      disabled={busy}
-                      hidden
-                      onChange={(event) => setCustomSnoozeDate(event.target.value)}
-                    />
-                  )}
+                    </div>
+                  ) : null}
                 </section>
               ) : null}
 
@@ -901,7 +892,7 @@ function CorrectDatePanel(props: {
   }
 
   return (
-    <section className="card inventory-action-correct-panel">
+    <section className="inventory-action-correct-panel">
       <div className="card inventory-action-summary-card">
         <div>
           <p className="eyebrow">更正库存</p>
@@ -914,16 +905,17 @@ function CorrectDatePanel(props: {
           <span>原到期日 {compactDateLabel(target.expiryDate)}</span>
         </div>
       </div>
-      <label className="inventory-action-date-field">
+      <div className="inventory-action-date-field">
         <span>更正后的到期日</span>
-        <input
-          type="date"
-          name="corrected-expiry-date"
+        <DatePickerField
+          ariaLabel="更正后的到期日"
           value={props.value}
           disabled={props.busy}
-          onChange={(event) => props.onChange(event.target.value)}
+          allowClear={false}
+          triggerFieldKey="corrected-expiry-date"
+          onChange={props.onChange}
         />
-      </label>
+      </div>
     </section>
   );
 }

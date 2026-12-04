@@ -57,8 +57,8 @@ export function FoodDesktopSidebar({
             <span>常吃清单</span>
             <strong>{repeatFoodCount}</strong>
           </button>
-          <button type="button" onClick={onSetLensExpiring}>
-            <span>临期或需要完善信息</span>
+          <button type="button" onClick={onSetLensExpiring} title="临期或需要完善信息">
+            <span>临期 / 待完善</span>
             <strong>{managementIssueCount}</strong>
           </button>
           <button type="button" onClick={onOpenGovernanceIssue}>

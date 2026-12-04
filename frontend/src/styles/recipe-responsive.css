@@ -862,8 +862,8 @@
   }
 
   .recipe-workspace-cook-mode .timer-tab-delete-btn {
-    width: 40px;
-    height: 40px;
+    width: var(--tap-min);
+    height: var(--tap-min);
   }
 
   .recipe-workspace-cook-mode .recipe-cook-timer-add-tab {

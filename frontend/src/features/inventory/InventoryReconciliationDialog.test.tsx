@@ -332,7 +332,7 @@ describe('InventoryReconciliationDialog', () => {
     expect(container!.querySelector('.inventory-reconciliation-batch-workspace')).not.toBeNull();
     expect(container!.textContent).toContain('建议处理');
     expect(container!.textContent).toContain('建议保留');
-    expect(container!.querySelectorAll('input[type="date"]')).toHaveLength(0);
+    expect(container!.querySelectorAll('.ui-date-picker-trigger')).toHaveLength(0);
 
     const detailButtons = Array.from(container!.querySelectorAll('button')).filter(
       (button) => button.textContent === '修改详情',
@@ -341,7 +341,7 @@ describe('InventoryReconciliationDialog', () => {
     act(() => {
       detailButtons[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(container!.querySelectorAll('input[type="date"]')).toHaveLength(2);
+    expect(container!.querySelectorAll('.ui-date-picker-trigger')).toHaveLength(2);
     expect(container!.textContent).toContain('返回盘点');
   });
 

@@ -115,7 +115,7 @@ export function FoodWorkspaceDiscoverDesktop(props: FoodWorkspaceDiscoverDesktop
       sidebar={props.isTabletViewport ? (
         <FoodTabletSupportSurface metrics={[
           { label: '常吃清单', value: props.repeatFoodCount, title: props.repeatFoods.map(({ food }) => food.name).join('、') || '常吃清单', onClick: props.onSetLensFavorite },
-          { label: '临期或需要完善信息', value: props.managementIssueCount, onClick: props.onSetLensExpiring },
+          { label: '临期 / 待完善', value: props.managementIssueCount, title: '临期或需要完善信息', onClick: props.onSetLensExpiring },
           { label: '需要完善', value: props.needsInfoCount, onClick: props.onOpenGovernanceIssue },
           { label: '场景管理', value: props.foodScenes.filter((scene) => !scene.hidden).length, onClick: props.onOpenSceneManager },
         ]} nextTaskLabel={props.nextGovernanceFood ? '下一项需要完善' : '需要完善'} nextTaskSummary={props.nextGovernanceSummary} canOpenNextTask={Boolean(props.nextGovernanceFood)} onOpenNextTask={props.onOpenNextGovernanceFood}

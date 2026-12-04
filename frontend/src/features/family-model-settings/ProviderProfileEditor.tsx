@@ -8,7 +8,7 @@ import type {
   FamilyModelProviderProfilePatch,
   FamilyModelProviderProfileDeletionCheck,
 } from '../../api/types/modelUsage';
-import { ConfirmDialog, DropdownSelect, StateBlock } from '../../components/ui-kit';
+import { ConfirmDialog, DropdownSelect, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
 import type { FamilyModelProfileRebindOptions } from './familyModelSettingsViewTypes';
 import {
   FAMILY_MODEL_ADAPTER_OPTIONS,
@@ -594,17 +594,25 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
         </form>
       )}
       {deleteDialog?.kind === 'checking' ? (
-        <ConfirmDialog
-          open
-          title={`正在检查“${deleteDialog.profile.display_name}”`}
-          description="正在检查该服务是否仍被配置使用，请稍候。"
-          confirmLabel="检查中…"
-          cancelLabel="关闭"
-          modalClassName="family-model-settings-delete-modal"
-          isSubmitting
-          onConfirm={() => undefined}
-          onCancel={() => undefined}
-        />
+        <WorkspaceOverlayFrame
+          rootClassName="family-model-settings-delete-overlay-root"
+          closeOnBackdrop={false}
+          busy
+          onClose={() => undefined}
+        >
+          <WorkspaceModal
+            title={`正在检查“${deleteDialog.profile.display_name}”`}
+            description="正在检查该服务是否仍被配置使用，请稍候。"
+            size="small"
+            className="family-model-settings-delete-modal"
+            busy
+            onClose={() => undefined}
+          >
+            <div className="family-model-settings-delete-checking" role="status" aria-live="polite">
+              正在检查关联功能与价格配置…
+            </div>
+          </WorkspaceModal>
+        </WorkspaceOverlayFrame>
       ) : deleteDialog?.kind === 'error' ? (
         <ConfirmDialog
           open

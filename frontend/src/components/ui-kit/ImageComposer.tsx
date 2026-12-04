@@ -69,7 +69,7 @@ export function ImageComposer(props: {
                   </div>
                   <div className="image-composer-intro-tip">
                     <span className="image-composer-intro-tip-dot">✦</span>
-                    <span>若无参考图，也可直接基于食物名称一键生成</span>
+                    <span>若无参考图，也可直接基于名称一键生成</span>
                   </div>
                 </div>
               </div>

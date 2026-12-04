@@ -890,8 +890,8 @@ describe('HomeDashboard three-question desktop', () => {
     const urgentDesktop = desktopSurface(urgentView);
     expect(urgentDesktop.querySelectorAll('.solid-button')).toHaveLength(1);
     expect(urgentDesktop.querySelectorAll('[data-testid="home-recommendation-row"] .solid-button')).toHaveLength(1);
-    expect(urgentDesktop.querySelectorAll('.home-required-actions .danger-soft-button')).toHaveLength(1);
-    expect(urgentDesktop.querySelector('.home-required-actions .danger-soft-button')?.textContent?.trim()).toBe('集中处理');
+    expect(urgentDesktop.querySelectorAll('.home-required-actions .warning-soft-button')).toHaveLength(1);
+    expect(urgentDesktop.querySelector('.home-required-actions .warning-soft-button')?.textContent?.trim()).toBe('集中处理');
 
     const statButtons = Array.from(urgentDesktop.querySelectorAll<HTMLButtonElement>('.dashboard-stat-card'));
     expect(statButtons).toHaveLength(4);

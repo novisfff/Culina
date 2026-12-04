@@ -12,12 +12,19 @@ import { StateBlock } from '../../components/ui-kit';
 import { useOverlayFocusLifecycle } from '../../components/ui-kit/useOverlayFocusLifecycle';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 import { resolveAssetUrl } from '../../lib/assets';
+import { useOverlayBackStack } from '../../lib/historyBackStack';
 import { ModelUsageDegradationNotice, onsiteModelUsageOption } from '../model-usage/ModelUsageDegradationNotice';
 import { buildGlobalSearchResultView, type GlobalSearchResultView } from './globalSearchModel';
 import './search-route.css';
 
 const GLOBAL_SEARCH_SCOPES: SearchEntityType[] = ['ingredient', 'food', 'recipe', 'meal_plan'];
 const GLOBAL_SEARCH_LIMIT = 20;
+const GLOBAL_SEARCH_GUIDE_ITEMS = [
+  { key: 'ingredient', label: '食材库存', hint: '名称、分类、存放位置', icon: 'leaf' as const, tone: 'ingredient' },
+  { key: 'food', label: '食物库', hint: '常吃、外卖、成品速食', icon: 'pot' as const, tone: 'food' },
+  { key: 'recipe', label: '家常菜谱', hint: '菜名、主食材、做法', icon: 'list' as const, tone: 'recipe' },
+  { key: 'meal_plan', label: '餐食计划', hint: '本周安排与餐次备注', icon: 'calendar' as const, tone: 'meal_plan' },
+] as const;
 
 export type GlobalSearchSelection = {
   entityType: SearchEntityType;
@@ -117,6 +124,11 @@ function GlobalSearchDialog(props: {
     onClose: props.onClose,
   });
 
+  useOverlayBackStack({
+    busy: false,
+    onClose: props.onClose,
+  });
+
   const familyScope = useFamilyIdScope();
   const searchQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.search(searchValue, GLOBAL_SEARCH_SCOPES, GLOBAL_SEARCH_LIMIT, 0)),
@@ -185,7 +197,7 @@ function GlobalSearchDialog(props: {
 
   return createPortal(
     <div ref={rootRef} className="global-search-root" role="dialog" aria-modal="true" aria-label="全局搜索">
-      <button className="global-search-backdrop" type="button" tabIndex={-1} aria-label="关闭全局搜索" onClick={props.onClose} />
+      <button className="global-search-backdrop" type="button" tabIndex={-1} aria-hidden="true" onClick={props.onClose} />
       <section ref={panelRef} className={showContent ? 'global-search-panel has-content' : 'global-search-panel'} aria-label="全局搜索">
         <div className="global-search-input-row">
           <span className="global-search-input-icon" aria-hidden="true">
@@ -220,10 +232,38 @@ function GlobalSearchDialog(props: {
                 inputRef.current?.focus({ preventScroll: true });
               }}
             >
-              <DashboardIcon name="x" />
+              清空
             </button>
           )}
+          <button
+            className="global-search-close"
+            type="button"
+            aria-label="关闭全局搜索"
+            onClick={props.onClose}
+          >
+            <DashboardIcon name="x" />
+          </button>
         </div>
+
+        {!showContent && !isLoading && (
+          <div className="global-search-guide" aria-label="可搜索范围">
+            <p className="global-search-guide-title">支持跨厨房搜索以下内容</p>
+            <div className="global-search-guide-grid">
+              {GLOBAL_SEARCH_GUIDE_ITEMS.map((item) => (
+                <div key={item.key} className={`global-search-guide-card global-search-result-${item.tone}`}>
+                  <span className="global-search-guide-icon" aria-hidden="true">
+                    <DashboardIcon name={item.icon} />
+                  </span>
+                  <div className="global-search-guide-copy">
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="global-search-guide-shortcut">输入关键词即时检索 · Esc 关闭</p>
+          </div>
+        )}
 
         {showContent && (
           <div className="global-search-content">
