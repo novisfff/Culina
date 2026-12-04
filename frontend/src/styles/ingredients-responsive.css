@@ -379,15 +379,17 @@
 
   .mobile-ingredient-top-actions button {
     position: relative;
-    width: 38px;
-    height: 38px;
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
     display: grid;
     place-items: center;
     padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: transparent;
-    color: #18110d;
+    color: var(--text);
   }
 
   .mobile-ingredient-top-actions svg {
@@ -599,6 +601,29 @@
     box-shadow: 0 12px 24px rgba(211, 101, 43, 0.2);
   }
 
+  button.mobile-ingredient-card-cta {
+    box-shadow: none;
+    font-weight: 700;
+  }
+
+  button.mobile-ingredient-card-cta-soft {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+  }
+
+  button.mobile-ingredient-card-cta-danger {
+    border-color: var(--danger-line);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  button.mobile-ingredient-card-cta-warning {
+    border-color: var(--warning-line);
+    background: var(--warning-soft);
+    color: color-mix(in srgb, var(--warning) 74%, var(--text) 26%);
+  }
+
   .mobile-ingredient-primary svg,
   .mobile-ingredient-secondary svg,
   .mobile-ingredient-section-head svg {
@@ -625,23 +650,26 @@
   .mobile-ingredient-section-head h2 {
     min-width: 0;
     margin: 0;
-    color: #2b201b;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    color: var(--text);
     font-size: 1.32rem;
     line-height: 1.16;
-    font-weight: 950;
+    font-weight: 700;
   }
 
   .mobile-ingredient-section-head h2 span {
-    color: #9b7d68;
+    color: var(--text-faint);
     font-size: 0.88rem;
-    font-weight: 900;
+    font-weight: 700;
   }
 
   .mobile-ingredient-section-head button {
     flex: 0 0 auto;
-    min-height: 38px;
-    padding: 0 13px;
-    border-radius: 999px;
+    min-height: var(--tap-min);
+    padding: 0 14px;
+    border-radius: var(--radius-pill);
     font-size: 0.86rem;
     box-shadow: none;
   }

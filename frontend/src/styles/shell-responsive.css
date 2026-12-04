@@ -166,7 +166,7 @@
     border: 4px solid var(--surface);
     border-radius: var(--radius-pill);
     background: var(--surface-warm);
-    box-shadow: var(--brand-button-shadow);
+    box-shadow: var(--shadow-md);
     transform: translateX(-50%);
   }
 
@@ -188,14 +188,14 @@
   }
 
   .mobile-bottom-nav-item.active {
-    color: var(--accent);
+    color: var(--accent-strong);
   }
 
   .mobile-bottom-nav-item.active:not(.mobile-bottom-nav-ai-item) span {
-    color: var(--surface);
+    color: var(--accent-strong);
     border-radius: var(--radius-pill);
-    background: var(--accent);
-    box-shadow: var(--brand-button-shadow);
+    background: var(--accent-soft);
+    box-shadow: none;
   }
 
   .mobile-bottom-nav-item.active:not(.mobile-bottom-nav-ai-item) svg {

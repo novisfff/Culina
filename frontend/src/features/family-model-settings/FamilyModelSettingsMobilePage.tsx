@@ -96,7 +96,7 @@ function MobileOverview(props: FamilyModelSettingsSurfaceProps) {
             <span>已填价格</span>
           </div>
         </div>
-        <p className="family-model-settings-overview-summary visually-hidden">
+        <p className="family-model-settings-overview-summary sr-only">
           {props.overview.providerCount} 个服务 · {props.overview.enabledCapabilityCount} 类功能 · {props.overview.pricedCapabilityCount}/{props.overview.enabledCapabilityCount} 类已填写价格
         </p>
       </section>

@@ -417,7 +417,7 @@
   position: relative;
   z-index: 2;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--control-height-compact);
+  grid-template-columns: minmax(0, 1fr) var(--control-height);
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -427,11 +427,11 @@
 .dashboard-food-primary-cta,
 .dashboard-food-soft-cta {
   min-width: 0;
-  min-height: var(--control-height-compact);
-  height: var(--control-height-compact);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-xs);
-  font-size: var(--text-sm);
+  min-height: var(--control-height);
+  height: var(--control-height);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-meta);
   font-weight: 700;
   white-space: nowrap;
 }
@@ -449,27 +449,27 @@
 
 .dashboard-food-soft-cta {
   border: 1px solid var(--accent-line);
-  background: var(--surface-warm);
+  background: var(--accent-soft);
   color: var(--accent-strong);
   box-shadow: none;
 }
 
 .dashboard-food-soft-cta:hover:not(:disabled) {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 84%, var(--accent) 16%);
   color: var(--accent-strong);
 }
 
 .dashboard-icon-button {
-  width: var(--control-height-compact);
-  height: var(--control-height-compact);
-  min-width: var(--control-height-compact);
-  min-height: var(--control-height-compact);
+  width: var(--control-height);
+  height: var(--control-height);
+  min-width: var(--control-height);
+  min-height: var(--control-height);
   display: grid;
   place-items: center;
   padding: 0;
   border: 1px solid var(--line-soft);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   color: var(--text-soft);
   background: var(--surface-warm);
   cursor: pointer;
@@ -578,11 +578,11 @@
   display: grid;
   flex: 0 0 auto;
   place-items: center;
-  border: 0;
+  border: 1px solid var(--plan-line);
   border-radius: var(--radius-xs);
-  color: var(--surface);
-  background: var(--brand-button-bg);
-  box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--accent) 44%, transparent);
+  color: var(--plan);
+  background: var(--plan-soft);
+  box-shadow: none;
 }
 
 .home-compact-calendar-title-icon svg {
@@ -1358,13 +1358,15 @@
 
 .home-action-cta.is-primary-cta {
   padding-inline: var(--space-4);
-  color: var(--surface);
-  background: var(--brand-button-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .home-action-cta.is-primary-cta:hover {
-  color: var(--surface);
-  background: var(--brand-button-bg-hover);
+  border-color: var(--danger);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 84%, var(--danger) 16%);
 }
 
 .home-required-single-hint {

@@ -67,7 +67,7 @@ describe('Food legacy style cleanup', () => {
     const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
     expect(detailSource).toContain('food-detail-quick-section');
-    expect(foodDetailStyles).toMatch(/\.food-detail-drawer \.food-fact-grid \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+    expect(foodDetailStyles).toMatch(/\.food-detail-drawer \.food-fact-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
     expect(foodDetailStyles).toMatch(/\.food-detail-quick-section \{[^}]*padding: 12px 14px;[^}]*gap: 8px;/);
   });
 

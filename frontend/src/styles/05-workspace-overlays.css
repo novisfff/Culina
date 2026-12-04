@@ -1,3 +1,4 @@
+@layer domain {
 /* Generic Workspace Modal width and tablet/desktop touch responsive rules */
 .workspace-modal {
   width: min(var(--workspace-modal-width, var(--modal-width-md)), calc(100vw - 32px));
@@ -766,34 +767,6 @@
   .workspace-rail-actions .solid-button,
   .workspace-rail-actions .ghost-button {
     width: 100%;
-  }
-
-  .workspace-overlay-root {
-    align-items: end;
-    justify-items: center;
-  }
-
-  .workspace-modal {
-    width: calc(100% - 12px);
-    max-width: calc(100% - 12px);
-    height: auto;
-    max-height: calc(100vh - 12px);
-    padding: 18px 16px 20px;
-    border-radius: 28px 28px 0 0;
-  }
-
-  .workspace-drawer {
-    width: calc(100% - 12px);
-    max-width: calc(100% - 12px);
-    height: auto;
-    max-height: calc(100vh - 12px);
-    padding: 18px 16px 20px;
-    border-radius: 28px 28px 0 0;
-  }
-
-  .workspace-modal {
-    align-self: end;
-    justify-self: center;
   }
 
   .ingredients-workspace {
@@ -3311,10 +3284,11 @@
     transform: translateY(0) scale(1);
   }
 }
+}
 
-/* Route entries load this shared sheet after the global responsive layer. Keep
- * the mobile presentation here as the final source of truth so route-specific
- * desktop modal rules cannot turn a bottom sheet into an inset card. */
+/* Route entries load this shared sheet lazily; placing the mobile presentation
+ * inside @layer responsive aligns it with the canonical cascade order. */
+@layer responsive {
 @media (max-width: 767px) {
   .workspace-overlay-root {
     align-items: end;
@@ -3348,7 +3322,7 @@
     flex: 0 0 auto;
     min-width: 0;
     margin: 0;
-    padding: 40px 20px 16px;
+    padding: 36px 16px 14px;
     border-bottom: 0;
     background: #fffdfb;
   }
@@ -3358,7 +3332,7 @@
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
-    padding: 0 20px 20px;
+    padding: 0 16px 16px;
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -3368,7 +3342,9 @@
   .workspace-overlay-root .workspace-modal > .workspace-overlay-footer,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-footer {
     flex: 0 0 auto;
-    padding: 10px 20px max(12px, env(safe-area-inset-bottom, 0px));
+    margin-inline: 0;
+    margin-bottom: 0;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0px));
     background: #fffdfb;
   }
 
@@ -3398,7 +3374,7 @@
     grid-column: auto;
     width: 100%;
     min-width: 0;
-    min-height: 52px;
+    min-height: var(--control-height-touch);
     margin: 0;
   }
 
@@ -3444,4 +3420,5 @@
     width: 40px;
     height: 40px;
   }
+}
 }

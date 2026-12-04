@@ -162,7 +162,13 @@ export function useAiThreadAutoScroll({
   }, [cancelScheduledScrolls, enabled, pauseAutoScroll, resetKey, setIsPinnedToBottom]);
 
   useLayoutEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      const node = threadScrollRef.current;
+      if (node) {
+        node.scrollTop = 0;
+      }
+      return;
+    }
     scheduleScrollToThreadBottom();
   }, [enabled, resetKey, scheduleScrollToThreadBottom]);
 

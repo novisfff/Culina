@@ -46,7 +46,11 @@ function HomeInventoryActionRow(props: {
         <p>{props.group.detail}</p>
       </div>
       <button
-        className={props.isPrimaryCta ? 'solid-button button-compact home-action-cta is-primary-cta' : 'ghost-button button-compact home-action-cta'}
+        className={
+          props.isPrimaryCta
+            ? 'danger-soft-button button-compact home-action-cta is-primary-cta'
+            : 'ghost-button button-compact home-action-cta'
+        }
         type="button"
         data-testid="home-action-primary"
         onClick={props.onOpen}

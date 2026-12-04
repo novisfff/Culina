@@ -153,4 +153,33 @@ describe('ConfirmDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
   });
+
+  it('defaults to the compact small modal width and allows explicit size override', () => {
+    const smallView = renderDialog(
+      <ConfirmDialog
+        open
+        title="删除会话"
+        description="确认删除。"
+        confirmLabel="删除"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(smallView.querySelector('.workspace-modal')?.className).toContain('workspace-modal-small');
+    act(() => root?.unmount());
+    container?.remove();
+
+    const mediumView = renderDialog(
+      <ConfirmDialog
+        open
+        size="medium"
+        title="确认发布"
+        description="确认发布。"
+        confirmLabel="确认"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(mediumView.querySelector('.workspace-modal')?.className).toContain('workspace-modal-medium');
+  });
 });

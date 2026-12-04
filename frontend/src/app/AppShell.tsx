@@ -510,27 +510,27 @@ export function AppShell({
           </div>
 
           <div className="sidebar-footer">
-            <div className="current-user-card sidebar-user-card">
-              <button
-                className="sidebar-user-settings"
-                type="button"
-                onClick={onOpenProfile}
-                aria-label="编辑个人信息"
-                title="编辑个人信息"
-              >
+            <button
+              className="current-user-card sidebar-user-card"
+              type="button"
+              onClick={onOpenProfile}
+              aria-label="编辑个人信息"
+              title="编辑个人信息"
+            >
+              <span className="sidebar-user-settings" aria-hidden="true">
                 <DashboardIcon name="more" />
-              </button>
-            <div className="sidebar-user-main">
-              <Avatar label={userName} seed={userSeed} imageUrl={userImageUrl} large={!sidebarCollapsed} />
-              {!sidebarCollapsed && (
-                <div className="sidebar-user-copy">
-                  <strong>{userName}</strong>
-                  <p className="subtle">{userMeta}</p>
-                  <p className="sidebar-user-note">{userNote}</p>
-                </div>
-              )}
+              </span>
+              <div className="sidebar-user-main">
+                <Avatar label={userName} seed={userSeed} imageUrl={userImageUrl} large={!sidebarCollapsed} />
+                {!sidebarCollapsed && (
+                  <div className="sidebar-user-copy">
+                    <strong>{userName}</strong>
+                    <p className="subtle">{userMeta}</p>
+                    <p className="sidebar-user-note">{userNote}</p>
+                  </div>
+                )}
               </div>
-            </div>
+            </button>
             <button className="ghost-button sidebar-logout" type="button" onClick={onLogout} title="退出登录">
               <span className="sidebar-logout-icon">
                 <ShellIcon name="logout" />

@@ -6,7 +6,7 @@
     width: min(100%, 480px);
     max-width: 100%;
     margin: 0 auto;
-    padding: 0 0 calc(96px + env(safe-area-inset-bottom, 0px));
+    padding: 0 0 var(--space-4);
     overflow-x: clip;
   }
 
@@ -17,9 +17,9 @@
     isolation: isolate;
     overflow: hidden;
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-2);
     margin: 0 -12px;
-    padding: 0 var(--mobile-dashboard-hero-inline) var(--space-4);
+    padding: 0 var(--mobile-dashboard-hero-inline) var(--space-3);
     border-radius: 0 0 var(--radius-md) var(--radius-md);
     background: var(--surface-warm);
     box-shadow: var(--shadow-sm);
@@ -36,12 +36,12 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 68%;
+    width: 56%;
     height: 100%;
     display: block;
     object-fit: cover;
     object-position: right bottom;
-    opacity: 0.52;
+    opacity: 0.28;
   }
 
   .mobile-dashboard-kitchen::before {
@@ -49,20 +49,11 @@
     position: absolute;
     z-index: 1;
     inset: 0;
-    background:
-      linear-gradient(90deg, var(--surface-warm) 0%, color-mix(in srgb, var(--surface-warm) 92%, transparent) 46%, transparent 78%),
-      linear-gradient(180deg, color-mix(in srgb, var(--surface-warm) 72%, transparent) 0%, transparent 56%);
+    background: linear-gradient(90deg, var(--surface-warm) 0%, color-mix(in srgb, var(--surface-warm) 90%, transparent) 52%, transparent 88%);
   }
 
   .mobile-dashboard-kitchen::after {
-    content: '';
-    position: absolute;
-    z-index: 1;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 28px;
-    background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--surface-warm) 90%, transparent));
+    content: none;
   }
 
   .mobile-dashboard-topbar,
@@ -97,7 +88,7 @@
     border-radius: var(--radius-sm);
     background: var(--accent);
     color: var(--surface);
-    box-shadow: var(--brand-button-shadow);
+    box-shadow: var(--shadow-sm);
   }
 
   .mobile-dashboard-logo .shell-logo-image {
@@ -575,7 +566,7 @@
     position: relative;
     z-index: 2;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--control-height);
+    grid-template-columns: minmax(0, 1fr) var(--control-height-touch);
     gap: var(--space-2);
     min-width: 0;
     margin-top: 2px;
@@ -584,15 +575,15 @@
   .mobile-dashboard-primary.compact,
   .mobile-dashboard-soft-action.compact {
     min-width: 0;
-    min-height: var(--control-height);
-    height: var(--control-height);
+    min-height: var(--control-height-touch);
+    height: var(--control-height-touch);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0 var(--space-3);
     border-radius: var(--radius-sm);
     font: inherit;
-    font-size: var(--text-sm);
+    font-size: var(--text-meta);
     font-weight: 700;
     white-space: nowrap;
   }
@@ -606,15 +597,15 @@
 
   .mobile-dashboard-soft-action.compact {
     border: 1px solid var(--accent-line);
-    background: var(--surface-warm);
+    background: var(--accent-soft);
     color: var(--accent-strong);
   }
 
   .mobile-dashboard-plan-icon-button {
-    width: var(--control-height);
-    min-width: var(--control-height);
-    min-height: var(--control-height);
-    height: var(--control-height);
+    width: var(--control-height-touch);
+    min-width: var(--control-height-touch);
+    min-height: var(--control-height-touch);
+    height: var(--control-height-touch);
     display: grid;
     place-items: center;
     padding: 0;

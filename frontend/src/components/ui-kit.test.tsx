@@ -153,3 +153,28 @@ describe('Foundation visual tokens', () => {
     expect(foundationStyles).toContain('--space-9: 32px;');
   });
 });
+
+describe('ActionButton semantic tones and states', () => {
+  it('maps soft, danger, danger-soft, warning-soft, loading, and iconOnly cleanly', async () => {
+    const rendered = await renderWithQuery(
+      <div>
+        <ActionButton tone="soft" type="button">加入库存</ActionButton>
+        <ActionButton tone="danger" type="button">删除</ActionButton>
+        <ActionButton tone="danger-soft" type="button">查看提醒</ActionButton>
+        <ActionButton tone="warning-soft" type="button">记录用量</ActionButton>
+        <ActionButton tone="primary" loading type="button">提交</ActionButton>
+        <ActionButton tone="secondary" iconOnly aria-label="刷新" type="button">↻</ActionButton>
+      </div>,
+    );
+
+    const buttons = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('button'));
+    expect(buttons[0]?.className).toBe('soft-button');
+    expect(buttons[1]?.className).toBe('danger-button');
+    expect(buttons[2]?.className).toBe('danger-soft-button');
+    expect(buttons[3]?.className).toBe('warning-soft-button');
+    expect(buttons[4]?.disabled).toBe(true);
+    expect(buttons[4]?.getAttribute('aria-busy')).toBe('true');
+    expect(buttons[5]?.className).toContain('ui-button-icon-only');
+    rendered.unmount();
+  });
+});

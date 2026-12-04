@@ -512,7 +512,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
             footerActions={(
               <FormActions
                 primaryLabel={preview ? '确认并开始更新' : '查看更新范围'}
-                primaryTone="danger"
+                primaryTone={preview ? 'danger' : 'primary'}
                 primaryDisabled={busy || (preview
                   ? !currentPassword || !confirmed
                   : !providerProfileId || !requestedModel.trim() || rates.length === 0)}

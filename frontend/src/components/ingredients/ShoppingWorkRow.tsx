@@ -34,7 +34,11 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
       <div className="shopping-work-row-main">
         <div className="shopping-work-row-leading">
           <div className={hasCustomImage ? 'shopping-work-row-media' : 'shopping-work-row-media is-placeholder'}>
-            <MediaWithPlaceholder src={imageUrl} alt={card.title} />
+            <MediaWithPlaceholder
+              src={imageUrl}
+              alt={card.title}
+              category={linkedSummary?.ingredient.category ?? card.linkedFood?.category}
+            />
           </div>
         </div>
         <div className="shopping-work-row-copy">
@@ -66,7 +70,13 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
           ) : null}
         </div>
         <div className="shopping-work-row-actions">
-          <ActionButton tone="primary" type="button" className="shopping-work-row-primary-action" onClick={props.onComplete} disabled={props.isBusy}>
+          <ActionButton
+            tone={card.statusTone === 'danger' ? 'danger-soft' : 'soft'}
+            type="button"
+            className="shopping-work-row-primary-action"
+            onClick={props.onComplete}
+            disabled={props.isBusy}
+          >
             已购买并加入库存
           </ActionButton>
           <div className="shopping-work-row-secondary-actions">
