@@ -11,7 +11,6 @@ import type {
   MealLog,
   RecordMealPayload,
   RecordMealResponse,
-  RecordMealTarget,
   UpdateMealLogPayload,
 } from '../../../api/types/meal';
 import { getDefaultMealType, normalizeFoodType } from '../../../components/foods/FoodWorkspaceHelpers';
@@ -22,14 +21,12 @@ import {
   WorkspaceModal,
   WorkspaceOverlayFrame,
 } from '../../../components/ui-kit';
-import { formatDateTime, getFoodCoverAsset, MEAL_TYPE_LABELS } from '../../../lib/ui';
+import { formatDateTime, MEAL_TYPE_LABELS } from '../../../lib/ui';
 import { MealComposer } from '../../meals/MealComposer';
 import {
-  buildRecordMealPayload,
   canSubmitWithCandidateResolution,
   createMealBusinessDate,
   createMealRecordDateOptions,
-  deriveCandidatePresentation,
   reconcilePlannedMealFoods,
   type MealCandidateResolution,
 } from '../../meals/MealComposerModel';
@@ -39,9 +36,10 @@ import { MealLogIcon } from '../../meals/MealLogIcons';
 import { buildMealTitle, getMealTone } from '../../meals/MealLogWorkspaceModel';
 import { MealQuickRecordView } from '../../meals/MealQuickRecordView';
 import {
-  extractMealRecordErrorCode,
-  messageFromMealRecordReason,
-} from '../../meals/mealRecordErrors';
+  buildMealQuickRecordViewProps,
+  createInitialCompactMealRecordState,
+  useCompactMealRecordController,
+} from '../../meals/useCompactMealRecordController';
 import { useMealCandidateData } from '../../meals/useMealCandidateData';
 import { useMealComposerActions } from '../../meals/useMealComposerActions';
 import { useMealComposerData } from '../../meals/useMealComposerData';
@@ -343,46 +341,14 @@ function EatPrefixedMealCreateBody(props: {
   const initialMealType =
     planItem?.meal_type ?? props.mealType ?? (food ? getDefaultMealType(food) : 'dinner');
 
-  const [date, setDate] = useState(initialDate);
-  const [mealType, setMealType] = useState<MealType>(initialMealType);
-  const [target, setTarget] = useState<RecordMealTarget>({ kind: 'new' });
-  const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(null);
-  const [candidateMode, setCandidateMode] = useState<'none' | 'single' | 'multi'>('none');
-  const [targetTouchedByUser, setTargetTouchedByUser] = useState(false);
-  const [clientRequestId, setClientRequestId] = useState(
-    () => `eat-record-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
-  );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Keep local slot state pinned when planItem is present (or planItem identity changes).
-  useEffect(() => {
-    if (!planItem) return;
-    setDate(planItem.plan_date);
-    setMealType(planItem.meal_type);
-    setTarget({ kind: 'new' });
-    setSelectedCandidateId(null);
-    setCandidateMode('none');
-    setTargetTouchedByUser(false);
-  }, [planItem?.id, planItem?.plan_date, planItem?.meal_type]);
-
-  // Recipe + plan source opens cook owner instead of ordinary record.
-  useEffect(() => {
-    if (!food) return;
-    if (planItem?.recipe_id && props.onStartCook) {
-      props.onStartCook(planItem.recipe_id, planItem.id);
-      props.onClose();
-      return;
-    }
-    if (!planItem && food.recipe_id && normalizeFoodType(food) === 'selfMade' && props.onStartCook) {
-      // Direct meal-create for a recipe food still records as ordinary food unless cook was requested.
-      // Keep ordinary record path for explicit meal-create navigation.
-    }
-  }, [food, planItem, props]);
+  const [slot, setSlot] = useState<{ date: string; mealType: MealType }>({
+    date: initialDate,
+    mealType: initialMealType,
+  });
 
   // Candidates always follow the effective (locked-when-plan) slot — same pattern as EatPlanTaskBody.
-  const effectiveDate = planItem?.plan_date ?? date;
-  const effectiveMealType = planItem?.meal_type ?? mealType;
+  const effectiveDate = planItem?.plan_date ?? slot.date;
+  const effectiveMealType = planItem?.meal_type ?? slot.mealType;
   const needsCandidates = Boolean(food) && !planItem?.recipe_id;
   const candidateQuery = useMealCandidateData({
     open: needsCandidates,
@@ -391,9 +357,6 @@ function EatPrefixedMealCreateBody(props: {
   });
   const candidates = candidateQuery.candidates;
   const candidatesFetched = candidateQuery.query.isFetched;
-  const candidateIdsKey = candidates
-    .map((candidate) => `${candidate.meal_log_id}:${candidate.row_version}`)
-    .join(',');
 
   const candidateResolution = useMemo((): MealCandidateResolution => {
     if (!needsCandidates) return { status: 'ready' };
@@ -418,26 +381,71 @@ function EatPrefixedMealCreateBody(props: {
     needsCandidates,
   ]);
 
+  const externalCandidates = useMemo(
+    () => ({
+      enabled: needsCandidates,
+      candidates,
+      resolution: candidateResolution,
+      refetch: async () => {
+        const refreshed = await candidateQuery.refetch();
+        return Array.isArray(refreshed.data) ? refreshed.data : [];
+      },
+    }),
+    [candidateQuery.refetch, candidateResolution, candidates, needsCandidates],
+  );
+
+  const controller = useCompactMealRecordController({
+    recipes: props.recipes,
+    recordMeal: props.recordMeal,
+    externalCandidates,
+    slotLocked,
+    clearOnSuccess: false,
+    clientRequestIdPrefix: 'eat-record',
+    initialRecord: food
+      ? createInitialCompactMealRecordState({
+          food,
+          date: effectiveDate,
+          mealType: effectiveMealType,
+          clientRequestIdPrefix: 'eat-record',
+          initialResolution: candidateResolution,
+        })
+      : null,
+    onRecordSuccess: props.onRecordSuccess,
+    onSuccess: () => {
+      props.onClose();
+    },
+  });
+
+  // Keep local slot state pinned when planItem is present (or planItem identity changes).
   useEffect(() => {
-    if (!needsCandidates || candidateResolution.status !== 'ready') return;
-    const presentation = deriveCandidatePresentation(candidates, effectiveMealType);
-    setCandidateMode(presentation.mode);
-    if (!targetTouchedByUser) {
-      setTarget(presentation.target);
-      setSelectedCandidateId(presentation.selectedCandidateId);
+    if (!planItem) return;
+    setSlot({ date: planItem.plan_date, mealType: planItem.meal_type });
+    controller.syncSlot(planItem.plan_date, planItem.meal_type);
+  }, [controller.syncSlot, planItem?.id, planItem?.plan_date, planItem?.meal_type]);
+
+  // Keep controller synchronized if the route switches food while mounted.
+  useEffect(() => {
+    if (!food) return;
+    if (controller.record?.food.id === food.id) return;
+    controller.open({ food, date: effectiveDate, mealType: effectiveMealType });
+  }, [controller.open, controller.record?.food.id, effectiveDate, effectiveMealType, food]);
+
+  // Recipe + plan source opens cook owner instead of ordinary record.
+  useEffect(() => {
+    if (!food) return;
+    if (planItem?.recipe_id && props.onStartCook) {
+      props.onStartCook(planItem.recipe_id, planItem.id);
+      props.onClose();
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    needsCandidates,
-    effectiveDate,
-    effectiveMealType,
-    candidateIdsKey,
-    candidateResolution.status,
-    targetTouchedByUser,
-  ]);
+    if (!planItem && food.recipe_id && normalizeFoodType(food) === 'selfMade' && props.onStartCook) {
+      // Direct meal-create for a recipe food still records as ordinary food unless cook was requested.
+      // Keep ordinary record path for explicit meal-create navigation.
+    }
+  }, [food, planItem, props]);
 
   // Plan without food is invalid after free-composer branch; show empty only as last resort.
-  if (!food) {
+  if (!food || !controller.record) {
     return (
       <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
         <WorkspaceModal title="记录一餐" onClose={props.onClose}>
@@ -459,166 +467,85 @@ function EatPrefixedMealCreateBody(props: {
     return null;
   }
 
+  const activeRecord = controller.record;
   const dateOptions = slotLocked
     ? [effectiveDate]
     : createMealRecordDateOptions(businessToday);
-  const cover = getFoodCoverAsset(food, props.recipes) ?? null;
   const candidatesPending = needsCandidates && !canSubmitWithCandidateResolution(candidateResolution);
   const mutationBusy =
-    busy ||
+    activeRecord.busy ||
     Boolean(props.isSubmitting) ||
     Boolean(props.isCompletingPlan);
   const isBusy = mutationBusy || candidatesPending;
 
   async function handleSubmit() {
     if (!food || isBusy) return;
-    setError(null);
-
-    if (needsCandidates && !canSubmitWithCandidateResolution(candidateResolution)) {
-      if (candidateResolution.status === 'error') {
-        setError(candidateResolution.message);
-      } else {
-        setError('正在查找可加入的餐食…');
-      }
-      return;
-    }
 
     // Plan complete is a separate owner command (never ordinary record undo / never publish record result).
     if (planItem) {
-      setBusy(true);
+      controller.setError(null);
+      if (needsCandidates && !canSubmitWithCandidateResolution(candidateResolution)) {
+        controller.setError(
+          candidateResolution.status === 'error'
+            ? candidateResolution.message
+            : '正在查找可加入的餐食…',
+        );
+        return;
+      }
+      controller.setBusy(true);
       try {
         const payload: CompleteFoodPlanItemPayload = {
           expected_food_plan_item_row_version: planItem.row_version,
-          ...(target.kind === 'existing'
+          ...(activeRecord.target.kind === 'existing'
             ? {
-                target_meal_log_id: target.meal_log_id,
-                expected_meal_log_row_version: target.expected_row_version,
+                target_meal_log_id: activeRecord.target.meal_log_id,
+                expected_meal_log_row_version: activeRecord.target.expected_row_version,
               }
             : {}),
         };
         await props.completeFoodPlanItem(planItem.id, payload);
         props.onClose();
       } catch (reason) {
-        setError(resolveErrorMessage(reason, '完成餐食计划失败，请稍后重试。'));
-        setBusy(false);
+        controller.setError(resolveErrorMessage(reason, '完成餐食计划失败，请稍后重试。'));
+        controller.setBusy(false);
       }
       return;
     }
 
-    let payload: RecordMealPayload;
-    try {
-      payload = buildRecordMealPayload({
-        clientRequestId,
-        date: effectiveDate,
-        mealType: effectiveMealType,
-        target,
-        foods: [
-          {
-            kind: 'existing',
-            food_id: food.id,
-            name: food.name,
-            servings: 1,
-            cover,
-          },
-        ],
-      });
-    } catch (reason) {
-        setError(resolveErrorMessage(reason, '餐食记录失败，请重试'));
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const response = await props.recordMeal(payload);
-      props.onRecordSuccess?.(response);
-      props.onClose();
-    } catch (reason) {
-      const code = extractMealRecordErrorCode(reason);
-      if (code === 'meal_log_stale') {
-        try {
-          const refreshed = await candidateQuery.refetch();
-          const nextCandidates = Array.isArray(refreshed.data) ? refreshed.data : [];
-          const presentation = deriveCandidatePresentation(nextCandidates, effectiveMealType);
-          setTarget(presentation.target);
-          setSelectedCandidateId(presentation.selectedCandidateId);
-          setCandidateMode(presentation.mode);
-          setTargetTouchedByUser(false);
-          setError('这顿饭刚被家人更新，请重新确认');
-        } catch {
-          setError(messageFromMealRecordReason(reason, '这顿饭刚被家人更新，请重新确认'));
-        }
-        setBusy(false);
-        return;
-      }
-      if (code === 'idempotency_key_reused' || code === 'record_operation_reverted') {
-        setClientRequestId(`eat-record-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
-        setError(
-          code === 'record_operation_reverted'
-            ? '上次记录已撤销，请再试一次'
-            : '记录内容已变化，请再试一次',
-        );
-        setBusy(false);
-        return;
-      }
-        setError(messageFromMealRecordReason(reason, '餐食记录失败，请重试'));
-      setBusy(false);
-    }
+    await controller.submit();
   }
 
   return (
     <MealQuickRecordView
-      open
-      prefilledFood={{
-        food_id: food.id,
-        name: food.name,
-        cover,
-        servings: 1,
-      }}
-      date={effectiveDate}
-      mealType={effectiveMealType}
-      dateOptions={dateOptions}
-      candidates={candidates}
-      selectedCandidateId={selectedCandidateId}
-      candidateMode={candidateMode}
-      target={target}
-      busy={mutationBusy}
-      submitDisabled={candidatesPending}
-      error={
-        error ??
-        (candidateResolution.status === 'error' ? candidateResolution.message : null)
-      }
-      statusMessage={
-        !error && candidateResolution.status === 'loading'
-          ? '正在查找可加入的餐食…'
-          : null
-      }
-      slotLocked={slotLocked}
-      overlayRootClassName="eat-task-body-overlay-root"
-      onClose={props.onClose}
-      onDateChange={(next) => {
-        if (slotLocked) return;
-        setDate(next);
-        setTarget({ kind: 'new' });
-        setSelectedCandidateId(null);
-        setCandidateMode('none');
-        setTargetTouchedByUser(false);
-      }}
-      onMealTypeChange={(next) => {
-        if (slotLocked) return;
-        setMealType(next);
-        setTarget({ kind: 'new' });
-        setSelectedCandidateId(null);
-        setCandidateMode('none');
-        setTargetTouchedByUser(false);
-      }}
-      onTargetChange={(nextTarget, nextSelectedId) => {
-        setTarget(nextTarget);
-        setSelectedCandidateId(nextSelectedId ?? null);
-        setTargetTouchedByUser(true);
-      }}
-      onSubmit={() => {
-        void handleSubmit();
-      }}
+      {...buildMealQuickRecordViewProps({
+        record: {
+          ...activeRecord,
+          date: effectiveDate,
+          mealType: effectiveMealType,
+          candidates,
+          candidateResolution,
+        },
+        recipes: props.recipes,
+        dateOptions,
+        isSubmitting: Boolean(props.isSubmitting || props.isCompletingPlan),
+        slotLocked,
+        overlayRootClassName: 'eat-task-body-overlay-root',
+        onClose: props.onClose,
+        onDateChange: (next) => {
+          if (slotLocked) return;
+          setSlot((current) => ({ ...current, date: next }));
+          controller.changeDate(next);
+        },
+        onMealTypeChange: (next) => {
+          if (slotLocked) return;
+          setSlot((current) => ({ ...current, mealType: next }));
+          controller.changeMealType(next);
+        },
+        onTargetChange: controller.changeTarget,
+        onSubmit: () => {
+          void handleSubmit();
+        },
+      })}
     />
   );
 }

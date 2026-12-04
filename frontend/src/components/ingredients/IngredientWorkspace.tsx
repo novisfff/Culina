@@ -115,10 +115,10 @@ import {
   useIngredientInventoryOperationInvalidation,
 } from './useIngredientInventoryRefresh';
 import { useIngredientFoodLookup } from './useIngredientFoodLookup';
-import { useIngredientFoodStockMealRecord } from './useIngredientFoodStockMealRecord';
 import { useIngredientFoodStockNavigation } from './useIngredientFoodStockNavigation';
 import { useIngredientWorkspaceNavigationEffects } from './useIngredientWorkspaceNavigationEffects';
 import type { IngredientWorkspaceProps } from './IngredientWorkspaceTypes';
+import { useCompactMealRecordController } from '../../features/meals/useCompactMealRecordController';
 
 const PANEL_ITEMS: Array<{ value: IngredientWorkspacePanel; label: string; icon: IngredientWorkspaceIconName }> = [
   { value: 'catalog', label: '食材库', icon: 'archive' },
@@ -148,8 +148,6 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   const [transientShoppingFood, setTransientShoppingFood] = useState<Food | null>(null);
   // Compact ordinary Food record (Task 15) — independent of inventory.
   const {
-    quickRecord,
-    setQuickRecord,
     inventoryFollowUp,
     setInventoryFollowUp,
     foodStockDeductDialog,
@@ -162,6 +160,19 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setFoodStockRestockExpiryDays,
     setFoodStockRestockSource,
   } = useIngredientFoodStockState(todayDate);
+  const compactFoodRecord = useCompactMealRecordController<InventoryOverviewItem>({
+    recipes: props.recipes,
+    recordMeal: props.recordMeal,
+    loadMealCandidates: props.loadMealCandidates,
+    onRecordSuccess: props.onRecordSuccess,
+    onSuccess: (_response, submitted) => {
+      setInventoryFollowUp({
+        item: submitted.meta,
+        stockQuantity: submitted.meta.quantity && submitted.meta.quantity > 0 ? '1' : '',
+        error: null,
+      });
+    },
+  });
   const [editingIngredientId, setEditingIngredientId] = useState<string | null>(
     persistedWorkspaceState.editingIngredientId ?? null
   );
@@ -645,7 +656,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     lookupFood,
     setFoodStockAdjustDialog,
     setFoodStockDeductDialog,
-    setQuickRecord,
+    openCompactMealRecord: compactFoodRecord.open,
     setTransientShoppingFood,
     mealBusinessDate,
     showNotice,
@@ -665,17 +676,6 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     handleInventoryEntryFilterChange('all');
     setInventorySourceFilter(nextFilter === 'food' ? 'food' : 'all');
   }
-
-
-  const { submitCompactFoodRecord } = useIngredientFoodStockMealRecord({
-    quickRecord,
-    setQuickRecord,
-    setInventoryFollowUp,
-    loadMealCandidates: props.loadMealCandidates,
-    recordMeal: props.recordMeal,
-    recipes: props.recipes,
-    onRecordSuccess: props.onRecordSuccess,
-  });
 
   const { submitInventoryFollowUp, submitFoodStockDeductDialog, submitFoodStockAdjustDialog } = useIngredientFoodStockActions({
     foodStockSubmitting,
@@ -986,8 +986,6 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         todayDate={todayDate}
         dateOptions={foodStockRecordDateOptions}
         state={{
-          quickRecord,
-          setQuickRecord,
           inventoryFollowUp,
           setInventoryFollowUp,
           foodStockDeductDialog,
@@ -1000,6 +998,11 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
           setFoodStockRestockExpiryDays,
           setFoodStockRestockSource,
         }}
+        quickRecord={compactFoodRecord.record}
+        onCloseQuickRecord={compactFoodRecord.close}
+        onChangeQuickRecordDate={compactFoodRecord.changeDate}
+        onChangeQuickRecordMealType={compactFoodRecord.changeMealType}
+        onChangeQuickRecordTarget={compactFoodRecord.changeTarget}
         recordResult={props.recordResult}
         isRevertingRecord={props.isRevertingRecord}
         isRatingRecord={props.isRatingRecord}
@@ -1010,7 +1013,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         onRateRecord={props.onRateRecord}
         onDismissRecord={props.onDismissRecord}
         isRecordingMeal={props.isRecordingMeal}
-        submitCompactFoodRecord={submitCompactFoodRecord}
+        submitCompactFoodRecord={compactFoodRecord.submit}
         submitInventoryFollowUp={submitInventoryFollowUp}
         submitFoodStockDeductDialog={submitFoodStockDeductDialog}
         submitFoodStockAdjustDialog={submitFoodStockAdjustDialog}

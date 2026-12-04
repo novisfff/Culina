@@ -6,23 +6,17 @@ import type {
   Recipe,
   RecordMealPayload,
   RecordMealResponse,
-  RecordMealTarget,
 } from '../../api/types';
 import type { HomeRecommendedCookArgs } from '../../app/useAppHomeHandlers';
 import type { FoodQuickMealDialogState } from '../../components/foods/FoodQuickMealDialog';
-import { getFoodCoverAsset } from '../../lib/ui';
 import {
-  buildRecordMealPayload,
-  canSubmitWithCandidateResolution,
   createMealBusinessDate,
   createMealRecordDateOptions,
-  deriveCandidatePresentation,
-  type MealCandidateResolution,
 } from '../meals/MealComposerModel';
 import {
-  extractMealRecordErrorCode,
-  messageFromMealRecordReason,
-} from '../meals/mealRecordErrors';
+  useCompactMealRecordController,
+  type CompactMealRecordState,
+} from '../meals/useCompactMealRecordController';
 
 function getSuggestedHomeMealType(hour = new Date().getHours()): MealType {
   if (hour < 10) return 'breakfast';
@@ -38,27 +32,7 @@ function getHomeQuickDefaultMealType(food: Food, fallbackMealType?: MealType): M
   return food.suitable_meal_types[0] ?? suggestedMealType;
 }
 
-function createClientRequestId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `meal-record-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-}
-
-export type HomeQuickRecordState = {
-  food: Food;
-  date: string;
-  mealType: MealType;
-  target: RecordMealTarget;
-  selectedCandidateId: string | null;
-  candidateMode: 'none' | 'single' | 'multi';
-  candidates: MealLogCandidate[];
-  candidateResolution: MealCandidateResolution;
-  targetTouchedByUser: boolean;
-  clientRequestId: string;
-  busy: boolean;
-  error: string | null;
-};
+export type HomeQuickRecordState = CompactMealRecordState<undefined>;
 
 export function useHomeQuickRecordState(args: {
   businessDateKey: string;
@@ -81,8 +55,14 @@ export function useHomeQuickRecordState(args: {
   const [quickMealDialog, setQuickMealDialog] = useState<FoodQuickMealDialogState | null>(null);
   const [quickMealServingsTouched, setQuickMealServingsTouched] = useState(false);
   const [quickMealServingsResolved, setQuickMealServingsResolved] = useState(false);
-  // Non-Recipe recommendation / direct Food uses compact prefilled MealQuickRecordView.
-  const [quickRecord, setQuickRecord] = useState<HomeQuickRecordState | null>(null);
+
+  // Non-Recipe recommendation / direct Food uses shared compact meal record controller.
+  const compactRecord = useCompactMealRecordController({
+    recipes,
+    recordMeal,
+    loadMealCandidates,
+    onRecordSuccess,
+  });
 
   const mealBusinessDate = businessDateKey || createMealBusinessDate();
   const quickMealDateOptions = useMemo(
@@ -122,20 +102,10 @@ export function useHomeQuickRecordState(args: {
     fallbackMealType?: MealType,
     options?: { date?: string },
   ) {
-    const mealType = getHomeQuickDefaultMealType(food, fallbackMealType);
-    setQuickRecord({
+    compactRecord.open({
       food,
       date: options?.date ?? mealBusinessDate,
-      mealType,
-      target: { kind: 'new' },
-      selectedCandidateId: null,
-      candidateMode: 'none',
-      candidates: [],
-      candidateResolution: { status: 'loading' },
-      targetTouchedByUser: false,
-      clientRequestId: createClientRequestId(),
-      busy: false,
-      error: null,
+      mealType: getHomeQuickDefaultMealType(food, fallbackMealType),
     });
   }
 
@@ -189,60 +159,6 @@ export function useHomeQuickRecordState(args: {
     recipes,
   ]);
 
-  function closeQuickRecord() {
-    setQuickRecord((current) => (current?.busy ? current : null));
-  }
-
-  function changeQuickRecordDate(date: string) {
-    setQuickRecord((current) => {
-      if (!current || current.date === date) return current;
-      return {
-        ...current,
-        date,
-        target: { kind: 'new' },
-        selectedCandidateId: null,
-        candidateMode: 'none',
-        candidates: [],
-        candidateResolution: { status: 'loading' },
-        targetTouchedByUser: false,
-        error: null,
-      };
-    });
-  }
-
-  function changeQuickRecordMealType(mealType: MealType) {
-    setQuickRecord((current) => {
-      if (!current || current.mealType === mealType) return current;
-      return {
-        ...current,
-        mealType,
-        target: { kind: 'new' },
-        selectedCandidateId: null,
-        candidateMode: 'none',
-        candidates: [],
-        candidateResolution: { status: 'loading' },
-        targetTouchedByUser: false,
-        error: null,
-      };
-    });
-  }
-
-  function changeQuickRecordTarget(target: RecordMealTarget, selectedCandidateId?: string | null) {
-    setQuickRecord((current) =>
-      current
-        ? {
-            ...current,
-            target,
-            selectedCandidateId:
-              selectedCandidateId ??
-              (target.kind === 'existing' ? target.meal_log_id : null),
-            targetTouchedByUser: true,
-            error: null,
-          }
-        : current,
-    );
-  }
-
   async function submitCookConfirmDialog(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!quickMealDialog) return;
@@ -264,195 +180,20 @@ export function useHomeQuickRecordState(args: {
     });
   }
 
-  // Load authoritative candidates when compact record date/mealType change.
-  useEffect(() => {
-    if (!quickRecord) return;
-    let cancelled = false;
-    const { date, mealType } = quickRecord;
-    const loader = loadMealCandidates;
-    if (!loader) {
-      setQuickRecord((current) =>
-        current && current.date === date && current.mealType === mealType
-          ? {
-              ...current,
-              candidates: [],
-              candidateMode: 'none',
-              candidateResolution: { status: 'ready' },
-            }
-          : current,
-      );
-      return;
-    }
-    setQuickRecord((current) =>
-      current && current.date === date && current.mealType === mealType
-        ? { ...current, candidateResolution: { status: 'loading' }, error: null }
-        : current,
-    );
-    void (async () => {
-      try {
-        const candidates = await loader(date, mealType);
-        if (cancelled) return;
-        const presentation = deriveCandidatePresentation(candidates, mealType);
-        setQuickRecord((current) => {
-          if (!current || current.date !== date || current.mealType !== mealType) return current;
-          return {
-            ...current,
-            candidates,
-            candidateMode: presentation.mode,
-            candidateResolution: { status: 'ready' },
-            ...(current.targetTouchedByUser
-              ? {}
-              : {
-                  target: presentation.target,
-                  selectedCandidateId: presentation.selectedCandidateId,
-                }),
-          };
-        });
-      } catch (reason) {
-        if (cancelled) return;
-        const message =
-          reason instanceof Error && reason.message.trim()
-            ? reason.message
-            : '暂时无法加载可选餐食，请重试';
-        setQuickRecord((current) =>
-          current && current.date === date && current.mealType === mealType
-            ? {
-                ...current,
-                candidateResolution: { status: 'error', message },
-                error: message,
-              }
-            : current,
-        );
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // Only re-run when open identity / date / mealType / loader change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quickRecord?.food.id, quickRecord?.date, quickRecord?.mealType, loadMealCandidates]);
-
-  async function submitCompactRecord() {
-    if (!quickRecord || quickRecord.busy) return;
-    if (!canSubmitWithCandidateResolution(quickRecord.candidateResolution)) {
-      setQuickRecord((current) =>
-        current
-          ? {
-              ...current,
-              error:
-                current.candidateResolution.status === 'error'
-                  ? current.candidateResolution.message || '暂时无法加载可选餐食，请重试'
-                  : '正在查找可加入的餐食…',
-            }
-          : current,
-      );
-      return;
-    }
-    const cover = getFoodCoverAsset(quickRecord.food, recipes) ?? null;
-    let payload: RecordMealPayload;
-    try {
-      payload = buildRecordMealPayload({
-        clientRequestId: quickRecord.clientRequestId,
-        date: quickRecord.date,
-        mealType: quickRecord.mealType,
-        target: quickRecord.target,
-        foods: [
-          {
-            kind: 'existing',
-            food_id: quickRecord.food.id,
-            name: quickRecord.food.name,
-            servings: 1,
-            cover,
-          },
-        ],
-      });
-    } catch (reason) {
-      setQuickRecord((current) =>
-        current
-          ? {
-              ...current,
-              error: reason instanceof Error && reason.message.trim()
-                ? reason.message
-                : '餐食记录失败，请重试',
-            }
-          : current,
-      );
-      return;
-    }
-
-    setQuickRecord((current) => (current ? { ...current, busy: true, error: null } : current));
-    try {
-      const response = await recordMeal(payload);
-      setQuickRecord(null);
-      onRecordSuccess?.(response);
-    } catch (reason) {
-      const code = extractMealRecordErrorCode(reason);
-      if (code === 'meal_log_stale' && loadMealCandidates) {
-        try {
-          const refreshed = await loadMealCandidates(quickRecord.date, quickRecord.mealType);
-          const presentation = deriveCandidatePresentation(refreshed, quickRecord.mealType);
-          setQuickRecord((current) =>
-            current
-              ? {
-                  ...current,
-                  busy: false,
-                  candidates: refreshed,
-                  candidateMode: presentation.mode,
-                  candidateResolution: { status: 'ready' },
-                  target: presentation.target,
-                  selectedCandidateId: presentation.selectedCandidateId,
-                  targetTouchedByUser: false,
-                  error: '这顿饭刚被家人更新，请重新确认',
-                }
-              : current,
-          );
-          return;
-        } catch {
-          // fall through to generic message
-        }
-      }
-      if (code === 'idempotency_key_reused' || code === 'record_operation_reverted') {
-        setQuickRecord((current) =>
-          current
-            ? {
-                ...current,
-                busy: false,
-                clientRequestId: createClientRequestId(),
-                error:
-                  code === 'record_operation_reverted'
-                    ? '上次记录已撤销，请再试一次'
-                    : '记录内容已变化，请再试一次',
-              }
-            : current,
-        );
-        return;
-      }
-      setQuickRecord((current) =>
-        current
-          ? {
-              ...current,
-              busy: false,
-              error: messageFromMealRecordReason(reason, '餐食记录失败，请重试'),
-            }
-          : current,
-      );
-    }
-  }
-
   return {
     mealBusinessDate,
     quickMealDateOptions,
     quickMealDialog,
-    quickRecord,
+    quickRecord: compactRecord.record,
     openCompactRecord,
     openQuickMealDialog,
     updateQuickMealDialog,
     closeQuickMealDialog,
-    closeQuickRecord,
-    changeQuickRecordDate,
-    changeQuickRecordMealType,
-    changeQuickRecordTarget,
+    closeQuickRecord: compactRecord.close,
+    changeQuickRecordDate: compactRecord.changeDate,
+    changeQuickRecordMealType: compactRecord.changeMealType,
+    changeQuickRecordTarget: compactRecord.changeTarget,
     submitCookConfirmDialog,
-    submitCompactRecord,
+    submitCompactRecord: compactRecord.submit,
   };
 }

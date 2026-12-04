@@ -11,7 +11,7 @@ import {
 } from '../../hooks/useImageComposer';
 import { useNotice } from '../../hooks/useNotice';
 import { useTabletViewport } from '../../hooks/useViewportTier';
-import { getFoodCover, getFoodCoverAsset, todayKey } from '../../lib/ui';
+import { formatDate, getFoodCover, getFoodCoverAsset, MEAL_TYPE_LABELS, todayKey } from '../../lib/ui';
 import { getRecipeDraftGenerationButtonLabel, resolveIngredientImageUrl } from '../recipes/RecipeWorkspaceModel';
 import { SHOPPING_UNIT_OPTIONS } from '../recipes/RecipeWorkspaceOptions';
 import { useRecipeEditorState } from '../recipes/useRecipeEditorState';
@@ -67,8 +67,6 @@ import { useFoodGovernanceData } from './useFoodGovernanceData';
 import { useFoodNavigationRequests } from './useFoodNavigationRequests';
 import { useFoodPlanState } from './useFoodPlanState';
 import { useFoodQuickMealActions } from './useFoodQuickMealActions';
-import { useFoodQuickRecordCandidates } from './useFoodQuickRecordCandidates';
-import { useFoodQuickRecordSubmit } from './useFoodQuickRecordSubmit';
 import { submitFoodRecipeEditorAction } from './useFoodRecipeEditorActions';
 import { useFoodSceneState } from './useFoodSceneState';
 import { createFoodShoppingSubmit } from './useFoodShoppingActions';
@@ -76,6 +74,7 @@ import { useFoodWorkspaceData } from './useFoodWorkspaceData';
 import { useFoodWorkspaceDialogState } from './useFoodWorkspaceDialogState';
 import { useArchivedFoodLibrary, useFoodWorkspaceSearch } from './useFoodWorkspaceSearch';
 import { useFoodWorkspaceState } from './useFoodWorkspaceState';
+import { useCompactMealRecordController } from '../../features/meals/useCompactMealRecordController';
 
 const FOOD_EDITOR_FORM_ID = 'food-editor-form';
 
@@ -306,8 +305,6 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   const {
     quickMealDialog,
     setQuickMealDialog,
-    quickRecord,
-    setQuickRecord,
     isFoodRecipeEditorOpen,
     setIsFoodRecipeEditorOpen,
     mobileCookingFilter,
@@ -317,6 +314,17 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     () => createMealRecordDateOptions(mealBusinessDate),
     [mealBusinessDate],
   );
+  const compactRecord = useCompactMealRecordController({
+    recipes: props.recipes,
+    recordMeal: props.recordMeal,
+    loadMealCandidates: props.loadMealCandidates,
+    onRecordSuccess: props.onRecordSuccess,
+    onSuccess: (_response, submitted) => {
+      setFeedback(
+        `${submitted.food.name} 已记入${submitted.date === mealBusinessDate ? '今天' : formatDate(submitted.date)}${MEAL_TYPE_LABELS[submitted.mealType]}`,
+      );
+    },
+  });
   const {
     openQuickMealDialog,
     updateQuickMealDialog,
@@ -326,7 +334,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     mealBusinessDate,
     suggestedMealType,
     setQuickMealDialog,
-    setQuickRecord,
+    openCompactMealRecord: compactRecord.open,
   });
 
   function selectMobileFoodScene(sceneName: string) {
@@ -584,23 +592,6 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
       onStartRecipe: props.onStartRecipe,
     });
   }
-
-  useFoodQuickRecordCandidates({
-    quickRecord,
-    setQuickRecord,
-    loadMealCandidates: props.loadMealCandidates,
-  });
-
-  const { submitCompactRecord } = useFoodQuickRecordSubmit({
-    quickRecord,
-    setQuickRecord,
-    recordMeal: props.recordMeal,
-    recipes: props.recipes,
-    setFeedback,
-    mealBusinessDate,
-    loadMealCandidates: props.loadMealCandidates,
-    onRecordSuccess: props.onRecordSuccess,
-  });
 
   const foodLibraryCardActionsRef = useRef<FoodLibraryCardActions>({
     onOpenDetail: openDetail,
@@ -999,12 +990,15 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
             onDismiss: props.onDismissRecord,
           },
           quickRecord: {
-            record: quickRecord,
+            record: compactRecord.record,
             recipes: props.recipes,
             dateOptions: quickMealDateOptions,
             isRecording: props.isQuickAdding,
-            setRecord: setQuickRecord,
-            onSubmit: () => void submitCompactRecord(),
+            onClose: compactRecord.close,
+            onDateChange: compactRecord.changeDate,
+            onMealTypeChange: compactRecord.changeMealType,
+            onTargetChange: compactRecord.changeTarget,
+            onSubmit: () => void compactRecord.submit(),
           },
           quickMeal: quickMealDialog ? {
             dialog: quickMealDialog,

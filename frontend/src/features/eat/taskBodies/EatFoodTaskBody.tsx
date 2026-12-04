@@ -9,25 +9,12 @@ import type {
 } from '../../../api/types/food';
 import type { IngredientInventoryState } from '../../../api/types/inventory';
 import type { MealLog } from '../../../api/types/meal';
-import { FoodDetailDrawer } from '../../../components/foods/FoodDetailDrawer';
+import { FoodDetailOverlay } from '../../../components/foods/FoodDetailOverlay';
 import { FoodEditorForm } from '../../../components/foods/FoodEditorForm';
 import { FoodPlanDialog } from '../../../components/foods/FoodPlanDialog';
 import {
-  buildFoodRelationViewModel,
-  describeExpiry,
   getDefaultMealType,
-  getFoodAudienceText,
-  getFoodFactRows,
-  getFoodInventoryConfirmation,
-  getFoodMealHistory,
   getFoodSceneTags,
-  getFoodStatus,
-  getMealUsage,
-  getPrimaryFoodActionLabel,
-  getRepurchaseLabel,
-  getSecondaryFoodActionLabel,
-  isOutsideFood,
-  isReadyLikeFood,
   normalizeFoodType,
 } from '../../../components/foods/FoodWorkspaceHelpers';
 import {
@@ -41,7 +28,6 @@ import {
   validateFoodDefaultUnitAgainstConversions,
   type FoodFormState,
 } from '../../../components/foods/FoodWorkspaceModel';
-import { MEAL_OPTIONS } from '../../../components/foods/FoodWorkspaceOptions';
 import {
   ActionButton,
   ConfirmDialog,
@@ -193,31 +179,10 @@ export function EatFoodTaskBody(props: {
       .sort((left, right) => left.localeCompare(right, 'zh-CN'));
   }, [props.foods, sceneTags]);
 
-  const usage = getMealUsage(props.food, props.mealLogs);
-  const expiry = describeExpiry(props.food);
   const normalizedType = normalizeFoodType(props.food);
-  const status = getFoodStatus(props.food, usage, expiry, props.recipes);
-  const factRows = getFoodFactRows(props.food, usage, expiry);
-  const history = getFoodMealHistory(props.food, props.mealLogs);
-  const relation = buildFoodRelationViewModel(
-    props.food,
-    props.recipes,
-    props.ingredients,
-    props.inventoryItems,
-    props.mealLogs,
-    props.foods,
-    props.inventoryStates,
-  );
-  const linkedRecipeCard = relation.linkedRecipeCard;
-  const recipe =
-    linkedRecipeCard?.recipe
-    ?? (props.food.recipe_id ? props.recipes.find((item) => item.id === props.food.recipe_id) ?? null : null);
-  const coverAsset = getFoodCoverAsset(props.food, props.recipes);
-  const cover = coverAsset?.url;
-  const detailMealOptions =
-    props.food.suitable_meal_types.length > 0
-      ? MEAL_OPTIONS.filter((meal) => props.food.suitable_meal_types.includes(meal.value))
-      : MEAL_OPTIONS;
+  const recipe = props.food.recipe_id
+    ? props.recipes.find((item) => item.id === props.food.recipe_id) ?? null
+    : null;
 
   const isSelfMade = normalizedType === 'selfMade';
   const completionItems = getFoodFormCompletionItems(form, props.food, props.recipes);
@@ -280,29 +245,14 @@ export function EatFoodTaskBody(props: {
 
   return (
     <>
-      <FoodDetailDrawer
+      <FoodDetailOverlay
         food={props.food}
-        audienceText={getFoodAudienceText(props.food, props.mealLogs)}
-        cover={cover}
-        coverAsset={coverAsset}
-        detailMealOptions={detailMealOptions}
-        expiry={expiry}
-        factRows={factRows}
-        history={history}
-        inventoryConfirmation={isReadyLikeFood(props.food) ? getFoodInventoryConfirmation(props.food, todayKey()) : null}
-        isOutsideFood={isOutsideFood(props.food)}
+        recipes={props.recipes}
+        ingredients={props.ingredients}
+        mealLogs={props.mealLogs}
+        foods={props.foods}
+        todayDate={todayKey()}
         isQuickAdding={props.isQuickAdding}
-        isReadyLikeFood={isReadyLikeFood(props.food)}
-        normalizedType={normalizedType}
-        recipe={recipe}
-        relation={relation}
-        status={status}
-        usage={usage}
-        getDefaultMealType={getDefaultMealType}
-        getPrimaryFoodActionLabel={getPrimaryFoodActionLabel}
-        getRepurchaseLabel={getRepurchaseLabel}
-        getSceneTags={getFoodSceneTags}
-        getSecondaryFoodActionLabel={getSecondaryFoodActionLabel}
         onClose={props.onClose}
         onEdit={openEditor}
         onArchive={

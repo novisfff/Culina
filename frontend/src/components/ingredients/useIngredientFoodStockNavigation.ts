@@ -1,9 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react';
-import type { Food, InventoryOverviewItem } from '../../api/types';
+import type { Food, InventoryOverviewItem, MealType } from '../../api/types';
 import type { NoticeState } from '../../hooks/useNotice';
-import type { FoodQuickRecordState, FoodStockAdjustDialogState, FoodStockDeductDialogState } from './useIngredientFoodStockState';
+import type { FoodStockAdjustDialogState, FoodStockDeductDialogState } from './useIngredientFoodStockState';
 import { formatFoodStockEditableNumber } from '../../lib/foodStockQuantity';
-import { createClientRequestId, getDefaultFoodStockMealType, resolveErrorMessage } from './ingredientWorkspaceHelpers';
+import { getDefaultFoodStockMealType, resolveErrorMessage } from './ingredientWorkspaceHelpers';
 
 type Args = {
   unifiedInventoryItems: InventoryOverviewItem[];
@@ -12,7 +12,7 @@ type Args = {
   lookupFood: (title: string, foodId: string) => Promise<Food | null>;
   setFoodStockAdjustDialog: Dispatch<SetStateAction<FoodStockAdjustDialogState | null>>;
   setFoodStockDeductDialog: Dispatch<SetStateAction<FoodStockDeductDialogState | null>>;
-  setQuickRecord: Dispatch<SetStateAction<FoodQuickRecordState | null>>;
+  openCompactMealRecord: (input: { food: Food; date: string; mealType: MealType; meta: InventoryOverviewItem }) => void;
   setTransientShoppingFood?: (food: Food | null) => void;
   mealBusinessDate: string;
   showNotice: (notice: NoticeState) => void;
@@ -86,7 +86,12 @@ export function useIngredientFoodStockNavigation(args: Args) {
       args.setFoodStockDeductDialog({ item, stockQuantity: defaultDeduct, error: null });
       return;
     }
-    args.setQuickRecord({ food, item, date: args.mealBusinessDate, mealType: getDefaultFoodStockMealType(), target: { kind: 'new' }, selectedCandidateId: null, candidateMode: 'none', candidates: [], candidateResolution: { status: 'loading' }, targetTouchedByUser: false, clientRequestId: createClientRequestId(), busy: false, error: null });
+    args.openCompactMealRecord({
+      food,
+      date: args.mealBusinessDate,
+      mealType: getDefaultFoodStockMealType(),
+      meta: item,
+    });
   }
 
   async function handleAddFoodShopping(foodId: string) {
