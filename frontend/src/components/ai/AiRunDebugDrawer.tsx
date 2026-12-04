@@ -601,30 +601,33 @@ function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: A
         <ToolSummaryList title="可用处理方式" names={requestToolNames} count={requestToolCount} emptyLabel="本轮没有可用处理方式。" />
         <ToolSummaryList title="AI 生成的操作" names={responseToolNames} count={responseToolCallCount} emptyLabel="本轮没有生成操作。" />
       </div>
-      <div className="ai-debug-json-grid">
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="请求消息" selectValue={(detail) => detail.requestMessages} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="可用处理方式详情" selectValue={(detail) => detail.requestTools} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="请求设置详情" selectValue={(detail) => detail.requestOptions} />
-        <JsonBlock title="请求内容概览" value={{
-          originalDigest: exchange.requestOriginalDigest,
-          originalBytes: exchange.requestOriginalBytes,
-          storedDigest: exchange.requestDigest,
-          storedBytes: exchange.requestBytes,
-          truncated: exchange.requestTruncated,
-        }} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="响应消息详情" selectValue={(detail) => detail.responseMessage} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="响应文本详情" selectValue={(detail) => detail.responseText} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="AI 生成的操作详情" selectValue={(detail) => detail.responseToolCalls} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="文本用量详情" selectValue={(detail) => detail.tokenUsage} />
-        <JsonBlock title="回复内容概览" value={{
-          originalDigest: exchange.responseOriginalDigest,
-          originalBytes: exchange.responseOriginalBytes,
-          storedDigest: exchange.responseDigest,
-          storedBytes: exchange.responseBytes,
-          truncated: exchange.responseTruncated,
-        }} />
-        <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="分段响应详情" selectValue={(detail) => detail.streamChunks} />
-      </div>
+      <details className="ai-debug-raw-group">
+        <summary className="ai-debug-raw-group-summary">原始调试数据（10 项）</summary>
+        <div className="ai-debug-json-grid">
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="请求消息" selectValue={(detail) => detail.requestMessages} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="可用处理方式详情" selectValue={(detail) => detail.requestTools} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="请求设置详情" selectValue={(detail) => detail.requestOptions} />
+          <JsonBlock title="请求内容概览" value={{
+            originalDigest: exchange.requestOriginalDigest,
+            originalBytes: exchange.requestOriginalBytes,
+            storedDigest: exchange.requestDigest,
+            storedBytes: exchange.requestBytes,
+            truncated: exchange.requestTruncated,
+          }} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="响应消息详情" selectValue={(detail) => detail.responseMessage} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="响应文本详情" selectValue={(detail) => detail.responseText} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="AI 生成的操作详情" selectValue={(detail) => detail.responseToolCalls} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="文本用量详情" selectValue={(detail) => detail.tokenUsage} />
+          <JsonBlock title="回复内容概览" value={{
+            originalDigest: exchange.responseOriginalDigest,
+            originalBytes: exchange.responseOriginalBytes,
+            storedDigest: exchange.responseDigest,
+            storedBytes: exchange.responseBytes,
+            truncated: exchange.responseTruncated,
+          }} />
+          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="分段响应详情" selectValue={(detail) => detail.streamChunks} />
+        </div>
+      </details>
     </article>
   );
 }

@@ -6,6 +6,9 @@ export type StarRatingInputProps = {
   ariaLabel?: string;
   clearAriaLabel?: string;
   emptyLabel?: string;
+  min?: number;
+  showValueLabel?: boolean;
+  allowClear?: boolean;
   disabled?: boolean;
   className?: string;
 };
@@ -22,6 +25,9 @@ function clampRatingValue(value: number) {
 }
 
 export function StarRatingInput(props: StarRatingInputProps) {
+  const minRating = props.min ?? 0;
+  const showValueLabel = props.showValueLabel ?? true;
+  const allowClear = props.allowClear ?? true;
   const rating = clampRatingValue(parseRatingValue(props.value) ?? 0);
   const emptyLabel = props.emptyLabel ?? '未评分';
   const display = rating > 0 ? `${rating.toFixed(1).replace(/\.0$/, '')} 分` : emptyLabel;
@@ -38,7 +44,7 @@ export function StarRatingInput(props: StarRatingInputProps) {
     if (props.disabled) return;
     const rect = element.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const nextRating = Math.max(0.5, Math.round(ratio * 10) / 2);
+    const nextRating = Math.max(Math.max(0.5, minRating), Math.round(ratio * 10) / 2);
     props.onChange(String(nextRating));
   }
 
@@ -52,9 +58,9 @@ export function StarRatingInput(props: StarRatingInputProps) {
         className="ui-star-rating-stars"
         role="slider"
         aria-label={props.ariaLabel ?? '评分'}
-        aria-valuemin={0}
+        aria-valuemin={minRating}
         aria-valuemax={5}
-        aria-valuenow={rating}
+        aria-valuenow={rating > 0 ? rating : minRating}
         aria-valuetext={ariaValueText}
         aria-disabled={props.disabled ? true : undefined}
         tabIndex={props.disabled ? -1 : 0}
@@ -81,12 +87,40 @@ export function StarRatingInput(props: StarRatingInputProps) {
           if (props.disabled) return;
           if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
             event.preventDefault();
-            props.onChange(String(Math.min(5, rating + 0.5 || 0.5)));
+            const nextRating = Math.min(5, rating > 0 ? rating + 0.5 : Math.max(0.5, minRating));
+            if (nextRating !== rating) {
+              props.onChange(String(nextRating));
+            }
+            return;
           }
           if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
             event.preventDefault();
-            const nextRating = Math.max(0, rating - 0.5);
-            props.onChange(nextRating > 0 ? String(nextRating) : '');
+            const nextRating = Math.max(minRating, rating - 0.5);
+            if (nextRating > 0) {
+              if (nextRating !== rating) {
+                props.onChange(String(nextRating));
+              }
+            } else if (rating > 0) {
+              props.onChange('');
+            }
+            return;
+          }
+          if (event.key === 'Home') {
+            event.preventDefault();
+            if (minRating > 0) {
+              if (rating !== minRating) {
+                props.onChange(String(minRating));
+              }
+            } else if (rating > 0) {
+              props.onChange('');
+            }
+            return;
+          }
+          if (event.key === 'End') {
+            event.preventDefault();
+            if (rating !== 5) {
+              props.onChange('5');
+            }
           }
         }}
       >
@@ -97,24 +131,26 @@ export function StarRatingInput(props: StarRatingInputProps) {
           {stars}
         </div>
       </div>
-      {display ? <strong>{display}</strong> : null}
-      <button
-        className={rating > 0 ? 'ui-star-rating-clear' : 'ui-star-rating-clear is-hidden'}
-        type="button"
-        aria-label={props.clearAriaLabel ?? '清除评分'}
-        disabled={props.disabled || rating <= 0}
-        aria-hidden={rating <= 0}
-        tabIndex={!props.disabled && rating > 0 ? 0 : -1}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!props.disabled && rating > 0) {
-            props.onChange('');
-          }
-        }}
-      >
-        清除
-      </button>
+      {showValueLabel && display ? <strong>{display}</strong> : null}
+      {allowClear ? (
+        <button
+          className={rating > 0 ? 'ui-star-rating-clear' : 'ui-star-rating-clear is-hidden'}
+          type="button"
+          aria-label={props.clearAriaLabel ?? '清除评分'}
+          disabled={props.disabled || rating <= 0}
+          aria-hidden={rating <= 0}
+          tabIndex={!props.disabled && rating > 0 ? 0 : -1}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!props.disabled && rating > 0) {
+              props.onChange('');
+            }
+          }}
+        >
+          清除
+        </button>
+      ) : null}
     </div>
   );
 }

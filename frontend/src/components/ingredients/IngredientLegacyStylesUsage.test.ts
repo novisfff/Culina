@@ -100,6 +100,8 @@ describe('Ingredient legacy style cleanup', () => {
     expect(shoppingHistorySource).toContain('shopping-history-row');
     expect(ingredientsStyleSource).toContain('.ingredients-restock-quantity-row');
     expect(ingredientsStyleSource).not.toContain('var(--tap-large)');
+    expect(ingredientsStyleSource).not.toContain('var(--ingredient-line)');
+    expect(ingredientsStyleSource).not.toContain('var(--ingredient-soft-surface)');
 
   });
 

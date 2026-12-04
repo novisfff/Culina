@@ -602,7 +602,7 @@ export function MealEnrichmentForm(props: {
                   return (
                     <button key={member.id} type="button" className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
                       <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
-                      {member.display_name}
+                      <span className="meal-enrichment-member-name">{member.display_name}</span>
                       <i>{selected && <MealEnrichmentIcon name="check" />}</i>
                     </button>
                   );
@@ -619,7 +619,7 @@ export function MealEnrichmentForm(props: {
                       onClick={() => enrichmentState.toggleParticipant(removedId, !selected)}
                     >
                       <Avatar label="已移出成员" seed={removedId} />
-                      已移出成员
+                      <span className="meal-enrichment-member-name">已移出成员</span>
                       <i>{selected && <MealEnrichmentIcon name="check" />}</i>
                     </button>
                   );

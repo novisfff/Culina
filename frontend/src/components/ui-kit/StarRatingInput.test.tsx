@@ -75,4 +75,37 @@ describe('StarRatingInput', () => {
     });
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('supports compact bounded mode with Home/End keys and optional label/clear suppression', () => {
+    const onChange = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <StarRatingInput
+          value=""
+          onChange={onChange}
+          min={0.5}
+          showValueLabel={false}
+          allowClear={false}
+        />,
+      );
+    });
+    const slider = container.querySelector<HTMLElement>('.ui-star-rating-stars');
+    expect(slider?.getAttribute('aria-valuemin')).toBe('0.5');
+    expect(slider?.getAttribute('aria-valuenow')).toBe('0.5');
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.querySelector('.ui-star-rating-clear')).toBeNull();
+
+    act(() => {
+      slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith('5');
+
+    act(() => {
+      slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith('0.5');
+  });
 });

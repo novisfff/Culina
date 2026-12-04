@@ -1,4 +1,4 @@
-import type { Dispatch, FormEvent, ReactNode, SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from 'react';
 import { resolveAssetUrl } from '../../lib/assets';
 import { normalizeIngredientUnit } from '../../lib/ingredientUnits';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
@@ -177,6 +177,30 @@ type IngredientEditorViewProps = {
 };
 
 export function IngredientEditorView(props: IngredientEditorViewProps) {
+  const showSideRail = !props.embedded && !props.hideInlineFooter;
+  const hasCustomRestockRules =
+    props.ingredientForm.defaultExpiryMode !== 'none' || props.ingredientLowStockEnabled;
+  const [restockRulesOpen, setRestockRulesOpen] = useState(hasCustomRestockRules);
+
+  useEffect(() => {
+    if (hasCustomRestockRules) {
+      setRestockRulesOpen(true);
+    }
+  }, [hasCustomRestockRules]);
+
+  const restockRuleSummary = [
+    props.ingredientForm.defaultExpiryMode === 'days'
+      ? `买后 ${props.ingredientDefaultExpiryRangeValue || 3} 天到期`
+      : props.ingredientForm.defaultExpiryMode === 'manual_date'
+        ? '填写包装到期日'
+        : '不设到期',
+    props.ingredientForm.quantityTrackingMode === 'not_track_quantity'
+      ? '仅记有无'
+      : props.ingredientLowStockEnabled
+        ? `低于 ${formatNumericString(props.ingredientLowStockValue)} ${props.ingredientForm.defaultUnit || '个'} 提醒`
+        : '不设低库存提醒',
+  ].join(' · ');
+
   const editorContent = (
     <WorkspaceSubpageShell className="ingredients-workspace-subpage ingredients-create-workspace">
       {!props.embedded && (
@@ -196,7 +220,11 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
           <Badge className="ingredients-create-page-badge">{props.isEditingIngredient ? '编辑食材' : '新增食材'}</Badge>
         </header>
       )}
-      <form id={props.formId} className="ingredients-create-layout" onSubmit={props.onSubmit}>
+      <form
+        id={props.formId}
+        className={showSideRail ? 'ingredients-create-layout' : 'ingredients-create-layout is-single-column'}
+        onSubmit={props.onSubmit}
+      >
         <div className="ingredients-create-main">
           <section className="form-panel-section ingredients-create-section ingredients-create-basic-section">
             <div className="section-mini-title">基础信息</div>
@@ -457,8 +485,22 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
           </section>
 
           <section className="form-panel-section ingredients-create-section ingredients-create-rules-section">
-            <div className="section-mini-title">补货默认值</div>
-            <div className="form-grid compact-grid">
+            <div className="ingredients-create-rules-header">
+              <div className="ingredients-create-rules-header-copy">
+                <div className="section-mini-title">补货默认值</div>
+                <p className="subtle">{restockRuleSummary}</p>
+              </div>
+              <button
+                type="button"
+                className="ghost-button ingredients-create-rules-toggle"
+                aria-expanded={restockRulesOpen}
+                onClick={() => setRestockRulesOpen((current) => !current)}
+              >
+                {restockRulesOpen ? '收起设置' : '展开设置'}
+              </button>
+            </div>
+            {restockRulesOpen ? (
+              <div className="form-grid compact-grid">
               <div className="ingredients-restock-field-group ingredients-create-expiry-rule-card">
                 <div className="ingredients-restock-field-head">
                   <span>默认保质期规则</span>
@@ -566,7 +608,8 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                 <span>加入库存时自动带出</span>
                 <p>这些默认值会在以后加入新库存时预填，你仍然可以按这次买回来的实际情况修改。</p>
               </div>
-            </div>
+              </div>
+            ) : null}
           </section>
 
           <div className="ingredients-create-secondary">
@@ -602,63 +645,63 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
           </div>
         </div>
 
-        <aside className="ingredients-create-side">
-          <section className="form-panel-section ingredients-create-side-panel ingredients-create-action-rail">
-            <div className="ingredients-create-rail-head">
-              <div className="ingredients-create-rail-copy">
-                <p className="eyebrow">信息摘要</p>
-                <h3>{props.isEditingIngredient ? '准备保存这次修改' : '准备保存食材信息'}</h3>
-                <p className="subtle">
-                  {props.isEditingIngredient ? '保存后会回到详情页，也可以继续加入新的库存。' : '填写完成后可直接保存，也可以继续加入库存。'}
-                </p>
+        {showSideRail ? (
+          <aside className="ingredients-create-side">
+            <section className="form-panel-section ingredients-create-side-panel ingredients-create-action-rail">
+              <div className="ingredients-create-rail-head">
+                <div className="ingredients-create-rail-copy">
+                  <p className="eyebrow">信息摘要</p>
+                  <h3>{props.isEditingIngredient ? '准备保存这次修改' : '准备保存食材信息'}</h3>
+                  <p className="subtle">
+                    {props.isEditingIngredient ? '保存后会回到详情页，也可以继续加入新的库存。' : '填写完成后可直接保存，也可以继续加入库存。'}
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <div className="ingredients-create-preview-card">
-              {props.ingredientPreviewImage?.url ? (
-                <MediaWithPlaceholder
-                  src={resolveAssetUrl(props.ingredientPreviewImage.url)}
-                  alt={props.ingredientForm.name || '食材图片'}
-                />
-              ) : (
-                <div className="ingredients-create-preview-placeholder">
-                  {props.renderIcon('image')}
-                                <span>还没有图片</span>
-                </div>
-              )}
-            </div>
+              <div className="ingredients-create-preview-card">
+                {props.ingredientPreviewImage?.url ? (
+                  <MediaWithPlaceholder
+                    src={resolveAssetUrl(props.ingredientPreviewImage.url)}
+                    alt={props.ingredientForm.name || '食材图片'}
+                  />
+                ) : (
+                  <div className="ingredients-create-preview-placeholder">
+                    {props.renderIcon('image')}
+                    <span>还没有图片</span>
+                  </div>
+                )}
+              </div>
 
-            <div className="ingredients-create-summary-list">
-              {props.createSummaryItems.map((item) => (
-                <div key={item.label} className="ingredients-create-summary-row">
-                  <span>{item.label}</span>
-                  <strong title={item.value}>{item.value}</strong>
-                </div>
-              ))}
-            </div>
-
-            <div className="ingredients-create-progress">
-              <p className="ingredients-create-progress-title">填写进度</p>
-              <div className="ingredients-create-progress-list">
-                {props.createChecklistItems.map((item) => (
-                  <div
-                    key={item.label}
-                    className={
-                      item.done
-                        ? 'ingredients-create-progress-item is-done'
-                        : item.optional
-                          ? 'ingredients-create-progress-item is-optional'
-                          : 'ingredients-create-progress-item'
-                    }
-                  >
-                    <span className="ingredients-create-progress-indicator" aria-hidden="true" />
+              <div className="ingredients-create-summary-list">
+                {props.createSummaryItems.map((item) => (
+                  <div key={item.label} className="ingredients-create-summary-row">
                     <span>{item.label}</span>
+                    <strong title={item.value}>{item.value}</strong>
                   </div>
                 ))}
               </div>
-            </div>
 
-            {!props.hideInlineFooter ? (
+              <div className="ingredients-create-progress">
+                <p className="ingredients-create-progress-title">填写进度</p>
+                <div className="ingredients-create-progress-list">
+                  {props.createChecklistItems.map((item) => (
+                    <div
+                      key={item.label}
+                      className={
+                        item.done
+                          ? 'ingredients-create-progress-item is-done'
+                          : item.optional
+                            ? 'ingredients-create-progress-item is-optional'
+                            : 'ingredients-create-progress-item'
+                      }
+                    >
+                      <span className="ingredients-create-progress-indicator" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               <div className="ingredients-create-footer ingredients-create-footer-rail">
                 <button className="solid-button" type="submit" disabled={!props.createCanSubmit}>
                   {props.isCreatingIngredient || props.isUpdatingIngredient
@@ -678,9 +721,9 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                   {props.isEditingIngredient ? '返回详情' : '返回食材库'}
                 </button>
               </div>
-            ) : null}
-          </section>
-        </aside>
+            </section>
+          </aside>
+        ) : null}
       </form>
     </WorkspaceSubpageShell>
   );

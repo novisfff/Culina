@@ -63,8 +63,10 @@ describe('AiRecommendationPlanDialog', () => {
       },
     });
 
-    expect(view.querySelector<HTMLInputElement>('input[type="date"]')?.value).toBe('2026-06-15');
-    expect(view.querySelector<HTMLButtonElement>('.ai-recommendation-meal-options .active')?.textContent).toBe('晚餐');
+    const dateTrigger = view.querySelector<HTMLButtonElement>('button.ui-date-picker-trigger');
+    expect(dateTrigger?.getAttribute('aria-label')).toContain('计划日期');
+    expect(dateTrigger?.textContent).toContain('2026年6月15日');
+    expect(view.querySelector<HTMLButtonElement>('.ai-recommendation-meal-options button[role="radio"][aria-checked="true"]')?.textContent).toBe('晚餐');
 
     await act(async () => {
       view.querySelector<HTMLFormElement>('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -80,8 +82,11 @@ describe('AiRecommendationPlanDialog', () => {
     ]);
   });
 
-  it('keeps the dialog open while a plan item is submitting', () => {
+  it('keeps the dialog open and marks modal busy while a plan item is submitting', () => {
     const { onClose, view } = renderDialog({ isSubmitting: true });
+
+    expect(view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.disabled).toBe(true);
+    expect(view.querySelector<HTMLButtonElement>('button.ui-date-picker-trigger')?.disabled).toBe(true);
 
     act(() => view.querySelector<HTMLDivElement>('.workspace-overlay-backdrop')?.click());
     act(() => view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());

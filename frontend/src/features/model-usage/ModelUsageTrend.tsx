@@ -43,8 +43,17 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
     : recordedDayCount ? '有用量记录不代表产生费用，实际用量可在下方查看。' : '有已计入费用的记录后，将在这里显示每日变化。';
   const chartWidth = 640;
   const chartHeight = 208;
-  const padding = { top: 32, right: 28, bottom: 36, left: 60 };
+  const padding = { top: 32, right: 28, bottom: 36, left: 74 };
   const plotHeight = chartHeight - padding.top - padding.bottom;
+  const midCost = hasCost ? formatModelUsageCny(modelUsageScaledIntegerToDecimal(maximum / 2n)) : null;
+  const yAxisTicks: Array<{ fraction: number; label: string | null }> = [
+    { fraction: 0, label: hasCost ? highestCost : null },
+    {
+      fraction: 0.5,
+      label: hasCost && midCost && midCost !== highestCost && midCost !== '¥0.00' ? midCost : null,
+    },
+    { fraction: 1, label: hasCost ? '¥0' : null },
+  ];
   const step = (chartWidth - padding.left - padding.right) / Math.max(1, points.length - 1);
   const plotted = points.map((point, index) => ({
     ...point,
@@ -102,12 +111,16 @@ export function ModelUsageTrend(props: ModelUsageTrendProps) {
         <svg className="model-usage-trend-chart" role="img" aria-labelledby={`${chartId}-title`} aria-describedby={`${chartId}-desc`} viewBox={`0 0 ${chartWidth} ${chartHeight}`}>
           <title id={`${chartId}-title`}>最近 30 天每日模型费用趋势</title>
           <desc id={`${chartId}-desc`}>{summary}</desc>
-          {[0, 0.5, 1].map((fraction) => {
+          {yAxisTicks.map(({ fraction, label }) => {
             const y = padding.top + plotHeight * fraction;
             return (
               <g key={fraction}>
                 <line className="model-usage-trend-gridline" x1={padding.left} x2={chartWidth - padding.right} y1={y} y2={y} />
-                {hasCost && fraction === 1 ? <text className="model-usage-trend-axis-label" x={padding.left - 8} y={y + 4} textAnchor="end">¥0</text> : null}
+                {label ? (
+                  <text className="model-usage-trend-axis-label" x={padding.left - 8} y={y + 4} textAnchor="end">
+                    {label}
+                  </text>
+                ) : null}
               </g>
             );
           })}

@@ -43,6 +43,8 @@ describe('ModelUsageTrend', () => {
     expect(screen.queryByText('有记录天数')).not.toBeInTheDocument();
     expect(container.querySelector('.model-usage-trend-line')).toBeInTheDocument();
     expect(container.querySelector('.model-usage-trend-area')).toBeInTheDocument();
+    const axisLabels = Array.from(container.querySelectorAll('.model-usage-trend-axis-label')).map((node) => node.textContent);
+    expect(axisLabels).toEqual(['¥1.50', '¥0.75', '¥0']);
   });
 
   it('keeps all 30 days available without a horizontal scroll track', () => {

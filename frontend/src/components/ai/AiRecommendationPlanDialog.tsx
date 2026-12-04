@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { AiTodayRecommendationItem, CreateFoodPlanItemPayload, MealType } from '../../api/types';
 import { todayKey } from '../../lib/date';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
-import { FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
+import { DatePickerField, FormActions, OptionChipGroup, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { ResultImage } from './AiResultCards';
 
 export type AiRecommendationPlanRequest = {
@@ -66,9 +66,16 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
     }
   }
 
+  const mealTypeOptions = MEAL_TYPES.map((value) => ({
+    value,
+    label: MEAL_TYPE_LABELS[value],
+    disabled: isSubmitting,
+  }));
+
   return (
     <WorkspaceOverlayFrame
       rootClassName="ai-recommendation-plan-root"
+      busy={isSubmitting}
       closeOnBackdrop={!isSubmitting}
       onClose={closeIfAllowed}
     >
@@ -77,6 +84,7 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
         description="日期和餐次已按你的提问预填，确认后会保存到家庭餐食计划。"
         eyebrow="AI 推荐"
         className="ai-recommendation-plan-modal"
+        busy={isSubmitting}
         onClose={closeIfAllowed}
         footerActions={
           <FormActions
@@ -101,37 +109,39 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
           </div>
 
           <div className="ai-recommendation-plan-fields">
-            <label>
+            <div className="ai-recommendation-plan-date-field">
               <span>计划日期</span>
-              <input
-                className="text-input"
-                type="date"
-                min={todayKey()}
+              <DatePickerField
+                ariaLabel="计划日期"
                 value={planDate}
-                onChange={(event) => setPlanDate(event.target.value)}
+                min={todayKey()}
+                allowClear={false}
+                disabled={isSubmitting}
+                onChange={(nextValue) => {
+                  if (nextValue) setPlanDate(nextValue);
+                }}
               />
-            </label>
+            </div>
             <fieldset>
               <legend>餐次</legend>
-              <div className="ai-recommendation-meal-options">
-                {MEAL_TYPES.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={mealType === value ? 'active' : ''}
-                    aria-pressed={mealType === value}
-                    onClick={() => setMealType(value)}
-                  >
-                    {MEAL_TYPE_LABELS[value]}
-                  </button>
-                ))}
-              </div>
+              <OptionChipGroup
+                ariaLabel="餐次"
+                className="ai-recommendation-meal-options"
+                value={mealType}
+                options={mealTypeOptions}
+                onChange={setMealType}
+              />
             </fieldset>
           </div>
 
           <label className="ai-recommendation-plan-note">
             <span>备注</span>
-            <input className="text-input" value={note} onChange={(event) => setNote(event.target.value)} />
+            <input
+              className="text-input"
+              value={note}
+              disabled={isSubmitting}
+              onChange={(event) => setNote(event.target.value)}
+            />
           </label>
 
           {error && <p className="form-error" role="alert">{error}</p>}

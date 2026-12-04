@@ -85,7 +85,10 @@ function MeterOverview(props: { overview: ModelUsageOverview }) {
             {group.items.map((item) => (
               <div key={item.meter} className={item.meter === 'total_tokens' ? 'is-total' : undefined}>
                 <dt>{item.label}</dt>
-                <dd className="model-usage-number">{item.quantityText}</dd>
+                <dd className="model-usage-number">
+                  <span>{item.quantityText}</span>
+                  {item.unitLabel ? <span className="model-usage-meter-unit">{item.unitLabel}</span> : null}
+                </dd>
               </div>
             ))}
           </dl>

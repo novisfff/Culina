@@ -100,7 +100,10 @@ describe('buildModelUsageMeterGroups', () => {
 
     expect(groups.map((group) => group.unit)).toEqual(['tokens', 'seconds', 'characters', 'counts']);
     expect(groups[0]?.items.map((item) => item.quantityText)).toEqual(['3,200', '1,400']);
-    expect(groups[1]?.items[0]).toMatchObject({ meter: 'audio_input_seconds', quantityText: '45.5' });
+    expect(groups[0]?.items.map((item) => item.unitLabel)).toEqual(['', '']);
+    expect(groups[1]?.items[0]).toMatchObject({ meter: 'audio_input_seconds', quantityText: '45.5', unitLabel: '秒' });
+    expect(groups[2]?.items[0]).toMatchObject({ meter: 'tts_characters', quantityText: '128', unitLabel: '字' });
+    expect(groups[3]?.items[0]).toMatchObject({ meter: 'generated_images', quantityText: '2', unitLabel: '张' });
     expect(groups.flatMap((group) => group.items).every((item) => !('sharePercent' in item))).toBe(true);
   });
 

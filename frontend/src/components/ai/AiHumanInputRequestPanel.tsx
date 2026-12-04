@@ -150,35 +150,41 @@ export function HumanInputRequestPanel({
   return (
     <div className={`ai-message-part ai-human-input-request${isResolved ? ' is-resolved' : ''}`}>
       <div className={`ai-approval-panel ${isResolved && !isExpanded ? 'is-collapsed is-human-input-resolved' : 'is-expanded'}`}>
-        <div
-          className="ai-approval-head"
-          role={isResolved ? 'button' : undefined}
-          tabIndex={isResolved ? 0 : undefined}
-          aria-expanded={isResolved ? isExpanded : undefined}
-          onClick={isResolved ? () => setIsExpanded((current) => !current) : undefined}
-          onKeyDown={isResolved ? (event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              setIsExpanded((current) => !current);
-            }
-          } : undefined}
-        >
-          <div className="ai-approval-head-copy">
-            <div className="ai-approval-title-row"><h3>{request.question}</h3></div>
-            {request.reason ? <p>{request.reason}</p> : null}
-            {isCancelled ? <p className="ai-human-input-cancelled-summary">这次处理已取消，回答未提交</p> : isResolved ? (
-              <p className="ai-human-input-answer-summary"><span>回答</span><strong>{answerSummary}</strong></p>
-            ) : null}
-          </div>
-          {isResolved ? (
+        {isResolved ? (
+          <div className="ai-approval-head-shell">
+            <div className="ai-approval-head-copy">
+              <div className="ai-approval-title-row">
+                <h3 className="ai-approval-heading">
+                  <button
+                    className="ai-approval-head"
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => setIsExpanded((current) => !current)}
+                  >
+                    {request.question}
+                  </button>
+                </h3>
+              </div>
+              {request.reason ? <p>{request.reason}</p> : null}
+              {isCancelled ? <p className="ai-human-input-cancelled-summary">这次处理已取消，回答未提交</p> : (
+                <p className="ai-human-input-answer-summary"><span>回答</span><strong>{answerSummary}</strong></p>
+              )}
+            </div>
             <div className="ai-approval-head-actions">
               <span className={`ai-approval-status ${isCancelled ? 'status-cancelled' : 'status-approved'}`}>{isCancelled ? '已取消' : '已提交'}</span>
               <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`} aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
               </span>
             </div>
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <div className="ai-approval-head">
+            <div className="ai-approval-head-copy">
+              <div className="ai-approval-title-row"><h3>{request.question}</h3></div>
+              {request.reason ? <p>{request.reason}</p> : null}
+            </div>
+          </div>
+        )}
         <div className="ai-approval-body-wrapper" aria-hidden={isResolved && !isExpanded}>
           <div className="ai-approval-body-content">
             {canChoose && request.options.length > 0 ? (
@@ -215,7 +221,7 @@ export function HumanInputRequestPanel({
                 <div className="ai-approval-actions"><button className="solid-button ai-human-input-submit" type="button" onClick={submitManual} disabled={isDisabled || !hasManualAnswer}>{isSubmitting ? '正在提交…' : '提交回答'}</button></div>
               </div>
             ) : null}
-            {error ? <p className="form-error">{error}</p> : null}
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
           </div>
         </div>
       </div>

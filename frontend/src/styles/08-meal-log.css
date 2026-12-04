@@ -1290,14 +1290,14 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-3);
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid rgba(147, 96, 63, 0.12);
-  border-radius: 14px;
-  background: #ffffff;
-  box-shadow: 0 4px 10px rgba(74, 54, 40, 0.02);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
+  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
 }
 
 .meal-dish-rating-identity {
@@ -1324,8 +1324,8 @@
 }
 
 .meal-dish-rating-row:hover {
-  border-color: rgba(210, 107, 51, 0.24);
-  box-shadow: 0 8px 18px rgba(74, 54, 40, 0.05);
+  border-color: var(--accent-line);
+  background: var(--surface-warm);
 }
 
 .meal-dish-rating-row.is-pending-plan {
@@ -1421,8 +1421,10 @@
 
 .meal-log-enrich-modal .meal-dish-rating-row .ui-star-rating-input {
   min-height: var(--control-height-touch);
-  padding: 0 12px;
-  border-color: rgba(210, 107, 51, 0.16);
+  padding: 0 var(--space-2) 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
   box-shadow: none;
 }
 
@@ -1473,39 +1475,45 @@
 .meal-enrichment-member-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-3);
 }
 
 .meal-enrichment-member-pills button {
-  min-height: 48px;
+  min-height: var(--tap-min);
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 8px;
-  padding: 0 14px 0 12px;
-  border: 1px solid rgba(147, 96, 63, 0.12);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.86);
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
   color: var(--text-soft);
-  font-weight: 850;
+  font-weight: 700;
   box-shadow: none;
   cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.meal-enrichment-member-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .meal-enrichment-member-pills button:hover {
-  border-color: rgba(210, 107, 51, 0.28);
-  background: #ffffff;
-  color: #2f251e;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 10px rgba(74, 54, 40, 0.04);
+  border-color: var(--accent-line);
+  background: var(--surface-warm);
+  color: var(--text);
 }
 
 .meal-enrichment-member-pills button.active {
   border-color: var(--accent);
-  background: #fff4ec;
-  color: #2f251e;
-  box-shadow: 0 4px 12px rgba(210, 107, 51, 0.12);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
 }
 
 .meal-enrichment-member-pills button .avatar {
@@ -1624,7 +1632,7 @@
 .meal-photo-lightbox {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-overlay) + 500);
+  z-index: calc(var(--z-mobile-notification) + 100);
   background: rgba(24, 16, 11, 0.96);
   backdrop-filter: blur(12px);
   display: grid;
@@ -1699,45 +1707,47 @@
   align-items: center;
   justify-content: center;
   min-height: var(--tap-min);
-  padding: 0 18px;
-  border: 1.5px solid rgba(255, 255, 255, 0.24);
-  border-radius: 12px;
-  background: transparent;
+  padding: 0 var(--space-4);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: var(--radius-pill);
+  background: rgba(24, 16, 11, 0.56);
+  backdrop-filter: blur(8px);
   color: #ffffff;
-  font-size: 0.92rem;
+  font-size: var(--text-meta);
   font-weight: 700;
   text-shadow: 0 1px 2px rgba(24, 16, 11, 0.3);
   text-decoration: none;
-  transition: all 0.2s ease;
+  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
 }
 
 .meal-photo-lightbox-download:hover {
-  border-color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.56);
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .meal-photo-lightbox-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: var(--space-2);
+  min-width: var(--tap-min);
   min-height: var(--tap-min);
-  padding: 0 20px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--accent);
+  padding: 0 var(--space-4);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: var(--radius-pill);
+  background: rgba(24, 16, 11, 0.68);
+  backdrop-filter: blur(8px);
   color: #ffffff;
-  font-size: 0.92rem;
+  font-size: var(--text-meta);
   font-weight: 700;
   cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow: 0 4px 12px rgba(24, 16, 11, 0.28);
+  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
+  box-shadow: none;
 }
 
 .meal-photo-lightbox-close:hover {
-  background: var(--accent-strong);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(210, 107, 51, 0.36);
+  border-color: rgba(255, 255, 255, 0.64);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .meal-photo-lightbox-viewport {
@@ -2032,9 +2042,9 @@
 
   .meal-dish-rating-row {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    padding: 14px;
-    border-radius: 18px;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-sm);
   }
 
   .meal-dish-rating-media {
@@ -2053,10 +2063,10 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px 12px;
+    gap: var(--space-2) var(--space-3);
     min-height: 0;
-    padding: 10px 12px;
-    border-radius: 16px;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
   }
 
   .meal-log-enrich-modal .meal-dish-rating-row .ui-star-rating-stars {
@@ -2076,17 +2086,18 @@
   }
 
   .meal-enrichment-member-pills {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 
   .meal-enrichment-member-pills button {
     min-width: 0;
-    min-height: 46px;
+    max-width: 100%;
+    min-height: var(--tap-min);
     justify-content: start;
-    padding: 0 12px 0 10px;
-    border-radius: 16px;
+    padding: 0 var(--space-3) 0 var(--space-2);
+    border-radius: var(--radius-sm);
   }
 
   .meal-enrichment-member-pills button .avatar {
@@ -2097,6 +2108,7 @@
   }
 
   .meal-enrichment-member-pills button i {
+    flex-shrink: 0;
     margin-left: auto;
   }
 
@@ -2684,25 +2696,17 @@
 }
 
 .meal-record-result-rating {
-  position: relative;
-  display: inline-flex;
-  min-width: 88px;
-  min-height: 44px;
-  align-items: center;
-  letter-spacing: 2px;
-  color: rgba(147, 96, 63, 0.28);
-  cursor: pointer;
-  user-select: none;
+  min-height: var(--tap-min);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  gap: 0;
 }
 
-.meal-record-result-rating-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  overflow: hidden;
-  width: var(--rating-width, 0%);
-  color: var(--accent);
-  pointer-events: none;
-  white-space: nowrap;
+.meal-record-result-rating .ui-star-rating-stars {
+  width: 112px;
+  height: 32px;
+  font-size: var(--text-lg);
 }
 
 .meal-record-result-error,
