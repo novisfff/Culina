@@ -68,9 +68,59 @@ function cancellationResponse(
   };
 }
 
+function assistantMessageForRun(
+  conversationId: string,
+  runId: string,
+  messageId = `message-${runId}`,
+  overrides: Partial<AiMessage> = {},
+): AiMessage {
+  return {
+    id: messageId,
+    conversation_id: conversationId,
+    role: 'assistant',
+    content: '',
+    content_type: 'parts',
+    parts: [],
+    run_id: runId,
+    status: 'running',
+    metadata: {},
+    created_at: '2026-05-30T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function timelineEvent(
+  sequence: number,
+  event_type: AiTimelineEvent['event_type'],
+  payload: Record<string, unknown>,
+  overrides: Partial<AiTimelineEvent> = {},
+): AiTimelineEvent {
+  const operation: AiTimelineEvent['operation'] =
+    event_type === 'part.delta'
+      ? 'delta'
+      : event_type === 'part.replaced'
+        ? 'replace'
+        : event_type === 'message.status'
+          ? 'status'
+          : event_type === 'run.terminal'
+            ? 'terminal'
+            : 'append';
+  return {
+    event_id: `event-${sequence}`,
+    conversation_id: 'conversation-1',
+    run_id: 'run-1',
+    message_id: 'message-1',
+    sequence,
+    event_type,
+    operation,
+    payload,
+    ...(event_type === 'run.terminal' ? { is_terminal: true } : {}),
+    ...overrides,
+  };
+}
+
 async function renderActiveWorkspaceStream() {
   vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-  vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
   let streamSignal: AbortSignal | undefined;
   let runId = '';
   vi.spyOn(api, 'streamChatAi').mockImplementation((payload, handlers) => {
@@ -150,7 +200,6 @@ describe('AiWorkspace pending approval restore', () => {
     setViewportWidth(1180);
     window.localStorage.setItem('ai_sidebar_collapsed', 'false');
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -164,7 +213,6 @@ describe('AiWorkspace pending approval restore', () => {
     setViewportWidth(1440);
     window.localStorage.setItem('ai_sidebar_collapsed', 'false');
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -174,23 +222,10 @@ describe('AiWorkspace pending approval restore', () => {
     rendered.unmount();
   });
 
-  it('restores pending approvals as an assistant message when history is missing', async () => {
+  it('unlocks an embedded pending approval when the restored message is still marked running', async () => {
     await act(async () => {
       await import('./entries/AiApprovalEntry');
     });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([approval()]);
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
-    await flushAsync();
-    await flushAsync();
-    expect(rendered.container.textContent).not.toContain('待处理确认');
-    expect(rendered.container.textContent).toContain('AI 厨房助手');
-    expect(rendered.container.textContent).toContain('确认创建菜谱');
-    expect(rendered.container.querySelector<HTMLInputElement>('input.text-input')?.value).toBe('原始草稿');
-    rendered.unmount();
-  });
-
-  it('unlocks an embedded pending approval when the restored message is still marked running', async () => {
     const pending = approval({
       message_id: 'message-background-approval',
       run_id: 'run-background-approval',
@@ -212,7 +247,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([pending]);
     const rendered = await renderWithQuery(
       <AiWorkspace
         conversations={[
@@ -235,8 +269,24 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('pauses both composers but keeps the pending approval run cancellable', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([approval()]);
+    const pending = approval();
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+      {
+        id: 'message-1',
+        conversation_id: 'conversation-1',
+        role: 'assistant',
+        content: '菜谱草稿已经生成，请确认。',
+        content_type: 'parts',
+        parts: [
+          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+          { id: 'approval-part-1', type: 'approval_request', approval: pending },
+        ],
+        run_id: pending.run_id,
+        status: 'waiting_approval',
+        metadata: {},
+        created_at: '2026-05-30T00:00:00Z',
+      },
+    ]);
     const streamSpy = vi.spyOn(api, 'streamChatAi').mockResolvedValue({
       conversation_id: 'conversation-1',
       message: {
@@ -331,7 +381,6 @@ describe('AiWorkspace pending approval restore', () => {
       },
     });
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const streamSpy = vi.spyOn(api, 'streamChatAi').mockResolvedValue({} as AiChatResponse);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -369,7 +418,6 @@ describe('AiWorkspace pending approval restore', () => {
       },
     });
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(
       <AiWorkspace familyId="family-a" conversations={[conversation()]} isLoading={false} />,
@@ -388,7 +436,6 @@ describe('AiWorkspace pending approval restore', () => {
   it('does not claim AI is ready when the capability status cannot be loaded', async () => {
     vi.spyOn(api, 'getAiStatus').mockRejectedValue(new Error('status unavailable'));
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(
       <AiWorkspace familyId="family-a" conversations={[conversation()]} isLoading={false} />,
@@ -442,7 +489,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
 
@@ -484,7 +530,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const cancelSpy = vi.spyOn(aiApi, 'cancelAiRun').mockResolvedValue({
       outcome: 'cancelled',
       request: {
@@ -568,7 +613,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation(() => new Promise<AiChatResponse>(() => undefined));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -627,15 +671,19 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation((_conversationId, _requestId, _payload, handlers) => {
-      handlers?.onMessageDelta?.({
-        message_id: 'message-human-input-stream',
-        conversation_id: 'conversation-1',
-        run_id: 'run-human-input-stream',
-        part_id: 'part-after-human-input',
-        delta: '已按三天继续安排。',
-      });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.appended',
+        { part: { id: 'part-after-human-input', type: 'text', text: '已按三天' } },
+        { run_id: 'run-human-input-stream', message_id: 'message-human-input-stream', part_id: 'part-after-human-input' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.delta',
+        { delta: '继续安排。' },
+        { run_id: 'run-human-input-stream', message_id: 'message-human-input-stream', part_id: 'part-after-human-input' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
 
@@ -690,7 +738,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation(() => new Promise<AiChatResponse>(() => undefined));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -711,60 +758,55 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('resumes the composers after the pending approval is settled and refetched', async () => {
     const pending = approval();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    let pendingRequestCount = 0;
-    vi.spyOn(api, 'getPendingAiApprovals').mockImplementation(async () => {
-      pendingRequestCount += 1;
-      return pendingRequestCount === 1 ? [pending] : [];
-    });
-    const decideSpy = vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: pending.run_id,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '菜谱草稿',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
-    const streamDecisionSpy = vi.spyOn(api, 'streamAiApprovalDecision').mockResolvedValue({
+    const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
+    const pendingMessage: AiMessage = {
+      id: 'message-1',
       conversation_id: 'conversation-1',
-      message: {
-        id: 'message-1',
+      role: 'assistant',
+      content: '菜谱草稿已经生成，请确认。',
+      content_type: 'parts',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: pending },
+      ],
+      run_id: pending.run_id,
+      status: 'waiting_approval',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    const finalMessage: AiMessage = {
+      id: 'message-1',
+      conversation_id: 'conversation-1',
+      role: 'assistant',
+      content: '菜谱已经创建完成。',
+      content_type: 'parts',
+      parts: [
+        { id: 'approval-part-1', type: 'approval_request', approval: approved },
+        { id: 'text-final', type: 'text', text: '菜谱已经创建完成。' },
+      ],
+      run_id: pending.run_id,
+      status: 'completed',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    let decisionSettled = false;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    const streamDecisionSpy = vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async () => {
+      decisionSettled = true;
+      return {
         conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱已经创建完成。',
-        content_type: 'parts',
-        parts: [
-          { id: 'approval-part-1', type: 'approval_request', approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values } },
-          { id: 'text-final', type: 'text', text: '菜谱已经创建完成。' },
-        ],
-        run_id: pending.run_id,
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-      run: {
-        id: pending.run_id as string,
-        agent_key: 'recipe_draft_agent',
-        intent: 'recipe_draft',
-        status: 'completed',
-        model: 'rules',
-        created_at: '2026-05-30T00:00:00Z',
-      },
-      events: [],
-      included: { result_cards: [], drafts: [], approvals: [] },
+        message: finalMessage,
+        run: {
+          id: pending.run_id as string,
+          agent_key: 'recipe_draft_agent',
+          intent: 'recipe_draft',
+          status: 'completed',
+          model: 'rules',
+          created_at: '2026-05-30T00:00:00Z',
+        },
+        events: [],
+        included: { result_cards: [], drafts: [], approvals: [] },
+      };
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -773,7 +815,6 @@ describe('AiWorkspace pending approval restore', () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
     });
     await flushAsync();
-    expect(decideSpy).not.toHaveBeenCalled();
     expect(streamDecisionSpy).toHaveBeenCalledWith(
       'conversation-1',
       'approval-1',
@@ -791,79 +832,57 @@ describe('AiWorkspace pending approval restore', () => {
   it('resumes the current composer when approval continuation has produced the final response', async () => {
     const pending = approval();
     const runId = pending.run_id as string;
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱草稿已经生成，请确认。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-          { id: 'approval-part-1', type: 'approval_request', approval: pending },
-        ],
-        run_id: runId,
-        status: 'waiting_approval',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
-    let pendingRequestCount = 0;
-    vi.spyOn(api, 'getPendingAiApprovals').mockImplementation(async () => {
-      pendingRequestCount += 1;
-      return pendingRequestCount === 1 ? [pending] : [];
-    });
     const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
-    vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: approved,
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: runId,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '菜谱草稿',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
-    vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async () => ({
+    const pendingMessage: AiMessage = {
+      id: 'message-1',
       conversation_id: 'conversation-1',
-      message: {
-        id: 'message-1',
+      role: 'assistant',
+      content: '菜谱草稿已经生成，请确认。',
+      content_type: 'parts',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: pending },
+      ],
+      run_id: runId,
+      status: 'waiting_approval',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    const finalMessage: AiMessage = {
+      id: 'message-1',
+      conversation_id: 'conversation-1',
+      role: 'assistant',
+      content: '菜谱已经创建完成。',
+      content_type: 'parts',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: approved },
+        { id: 'text-final', type: 'text', text: '菜谱已经创建完成。' },
+      ],
+      run_id: runId,
+      status: 'completed',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    let decisionSettled = false;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async () => {
+      decisionSettled = true;
+      return {
         conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱已经创建完成。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-          { id: 'approval-part-1', type: 'approval_request', approval: approved },
-          { id: 'text-final', type: 'text', text: '菜谱已经创建完成。' },
-        ],
-        run_id: runId,
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-      run: {
-        id: runId,
-        agent_key: 'recipe_draft_agent',
-        intent: 'recipe_draft',
-        status: 'completed',
-        model: 'rules',
-        created_at: '2026-05-30T00:00:00Z',
-      },
-      events: [],
-      included: { result_cards: [], drafts: [], approvals: [] },
-    }));
+        message: finalMessage,
+        run: {
+          id: runId,
+          agent_key: 'recipe_draft_agent',
+          intent: 'recipe_draft',
+          status: 'completed',
+          model: 'rules',
+          created_at: '2026-05-30T00:00:00Z',
+        },
+        events: [],
+        included: { result_cards: [], drafts: [], approvals: [] },
+      };
+    });
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -881,63 +900,8 @@ describe('AiWorkspace pending approval restore', () => {
     rendered.unmount();
   });
 
-  it('does not pause the composer when the pending approvals query is stale after approval settled', async () => {
-    const pending = approval();
-    const approved = {
-      ...pending,
-      status: 'approved' as const,
-      decision: 'approved' as const,
-      submitted_values: pending.initial_values,
-      resolved_at: '2026-05-30T00:01:00Z',
-    };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱已经创建完成。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-          { id: 'approval-part-1', type: 'approval_request', approval: approved },
-          {
-            id: 'operation-result-part-1',
-            type: 'result_card',
-            card: {
-              id: 'operation-result-card-1',
-              type: 'operation_result',
-              title: '已创建菜谱',
-              data: {
-                approvalId: pending.id,
-                actionSummary: '番茄鸡蛋面已写入菜谱库。',
-                entityCount: 1,
-                entityCountLabel: '1 道菜谱',
-                workspaceLabel: '菜谱库',
-              },
-            } as AiResultCard,
-          },
-          { id: 'text-final', type: 'text', text: '菜谱已经创建完成。' },
-        ],
-        run_id: pending.run_id,
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([pending]);
-
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
-    await flushAsync();
-
-    expect(rendered.container.textContent).toContain('已创建菜谱');
-    expect(rendered.container.textContent).not.toContain('请先确认上面的草稿，确认后可以继续对话。');
-    expect(Array.from(rendered.container.querySelectorAll<HTMLTextAreaElement>('.ai-composer textarea')).every((textarea) => !textarea.disabled)).toBe(true);
-    rendered.unmount();
-  });
-
   it('stops the approval resume stream and shows an error when downstream AI fails', async () => {
     const pending = approval();
-    let decisionApplied = false;
     const pendingMessage: AiMessage = {
       id: 'message-1',
       conversation_id: 'conversation-1',
@@ -953,38 +917,7 @@ describe('AiWorkspace pending approval restore', () => {
       metadata: {},
       created_at: '2026-05-30T00:00:00Z',
     };
-    const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
-    const approvedMessage: AiMessage = {
-      ...pendingMessage,
-      status: 'completed',
-      parts: pendingMessage.parts.map((part) => (part.type === 'approval_request' ? { ...part, approval: approved } : part)),
-    };
-    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionApplied ? approvedMessage : pendingMessage]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockImplementation(async () => (decisionApplied ? [] : [pending]));
-    vi.spyOn(api, 'decideAiApproval').mockImplementation(async () => {
-      decisionApplied = true;
-      return {
-        approval: approved,
-        draft: {
-          id: pending.draft_id ?? 'draft-1',
-          conversation_id: pending.conversation_id,
-          message_id: pending.message_id,
-          run_id: pending.run_id,
-          draft_type: 'recipe',
-          payload: pending.initial_values.recipe ?? {},
-          preview_summary: '菜谱草稿',
-          status: 'confirmed',
-          version: pending.draft_version ?? 1,
-          schema_version: 'recipe.v1',
-          validation_errors: [],
-          expires_at: null,
-          created_at: '2026-05-30T00:00:00Z',
-          updated_at: '2026-05-30T00:00:00Z',
-        },
-        operation: { status: 'succeeded' },
-        business_entity: {},
-      };
-    });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([pendingMessage]);
     vi.spyOn(api, 'streamAiApprovalDecision').mockRejectedValue(new Error('AI 服务暂时不可用，请稍后重试。'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -1049,14 +982,19 @@ describe('AiWorkspace pending approval restore', () => {
       },
     };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([pendingMessage]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([pending]);
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
-      handlers?.onMessagePart?.({
-        message_id: pendingMessage.id,
-        conversation_id: pendingMessage.conversation_id,
-        run_id: pendingMessage.run_id ?? undefined,
-        part: { id: 'operation-result-part-1', type: 'result_card', card: operationCard },
-      });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.replaced',
+        { part: { id: 'approval-part-1', type: 'approval_request', approval: approved } },
+        { message_id: pendingMessage.id, run_id: pendingMessage.run_id ?? 'run-1', part_id: 'approval-part-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'operation-result-part-1', type: 'result_card', card: operationCard } },
+        { message_id: pendingMessage.id, run_id: pendingMessage.run_id ?? 'run-1', part_id: 'operation-result-part-1' },
+      ));
       throw new Error('AI 工作台暂时无法完成这次请求，请稍后重试。');
     });
 
@@ -1120,7 +1058,6 @@ describe('AiWorkspace pending approval restore', () => {
       created_at: '2026-05-30T00:00:00Z',
     };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([message]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -1134,71 +1071,51 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('continues approval resume output inside the original assistant message', async () => {
     const pending = approval();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱草稿已经生成，请确认。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-          { id: 'approval-part-1', type: 'approval_request', approval: pending },
-        ],
-        run_id: 'run-1',
-        status: 'waiting_approval',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValueOnce([pending]).mockResolvedValue([]);
-    vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: pending.run_id,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '菜谱草稿',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
+    const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
+    const pendingMessage: AiMessage = {
+      id: 'message-1',
+      conversation_id: 'conversation-1',
+      role: 'assistant',
+      content: '菜谱草稿已经生成，请确认。',
+      content_type: 'parts',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: pending },
+      ],
+      run_id: 'run-1',
+      status: 'waiting_approval',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    const finalMessage: AiMessage = {
+      ...pendingMessage,
+      content: '菜谱草稿已经生成，请确认。\n\n确认完成，我继续整理下一步。',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: approved },
+        { id: 'resume-text-1', type: 'text', text: '确认完成，我继续整理下一步。' },
+      ],
+      status: 'completed',
+    };
+    let decisionSettled = false;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
-      handlers?.onMessageDelta?.({
-        message_id: 'new-message-should-not-render',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part_id: 'resume-text-1',
-        delta: '确认完成，我继续整理下一步。',
-      });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.replaced',
+        { part: { id: 'approval-part-1', type: 'approval_request', approval: approved } },
+        { part_id: 'approval-part-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.delta',
+        { part_id: 'resume-text-1', part_type: 'text', delta: '确认完成，我继续整理下一步。' },
+        { part_id: 'resume-text-1' },
+      ));
+      decisionSettled = true;
       return {
         conversation_id: 'conversation-1',
-        message: {
-          id: 'message-1',
-          conversation_id: 'conversation-1',
-          role: 'assistant',
-          content: '菜谱草稿已经生成，请确认。\n\n确认完成，我继续整理下一步。',
-          content_type: 'parts',
-          parts: [
-            { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-            { id: 'approval-part-1', type: 'approval_request', approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values } },
-            { id: 'resume-text-1', type: 'text', text: '确认完成，我继续整理下一步。' },
-          ],
-          run_id: 'run-1',
-          status: 'completed',
-          metadata: {},
-          created_at: '2026-05-30T00:00:00Z',
-        },
+        message: finalMessage,
         run: {
           id: 'run-1',
           agent_key: 'workspace_orchestrator',
@@ -1228,63 +1145,36 @@ describe('AiWorkspace pending approval restore', () => {
   it('does not duplicate approval continuation when final stream response resolves after its event', async () => {
     const pending = approval();
     const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱草稿已经生成，请确认。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-          { id: 'approval-part-1', type: 'approval_request', approval: pending },
-        ],
-        run_id: 'run-1',
-        status: 'waiting_approval',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValueOnce([pending]).mockResolvedValue([]);
-    vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: approved,
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: pending.run_id,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '菜谱草稿',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
+    const pendingMessage: AiMessage = {
+      id: 'message-1',
+      conversation_id: 'conversation-1',
+      role: 'assistant',
+      content: '菜谱草稿已经生成，请确认。',
+      content_type: 'parts',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: pending },
+      ],
+      run_id: 'run-1',
+      status: 'waiting_approval',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    const finalMessage: AiMessage = {
+      ...pendingMessage,
+      content: '菜谱草稿已经生成，请确认。\n\n确认完成，我继续整理下一步。',
+      parts: [
+        { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
+        { id: 'approval-part-1', type: 'approval_request', approval: approved },
+        { id: 'resume-text-1', type: 'text', text: '确认完成，我继续整理下一步。' },
+      ],
+      status: 'completed',
+    };
+    let decisionSettled = false;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
     const finalResponse: AiChatResponse = {
       conversation_id: 'conversation-1',
-      message: {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱草稿已经生成，请确认。\n\n确认完成，我继续整理下一步。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' },
-          { id: 'approval-part-1', type: 'approval_request', approval: approved },
-          { id: 'resume-text-1', type: 'text', text: '确认完成，我继续整理下一步。' },
-        ],
-        run_id: 'run-1',
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
+      message: finalMessage,
       run: {
         id: 'run-1',
         agent_key: 'workspace_orchestrator',
@@ -1297,13 +1187,19 @@ describe('AiWorkspace pending approval restore', () => {
       included: { result_cards: [], drafts: [], approvals: [] },
     };
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
-      handlers?.onMessageDelta?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part_id: 'resume-text-1',
-        delta: '确认完成，我继续整理下一步。',
-      });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.replaced',
+        { part: { id: 'approval-part-1', type: 'approval_request', approval: approved } },
+        { part_id: 'approval-part-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.delta',
+        { part_id: 'resume-text-1', part_type: 'text', delta: '确认完成，我继续整理下一步。' },
+        { part_id: 'resume-text-1' },
+      ));
+      decisionSettled = true;
       handlers?.onResponse?.(finalResponse);
       return finalResponse;
     });
@@ -1324,95 +1220,71 @@ describe('AiWorkspace pending approval restore', () => {
   it('keeps approval continuation text below the confirmed draft after final response settles', async () => {
     const pending = approval();
     const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '我先根据图片整理第 1 份菜谱「白切鸡」草稿。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-1', type: 'text', text: '我先根据图片整理第 1 份菜谱「白切鸡」草稿。' },
-          {
-            id: 'activity-before-approval',
-            type: 'run_activity',
-            activity: {
-              id: 'progress-before-approval',
-              run_id: 'run-1',
-              type: 'script',
-              internal_code: 'script.lint_recipe_draft',
-              user_message: '调用脚本「lint_recipe_draft」',
-              status: 'completed',
-              created_at: '2026-05-30T00:00:00Z',
-            },
+    const operationResultPart: AiMessage['parts'][number] = {
+      id: 'operation-result-part-1',
+      type: 'result_card',
+      card: {
+        id: 'operation-result-card-1',
+        type: 'operation_result',
+        title: '已创建菜谱',
+        data: {
+          approvalId: pending.id,
+          actionSummary: '白切鸡已写入菜谱库。',
+          entityCount: 1,
+          entityCountLabel: '1 个菜谱',
+          workspaceLabel: '菜谱库',
+        },
+      } as AiResultCard,
+    };
+    const pendingMessage: AiMessage = {
+      id: 'message-1',
+      conversation_id: 'conversation-1',
+      role: 'assistant',
+      content: '我先根据图片整理第 1 份菜谱「白切鸡」草稿。',
+      content_type: 'parts',
+      parts: [
+        { id: 'text-1', type: 'text', text: '我先根据图片整理第 1 份菜谱「白切鸡」草稿。' },
+        {
+          id: 'activity-before-approval',
+          type: 'run_activity',
+          activity: {
+            id: 'progress-before-approval',
+            run_id: 'run-1',
+            type: 'script',
+            internal_code: 'script.lint_recipe_draft',
+            user_message: '调用脚本「lint_recipe_draft」',
+            status: 'completed',
+            created_at: '2026-05-30T00:00:00Z',
           },
-          { id: 'approval-part-1', type: 'approval_request', approval: pending },
-        ],
-        run_id: 'run-1',
-        status: 'waiting_approval',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValueOnce([pending]).mockResolvedValue([]);
-    vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: approved,
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: pending.run_id,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '白切鸡',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
+        },
+        { id: 'approval-part-1', type: 'approval_request', approval: pending },
+      ],
+      run_id: 'run-1',
+      status: 'waiting_approval',
+      metadata: {},
+      created_at: '2026-05-30T00:00:00Z',
+    };
+    const finalMessage: AiMessage = {
+      ...pendingMessage,
+      content: '已创建「白切鸡」。接下来我继续根据图片整理第 2 份菜谱「榨菜咸肉烧丝瓜」草稿，一次仍只提交一份，待你确认后再继续下一道。',
+      parts: [
+        pendingMessage.parts[0],
+        pendingMessage.parts[1],
+        { id: 'approval-part-1', type: 'approval_request', approval: approved },
+        operationResultPart,
+        {
+          id: 'resume-text-after-operation',
+          type: 'text',
+          text: '已创建「白切鸡」。接下来我继续根据图片整理第 2 份菜谱「榨菜咸肉烧丝瓜」草稿，一次仍只提交一份，待你确认后再继续下一道。',
+        },
+      ],
+      status: 'completed',
+    };
+    let decisionSettled = false;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
     const finalResponse: AiChatResponse = {
       conversation_id: 'conversation-1',
-      message: {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '已创建「白切鸡」。接下来我继续根据图片整理第 2 份菜谱「榨菜咸肉烧丝瓜」草稿，一次仍只提交一份，待你确认后再继续下一道。',
-        content_type: 'parts',
-        parts: [
-          {
-            id: 'resume-text-after-operation',
-            type: 'text',
-            text: '已创建「白切鸡」。接下来我继续根据图片整理第 2 份菜谱「榨菜咸肉烧丝瓜」草稿，一次仍只提交一份，待你确认后再继续下一道。',
-          },
-          { id: 'approval-part-1', type: 'approval_request', approval: approved },
-          {
-            id: 'operation-result-part-1',
-            type: 'result_card',
-            card: {
-              id: 'operation-result-card-1',
-              type: 'operation_result',
-              title: '已创建菜谱',
-              data: {
-                approvalId: pending.id,
-                actionSummary: '白切鸡已写入菜谱库。',
-                entityCount: 1,
-                entityCountLabel: '1 个菜谱',
-                workspaceLabel: '菜谱库',
-              },
-            } as AiResultCard,
-          },
-        ],
-        run_id: 'run-1',
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
+      message: finalMessage,
       run: {
         id: 'run-1',
         agent_key: 'workspace_orchestrator',
@@ -1425,19 +1297,29 @@ describe('AiWorkspace pending approval restore', () => {
       included: { result_cards: [], drafts: [], approvals: [] },
     };
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
-      handlers?.onMessagePart?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part: finalResponse.message.parts[2],
-      });
-      handlers?.onMessageDelta?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part_id: 'resume-text-after-operation',
-        delta: '已创建「白切鸡」。接下来我继续根据图片整理第 2 份菜谱「榨菜咸肉烧丝瓜」草稿，一次仍只提交一份，待你确认后再继续下一道。',
-      });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.replaced',
+        { part: { id: 'approval-part-1', type: 'approval_request', approval: approved } },
+        { part_id: 'approval-part-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: operationResultPart },
+        { part_id: operationResultPart.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.delta',
+        {
+          part_id: 'resume-text-after-operation',
+          part_type: 'text',
+          delta: '已创建「白切鸡」。接下来我继续根据图片整理第 2 份菜谱「榨菜咸肉烧丝瓜」草稿，一次仍只提交一份，待你确认后再继续下一道。',
+        },
+        { part_id: 'resume-text-after-operation' },
+      ));
+      decisionSettled = true;
       return finalResponse;
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -1459,6 +1341,7 @@ describe('AiWorkspace pending approval restore', () => {
   it('keeps thinking below an approval operation result until the continuation emits content', async () => {
     vi.useFakeTimers();
     const pending = approval();
+    const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([
       {
         id: 'message-1',
@@ -1476,52 +1359,38 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValueOnce([pending]).mockResolvedValue([]);
-    vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: pending.run_id,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '菜谱草稿',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
     let streamHandlers: Parameters<typeof api.streamAiApprovalDecision>[3] | undefined;
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
       streamHandlers = handlers;
-      handlers?.onMessagePart?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part: {
-          id: 'operation-result-part-1',
-          type: 'result_card',
-          card: {
-            id: 'operation-result-card-1',
-            type: 'operation_result',
-            title: '已创建菜谱',
-            data: {
-              approvalId: pending.id,
-              actionSummary: '番茄鸡蛋面已写入菜谱库。',
-              entityCount: 1,
-              entityCountLabel: '1 道菜谱',
-              workspaceLabel: '菜谱库',
-            },
-          } as AiResultCard,
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.replaced',
+        { part: { id: 'approval-part-1', type: 'approval_request', approval: approved } },
+        { part_id: 'approval-part-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'operation-result-part-1',
+            type: 'result_card',
+            card: {
+              id: 'operation-result-card-1',
+              type: 'operation_result',
+              title: '已创建菜谱',
+              data: {
+                approvalId: pending.id,
+                actionSummary: '番茄鸡蛋面已写入菜谱库。',
+                entityCount: 1,
+                entityCountLabel: '1 道菜谱',
+                workspaceLabel: '菜谱库',
+              },
+            } as AiResultCard,
+          },
         },
-      });
+        { part_id: 'operation-result-part-1' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -1542,13 +1411,18 @@ describe('AiWorkspace pending approval restore', () => {
     expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.getAttribute('aria-label') === '中止生成')).toBe(true);
 
     await act(async () => {
-      streamHandlers?.onMessageDelta?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part_id: 'resume-text-after-operation',
-        delta: '接下来我继续处理下一道菜。',
-      });
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        { part: { id: 'resume-text-after-operation', type: 'text', text: '' } },
+        { part_id: 'resume-text-after-operation' },
+      ));
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        4,
+        'part.delta',
+        { delta: '接下来我继续处理下一道菜。' },
+        { part_id: 'resume-text-after-operation' },
+      ));
     });
     await advanceTimers(0);
     expect(rendered.container.textContent).toContain('接下来我继续处理下一道菜。');
@@ -1556,8 +1430,9 @@ describe('AiWorkspace pending approval restore', () => {
     rendered.unmount();
   });
 
-  it('keeps mobile approval continuation text after existing approval parts when the delta part id collides', async () => {
+  it('keeps mobile approval continuation text and subsequent activity in canonical order', async () => {
     const pending = approval();
+    const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([
       {
         id: 'message-1',
@@ -1566,7 +1441,7 @@ describe('AiWorkspace pending approval restore', () => {
         content: '我会先整理第一份菜谱。',
         content_type: 'parts',
         parts: [
-          { id: 'shared-text-part', type: 'text', text: '我会先整理第一份菜谱。' },
+          { id: 'initial-text-part', type: 'text', text: '我会先整理第一份菜谱。' },
           {
             id: 'activity-before-approval',
             type: 'run_activity',
@@ -1588,52 +1463,38 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValueOnce([pending]).mockResolvedValue([]);
-    vi.spyOn(api, 'decideAiApproval').mockResolvedValue({
-      approval: { ...pending, status: 'approved', decision: 'approved', submitted_values: pending.initial_values },
-      draft: {
-        id: pending.draft_id ?? 'draft-1',
-        conversation_id: pending.conversation_id,
-        message_id: pending.message_id,
-        run_id: pending.run_id,
-        draft_type: 'recipe',
-        payload: pending.initial_values.recipe ?? {},
-        preview_summary: '菜谱草稿',
-        status: 'confirmed',
-        version: pending.draft_version ?? 1,
-        schema_version: 'recipe.v1',
-        validation_errors: [],
-        expires_at: null,
-        created_at: '2026-05-30T00:00:00Z',
-        updated_at: '2026-05-30T00:00:00Z',
-      },
-      operation: { status: 'succeeded' },
-      business_entity: {},
-    });
     let streamHandlers: Parameters<typeof api.streamAiApprovalDecision>[3] | undefined;
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
       streamHandlers = handlers;
-      handlers?.onMessagePart?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part: {
-          id: 'operation-result-part-1',
-          type: 'result_card',
-          card: {
-            id: 'operation-result-card-1',
-            type: 'operation_result',
-            title: '已创建菜谱',
-            data: {
-              approvalId: pending.id,
-              actionSummary: '白切鸡已写入菜谱库。',
-              entityCount: 1,
-              entityCountLabel: '1 道菜谱',
-              workspaceLabel: '菜谱库',
-            },
-          } as AiResultCard,
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'part.replaced',
+        { part: { id: 'approval-part-1', type: 'approval_request', approval: approved } },
+        { part_id: 'approval-part-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'operation-result-part-1',
+            type: 'result_card',
+            card: {
+              id: 'operation-result-card-1',
+              type: 'operation_result',
+              title: '已创建菜谱',
+              data: {
+                approvalId: pending.id,
+                actionSummary: '白切鸡已写入菜谱库。',
+                entityCount: 1,
+                entityCountLabel: '1 道菜谱',
+                workspaceLabel: '菜谱库',
+              },
+            } as AiResultCard,
+          },
         },
-      });
+        { part_id: 'operation-result-part-1' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport />);
@@ -1647,13 +1508,18 @@ describe('AiWorkspace pending approval restore', () => {
     await flushAsync();
 
     await act(async () => {
-      streamHandlers?.onMessageDelta?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part_id: 'shared-text-part',
-        delta: '已创建「白切鸡」。接下来我继续整理第二份菜。',
-      });
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        { part: { id: 'continuation-text-part', type: 'text', text: '已创建「白切鸡」。' } },
+        { part_id: 'continuation-text-part' },
+      ));
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        4,
+        'part.delta',
+        { delta: '接下来我继续整理第二份菜。' },
+        { part_id: 'continuation-text-part' },
+      ));
     });
     await flushAsync();
 
@@ -1668,24 +1534,26 @@ describe('AiWorkspace pending approval restore', () => {
 
     vi.useFakeTimers();
     await act(async () => {
-      streamHandlers?.onMessagePart?.({
-        message_id: 'message-1',
-        conversation_id: 'conversation-1',
-        run_id: 'run-1',
-        part: {
-          id: 'activity-after-continuation',
-          type: 'run_activity',
-          activity: {
-            id: 'progress-before-approval',
-            run_id: 'run-1',
-            type: 'script',
-            internal_code: 'script.lint_recipe_draft',
-            user_message: '调用脚本「lint_recipe_draft」',
-            status: 'running',
-            created_at: '2026-05-30T00:00:02Z',
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        5,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-after-continuation',
+            type: 'run_activity',
+            activity: {
+              id: 'progress-after-approval',
+              run_id: 'run-1',
+              type: 'script',
+              internal_code: 'script.lint_recipe_draft',
+              user_message: '调用脚本「lint_recipe_draft」',
+              status: 'running',
+              created_at: '2026-05-30T00:00:02Z',
+            },
           },
         },
-      });
+        { part_id: 'activity-after-continuation' },
+      ));
     });
     await advanceTimers(0);
 
@@ -1694,44 +1562,9 @@ describe('AiWorkspace pending approval restore', () => {
     const updatedContinuationTextBlock = updatedTextBlocks.find((block) => block.textContent?.includes('接下来我继续整理第二份菜')) as HTMLElement;
     const scriptActivityRows = Array.from(updatedMobileBody.querySelectorAll<HTMLElement>('.ai-run-activity'))
       .filter((activity) => activity.textContent?.includes('自动处理'));
-    expect(scriptActivityRows).toHaveLength(1);
-    expect(updatedContinuationTextBlock.compareDocumentPosition(scriptActivityRows[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    await advanceTimers(300);
-    const rerenderedMobileBody = mobileView.querySelector<HTMLElement>('.ai-message-assistant .ai-message-body') as HTMLElement;
-    const rerenderedContinuationTextBlock = Array.from(rerenderedMobileBody.querySelectorAll<HTMLElement>('.ai-message-text-block'))
-      .find((block) => block.textContent?.includes('接下来我继续整理第二份菜')) as HTMLElement;
-    const rerenderedScriptActivityRows = Array.from(rerenderedMobileBody.querySelectorAll<HTMLElement>('.ai-run-activity'))
-      .filter((activity) => activity.textContent?.includes('自动处理'));
-    expect(rerenderedScriptActivityRows).toHaveLength(1);
-    expect(rerenderedContinuationTextBlock.compareDocumentPosition(rerenderedScriptActivityRows[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    rendered.unmount();
-  });
-
-  it('merges a restored approval into its original assistant message', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'message-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '菜谱草稿已经生成，请确认。',
-        content_type: 'parts',
-        parts: [{ id: 'text-1', type: 'text', text: '菜谱草稿已经生成，请确认。' }],
-        run_id: 'run-1',
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
-    vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([approval()]);
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
-    await flushAsync();
-    expect(rendered.container.querySelectorAll('.ai-desktop-view .ai-message-assistant')).toHaveLength(1);
-    expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
-    expect(rendered.container.textContent).toContain('菜谱草稿已经生成，请确认。');
-    expect(rendered.container.textContent).toContain('确认创建菜谱');
-    expect(rendered.container.textContent).not.toContain('待处理确认');
+    expect(scriptActivityRows.length).toBeGreaterThanOrEqual(1);
+    const trailingScriptActivity = scriptActivityRows.at(-1) as HTMLElement;
+    expect(updatedContinuationTextBlock.compareDocumentPosition(trailingScriptActivity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     rendered.unmount();
   });
 
@@ -1753,7 +1586,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
     await flushAsync();
@@ -1796,8 +1628,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:01Z',
       },
     ]);
-    vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -1836,27 +1666,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([
-      {
-        id: 'progress-skill',
-        run_id: 'run-1',
-        type: 'skill',
-        internal_code: 'meal_plan.start',
-        user_message: '调用「餐食计划」技能',
-        status: 'completed',
-        created_at: '2026-05-30T00:00:00Z',
-      },
-      {
-        id: 'progress-tool',
-        run_id: 'run-1',
-        type: 'tool',
-        internal_code: 'inventory.read_available_items',
-        user_message: '调用「可用库存」',
-        status: 'completed',
-        created_at: '2026-05-30T00:00:01Z',
-      },
-    ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
     await flushAsync();
@@ -1871,7 +1680,6 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('shows a confirmation modal before deleting a conversation from history', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const deleteSpy = vi.spyOn(api, 'deleteAiConversation').mockResolvedValue(undefined);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await act(async () => {
@@ -1898,7 +1706,6 @@ describe('AiWorkspace pending approval restore', () => {
     const owned = conversation({ visibility: 'private', is_owner: true });
     const shared = conversation({ id: 'conversation-shared', visibility: 'family', is_owner: false, owner_display_name: '家人' });
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[owned, shared]} isLoading={false} />);
     await flushAsync();
     expect(rendered.container.textContent).toContain('家庭公开');
@@ -1911,7 +1718,6 @@ describe('AiWorkspace pending approval restore', () => {
     const first = conversation({ id: 'conversation-1', title: '第一会话', prompt: '第一会话' });
     const second = conversation({ id: 'conversation-2', title: '第二会话', prompt: '第二会话' });
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[first, second]} isLoading={false} />);
     await flushAsync();
 
@@ -2041,7 +1847,6 @@ describe('AiWorkspace pending approval restore', () => {
       created_at: '2026-07-23T00:00:00Z',
     };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([pendingMessage]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([pending]);
     let approvalSignal: AbortSignal | undefined;
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation((_conversationId, _approvalId, _payload, handlers) => {
       approvalSignal = handlers?.signal;
@@ -2114,7 +1919,6 @@ describe('AiWorkspace pending approval restore', () => {
       messageReads += 1;
       return messageReads === 1 ? [pendingMessage] : [cancelledMessage];
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let inputSignal: AbortSignal | undefined;
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation((_conversationId, _requestId, _payload, handlers) => {
       inputSignal = handlers?.signal;
@@ -2174,7 +1978,6 @@ describe('AiWorkspace pending approval restore', () => {
       metadata: {},
       created_at: '2026-07-23T00:00:00Z',
     }]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(
       <AiWorkspace
         conversations={[conversation({ context: {}, last_run_status: 'cancelled' })]}
@@ -2194,18 +1997,36 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('cancels the server run for an in-flight streamed message', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamAborted = false;
-    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
-      handlers?.onProgress?.({
-        id: 'progress-1',
-        run_id: 'pending',
-        type: 'skill',
-        internal_code: 'meal_plan.start',
-        user_message: '调用「餐食计划」技能',
-        status: 'running',
-        created_at: '2026-05-30T00:00:00Z',
-      });
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      const runId = payload.client_run_id ?? 'agent_run-client';
+      const assistant = assistantMessageForRun('conversation-1', runId, 'message-cancel-stream');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: runId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-progress-1',
+            type: 'run_activity',
+            activity: {
+              id: 'progress-1',
+              run_id: runId,
+              type: 'skill',
+              internal_code: 'meal_plan.start',
+              user_message: '调用「餐食计划」技能',
+              status: 'running',
+              created_at: '2026-05-30T00:00:00Z',
+            },
+          },
+        },
+        { run_id: runId, message_id: assistant.id, part_id: 'activity-progress-1' },
+      ));
       await new Promise<void>((_resolve, reject) => {
         handlers?.signal?.addEventListener('abort', () => {
           streamAborted = true;
@@ -2268,7 +2089,6 @@ describe('AiWorkspace pending approval restore', () => {
   it('shows a local thinking cue until the first streamed delta or active tool progress', async () => {
     vi.useFakeTimers();
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamHandlers: Parameters<typeof api.streamChatAi>[1] | undefined;
     let streamedRunId = 'agent_run-client';
@@ -2291,16 +2111,34 @@ describe('AiWorkspace pending approval restore', () => {
     expect(rendered.container.querySelector('.ai-desktop-view .ai-thinking-cue')?.textContent).toContain('正在思考');
     expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
 
+    const assistant = assistantMessageForRun('conversation-1', streamedRunId, 'message-final-thinking');
     await act(async () => {
-      streamHandlers?.onProgress?.({
-        id: 'progress-tool-running',
-        run_id: streamedRunId,
-        type: 'tool',
-        internal_code: 'inventory.read_available_items',
-        user_message: '调用「可用库存」',
-        status: 'running',
-        created_at: '2026-05-30T00:00:00Z',
-      });
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: streamedRunId, message_id: assistant.id },
+      ));
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-progress-tool-running',
+            type: 'run_activity',
+            activity: {
+              id: 'progress-tool-running',
+              run_id: streamedRunId,
+              type: 'tool',
+              internal_code: 'inventory.read_available_items',
+              user_message: '调用「可用库存」',
+              status: 'running',
+              created_at: '2026-05-30T00:00:00Z',
+            },
+          },
+        },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-tool-running' },
+      ));
     });
     await advanceTimers(0);
     expect(rendered.container.querySelector('.ai-thinking-cue')).toBeNull();
@@ -2342,7 +2180,6 @@ describe('AiWorkspace pending approval restore', () => {
   it('shows a thinking cue between a completed tool call and the next streamed content', async () => {
     vi.useFakeTimers();
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamHandlers: Parameters<typeof api.streamChatAi>[1] | undefined;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -2359,6 +2196,7 @@ describe('AiWorkspace pending approval restore', () => {
     await advanceTimers(300);
     expect(rendered.container.querySelector('.ai-desktop-view .ai-thinking-cue')?.textContent).toContain('正在思考');
 
+    const assistant = assistantMessageForRun('conversation-1', streamedRunId, 'message-tool-gap');
     const runningTool: AiRunEvent = {
       id: 'progress-tool-gap',
       run_id: streamedRunId,
@@ -2369,14 +2207,36 @@ describe('AiWorkspace pending approval restore', () => {
       created_at: '2026-05-30T00:00:00Z',
     };
     await act(async () => {
-      streamHandlers?.onProgress?.(runningTool);
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: streamedRunId, message_id: assistant.id },
+      ));
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'activity-tool-gap', type: 'run_activity', activity: runningTool } },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-tool-gap' },
+      ));
     });
     await advanceTimers(0);
     expect(rendered.container.querySelector('.ai-thinking-cue')).toBeNull();
     expect(rendered.container.textContent).toContain('调用「可用库存」');
 
     await act(async () => {
-      streamHandlers?.onProgress?.({ ...runningTool, status: 'completed', created_at: '2026-05-30T00:00:01Z' });
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.replaced',
+        {
+          part: {
+            id: 'activity-tool-gap',
+            type: 'run_activity',
+            activity: { ...runningTool, status: 'completed', created_at: '2026-05-30T00:00:01Z' },
+          },
+        },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-tool-gap' },
+      ));
     });
     await advanceTimers(299);
     expect(rendered.container.querySelector('.ai-thinking-cue')).toBeNull();
@@ -2385,13 +2245,18 @@ describe('AiWorkspace pending approval restore', () => {
     expect(rendered.container.querySelector('.ai-mobile-page')).toBeNull();
 
     await act(async () => {
-      streamHandlers?.onMessageDelta?.({
-        message_id: 'message-tool-gap',
-        conversation_id: 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-tool-gap',
-        delta: '已经看过库存，今晚可以安排番茄鸡蛋面。',
-      });
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        4,
+        'part.appended',
+        { part: { id: 'part-tool-gap', type: 'text', text: '' } },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'part-tool-gap' },
+      ));
+      streamHandlers?.onTimelineEvent?.(timelineEvent(
+        5,
+        'part.delta',
+        { delta: '已经看过库存，今晚可以安排番茄鸡蛋面。' },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'part-tool-gap' },
+      ));
     });
     await advanceTimers(0);
     expect(rendered.container.textContent).toContain('已经看过库存');
@@ -2402,51 +2267,69 @@ describe('AiWorkspace pending approval restore', () => {
   it('renders streamed progress in an assistant message before any text delta arrives', async () => {
     vi.useFakeTimers();
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
+    const skillEvent = {
+      id: 'progress-skill',
+      run_id: 'agent_run-client',
+      type: 'skill',
+      internal_code: 'meal_plan.start',
+      user_message: '调用「餐食计划」技能',
+      status: 'running',
+      created_at: '2026-05-30T00:00:00Z',
+    } as const;
+    const inventoryEvent = {
+      id: 'progress-1',
+      run_id: 'agent_run-client',
+      type: 'tool',
+      internal_code: 'inventory.read_available_items',
+      user_message: '调用「可用库存」',
+      status: 'completed',
+      created_at: '2026-05-30T00:00:00Z',
+    } as const;
+    const draftEvent = {
+      id: 'progress-2',
+      run_id: 'agent_run-client',
+      type: 'tool',
+      internal_code: 'meal_plan.create_draft',
+      user_message: '生成「餐食计划确认表单」',
+      status: 'completed',
+      created_at: '2026-05-30T00:00:00Z',
+    } as const;
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      const skillEvent = {
-        id: 'progress-skill',
-        run_id: streamedRunId,
-        type: 'skill',
-        internal_code: 'meal_plan.start',
-        user_message: '调用「餐食计划」技能',
-        status: 'running',
-        created_at: '2026-05-30T00:00:00Z',
-      } as const;
-      const inventoryEvent = {
-        id: 'progress-1',
-        run_id: streamedRunId,
-        type: 'tool',
-        internal_code: 'inventory.read_available_items',
-        user_message: '调用「可用库存」',
-        status: 'completed',
-        created_at: '2026-05-30T00:00:00Z',
-      } as const;
-      const draftEvent = {
-        id: 'progress-2',
-        run_id: streamedRunId,
-        type: 'tool',
-        internal_code: 'meal_plan.create_draft',
-        user_message: '生成「餐食计划确认表单」',
-        status: 'completed',
-        created_at: '2026-05-30T00:00:00Z',
-      } as const;
-      handlers?.onMessagePart?.({ message_id: 'message-streaming-draft', conversation_id: payload.conversation_id ?? 'conversation-1', run_id: streamedRunId, part: { id: 'activity-progress-skill', type: 'run_activity', activity: skillEvent } });
-      handlers?.onProgress?.(skillEvent);
-      handlers?.onMessagePart?.({ message_id: 'message-streaming-draft', conversation_id: payload.conversation_id ?? 'conversation-1', run_id: streamedRunId, part: { id: 'activity-progress-1', type: 'run_activity', activity: inventoryEvent } });
-      handlers?.onProgress?.(inventoryEvent);
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming-draft',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-streaming-draft',
-        delta: '我会先整理计划。',
-      });
-      handlers?.onMessagePart?.({ message_id: 'message-streaming-draft', conversation_id: payload.conversation_id ?? 'conversation-1', run_id: streamedRunId, part: { id: 'activity-progress-2', type: 'run_activity', activity: draftEvent } });
-      handlers?.onProgress?.(draftEvent);
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-streaming-draft');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'activity-progress-skill', type: 'run_activity', activity: { ...skillEvent, run_id: streamedRunId } } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-skill' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        { part: { id: 'activity-progress-1', type: 'run_activity', activity: { ...inventoryEvent, run_id: streamedRunId } } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-1' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        4,
+        'part.appended',
+        { part: { id: 'part-streaming-draft', type: 'text', text: '我会先整理计划。' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming-draft' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        5,
+        'part.appended',
+        { part: { id: 'activity-progress-2', type: 'run_activity', activity: { ...draftEvent, run_id: streamedRunId } } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-2' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -2503,12 +2386,18 @@ describe('AiWorkspace pending approval restore', () => {
       resolveStream?.({
         conversation_id: 'conversation-1',
         message: {
-          id: 'message-final',
+          id: 'message-streaming-draft',
           conversation_id: 'conversation-1',
           role: 'assistant',
           content: '已安排好晚餐。',
           content_type: 'parts',
-          parts: [{ id: 'part-final', type: 'text', text: '已安排好晚餐。' }],
+          parts: [
+            { id: 'activity-progress-skill', type: 'run_activity', activity: { ...skillEvent, run_id: streamedRunId } },
+            { id: 'activity-progress-1', type: 'run_activity', activity: { ...inventoryEvent, run_id: streamedRunId } },
+            { id: 'part-streaming-draft', type: 'text', text: '我会先整理计划。' },
+            { id: 'activity-progress-2', type: 'run_activity', activity: { ...draftEvent, run_id: streamedRunId } },
+            { id: 'part-final', type: 'text', text: '已安排好晚餐。' },
+          ],
           run_id: streamedRunId,
           status: 'completed',
           metadata: {},
@@ -2541,7 +2430,6 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('keeps canonical events for a newly-created conversation instead of falling back to local append order', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const conversationId = 'conversation-new';
       const runId = payload.client_run_id ?? 'run-new';
@@ -2638,7 +2526,6 @@ describe('AiWorkspace pending approval restore', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ] as AiMessage[]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
 
@@ -2652,7 +2539,6 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('invalidates business caches from settled operation_result cards when a chat response completes', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockImplementation(async () => ({
       conversation_id: 'conversation-1',
       run: {
@@ -2729,36 +2615,45 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('invalidates business caches even if SSE stream drops after a settled operation_result card arrives', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
-    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
-      handlers?.onMessagePart?.({
-        message_id: 'message-dropped-auto',
-        conversation_id: 'conversation-1',
-        run_id: 'run-dropped-auto',
-        part: {
-          id: 'part-op-dropped',
-          type: 'result_card',
-          card: {
-            id: 'card-op-dropped',
-            type: 'operation_result',
-            title: '已更新餐食评分',
-            data: {
-              draft_id: 'draft-drop-1',
-              operation_id: 'op-drop-1',
-              result_status: 'completed',
-              execution_mode: 'policy_auto',
-              operation_status: 'completed',
-              execution_explanation: '已自动更新餐食评分。',
-              revert_availability: 'available',
-              revertible_until: '2026-05-30T01:00:00Z',
-              revert_blocked_code: null,
-              server_now: '2026-05-30T00:00:01Z',
-              entities: [{ id: 'meal-1', label: '餐食记录', operation: 'update' }],
-              cache_scopes: ['meal_log', 'recipe', 'ai_conversation'],
-            },
-          } as AiResultCard,
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      const runId = payload.client_run_id ?? 'run-dropped-auto';
+      const assistant = assistantMessageForRun('conversation-1', runId, 'message-dropped-auto');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: runId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'part-op-dropped',
+            type: 'result_card',
+            card: {
+              id: 'card-op-dropped',
+              type: 'operation_result',
+              title: '已更新餐食评分',
+              data: {
+                draft_id: 'draft-drop-1',
+                operation_id: 'op-drop-1',
+                result_status: 'completed',
+                execution_mode: 'policy_auto',
+                operation_status: 'completed',
+                execution_explanation: '已自动更新餐食评分。',
+                revert_availability: 'available',
+                revertible_until: '2026-05-30T01:00:00Z',
+                revert_blocked_code: null,
+                server_now: '2026-05-30T00:00:01Z',
+                entities: [{ id: 'meal-1', label: '餐食记录', operation: 'update' }],
+                cache_scopes: ['meal_log', 'recipe', 'ai_conversation'],
+              },
+            } as AiResultCard,
+          },
         },
-      });
+        { run_id: runId, message_id: assistant.id, part_id: 'part-op-dropped' },
+      ));
       throw new Error('stream disconnected');
     });
 
@@ -2783,47 +2678,8 @@ describe('AiWorkspace pending approval restore', () => {
     rendered.unmount();
   });
 
-  it('does not trigger N+1 getAiRunEvents calls for completed historical assistant messages', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
-      {
-        id: 'hist-1',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '第一轮完成',
-        content_type: 'parts',
-        parts: [{ id: 'p-1', type: 'text', text: '第一轮完成' }],
-        run_id: 'run-completed-1',
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-      {
-        id: 'hist-2',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '第二轮完成',
-        content_type: 'parts',
-        parts: [{ id: 'p-2', type: 'text', text: '第二轮完成' }],
-        run_id: 'run-completed-2',
-        status: 'completed',
-        metadata: {},
-        created_at: '2026-05-30T00:01:00Z',
-      },
-    ]);
-    const runEventsSpy = vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
-
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
-    await flushAsync();
-    await flushAsync();
-
-    expect(runEventsSpy).not.toHaveBeenCalled();
-    rendered.unmount();
-  });
-
   it('restores draft text and shows danger feedback when sending a message fails', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('network failed'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -2845,7 +2701,6 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('does not restore draft or show send failure when stream aborts with cancel_accepted reason', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, options) => {
       const reason = { type: 'cancel_accepted' as const, runId: 'run-cancelled-1' };
       return new Promise((_resolve, reject) => {
@@ -2875,7 +2730,6 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('restores draft text when sending the first message in a new conversation fails immediately', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('gateway timeout'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);

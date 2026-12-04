@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AiMessage, AiMessagePart, AiRunEvent } from '../../api/types';
+import type { AiMessage, AiMessagePart } from '../../api/types';
 
 const BOTTOM_FOLLOW_THRESHOLD = 96;
 
@@ -27,15 +27,12 @@ function partScrollKey(part: AiMessagePart) {
   return `${part.id}:${part.type}:${part.status ?? ''}`;
 }
 
-export function aiThreadAutoScrollKey(messages: AiMessage[], runEvents: AiRunEvent[] = [], thinkingRunIds: Set<string> = new Set()) {
+export function aiThreadAutoScrollKey(messages: AiMessage[], thinkingRunIds: Set<string> = new Set()) {
   const messageKey = messages
     .map((message) => `${message.id}:${message.status}:${message.content.length}:${message.parts.map(partScrollKey).join(',')}`)
     .join('|');
-  const eventKey = runEvents
-    .map((event) => `${event.id}:${event.run_id}:${event.status}:${event.user_message.length}`)
-    .join('|');
   const thinkingKey = Array.from(thinkingRunIds).sort().join(',');
-  return `${messageKey}::${eventKey}::${thinkingKey}`;
+  return `${messageKey}::${thinkingKey}`;
 }
 
 export function latestUserMessageScrollKey(messages: AiMessage[]) {

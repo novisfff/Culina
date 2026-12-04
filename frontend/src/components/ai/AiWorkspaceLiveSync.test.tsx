@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { aiApi } from '../../api/aiApi';
 import { api, ApiError } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
-import type { AiApprovalRequest, AiChatResponse, AiConversation, AiConversationSnapshot, AiMessage, AiOperationResultProjection, AiOperationRevertResponse, AiResultCard, AiRunEvent, AiTaskDraft } from '../../api/types';
+import type { AiChatResponse, AiConversation, AiConversationSnapshot, AiMessage, AiOperationResultProjection, AiOperationRevertResponse, AiResultCard, AiTaskDraft, AiTimelineEvent } from '../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery, waitForAsync } from '../../test/renderWithQuery';
 import { AiWorkspace } from './AiWorkspace';
 import { approval, conversation, mealPlanApproval, qualityMetrics } from './aiWorkspaceTestFixtures';
@@ -88,13 +88,63 @@ function operationResultMessage(projection = operationProjection()): AiMessage {
   };
 }
 
+function assistantMessageForRun(
+  conversationId: string,
+  runId: string,
+  messageId = `message-${runId}`,
+  overrides: Partial<AiMessage> = {},
+): AiMessage {
+  return {
+    id: messageId,
+    conversation_id: conversationId,
+    role: 'assistant',
+    content: '',
+    content_type: 'parts',
+    parts: [],
+    run_id: runId,
+    status: 'running',
+    metadata: {},
+    created_at: '2026-05-30T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function timelineEvent(
+  sequence: number,
+  event_type: AiTimelineEvent['event_type'],
+  payload: Record<string, unknown>,
+  overrides: Partial<AiTimelineEvent> = {},
+): AiTimelineEvent {
+  const operation: AiTimelineEvent['operation'] =
+    event_type === 'part.delta'
+      ? 'delta'
+      : event_type === 'part.replaced'
+        ? 'replace'
+        : event_type === 'message.status'
+          ? 'status'
+          : event_type === 'run.terminal'
+            ? 'terminal'
+            : 'append';
+  return {
+    event_id: `event-${sequence}`,
+    conversation_id: 'conversation-1',
+    run_id: 'run-1',
+    message_id: 'message-1',
+    sequence,
+    event_type,
+    operation,
+    payload,
+    ...(event_type === 'run.terminal' ? { is_terminal: true } : {}),
+    ...overrides,
+  };
+}
+
 describe('AiWorkspace live sync and conversation migration', () => {
   it('replaces the matching local and query message part after the revert HTTP response', async () => {
     const initialMessage = operationResultMessage();
     vi.spyOn(api, 'getAiMessages')
       .mockResolvedValueOnce({ conversation_id: 'conversation-1', snapshot_sequence: 1, messages: [initialMessage] })
       .mockImplementation(() => new Promise(() => undefined));
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const revertedProjection = operationProjection({
       result_status: 'reverted',
       operation_status: 'reverted',
@@ -132,7 +182,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
     vi.spyOn(api, 'getAiMessages')
       .mockResolvedValueOnce([initialMessage])
       .mockImplementation(() => new Promise(() => undefined));
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const revertedProjection = operationProjection({
       result_status: 'reverted',
       operation_status: 'reverted',
@@ -206,49 +255,58 @@ describe('AiWorkspace live sync and conversation migration', () => {
     rendered.unmount();
   });
 
-  it('replaces an active-chat operation result through the existing message_part stream path', async () => {
+  it('replaces an active-chat operation result through the canonical timeline stream path', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let emitReplacement: (() => void) | null = null;
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'run-live-operation';
-      const baseEvent = {
-        message_id: 'message-live-operation',
-        conversation_id: 'conversation-1',
-        run_id: runId,
-      };
-      handlers?.onMessagePart?.({
-        ...baseEvent,
-        part: {
-          id: 'part-live-operation-available',
-          type: 'result_card',
-          card: {
-            id: 'card-live-operation',
-            type: 'operation_result',
-            title: '已收藏番茄炒蛋',
-            data: operationProjection() as unknown as AiResultCard['data'],
+      const assistant = assistantMessageForRun('conversation-1', runId, 'message-live-operation');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: runId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'part-live-operation',
+            type: 'result_card',
+            card: {
+              id: 'card-live-operation',
+              type: 'operation_result',
+              title: '已收藏番茄炒蛋',
+              data: operationProjection() as unknown as AiResultCard['data'],
+            },
           },
         },
-      });
-      emitReplacement = () => handlers?.onMessagePart?.({
-        ...baseEvent,
-        part: {
-          id: 'part-live-operation-reverted',
-          type: 'result_card',
-          card: {
-            id: 'card-live-operation',
-            type: 'operation_result',
-            title: '收藏已撤销',
-            data: operationProjection({
-              result_status: 'reverted',
-              operation_status: 'reverted',
-              execution_explanation: '已撤销自动收藏。',
-              revert_availability: 'reverted',
-              server_now: '2026-08-24T15:31:00+08:00',
-            }) as unknown as AiResultCard['data'],
+        { run_id: runId, message_id: assistant.id, part_id: 'part-live-operation' },
+      ));
+      emitReplacement = () => handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.replaced',
+        {
+          part: {
+            id: 'part-live-operation',
+            type: 'result_card',
+            card: {
+              id: 'card-live-operation',
+              type: 'operation_result',
+              title: '收藏已撤销',
+              data: operationProjection({
+                result_status: 'reverted',
+                operation_status: 'reverted',
+                execution_explanation: '已撤销自动收藏。',
+                revert_availability: 'reverted',
+                server_now: '2026-08-24T15:31:00+08:00',
+              }) as unknown as AiResultCard['data'],
+            },
           },
         },
-      });
+        { run_id: runId, message_id: assistant.id, part_id: 'part-live-operation' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -277,7 +335,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       server_now: '2026-08-24T10:30:00+08:00',
       revertible_until: '2026-08-24T11:00:00+08:00',
     }))]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -291,7 +348,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('keeps streamed local messages visible while the new conversation history query loads', async () => {
     vi.spyOn(api, 'getAiMessages').mockImplementation(() => new Promise(() => undefined));
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
@@ -336,17 +392,22 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('merges a pending local conversation into the server conversation before the stream settles', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-live-new',
-        conversation_id: 'conversation-server-new',
-        run_id: streamedRunId,
-        part_id: 'part-live-new',
-        delta: '你好，我正在整理。',
-      });
+      const assistant = assistantMessageForRun('conversation-server-new', streamedRunId, 'message-live-new');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-live-new', type: 'text', text: '你好，我正在整理。' } },
+        { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-new' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
 
@@ -387,26 +448,30 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('keeps appending streamed text after a pending conversation migrates to the server id', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let emitSecondDelta: (() => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-live-new',
-        conversation_id: 'conversation-server-new',
-        run_id: streamedRunId,
-        part_id: 'part-live-new',
-        delta: '配',
-      });
+      const assistant = assistantMessageForRun('conversation-server-new', streamedRunId, 'message-live-new');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-live-new', type: 'text', text: '配' } },
+        { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-new' },
+      ));
       emitSecondDelta = () => {
-        handlers?.onMessageDelta?.({
-          message_id: 'message-live-new',
-          conversation_id: 'conversation-server-new',
-          run_id: streamedRunId,
-          part_id: 'part-live-new',
-          delta: '菜建议已经整理好了。',
-        });
+        handlers?.onTimelineEvent?.(timelineEvent(
+          3,
+          'part.delta',
+          { delta: '菜建议已经整理好了。' },
+          { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-new' },
+        ));
       };
       return new Promise<AiChatResponse>(() => undefined);
     });
@@ -447,27 +512,31 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('replaces the migrated live assistant message when the final response arrives', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let emitSecondDelta: (() => void) | null = null;
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-live-new',
-        conversation_id: 'conversation-server-new',
-        run_id: streamedRunId,
-        part_id: 'part-live-new',
-        delta: '你好，',
-      });
+      const assistant = assistantMessageForRun('conversation-server-new', streamedRunId, 'message-final-new');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-live-new', type: 'text', text: '你好，' } },
+        { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-new' },
+      ));
       emitSecondDelta = () => {
-        handlers?.onMessageDelta?.({
-          message_id: 'message-live-new',
-          conversation_id: 'conversation-server-new',
-          run_id: streamedRunId,
-          part_id: 'part-live-new',
-          delta: '我是 Culina 的厨房助手。',
-        });
+        handlers?.onTimelineEvent?.(timelineEvent(
+          3,
+          'part.delta',
+          { delta: '我是 Culina 的厨房助手。' },
+          { conversation_id: 'conversation-server-new', run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-new' },
+        ));
       };
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
@@ -562,20 +631,25 @@ describe('AiWorkspace live sync and conversation migration', () => {
       }
       return [];
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let emitDelta: (() => void) | null = null;
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
+      const assistant = assistantMessageForRun('conversation-1', streamedRunId, 'message-final-original');
       emitDelta = () => {
-        handlers?.onMessageDelta?.({
-          message_id: 'message-streaming-original',
-          conversation_id: 'conversation-1',
-          run_id: streamedRunId,
-          part_id: 'part-streaming-original',
-          delta: '这是第一个会话的后台回复。',
-        });
+        handlers?.onTimelineEvent?.(timelineEvent(
+          1,
+          'message.created',
+          { message: assistant },
+          { run_id: streamedRunId, message_id: assistant.id },
+        ));
+        handlers?.onTimelineEvent?.(timelineEvent(
+          2,
+          'part.appended',
+          { part: { id: 'part-streaming-original', type: 'text', text: '这是第一个会话的后台回复。' } },
+          { run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming-original' },
+        ));
       };
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
@@ -673,18 +747,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
         created_at: '2026-05-30T00:00:01Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
-    vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([
-      {
-        id: 'event-live-remote',
-        run_id: 'run-live-remote',
-        type: 'skill',
-        internal_code: 'meal_plan.start',
-        user_message: '调用「餐食计划」技能',
-        status: 'running',
-        created_at: '2026-05-30T00:00:01Z',
-      },
-    ]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[runningConversation]} isLoading={false} />);
     await flushAsync();
@@ -696,19 +758,24 @@ describe('AiWorkspace live sync and conversation migration', () => {
     rendered.unmount();
   });
 
-  it('keeps server draft and result cards when a local stream copy has the same run id', async () => {
+  it('keeps server draft and result cards when a newer snapshot hydrates for the same run', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamedRunId = '';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? 'run-local-copy';
-      handlers?.onMessageDelta?.({
-        message_id: 'message-server-structural',
-        conversation_id: 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'text-local-stream',
-        delta: '我先整理菜谱草稿。',
-      });
+      const assistant = assistantMessageForRun('conversation-1', streamedRunId, 'message-server-structural');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'text-server-structural', type: 'text', text: '我先整理菜谱草稿。' } },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'text-server-structural' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
 
@@ -742,47 +809,51 @@ describe('AiWorkspace live sync and conversation migration', () => {
       created_at: '2026-05-30T00:00:00Z',
       updated_at: '2026-05-30T00:00:00Z',
     };
-    rendered.queryClient.setQueryData<AiMessage[]>(queryKeys.aiMessages('conversation-1'), [
-      {
-        id: 'message-server-structural',
-        conversation_id: 'conversation-1',
-        role: 'assistant',
-        content: '我先整理菜谱草稿。',
-        content_type: 'parts',
-        parts: [
-          { id: 'text-server-structural', type: 'text', text: '我先整理菜谱草稿。' },
-          { id: 'draft-part-server-structural', type: 'draft', draft },
-          { id: 'approval-part-server-structural', type: 'approval_request', approval: pending },
-          {
-            id: 'result-part-server-structural',
-            type: 'result_card',
-            card: {
-              id: 'result-card-server-structural',
-              type: 'operation_result',
-              title: '已创建菜谱',
-              data: {
-                ...operationProjection({
-                  draft_id: 'draft-server-structural',
-                  operation_id: 'operation-server-structural',
-                  execution_mode: 'manual_approval',
-                  execution_explanation: '已按你的确认创建菜谱。',
-                  revert_availability: 'unsupported',
-                  revertible_until: null,
-                }),
-                actionSummary: '番茄菜谱已写入菜谱库。',
-                entityCount: 1,
-                entityCountLabel: '1 道菜谱',
-                workspaceLabel: '菜谱库',
-              },
-            } as AiResultCard,
-          },
-        ],
-        run_id: streamedRunId,
-        status: 'waiting_approval',
-        metadata: {},
-        created_at: '2026-05-30T00:00:00Z',
-      },
-    ]);
+    rendered.queryClient.setQueryData<AiConversationSnapshot>(queryKeys.aiMessages('conversation-1'), {
+      conversation_id: 'conversation-1',
+      snapshot_sequence: 5,
+      messages: [
+        {
+          id: 'message-server-structural',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '我先整理菜谱草稿。',
+          content_type: 'parts',
+          parts: [
+            { id: 'text-server-structural', type: 'text', text: '我先整理菜谱草稿。' },
+            { id: 'draft-part-server-structural', type: 'draft', draft },
+            { id: 'approval-part-server-structural', type: 'approval_request', approval: pending },
+            {
+              id: 'result-part-server-structural',
+              type: 'result_card',
+              card: {
+                id: 'result-card-server-structural',
+                type: 'operation_result',
+                title: '已创建菜谱',
+                data: {
+                  ...operationProjection({
+                    draft_id: 'draft-server-structural',
+                    operation_id: 'operation-server-structural',
+                    execution_mode: 'manual_approval',
+                    execution_explanation: '已按你的确认创建菜谱。',
+                    revert_availability: 'unsupported',
+                    revertible_until: null,
+                  }),
+                  actionSummary: '番茄菜谱已写入菜谱库。',
+                  entityCount: 1,
+                  entityCountLabel: '1 道菜谱',
+                  workspaceLabel: '菜谱库',
+                },
+              } as AiResultCard,
+            },
+          ],
+          run_id: streamedRunId,
+          status: 'waiting_approval',
+          metadata: {},
+          created_at: '2026-05-30T00:00:00Z',
+        },
+      ],
+    });
     await flushAsync();
 
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
@@ -807,7 +878,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       last_message_at: '2026-05-30T00:02:00Z',
     };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[idleConversation, runningConversation]} isLoading={false} />);
     await flushAsync();
@@ -843,7 +913,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       last_message_at: '2026-05-30T00:01:00Z',
     };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(
       <AiWorkspace conversations={[waitingApprovalConversation, waitingInputConversation]} isLoading={false} />,
@@ -872,8 +941,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       last_message_at: '2026-05-30T00:02:00Z',
     };
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
-    vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[completedConversationWithStaleRun]} isLoading={false} />);
     await flushAsync();
@@ -881,29 +948,42 @@ describe('AiWorkspace live sync and conversation migration', () => {
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
     expect(desktopView.querySelectorAll('.ai-conversation-item.is-running')).toHaveLength(0);
     expect(desktopView.querySelectorAll('.ai-history-spinner')).toHaveLength(0);
-    expect(api.getAiRunEvents).not.toHaveBeenCalled();
     rendered.unmount();
   });
 
-  it('shows included approvals immediately when the streamed response settles', async () => {
+  it('shows embedded approvals immediately when the streamed response settles', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    const pendingApprovalsSpy = vi
-      .spyOn(api, 'getPendingAiApprovals')
-      .mockResolvedValueOnce([])
-      .mockImplementation(() => new Promise<AiApprovalRequest[]>(() => undefined));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onProgress?.({
-        id: 'progress-skill',
-        run_id: streamedRunId,
-        type: 'skill',
-        internal_code: 'meal_plan.start',
-        user_message: '调用「餐食计划」技能',
-        status: 'running',
-        created_at: '2026-05-30T00:00:00Z',
-      });
+      const assistant = assistantMessageForRun('conversation-1', streamedRunId, 'message-final');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-progress-skill',
+            type: 'run_activity',
+            activity: {
+              id: 'progress-skill',
+              run_id: streamedRunId,
+              type: 'skill',
+              internal_code: 'meal_plan.start',
+              user_message: '调用「餐食计划」技能',
+              status: 'running',
+              created_at: '2026-05-30T00:00:00Z',
+            },
+          },
+        },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-skill' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -916,6 +996,12 @@ describe('AiWorkspace live sync and conversation migration', () => {
     });
     await flushAsync();
     expect(rendered.container.textContent).not.toContain('确认创建菜谱');
+    const settledApproval = approval({
+      id: 'approval-streamed',
+      message_id: 'message-final',
+      run_id: streamedRunId,
+      title: '确认创建菜谱',
+    });
     await act(async () => {
       resolveStream?.({
         conversation_id: 'conversation-1',
@@ -925,9 +1011,12 @@ describe('AiWorkspace live sync and conversation migration', () => {
           role: 'assistant',
           content: '已生成确认表单。',
           content_type: 'parts',
-          parts: [{ id: 'part-final', type: 'text', text: '已生成确认表单。' }],
+          parts: [
+            { id: 'part-final', type: 'text', text: '已生成确认表单。' },
+            { id: 'approval-part-streamed', type: 'approval_request', approval: settledApproval },
+          ],
           run_id: streamedRunId,
-          status: 'completed',
+          status: 'waiting_approval',
           metadata: {},
           created_at: '2026-05-30T00:00:00Z',
         },
@@ -935,7 +1024,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
           id: streamedRunId,
           agent_key: 'meal_plan_agent',
           intent: 'meal_plan',
-          status: 'completed',
+          status: 'waiting_approval',
           model: 'rules',
           created_at: '2026-05-30T00:00:00Z',
         },
@@ -943,27 +1032,18 @@ describe('AiWorkspace live sync and conversation migration', () => {
         included: {
           result_cards: [],
           drafts: [],
-          approvals: [
-            approval({
-              id: 'approval-streamed',
-              message_id: 'message-final',
-              run_id: streamedRunId,
-              title: '确认创建菜谱',
-            }),
-          ],
+          approvals: [settledApproval],
         },
       });
     });
     await flushAsync();
     expect(rendered.container.textContent).toContain('已生成确认表单。');
     expect(rendered.container.textContent).toContain('确认创建菜谱');
-    expect(pendingApprovalsSpy).toHaveBeenCalled();
     rendered.unmount();
   });
 
   it('keeps streamed approvals locked until the draft stream settles', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     const pending = approval({
@@ -1007,23 +1087,31 @@ describe('AiWorkspace live sync and conversation migration', () => {
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
       pending.run_id = streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streamed-before-final',
-        conversation_id: 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'text-before-approval',
-        delta: '已生成确认表单。',
-      });
-      handlers?.onMessagePart?.({
-        message_id: 'message-streamed-before-final',
-        conversation_id: 'conversation-1',
-        run_id: streamedRunId,
-        part: {
-          id: 'approval-part-streamed-before-final',
-          type: 'approval_request',
-          approval: pending,
+      const assistant = assistantMessageForRun('conversation-1', streamedRunId, 'message-streamed-before-final');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'text-before-approval', type: 'text', text: '已生成确认表单。' } },
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'text-before-approval' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        {
+          part: {
+            id: 'approval-part-streamed-before-final',
+            type: 'approval_request',
+            approval: pending,
+          },
         },
-      });
+        { run_id: streamedRunId, message_id: assistant.id, part_id: 'approval-part-streamed-before-final' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -1088,14 +1176,17 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('keeps streamed draft approval parts when the final response includes activity parts', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
+    let builtDraft: AiTaskDraft | null = null;
+    let builtApproval: ReturnType<typeof mealPlanApproval> | null = null;
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-progressive');
       const draft: AiTaskDraft = {
         id: 'draft-progressive-meal',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
+        conversation_id: conversationId,
         message_id: 'message-progressive',
         run_id: streamedRunId,
         draft_type: 'meal_plan',
@@ -1113,29 +1204,38 @@ describe('AiWorkspace live sync and conversation migration', () => {
         created_at: '2026-05-30T00:00:00Z',
         updated_at: '2026-05-30T00:00:00Z',
       };
-      const progressiveApproval = mealPlanApproval();
-      handlers?.onMessagePart?.({
+      builtDraft = draft;
+      builtApproval = {
+        ...mealPlanApproval(),
+        id: 'approval-progressive-meal',
         message_id: 'message-progressive',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
         run_id: streamedRunId,
-        part: { id: 'draft-part-progressive-meal', type: 'draft', draft },
-      });
-      handlers?.onMessagePart?.({
-        message_id: 'message-progressive',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part: {
-          id: 'approval-part-progressive-meal',
-          type: 'approval_request',
-          approval: {
-            ...progressiveApproval,
-            id: 'approval-progressive-meal',
-            message_id: 'message-progressive',
-            run_id: streamedRunId,
-            draft_id: draft.id,
+        draft_id: draft.id,
+      };
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'draft-part-progressive-meal', type: 'draft', draft } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'draft-part-progressive-meal' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        {
+          part: {
+            id: 'approval-part-progressive-meal',
+            type: 'approval_request',
+            approval: builtApproval,
           },
         },
-      });
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'approval-part-progressive-meal' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -1152,7 +1252,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       resolveStream?.({
         conversation_id: 'conversation-1',
         message: {
-          id: 'message-final',
+          id: 'message-progressive',
           conversation_id: 'conversation-1',
           role: 'assistant',
           content: '我已生成第一版餐食计划草稿。',
@@ -1171,6 +1271,8 @@ describe('AiWorkspace live sync and conversation migration', () => {
                 created_at: '2026-05-30T00:00:00Z',
               },
             },
+            ...(builtDraft ? [{ id: 'draft-part-progressive-meal', type: 'draft' as const, draft: builtDraft }] : []),
+            ...(builtApproval ? [{ id: 'approval-part-progressive-meal', type: 'approval_request' as const, approval: builtApproval }] : []),
             { id: 'part-final-progressive', type: 'text', text: '我已生成第一版餐食计划草稿。' },
           ],
           run_id: streamedRunId,
@@ -1248,7 +1350,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
         created_at: '2026-05-30T00:00:00Z',
       },
     ]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'createAiInventoryOperationDraft').mockRejectedValue(new Error('库存批次已变化'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -1263,18 +1364,24 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('renders streamed assistant text before the final response arrives', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: payload.client_run_id,
-        part_id: 'part-streaming',
-        delta: '先推荐番茄鸡蛋面',
-      });
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-final');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-streaming', type: 'text', text: '先推荐番茄鸡蛋面' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -1320,17 +1427,23 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('deduplicates a completed remote reply against a local live stream copy with the same run id', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-live-race',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-live-race',
-        delta: '建议今晚做番茄鸡蛋面。',
-      });
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-final-race');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-live-race', type: 'text', text: '建议今晚做番茄鸡蛋面。' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-race' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
 
@@ -1343,20 +1456,24 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     await act(async () => {
-      rendered.queryClient.setQueryData(queryKeys.aiMessages('conversation-1'), [
-        {
-          id: 'message-final-race',
-          conversation_id: 'conversation-1',
-          role: 'assistant',
-          content: '建议今晚做番茄鸡蛋面。',
-          content_type: 'parts',
-          parts: [{ id: 'part-final-race', type: 'text', text: '建议今晚做番茄鸡蛋面。' }],
-          run_id: streamedRunId,
-          status: 'completed',
-          metadata: {},
-          created_at: '2026-05-30T00:00:01Z',
-        },
-      ]);
+      rendered.queryClient.setQueryData<AiConversationSnapshot>(queryKeys.aiMessages('conversation-1'), {
+        conversation_id: 'conversation-1',
+        snapshot_sequence: 3,
+        messages: [
+          {
+            id: 'message-final-race',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '建议今晚做番茄鸡蛋面。',
+            content_type: 'parts',
+            parts: [{ id: 'part-final-race', type: 'text', text: '建议今晚做番茄鸡蛋面。' }],
+            run_id: streamedRunId,
+            status: 'completed',
+            metadata: {},
+            created_at: '2026-05-30T00:00:01Z',
+          },
+        ],
+      });
     });
     await flushAsync();
 
@@ -1368,17 +1485,23 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('deduplicates a running remote live reply against a local stream copy with the same run id', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-live-running',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-live-running',
-        delta: '我正在生成食材档案草稿。',
-      });
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-live-running');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-live-running', type: 'text', text: '我正在生成食材档案草稿。' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-running' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
 
@@ -1391,20 +1514,24 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     await act(async () => {
-      rendered.queryClient.setQueryData(queryKeys.aiMessages('conversation-1'), [
-        {
-          id: 'message-live-running',
-          conversation_id: 'conversation-1',
-          role: 'assistant',
-          content: '我正在生成食材档案草稿。',
-          content_type: 'parts',
-          parts: [{ id: 'part-live-running', type: 'text', text: '我正在生成食材档案草稿。' }],
-          run_id: streamedRunId,
-          status: 'running',
-          metadata: { liveStreaming: true },
-          created_at: '2026-05-30T00:00:01Z',
-        },
-      ]);
+      rendered.queryClient.setQueryData<AiConversationSnapshot>(queryKeys.aiMessages('conversation-1'), {
+        conversation_id: 'conversation-1',
+        snapshot_sequence: 3,
+        messages: [
+          {
+            id: 'message-live-running',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '我正在生成食材档案草稿。',
+            content_type: 'parts',
+            parts: [{ id: 'part-live-running', type: 'text', text: '我正在生成食材档案草稿。' }],
+            run_id: streamedRunId,
+            status: 'running',
+            metadata: { liveStreaming: true },
+            created_at: '2026-05-30T00:00:01Z',
+          },
+        ],
+      });
     });
     await flushAsync();
 
@@ -1416,59 +1543,56 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('starts streamed assistant text on a new paragraph after progress events', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-streaming',
-        delta: '我先查一下库存。',
-      });
-      handlers?.onProgress?.({
-        id: 'progress-tool',
-        run_id: streamedRunId,
-        type: 'tool',
-        internal_code: 'inventory.read_available_items',
-        user_message: '调用「可用库存」',
-        status: 'completed',
-        created_at: '2026-05-30T00:00:00Z',
-      });
-      handlers?.onMessagePart?.({
-        message_id: 'message-streaming',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part: {
-          id: 'activity-progress-tool',
-          type: 'run_activity',
-          activity: {
-            id: 'progress-tool',
-            run_id: streamedRunId,
-            type: 'tool',
-            internal_code: 'inventory.read_available_items',
-            user_message: '调用「可用库存」',
-            status: 'completed',
-            created_at: '2026-05-30T00:00:00Z',
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-final');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-streaming', type: 'text', text: '我先查一下库存。' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-progress-tool',
+            type: 'run_activity',
+            activity: {
+              id: 'progress-tool',
+              run_id: streamedRunId,
+              type: 'tool',
+              internal_code: 'inventory.read_available_items',
+              user_message: '调用「可用库存」',
+              status: 'completed',
+              created_at: '2026-05-30T00:00:00Z',
+            },
           },
         },
-      });
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-streaming-after-progress',
-        delta: '库存看完了，',
-      });
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-streaming-after-progress',
-        delta: '推荐番茄鸡蛋面。',
-      });
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-tool' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        4,
+        'part.appended',
+        { part: { id: 'part-streaming-after-progress', type: 'text', text: '库存看完了，' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming-after-progress' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        5,
+        'part.delta',
+        { delta: '推荐番茄鸡蛋面。' },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming-after-progress' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -1520,52 +1644,50 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('keeps streamed text after progress events below the inline activity', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming-fragment',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-streaming-fragment',
-        delta: '我查',
-      });
-      handlers?.onProgress?.({
-        id: 'progress-tool-fragment',
-        run_id: streamedRunId,
-        type: 'tool',
-        internal_code: 'inventory.read_available_items',
-        user_message: '调用「可用库存」',
-        status: 'completed',
-        created_at: '2026-05-30T00:00:00Z',
-      });
-      handlers?.onMessagePart?.({
-        message_id: 'message-streaming-fragment',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part: {
-          id: 'activity-progress-tool-fragment',
-          type: 'run_activity',
-          activity: {
-            id: 'progress-tool-fragment',
-            run_id: streamedRunId,
-            type: 'tool',
-            internal_code: 'inventory.read_available_items',
-            user_message: '调用「可用库存」',
-            status: 'completed',
-            created_at: '2026-05-30T00:00:00Z',
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-final-fragment');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-streaming-fragment', type: 'text', text: '我查' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming-fragment' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-progress-tool-fragment',
+            type: 'run_activity',
+            activity: {
+              id: 'progress-tool-fragment',
+              run_id: streamedRunId,
+              type: 'tool',
+              internal_code: 'inventory.read_available_items',
+              user_message: '调用「可用库存」',
+              status: 'completed',
+              created_at: '2026-05-30T00:00:00Z',
+            },
           },
         },
-      });
-      handlers?.onMessageDelta?.({
-        message_id: 'message-streaming-fragment',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-streaming-fragment-after-progress',
-        delta: '到当前显示已过期的有 3 项。',
-      });
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-progress-tool-fragment' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        4,
+        'part.appended',
+        { part: { id: 'part-streaming-fragment-after-progress', type: 'text', text: '到当前显示已过期的有 3 项。' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-streaming-fragment-after-progress' },
+      ));
       return new Promise<AiChatResponse>((resolve) => {
         resolveStream = resolve;
       });
@@ -1615,37 +1737,45 @@ describe('AiWorkspace live sync and conversation migration', () => {
     rendered.unmount();
   });
 
-  it('keeps local streaming part order when a remote live snapshot has older activity order', async () => {
+  it('keeps canonical streaming part order when a lagging remote snapshot arrives with a lower sequence', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
-      handlers?.onMessageDelta?.({
-        message_id: 'message-live-order',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part_id: 'part-live-order-text',
-        delta: '我先把“白切鸡”整理成菜谱草稿。',
-      });
-      handlers?.onMessagePart?.({
-        message_id: 'message-live-order',
-        conversation_id: payload.conversation_id ?? 'conversation-1',
-        run_id: streamedRunId,
-        part: {
-          id: 'activity-script-running-new',
-          type: 'run_activity',
-          activity: {
-            id: 'script-running-new',
-            run_id: streamedRunId,
-            type: 'script',
-            internal_code: 'script.lint_recipe_draft',
-            user_message: '调用脚本「lint_recipe_draft」',
-            status: 'running',
-            created_at: '2026-05-30T00:00:02Z',
+      const conversationId = payload.conversation_id ?? 'conversation-1';
+      const assistant = assistantMessageForRun(conversationId, streamedRunId, 'message-live-order');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'part.appended',
+        { part: { id: 'part-live-order-text', type: 'text', text: '我先把“白切鸡”整理成菜谱草稿。' } },
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'part-live-order-text' },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        {
+          part: {
+            id: 'activity-script-running-new',
+            type: 'run_activity',
+            activity: {
+              id: 'script-running-new',
+              run_id: streamedRunId,
+              type: 'script',
+              internal_code: 'script.lint_recipe_draft',
+              user_message: '调用脚本「lint_recipe_draft」',
+              status: 'running',
+              created_at: '2026-05-30T00:00:02Z',
+            },
           },
         },
-      });
+        { conversation_id: conversationId, run_id: streamedRunId, message_id: assistant.id, part_id: 'activity-script-running-new' },
+      ));
       return new Promise<AiChatResponse>(() => undefined);
     });
 
@@ -1658,35 +1788,39 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     await act(async () => {
-      rendered.queryClient.setQueryData(queryKeys.aiMessages('conversation-1'), [
-        {
-          id: 'message-remote-live-order',
-          conversation_id: 'conversation-1',
-          role: 'assistant',
-          content: '我先把“白切鸡”整理成菜谱草稿。',
-          content_type: 'parts',
-          parts: [
-            {
-              id: 'activity-script-completed-old',
-              type: 'run_activity',
-              activity: {
-                id: 'script-running-new',
-                run_id: streamedRunId,
-                type: 'script',
-                internal_code: 'script.lint_recipe_draft',
-                user_message: '脚本「lint_recipe_draft」执行完成',
-                status: 'completed',
-                created_at: '2026-05-30T00:00:03Z',
+      rendered.queryClient.setQueryData<AiConversationSnapshot>(queryKeys.aiMessages('conversation-1'), {
+        conversation_id: 'conversation-1',
+        snapshot_sequence: 1,
+        messages: [
+          {
+            id: 'message-remote-live-order',
+            conversation_id: 'conversation-1',
+            role: 'assistant',
+            content: '我先把“白切鸡”整理成菜谱草稿。',
+            content_type: 'parts',
+            parts: [
+              {
+                id: 'activity-script-completed-old',
+                type: 'run_activity',
+                activity: {
+                  id: 'script-running-new',
+                  run_id: streamedRunId,
+                  type: 'script',
+                  internal_code: 'script.lint_recipe_draft',
+                  user_message: '脚本「lint_recipe_draft」执行完成',
+                  status: 'completed',
+                  created_at: '2026-05-30T00:00:03Z',
+                },
               },
-            },
-            { id: 'part-remote-live-order-text', type: 'text', text: '我先把“白切鸡”整理成菜谱草稿。' },
-          ],
-          run_id: streamedRunId,
-          status: 'running',
-          metadata: { liveStreaming: true },
-          created_at: '2026-05-30T00:00:01Z',
-        },
-      ]);
+              { id: 'part-remote-live-order-text', type: 'text', text: '我先把“白切鸡”整理成菜谱草稿。' },
+            ],
+            run_id: streamedRunId,
+            status: 'running',
+            metadata: { liveStreaming: true },
+            created_at: '2026-05-30T00:00:01Z',
+          },
+        ],
+      });
     });
     await flushAsync();
 
@@ -1758,7 +1892,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('sends and completes two different conversations concurrently', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const pending = new Map<string, (response: AiChatResponse) => void>();
     vi.spyOn(api, 'streamChatAi').mockImplementation((payload) => new Promise((resolve) => {
       pending.set(payload.conversation_id as string, resolve);
@@ -1782,7 +1915,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('keeps cancellation state isolated between two conversations', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const signals = new Map<string, AbortSignal>();
     const pending = new Map<string, (response: AiChatResponse) => void>();
     vi.spyOn(api, 'streamChatAi').mockImplementation((payload, handlers) => new Promise((resolve, reject) => {
@@ -1875,10 +2007,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       }
       return [];
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockImplementation(async (conversationId) => {
-      if (conversationId === 'conversation-b') return [pendingB];
-      return [];
-    });
     vi.spyOn(api, 'streamChatAi').mockImplementation(() => new Promise(() => undefined));
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(() => new Promise(() => undefined));
 
@@ -1928,7 +2056,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('marks the local assistant failed when startChat rejects with a non-abort error', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('AI 服务暂时不可用，请稍后重试。'));
 
     const rendered = await renderWithQuery(
@@ -1953,7 +2080,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       }
       return [];
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[shared, mine]} isLoading={false} />);
     await flushAsync();
     expect(rendered.container.textContent).toContain('该会话已取消公开');
@@ -1988,7 +2114,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       }
       return [];
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockImplementation((_payload, handlers) => new Promise((_resolve, reject) => {
       streamSignal = handlers?.signal;
       handlers?.signal?.addEventListener('abort', () => {
@@ -2013,7 +2138,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     rendered.unmount();
   });
 
-  it('attaches Live-Tail SSE from snapshot_sequence for an active running conversation without polling getAiRunEvents', async () => {
+  it('attaches Live-Tail SSE from snapshot_sequence for an active running conversation', async () => {
     const runningConversation: AiConversation = {
       ...conversation(),
       id: 'conv-live-tail',
@@ -2053,8 +2178,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
         },
       ],
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
-    const runEventsSpy = vi.spyOn(api, 'getAiRunEvents').mockResolvedValue([]);
     const tailSpy = vi.spyOn(api, 'streamAiConversationEvents').mockImplementation(async (_conversationId, options) => {
       options?.onOpen?.();
       options?.onTimelineEvent?.({
@@ -2092,7 +2215,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
     await flushAsync();
 
-    expect(runEventsSpy).not.toHaveBeenCalled();
     expect(tailSpy).toHaveBeenCalledWith(
       'conv-live-tail',
       expect.objectContaining({ afterSequence: 3, follow: true }),
@@ -2107,7 +2229,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       snapshot_sequence: 0,
       messages: [],
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'run-handoff';
       handlers?.onTimelineEvent?.({
@@ -2264,7 +2385,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
         },
       ],
     });
-    const getApprovalsSpy = vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     vi.spyOn(api, 'streamAiConversationEvents').mockImplementation(async (_conversationId, options) => {
       options?.onOpen?.();
       options?.onTimelineEvent?.({
@@ -2290,9 +2410,8 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
     await flushAsync();
 
-    // Settled Live-Tail refreshes both messages and pending approvals caches.
+    // Settled Live-Tail refreshes the canonical messages snapshot cache.
     expect(getMessagesSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
-    expect(getApprovalsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
 
     // Rerender with updated conversation status from aiConversations refresh: send button must not remain stuck on abort.
     const waitingConversation: AiConversation = {
@@ -2307,7 +2426,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     rendered.unmount();
   });
 
-  it('refreshes messages and pending approvals when another device transitions a waiting conversation directly to completed', async () => {
+  it('refreshes messages when another device transitions a waiting conversation directly to completed', async () => {
     const waitingConversation: AiConversation = {
       ...conversation(),
       id: 'conv-cross-device',
@@ -2319,12 +2438,10 @@ describe('AiWorkspace live sync and conversation migration', () => {
       snapshot_sequence: 4,
       messages: [],
     });
-    const getApprovalsSpy = vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[waitingConversation]} isLoading={false} />);
     await flushAsync();
     const initialMessageCalls = getMessagesSpy.mock.calls.length;
-    const initialApprovalCalls = getApprovalsSpy.mock.calls.length;
 
     const completedConversation: AiConversation = {
       ...waitingConversation,
@@ -2337,7 +2454,121 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     expect(getMessagesSpy.mock.calls.length).toBeGreaterThan(initialMessageCalls);
-    expect(getApprovalsSpy.mock.calls.length).toBeGreaterThan(initialApprovalCalls);
+    rendered.unmount();
+  });
+
+  it('keeps a newly-created pending conversation visible in history after user message.created deduplicates optimistic input', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      const runId = payload.client_run_id ?? 'run-new-sidebar';
+      const userMsg: AiMessage = {
+        id: 'server-user-sidebar',
+        conversation_id: 'conv-server-sidebar',
+        role: 'user',
+        content: '帮我安排周末菜谱',
+        content_type: 'text',
+        parts: [{ id: 'u-p', type: 'text', text: '帮我安排周末菜谱' }],
+        status: 'completed',
+        metadata: {},
+        client_message_id: payload.client_message_id,
+        created_at: '2026-05-30T00:00:00Z',
+        timeline_position: 1,
+      };
+      const assistant = assistantMessageForRun('conv-server-sidebar', runId, 'server-asst-sidebar', { timeline_position: 2 });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: userMsg },
+        { conversation_id: 'conv-server-sidebar', run_id: null, message_id: userMsg.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conv-server-sidebar', run_id: runId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        { part: { id: 'p-1', type: 'text', text: '好的，我先看看库存。' } },
+        { conversation_id: 'conv-server-sidebar', run_id: runId, message_id: assistant.id, part_id: 'p-1' },
+      ));
+      return new Promise<AiChatResponse>(() => undefined);
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+    changeInput(rendered.container.querySelector<HTMLTextAreaElement>('textarea.text-input') as HTMLTextAreaElement, '帮我安排周末菜谱');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
+    const historyItems = Array.from(desktopView.querySelectorAll('.ai-conversation-item'));
+    expect(historyItems).toHaveLength(1);
+    expect(historyItems[0]?.textContent).toContain('帮我安排周末菜谱');
+    expect(desktopView.textContent).toContain('好的，我先看看库存。');
+    rendered.unmount();
+  });
+
+  it('cancels a newly-created pending conversation cleanly and migrates it to the real conversation scope', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    let streamedRunId = '';
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      streamedRunId = payload.client_run_id ?? 'run-new-cancel';
+      const assistant = assistantMessageForRun('conv-new-cancel', streamedRunId, 'msg-asst-cancel');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conv-new-cancel', run_id: streamedRunId, message_id: assistant.id },
+      ));
+      return new Promise<AiChatResponse>((_resolve, reject) => {
+        handlers?.signal?.addEventListener('abort', () => {
+          reject(new Error('BodyStreamBuffer was aborted'));
+        });
+      });
+    });
+    vi.spyOn(aiApi, 'cancelAiRun').mockImplementation(async (runId) => ({
+      outcome: 'cancelled',
+      request: { run_id: runId, status: 'applied', requested_at: '2026-05-30T00:00:01Z' },
+      run: {
+        id: runId,
+        agent_key: 'workspace_orchestrator',
+        intent: 'general_chat',
+        status: 'cancelled',
+        model: 'fake',
+        created_at: '2026-05-30T00:00:00Z',
+      },
+      events: [{
+        id: 'evt-cancel-new',
+        run_id: runId,
+        type: 'cancel',
+        internal_code: 'user_cancel',
+        user_message: '已取消这次任务',
+        status: 'cancelled',
+        created_at: '2026-05-30T00:00:01Z',
+      }],
+    }));
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+    changeInput(rendered.container.querySelector<HTMLTextAreaElement>('textarea.text-input') as HTMLTextAreaElement, '取消测试');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-send-button')?.click();
+    });
+    await flushAsync();
+
+    const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
+    expect(desktopView.textContent).toContain('已取消这次任务');
+    expect(desktopView.querySelector<HTMLButtonElement>('.ai-send-button')?.getAttribute('aria-label')).toBe('发送消息');
+    expect(desktopView.textContent).not.toContain('消息发送失败');
     rendered.unmount();
   });
 });

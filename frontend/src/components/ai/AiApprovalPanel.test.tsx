@@ -579,35 +579,6 @@ describe('ApprovalPanel', () => {
           created_at: '2026-05-30T00:00:00Z',
         }}
         user={{ id: 'user-1', username: 'me', display_name: '我', avatar_seed: 'seed', avatar_image: null }}
-        runEvents={[
-          {
-            id: 'progress-start',
-            run_id: 'run-waiting',
-            type: 'skill',
-            internal_code: 'shopping_list.start',
-            user_message: '调用「购物清单」技能',
-            status: 'running',
-            created_at: '2026-05-30T00:00:00Z',
-          },
-          {
-            id: 'progress-tool-waiting',
-            run_id: 'run-waiting',
-            type: 'tool',
-            internal_code: 'human.request_input',
-            user_message: '等待用户补充信息',
-            status: 'waiting',
-            created_at: '2026-05-30T00:00:01Z',
-          },
-          {
-            id: 'progress-skill-waiting',
-            run_id: 'run-waiting',
-            type: 'skill',
-            internal_code: 'shopping_list.waiting_clarification',
-            user_message: '购物清单等待补充信息',
-            status: 'waiting',
-            created_at: '2026-05-30T00:00:02Z',
-          },
-        ]}
         onApprovalDecision={() => undefined}
       />,
     );

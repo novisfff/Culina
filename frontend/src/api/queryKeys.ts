@@ -193,7 +193,6 @@ export const queryKeys = {
   aiRunTraceTree: (runId: string | null) => ['ai-run-trace-tree', runId] as const,
   aiRunLlmExchanges: (runId: string | null, includePayload = true) => ['ai-run-llm-exchanges', runId, includePayload] as const,
   aiRunLlmExchange: (runId: string | null, exchangeId: string | null) => ['ai-run-llm-exchange', runId, exchangeId] as const,
-  aiPendingApprovals: (conversationId: string | null) => ['ai-pending-approvals', conversationId] as const,
   modelUsageRoot,
   familyModelSettingsRoot,
   familyModelSettings: (familyId: string) => [...familyModelSettingsRoot(familyId), 'settings'] as const,

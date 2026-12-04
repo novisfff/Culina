@@ -43,7 +43,6 @@ describe('AiWorkspace attachments', () => {
 
     try {
       vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-      vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
       vi.spyOn(api, 'uploadMedia').mockResolvedValue({
         id: 'media-image-1',
         name: 'fridge.png',
@@ -148,7 +147,6 @@ describe('AiWorkspace attachments', () => {
 
     try {
       vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-      vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
       vi.spyOn(api, 'uploadMedia').mockResolvedValue({
         id: 'media-image-new',
         name: 'receipt.png',

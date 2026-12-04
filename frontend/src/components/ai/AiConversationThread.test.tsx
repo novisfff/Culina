@@ -81,21 +81,30 @@ function operationMessage(projectionOverrides: Partial<AiOperationResultProjecti
 
 describe('MessageBubble operation result replacement', () => {
   it('removes the draft placeholder when auto-execution produces its result card', async () => {
+    const baseMessage = operationMessage();
     const rendered = await renderWithQuery(
       <MessageBubble
-        message={{ ...operationMessage(), status: 'running' }}
+        message={{
+          ...baseMessage,
+          status: 'running',
+          parts: [
+            {
+              id: 'part-auto-execution-draft',
+              type: 'run_activity',
+              activity: {
+                id: 'event-auto-execution-draft',
+                run_id: 'run-operation-result',
+                type: 'tool',
+                internal_code: 'food_profile.create_draft',
+                user_message: '生成「食物资料确认表单」',
+                status: 'completed',
+                created_at: '2026-08-24T15:29:59+08:00',
+              },
+            },
+            ...baseMessage.parts,
+          ],
+        }}
         user={testUser}
-        runEvents={[
-          {
-            id: 'event-auto-execution-draft',
-            run_id: 'run-operation-result',
-            type: 'tool',
-            internal_code: 'food_profile.create_draft',
-            user_message: '生成「食物资料确认表单」',
-            status: 'completed',
-            created_at: '2026-08-24T15:29:59+08:00',
-          },
-        ]}
         onApprovalDecision={() => undefined}
       />,
     );
@@ -384,24 +393,28 @@ describe('MessageBubble footer and media rendering', () => {
           role: 'assistant',
           content: '已创建白切鸡，接下来继续整理第二份菜谱。',
           content_type: 'parts',
-          parts: [{ id: 'part-completed-but-active-run', type: 'text', text: '已创建白切鸡，接下来继续整理第二份菜谱。' }],
+          parts: [
+            { id: 'part-completed-but-active-run', type: 'text', text: '已创建白切鸡，接下来继续整理第二份菜谱。' },
+            {
+              id: 'part-completed-draft',
+              type: 'run_activity',
+              activity: {
+                id: 'event-completed-draft',
+                run_id: 'run-still-streaming',
+                type: 'tool',
+                internal_code: 'recipe.create_draft',
+                user_message: '生成「菜谱确认表单」',
+                status: 'completed',
+                created_at: '2026-05-30T00:00:01Z',
+              },
+            },
+          ],
           run_id: 'run-still-streaming',
           status: 'completed',
           metadata: {},
           created_at: '2026-05-30T00:00:00Z',
         }}
         user={{ id: 'user-1', username: 'me', display_name: '我', avatar_seed: 'seed', avatar_image: null }}
-        runEvents={[
-          {
-            id: 'event-completed-draft',
-            run_id: 'run-still-streaming',
-            type: 'tool',
-            internal_code: 'recipe.create_draft',
-            user_message: '生成「菜谱确认表单」',
-            status: 'completed',
-            created_at: '2026-05-30T00:00:01Z',
-          },
-        ]}
         isAssistantResponseActive
         onApprovalDecision={() => undefined}
       />,
@@ -421,24 +434,28 @@ describe('MessageBubble footer and media rendering', () => {
           role: 'assistant',
           content: '接下来继续整理第二份菜谱。',
           content_type: 'parts',
-          parts: [{ id: 'part-active-run-event', type: 'text', text: '接下来继续整理第二份菜谱。' }],
+          parts: [
+            { id: 'part-active-run-event', type: 'text', text: '接下来继续整理第二份菜谱。' },
+            {
+              id: 'part-running-draft',
+              type: 'run_activity',
+              activity: {
+                id: 'event-running-draft',
+                run_id: 'run-active-event',
+                type: 'tool',
+                internal_code: 'recipe.create_draft',
+                user_message: '生成「菜谱确认表单」',
+                status: 'running',
+                created_at: '2026-05-30T00:00:01Z',
+              },
+            },
+          ],
           run_id: 'run-active-event',
           status: 'completed',
           metadata: {},
           created_at: '2026-05-30T00:00:00Z',
         }}
         user={{ id: 'user-1', username: 'me', display_name: '我', avatar_seed: 'seed', avatar_image: null }}
-        runEvents={[
-          {
-            id: 'event-running-draft',
-            run_id: 'run-active-event',
-            type: 'tool',
-            internal_code: 'recipe.create_draft',
-            user_message: '生成「菜谱确认表单」',
-            status: 'running',
-            created_at: '2026-05-30T00:00:01Z',
-          },
-        ]}
         onApprovalDecision={() => undefined}
       />,
     );
@@ -712,34 +729,6 @@ describe('MessageBubble human input rendering', () => {
 });
 
 describe('MessageBubble run activity rendering', () => {
-  it('does not derive visible activity from an unsequenced run-event stream', async () => {
-    const rendered = await renderWithQuery(
-      <MessageBubble
-        message={{
-          ...operationMessage(),
-          id: 'message-unsequenced',
-          run_id: 'run-unsequenced',
-          content: '已完成处理。',
-          parts: [{ id: 'text-unsequenced', type: 'text', text: '已完成处理。' }],
-        }}
-        user={testUser}
-        runEvents={[{
-          id: 'legacy-run-event',
-          run_id: 'run-unsequenced',
-          type: 'tool',
-          internal_code: 'legacy.lookup',
-          user_message: '旧事件不应进入消息正文',
-          status: 'completed',
-          created_at: '2026-08-24T15:29:59+08:00',
-        }]}
-        onApprovalDecision={() => undefined}
-      />,
-    );
-
-    expect(rendered.container.querySelector('.ai-run-activity')).toBeNull();
-    rendered.unmount();
-  });
-
   it('keeps persisted cards in their durable order when historical run events hydrate', async () => {
     const rendered = await renderWithQuery(
       <MessageBubble
@@ -830,7 +819,7 @@ describe('MessageBubble run activity rendering', () => {
       },
       submitted_values: {},
     });
-    const renderMessage = (parts: Parameters<typeof MessageBubble>[0]['message']['parts'], runEvents = [] as Parameters<typeof MessageBubble>[0]['runEvents']) => (
+    const renderMessage = (parts: Parameters<typeof MessageBubble>[0]['message']['parts']) => (
       <MessageBubble
         message={{
           id: 'message-append-only',
@@ -845,7 +834,6 @@ describe('MessageBubble run activity rendering', () => {
           created_at: '2026-05-30T00:00:00Z',
         }}
         user={testUser}
-        runEvents={runEvents}
         isLatestAssistant
         onApprovalDecision={() => undefined}
         onHumanInputResponse={vi.fn().mockResolvedValue(undefined)}
@@ -942,7 +930,7 @@ describe('MessageBubble run activity rendering', () => {
       status: 'completed',
       created_at: '2026-05-30T00:00:04Z',
     } as const;
-    const renderMessage = (parts: Parameters<typeof MessageBubble>[0]['message']['parts'], runEvents = [] as Parameters<typeof MessageBubble>[0]['runEvents']) => (
+    const renderMessage = (parts: Parameters<typeof MessageBubble>[0]['message']['parts']) => (
       <MessageBubble
         message={{
           id: 'message-dedup',
@@ -957,7 +945,6 @@ describe('MessageBubble run activity rendering', () => {
           created_at: '2026-05-30T00:00:00Z',
         }}
         user={testUser}
-        runEvents={runEvents}
         onApprovalDecision={() => undefined}
       />
     );
@@ -1059,7 +1046,6 @@ describe('MessageBubble run activity rendering', () => {
           created_at: '2026-05-30T00:00:00Z',
         }}
         user={testUser}
-        runEvents={[]}
         onApprovalDecision={() => undefined}
       />
     );

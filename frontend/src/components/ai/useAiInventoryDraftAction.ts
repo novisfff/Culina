@@ -26,10 +26,10 @@ const ACTION_LABELS: Record<AiInventoryCardAction, string> = {
 };
 
 export function useAiInventoryDraftAction({
-  setLocalMessages,
+  onMessageUpdated,
   setFeedback,
 }: {
-  setLocalMessages: Dispatch<SetStateAction<AiMessage[]>>;
+  onMessageUpdated: (message: AiMessage) => void;
   setFeedback: Dispatch<SetStateAction<string>>;
 }) {
   const queryClient = useQueryClient();
@@ -46,11 +46,8 @@ export function useAiInventoryDraftAction({
         (snapshot) => updateAiConversationSnapshot(snapshot, (items) =>
           items.map((item) => (item.id === updatedMessage.id ? updatedMessage : item))),
       );
-      setLocalMessages((items) => items.map((item) => (item.id === updatedMessage.id ? updatedMessage : item)));
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(updatedMessage.conversation_id) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations }),
-      ]);
+      onMessageUpdated(updatedMessage);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
       setFeedback(`${payload.item.name}的${ACTION_LABELS[payload.action]}草稿已生成，请确认后执行`);
     },
     onError: (reason, payload) => {

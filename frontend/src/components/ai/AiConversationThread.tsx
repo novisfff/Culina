@@ -176,13 +176,21 @@ function isUnfinishedAssistantMessage(message: AiMessage) {
     || message.parts.some((part) => isPendingApprovalPart(part) || isPendingHumanInputPart(part));
 }
 
-function hasActiveRunEvent(runEvents: AiRunEvent[]) {
-  return runEvents.some((event) => isActiveRunStatus(event.status));
+function hasActiveRunActivityPart(message: AiMessage) {
+  return message.parts.some((part) => (
+    part.type === 'run_activity' && part.activity ? isActiveRunStatus(part.activity.status) : false
+  ));
 }
 
-function isMessageFooterReady(message: AiMessage, isAssistantResponseActive: boolean, runEvents: AiRunEvent[]) {
+function hasActiveDraftActivityPart(message: AiMessage) {
+  return message.parts.some((part) => (
+    part.type === 'run_activity' && part.activity ? isDraftToolEvent(part.activity) : false
+  ));
+}
+
+function isMessageFooterReady(message: AiMessage, isAssistantResponseActive: boolean) {
   if (message.role === 'user') return true;
-  if (isAssistantResponseActive || hasActiveRunEvent(runEvents)) return false;
+  if (isAssistantResponseActive || hasActiveRunActivityPart(message)) return false;
   return !isUnfinishedAssistantMessage(message);
 }
 
@@ -433,7 +441,6 @@ export const MessageBubble = memo(function MessageBubble({
   foods = [],
   ingredients = [],
   resourceOptionLoader,
-  runEvents = [],
   isThinking = false,
   isLatestAssistant = false,
   isAssistantResponseActive = false,
@@ -456,7 +463,6 @@ export const MessageBubble = memo(function MessageBubble({
   foods?: Food[];
   ingredients?: Ingredient[];
   resourceOptionLoader?: AiResourceOptionLoader;
-  runEvents?: AiRunEvent[];
   isThinking?: boolean;
   isLatestAssistant?: boolean;
   isAssistantResponseActive?: boolean;
@@ -499,11 +505,11 @@ export const MessageBubble = memo(function MessageBubble({
   const hasLiveReasoningPart = isAssistantRunning && displayParts.some(
     (part) => part.type === 'reasoning' && Boolean(part.text?.trim()) && part.status !== 'done',
   );
-  const isGeneratingDraft = !isUser && message.status === 'running' && runEvents.some(isDraftToolEvent) && !hasDraftOutcome(message);
+  const isGeneratingDraft = !isUser && message.status === 'running' && hasActiveDraftActivityPart(message) && !hasDraftOutcome(message);
   const hasPendingApprovalPart = message.parts.some(isPendingApprovalPart);
   const hasPendingHumanInputRequest = message.parts.some(isPendingHumanInputPart);
   const hasPendingInteractivePart = hasPendingApprovalPart || (hasPendingHumanInputRequest && !isThinking);
-  const hasSpecificProgressCue = hasActiveRunEvent(runEvents) || isGeneratingDraft || hasPendingInteractivePart || hasLiveReasoningPart;
+  const hasSpecificProgressCue = hasActiveRunActivityPart(message) || isGeneratingDraft || hasPendingInteractivePart || hasLiveReasoningPart;
   const shouldShowThinking =
     !isUser
     && !hasSpecificProgressCue
@@ -516,7 +522,7 @@ export const MessageBubble = memo(function MessageBubble({
 
   const [messageCopied, setMessageCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
-  const showFooter = isMessageFooterReady(message, isAssistantResponseActive, runEvents);
+  const showFooter = isMessageFooterReady(message, isAssistantResponseActive);
 
   useEffect(() => () => {
     if (copyTimerRef.current !== null) {

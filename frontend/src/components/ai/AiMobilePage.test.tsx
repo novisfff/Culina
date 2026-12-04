@@ -52,8 +52,6 @@ describe('AiMobilePage viewport', () => {
           currentUser={null}
           resourceOptionLoader={async () => []}
           messages={[]}
-          runEventsById={{}}
-          streamProgress={[]}
           thinkingRunIds={new Set()}
           thinkingMessageIds={new Set()}
           activeAssistantRunId={null}

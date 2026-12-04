@@ -4,7 +4,6 @@ import { invalidateAfterAiApprovalSettled, invalidateAfterAiMessageSent, invalid
 import { api, isApiError } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import type {
-  AiApprovalRequest,
   AiChatAttachment,
   AiChatResponse,
   AiConversation,
@@ -47,25 +46,13 @@ import { AiWorkspaceRoute } from './AiWorkspaceRoute';
 import { AiDebugHost } from './views/AiDebugHost';
 import { loadAiDebug } from './entries';
 import {
-  mergePendingApprovalsIntoMessages,
-  normalizeStreamEventForFinalRun,
-  attachIncludedApprovalsToMessage,
-  createLocalAssistantMessage,
-  appendDeltaToMessageParts,
-  messageTextFromParts,
   isPendingHumanInputPart,
   hasOutputAfterHumanInputRequest,
-  mergeRemoteAndLocalMessage,
-  messagePartKey,
-  mergeMessagePart,
   hasSuccessfulOperationResult,
   collectSettledOperationCardCacheScopes,
   collectSettledOperationCards,
   settledOperationResultInvalidationKey,
-  isSuccessfulOperationResultCard,
-  preferredRunActivityEvent,
   resolveMessageBubbleState,
-  runActivityCollapseKey,
   updateAiConversationSnapshot,
 } from './aiWorkspaceHelpers';
 import { useAiConversationLiveSync } from './useAiConversationLiveSync';
@@ -81,13 +68,7 @@ import { useAiThinkingState } from './useAiThinkingState';
 import { useAiRunCancellation } from '../../hooks/useAiRunCancellation';
 import { aiThreadAutoScrollKey, latestUserMessageScrollKey, useAiThreadAutoScroll } from './useAiThreadAutoScroll';
 import { useAiSidebarState } from './useAiSidebarState';
-import {
-  applyAiTimelineEvent,
-  createAiTimelineState,
-  mergeAiTimelineReplay,
-  selectAiTimelineMessages,
-  type AiTimelineState,
-} from './aiTimelineReducer';
+import { useAiTimelineStore } from './useAiTimelineStore';
 
 const LazyAiDebugEntry = lazy(loadAiDebug);
 type AiWorkspaceProps = {
@@ -141,13 +122,8 @@ function usePhoneViewportFallback(controlledValue: boolean | undefined) {
   return controlledValue ?? matched;
 }
 
-function getLocalPendingRunId(conversationKey: string, messages: AiMessage[]) {
-  return messages.find((message) => message.role === 'assistant' && message.run_id)?.run_id
-    ?? conversationKey.replace(/^pending-conversation-/, '');
-}
-
-function hasRenderableMessageContent(message: AiMessage) {
-  return Boolean(message.content?.trim()) || message.parts.some((part) => part.type !== 'text' || Boolean(part.text?.trim()));
+function getLocalPendingRunId(conversationKey: string) {
+  return conversationKey.replace(/^pending-conversation-/, '');
 }
 
 function isActiveStreamProgressStatus(status: AiRunEvent['status']) {
@@ -155,7 +131,7 @@ function isActiveStreamProgressStatus(status: AiRunEvent['status']) {
 }
 
 function isUnfinishedConversationStatus(status: string | null | undefined) {
-  return ['pending', 'running', 'waiting_approval', 'waiting_input'].includes((status ?? '').toLowerCase());
+  return ['pending', 'running', 'cancelling', 'waiting_approval', 'waiting_input'].includes((status ?? '').toLowerCase());
 }
 
 function isCompletedToolProgress(event: AiRunEvent) {
@@ -163,7 +139,9 @@ function isCompletedToolProgress(event: AiRunEvent) {
 }
 
 function shouldStopThinkingForPart(part: AiMessagePart) {
-  if (part.type === 'draft' || part.type === 'approval_request') return true;
+  if (part.type === 'draft' || part.type === 'reasoning') return true;
+  if (part.type === 'approval_request') return part.approval?.status === 'pending';
+  if (part.type === 'text') return Boolean(part.text?.trim());
   if (part.type === 'human_input_request') return isPendingHumanInputPart(part);
   return part.type === 'run_activity' && part.activity ? isActiveStreamProgressStatus(part.activity.status) : false;
 }
@@ -181,27 +159,6 @@ function isApprovalDecisionSettledPart(part: AiMessagePart, approvalId: string) 
   if (!data || typeof data !== 'object' || (!('approvalId' in data) && !('approval_id' in data))) return false;
   const record = data as { approvalId?: unknown; approval_id?: unknown };
   return String(record.approvalId ?? record.approval_id ?? '') === approvalId;
-}
-
-function collectSettledApprovalIds(messages: AiMessage[]) {
-  const settledApprovalIds = new Set<string>();
-  for (const message of messages) {
-    for (const part of message.parts) {
-      if (part.approval?.id && part.approval.status !== 'pending') {
-        settledApprovalIds.add(part.approval.id);
-      }
-      if (part.type === 'result_card' && part.card?.type === 'operation_result') {
-        const data = part.card.data;
-        const approvalId = data && typeof data === 'object' && ('approvalId' in data || 'approval_id' in data)
-          ? String((data as { approvalId?: unknown; approval_id?: unknown }).approvalId
-            ?? (data as { approval_id?: unknown }).approval_id
-            ?? '')
-          : '';
-        if (approvalId) settledApprovalIds.add(approvalId);
-      }
-    }
-  }
-  return settledApprovalIds;
 }
 
 export function AiWorkspace({
@@ -239,11 +196,89 @@ export function AiWorkspace({
   const attachmentState = useAiAttachmentState(composerScopeKey);
   const moveAttachmentScope = attachmentState.moveScope;
   const clearAttachmentScope = attachmentState.clearScope;
-  const [localMessagesByConversationKey, setLocalMessagesByConversationKey] = useState<Record<string, AiMessage[]>>({});
-  const [timelineByConversationId, setTimelineByConversationId] = useState<Record<string, AiTimelineState>>({});
-  const timelineByConversationRef = useRef<Record<string, AiTimelineState>>({});
-  const replayingTimelineConversationRef = useRef<Set<string>>(new Set());
-  const [runEventsById, setRunEventsById] = useState<Record<string, AiRunEvent[]>>({});
+  const [cancellationTargetRunId, setCancellationTargetRunId] = useState<string | null>(null);
+  const [handedOffLiveTail, setHandedOffLiveTail] = useState<{
+    conversationId: string;
+    runId: string | null;
+    handoffSequence: number;
+    baselineStatus: string | null;
+    baselineLastMessageAt: string | null;
+  } | null>(null);
+  const [handoffTokensByConversationId, setHandoffTokensByConversationId] = useState<Record<string, number>>({});
+  const [useLiveTailFallbackPolling, setUseLiveTailFallbackPolling] = useState(false);
+  const [activeStreamRunIdsByConversationKey, setActiveStreamRunIdsByConversationKey] = useState<Record<string, string>>({});
+  const chatAbortByRunIdRef = useRef<Record<string, AbortController>>({});
+  const clearingInaccessibleConversationRef = useRef<string | null>(null);
+  const { thinkingRunIds, startThinking, stopThinking } = useAiThinkingState();
+  const invalidatedOperationCacheKeysRef = useRef<Set<string>>(new Set());
+  const invalidateSettledOperationBusinessScopes = useCallback((
+    conversationId: string,
+    card: AiResultCard | null | undefined,
+  ) => {
+    if (!card) return;
+    const businessScopes = collectSettledOperationCardCacheScopes(card).filter(
+      (scope) => scope !== 'ai_conversation',
+    );
+    if (businessScopes.length === 0) return;
+    const key = settledOperationResultInvalidationKey(card, businessScopes);
+    if (invalidatedOperationCacheKeysRef.current.has(key)) return;
+    invalidatedOperationCacheKeysRef.current.add(key);
+    void invalidateAfterAiOperationSettled(queryClient, {
+      conversationId,
+      cacheScopes: businessScopes,
+    });
+  }, [queryClient]);
+  const handleTimelineEventSideEffect = useCallback((event: AiTimelineEvent) => {
+    const conversationId = event.conversation_id;
+    const eventPart = event.payload?.part;
+    if (eventPart && typeof eventPart === 'object' && !Array.isArray(eventPart)) {
+      const part = eventPart as AiMessagePart;
+      if (part.type === 'result_card') {
+        invalidateSettledOperationBusinessScopes(conversationId, part.card);
+      }
+      if (event.run_id && (event.event_type === 'part.appended' || event.event_type === 'part.replaced')) {
+        if (shouldStopThinkingForPart(part)) {
+          stopThinking(event.run_id);
+        } else if (shouldStartThinkingAfterPart(part)) {
+          startThinking(event.run_id);
+        }
+      }
+    }
+    if (event.run_id && (event.event_type === 'part.delta' || event.event_type === 'run.terminal')) {
+      stopThinking(event.run_id);
+    }
+    const statusPayload = event.event_type === 'message.status' && typeof event.payload?.status === 'string'
+      ? event.payload.status.toLowerCase()
+      : '';
+    const isSettledStatusEvent = Boolean(
+      statusPayload && !['pending', 'running', 'cancelling'].includes(statusPayload),
+    );
+    if (event.event_type === 'run.terminal' || event.is_terminal || isSettledStatusEvent) {
+      if (event.run_id) {
+        stopThinking(event.run_id);
+      }
+      setHandedOffLiveTail((current) => (
+        current && current.conversationId === conversationId ? null : current
+      ));
+    }
+  }, [invalidateSettledOperationBusinessScopes, startThinking, stopThinking]);
+  const handleReplayFallbackRefetch = useCallback((conversationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+  }, [queryClient]);
+  const timelineStore = useAiTimelineStore({
+    queryClient,
+    onTimelineEventSideEffect: handleTimelineEventSideEffect,
+    onReplayFallbackRefetch: handleReplayFallbackRefetch,
+  });
+  const {
+    hydrateSnapshot: hydrateTimelineSnapshot,
+    applyTimelineEvent,
+    migratePendingScope: migrateTimelinePendingScope,
+    selectMessages: selectTimelineMessages,
+    getCursor: getTimelineCursor,
+    optimisticUserMessagesByScope,
+    timelineByConversationId,
+  } = timelineStore;
   const [recommendationPlanRequest, setRecommendationPlanRequest] = useState<AiRecommendationPlanRequest | null>(null);
   const [planFeedback, setPlanFeedbackState] = useState<AiPlanFeedbackState | null>(null);
   const setPlanFeedback = useCallback((next: string | ((prev: string) => string), explicitTone?: AiPlanFeedbackState['tone']) => {
@@ -278,15 +313,7 @@ export function AiWorkspace({
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);
   const inventoryDraftAction = useAiInventoryDraftAction({
-    setLocalMessages: (updater) => {
-      setLocalMessagesByConversationKey((current) => {
-        const key = activeConversationKey;
-        if (!key) return current;
-        const currentItems = current[key] ?? [];
-        const nextItems = typeof updater === 'function' ? updater(currentItems) : updater;
-        return { ...current, [key]: nextItems };
-      });
-    },
+    onMessageUpdated: timelineStore.replaceMessage,
     setFeedback: setPlanFeedback,
   });
   const { isSidebarCollapsed, toggleSidebar } = useAiSidebarState();
@@ -295,11 +322,14 @@ export function AiWorkspace({
   const desktopVoiceButtonRef = useRef<HTMLButtonElement>(null);
   const mobileVoiceButtonRef = useRef<HTMLButtonElement>(null);
   const activeConversationId = isPendingConversationKey(activeConversationKey) ? null : activeConversationKey;
-  const activeLocalMessages = activeConversationKey ? localMessagesByConversationKey[activeConversationKey] ?? [] : [];
   const localPendingConversations = useMemo<AiConversation[]>(() => {
-    return Object.entries(localMessagesByConversationKey)
-      .filter(([key]) => isPendingConversationKey(key))
-      .map(([key, messages]) => ({
+    const pendingKeys = Array.from(new Set([
+      ...Object.keys(optimisticUserMessagesByScope),
+      ...Object.keys(timelineByConversationId),
+    ])).filter((key) => isPendingConversationKey(key));
+    return pendingKeys.map((key) => {
+      const messages = selectTimelineMessages(key, null, []);
+      return {
         id: key,
         family_id: 'local',
         owner_user_id: currentUser?.id ?? 'local-user',
@@ -317,8 +347,9 @@ export function AiWorkspace({
         status: 'active',
         last_message_at: messages[messages.length - 1]?.created_at ?? messages[0]?.created_at ?? new Date().toISOString(),
         last_run_status: 'running',
-      }));
-  }, [currentUser?.display_name, currentUser?.id, localMessagesByConversationKey]);
+      };
+    });
+  }, [currentUser?.display_name, currentUser?.id, optimisticUserMessagesByScope, selectTimelineMessages, timelineByConversationId]);
   const historyConversations = useMemo(
     () => [...localPendingConversations, ...conversations],
     [conversations, localPendingConversations],
@@ -364,24 +395,6 @@ export function AiWorkspace({
     setDraft(nextDraft);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
   }
-  const [streamProgressByRunId, setStreamProgressByRunId] = useState<Record<string, AiRunEvent[]>>({});
-  const [cancellationTargetRunId, setCancellationTargetRunId] = useState<string | null>(null);
-  const streamProgressRef = useRef<Record<string, AiRunEvent[]>>({});
-  const streamMessageTargetRef = useRef<Record<string, string>>({});
-  const streamConversationTargetRef = useRef<Record<string, string>>({});
-  const [handedOffLiveTail, setHandedOffLiveTail] = useState<{
-    conversationId: string;
-    runId: string | null;
-    handoffSequence: number;
-    baselineStatus: string | null;
-    baselineLastMessageAt: string | null;
-  } | null>(null);
-  const [handoffTokensByConversationId, setHandoffTokensByConversationId] = useState<Record<string, number>>({});
-  const [useLiveTailFallbackPolling, setUseLiveTailFallbackPolling] = useState(false);
-  const [activeStreamRunIdsByConversationKey, setActiveStreamRunIdsByConversationKey] = useState<Record<string, string>>({});
-  const chatAbortByRunIdRef = useRef<Record<string, AbortController>>({});
-  const clearingInaccessibleConversationRef = useRef<string | null>(null);
-  const { thinkingRunIds, startThinking, stopThinking } = useAiThinkingState();
   const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
   const [thinkingTierByScope, setThinkingTierByScope] = useState<Record<string, AiThinkingTier>>({});
   const moveThinkingTierScope = useCallback((fromScope: string, toScope: string) => {
@@ -429,38 +442,20 @@ export function AiWorkspace({
     }
     if (serverConversationByRunId.size === 0) return;
 
-    const migrations = Object.entries(localMessagesByConversationKey)
-      .filter(([conversationKey]) => isPendingConversationKey(conversationKey))
-      .map(([conversationKey, messages]) => {
-        const runId = getLocalPendingRunId(conversationKey, messages);
+    const pendingKeys = Array.from(new Set([
+      ...Object.keys(optimisticUserMessagesByScope),
+      ...Object.keys(timelineByConversationId),
+      ...Object.keys(activeStreamRunIdsByConversationKey),
+    ])).filter((key) => isPendingConversationKey(key));
+    const migrations = pendingKeys
+      .map((conversationKey) => {
+        const runId = activeStreamRunIdsByConversationKey[conversationKey] ?? getLocalPendingRunId(conversationKey);
         const conversation = serverConversationByRunId.get(runId);
         return conversation ? { pendingKey: conversationKey, conversationId: conversation.id, runId } : null;
       })
       .filter((item): item is { pendingKey: string; conversationId: string; runId: string } => Boolean(item));
     if (migrations.length === 0) return;
 
-    setLocalMessagesByConversationKey((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const migration of migrations) {
-        const pendingItems = next[migration.pendingKey];
-        if (!pendingItems) continue;
-        const movedItems = pendingItems.map((item) => ({ ...item, conversation_id: migration.conversationId }));
-        delete next[migration.pendingKey];
-        next[migration.conversationId] = [
-          ...(next[migration.conversationId] ?? []).filter(
-            (item) => !movedItems.some((moved) =>
-              item.id === moved.id
-              || (moved.run_id && item.run_id === moved.run_id)
-              || (moved.client_message_id && item.client_message_id === moved.client_message_id),
-            ),
-          ),
-          ...movedItems,
-        ];
-        changed = true;
-      }
-      return changed ? next : current;
-    });
     setActiveStreamRunIdsByConversationKey((current) => {
       let changed = false;
       const next = { ...current };
@@ -468,11 +463,6 @@ export function AiWorkspace({
         const runId = next[migration.pendingKey] ?? migration.runId;
         delete next[migration.pendingKey];
         next[migration.conversationId] = runId;
-        streamConversationTargetRef.current = {
-          ...streamConversationTargetRef.current,
-          [migration.pendingKey]: migration.conversationId,
-          [runId]: migration.conversationId,
-        };
         changed = true;
       }
       return changed ? next : current;
@@ -482,29 +472,18 @@ export function AiWorkspace({
       return matched ? matched.conversationId : current;
     });
     for (const migration of migrations) {
+      migrateTimelinePendingScope(migration.pendingKey, migration.conversationId);
       moveComposerScope(migration.pendingKey, migration.conversationId);
       moveAttachmentScope(migration.pendingKey, migration.conversationId);
       moveThinkingTierScope(migration.pendingKey, migration.conversationId);
     }
-  }, [conversations, localMessagesByConversationKey, moveAttachmentScope, moveComposerScope, moveThinkingTierScope]);
+  }, [activeStreamRunIdsByConversationKey, conversations, migrateTimelinePendingScope, moveAttachmentScope, moveComposerScope, moveThinkingTierScope, optimisticUserMessagesByScope, timelineByConversationId]);
   function clearInaccessibleConversation(conversationId: string) {
     if (clearingInaccessibleConversationRef.current === conversationId) return;
     clearingInaccessibleConversationRef.current = conversationId;
     const inaccessibleRunId = activeStreamRunIdsByConversationKey[conversationId];
     queryClient.removeQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-    queryClient.removeQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
-    setLocalMessagesByConversationKey((current) => {
-      const next = { ...current };
-      delete next[conversationId];
-      return next;
-    });
-    setTimelineByConversationId((current) => {
-      if (!(conversationId in current)) return current;
-      const next = { ...current };
-      delete next[conversationId];
-      delete timelineByConversationRef.current[conversationId];
-      return next;
-    });
+    timelineStore.removeConversation(conversationId);
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     clearComposerScope(conversationId);
     clearAttachmentScope(conversationId);
@@ -516,17 +495,6 @@ export function AiWorkspace({
     });
     if (inaccessibleRunId) {
       stopThinking(inaccessibleRunId);
-      setStreamProgressByRunId((current) => {
-        const next = { ...current };
-        delete next[inaccessibleRunId];
-        return next;
-      });
-      setRunEventsById((current) => {
-        const next = { ...current };
-        delete next[inaccessibleRunId];
-        return next;
-      });
-      delete streamMessageTargetRef.current[inaccessibleRunId];
       // Abort before delete so an in-flight approval/chat stream cannot settle
       // after access is revoked and rehydrate local messages via applyChatResponse.
       const controller = chatAbortByRunIdRef.current[inaccessibleRunId];
@@ -585,24 +553,12 @@ export function AiWorkspace({
   }, [messagesQuery.data, remoteSnapshotMessages]);
   useEffect(() => {
     if (!activeConversationId || messagesQuery.isError || !messagesQuery.data) return;
-    const incoming = createAiTimelineState(
-      Array.isArray(messagesQuery.data)
-        ? messagesQuery.data
-        : { ...messagesQuery.data, snapshot_sequence: remoteSnapshotSequence },
+    const mergedIncoming = hydrateTimelineSnapshot(
       activeConversationId,
+      messagesQuery.data,
+      remoteSnapshotSequence,
     );
-    const previous = timelineByConversationRef.current[activeConversationId];
-    // A polling response can legitimately lag behind a live SSE event. Never
-    // replace a newer canonical state with that stale snapshot.
-    if (previous && incoming.lastSequence < previous.lastSequence) return;
-    const mergedIncoming = previous && incoming.lastSequence === previous.lastSequence && previous.lastEventId
-      ? { ...incoming, lastEventId: previous.lastEventId }
-      : incoming;
-    timelineByConversationRef.current = {
-      ...timelineByConversationRef.current,
-      [activeConversationId]: mergedIncoming,
-    };
-    setTimelineByConversationId((current) => ({ ...current, [activeConversationId]: mergedIncoming }));
+    if (!mergedIncoming) return;
     setHandedOffLiveTail((current) => {
       if (!current || current.conversationId !== activeConversationId) return current;
       const matchedMessage = current.runId
@@ -616,7 +572,7 @@ export function AiWorkspace({
       );
       return isRunSettledInSnapshot ? null : current;
     });
-  }, [activeConversationId, messagesQuery.data, messagesQuery.isError, remoteSnapshotSequence]);
+  }, [activeConversationId, hydrateTimelineSnapshot, messagesQuery.data, messagesQuery.isError, remoteSnapshotSequence]);
   const aiStatusQuery = useQuery({
     queryKey: queryKeys.aiStatus(familyId),
     queryFn: api.getAiStatus,
@@ -627,15 +583,16 @@ export function AiWorkspace({
     enabled: isQualityModalOpen,
     staleTime: 60_000,
   });
-  const pendingApprovalsQuery = useQuery({
-    queryKey: queryKeys.aiPendingApprovals(activeConversationId),
-    queryFn: () => api.getPendingAiApprovals(activeConversationId as string),
-    enabled: Boolean(activeConversationId),
-    refetchInterval: useLiveTailFallbackPolling ? 5000 : false,
-    refetchIntervalInBackground: false,
-  });
+  const activeConversationRecordForRunning = activeConversationId
+    ? conversations.find((item) => item.id === activeConversationId) ?? null
+    : null;
+  const isConversationWaitingForUser =
+    activeConversationRecordForRunning?.last_run_status === 'waiting_approval'
+    || activeConversationRecordForRunning?.last_run_status === 'waiting_input';
   const activeCanonicalTimeline = activeConversationId ? timelineByConversationId[activeConversationId] : undefined;
-  const activeCanonicalRunId = activeCanonicalTimeline?.activeRunId ?? null;
+  const activeCanonicalRunId = !isConversationWaitingForUser
+    ? (activeCanonicalTimeline?.activeRunId ?? null)
+    : null;
   const isHandedOffToActiveConversation = Boolean(
     activeConversationId && handedOffLiveTail?.conversationId === activeConversationId,
   );
@@ -654,112 +611,62 @@ export function AiWorkspace({
       clearInaccessibleConversation(activeConversationId);
     }
   }, [activeConversationId, messagesQuery.error, messagesQuery.isError]);
-  useEffect(() => {
-    if (!activeConversationId || !pendingApprovalsQuery.isError) return;
-    if (isApiError(pendingApprovalsQuery.error) && pendingApprovalsQuery.error.status === 404) {
-      clearInaccessibleConversation(activeConversationId);
-    }
-  }, [activeConversationId, pendingApprovalsQuery.error, pendingApprovalsQuery.isError]);
-  const messages = useMemo(() => {
-    const canonical = activeConversationId
-      ? timelineByConversationId[activeConversationId]
-      : activeConversationKey
-        ? timelineByConversationId[activeConversationKey]
-        : undefined;
-    const hasCanonicalTimeline = Boolean(
-      canonical
-      && (
-        canonical.lastSequence > 0
-        || selectAiTimelineMessages(canonical).some((message) => Number(message.timeline_position ?? 0) > 0)
-      ),
-    );
-    const remote = hasCanonicalTimeline ? selectAiTimelineMessages(canonical as AiTimelineState) : remoteSnapshotMessages;
-    if (activeLocalMessages.length === 0) return remote;
-    const knownIds = new Set(remote.map((item) => item.id));
-    const knownClientIds = new Set(remote.map((item) => item.client_message_id).filter(Boolean));
-    const localById = new Map(activeLocalMessages.map((item) => [item.id, item]));
-    const localByRunId = new Map(activeLocalMessages.filter((item) => item.run_id).map((item) => [item.run_id as string, item]));
-    return [
-      ...remote.map((item) => {
-        if (hasCanonicalTimeline) return item;
-        const local = localById.get(item.id) ?? (item.run_id ? localByRunId.get(item.run_id) : undefined);
-        return local ? mergeRemoteAndLocalMessage(item, local, { preferLocalOrder: true }) : item;
-      }),
-      ...activeLocalMessages.filter((item) => {
-        if (hasCanonicalTimeline && item.role !== 'user') return false;
-        if (knownIds.has(item.id)) return false;
-        if (item.run_id && remote.some((remoteItem) => remoteItem.run_id === item.run_id)) return false;
-        if (item.client_message_id && knownClientIds.has(item.client_message_id)) return false;
-        return true;
-      }),
-    ];
-  }, [activeConversationId, activeConversationKey, activeLocalMessages, remoteSnapshotMessages, timelineByConversationId]);
-  const settledApprovalIds = useMemo(() => collectSettledApprovalIds(messages), [messages]);
-  const effectivePendingApprovals = useMemo(
-    () => (pendingApprovalsQuery.data ?? []).filter((approval) => approval.status === 'pending' && !settledApprovalIds.has(approval.id)),
-    [pendingApprovalsQuery.data, settledApprovalIds],
-  );
+  const activeStreamRunId = activeConversationKey ? activeStreamRunIdsByConversationKey[activeConversationKey] ?? null : null;
+  const activeVisibleRunId = activeStreamRunId ?? (isActiveConversationServerRunning ? serverActiveRunId : null);
   const displayedMessages = useMemo(() => {
-    const canonicalState = activeConversationId
-      ? timelineByConversationId[activeConversationId]
-      : activeConversationKey
-        ? timelineByConversationId[activeConversationKey]
-        : undefined;
-    const hasCanonicalTimeline = Boolean(
-      canonicalState
-      && (
-        canonicalState.lastSequence > 0
-        || selectAiTimelineMessages(canonicalState).some((message) => Number(message.timeline_position ?? 0) > 0)
-      ),
-    );
-    const merged = hasCanonicalTimeline ? messages : mergePendingApprovalsIntoMessages(messages, effectivePendingApprovals);
+    const rawItems = selectTimelineMessages(activeConversationKey, activeConversationId, remoteSnapshotMessages);
+    const items = isConversationWaitingForUser && !activeStreamRunId && !isHandedOffToActiveConversation
+      ? rawItems.map((message) => (
+          message.role === 'assistant'
+          && message.status === 'running'
+          && message.parts.some((part) => part.type === 'approval_request' && part.approval?.status === 'pending')
+            ? { ...message, status: 'waiting_approval' }
+            : message
+        ))
+      : rawItems;
     if (
-      !hasCanonicalTimeline
-      && activeConversationId
-      && serverActiveRunId
-      && isActiveConversationServerRunning
-      && !merged.some((message) => message.role === 'assistant' && message.run_id === serverActiveRunId)
+      activeVisibleRunId
+      && !items.some((message) => message.role === 'assistant' && message.run_id === activeVisibleRunId)
     ) {
       return [
-        ...merged,
+        ...items,
         {
-          ...createLocalAssistantMessage(serverActiveRunId, activeConversationId),
-          id: `remote-assistant-${serverActiveRunId}`,
+          id: `pending-assistant-${activeVisibleRunId}`,
+          conversation_id: activeConversationId ?? activeConversationKey ?? 'pending',
+          role: 'assistant' as const,
+          content: '',
+          content_type: 'parts' as const,
+          parts: [],
+          run_id: activeVisibleRunId,
+          status: 'running',
+          metadata: {},
+          created_at: new Date().toISOString(),
         },
       ];
     }
-    return merged;
-  }, [activeConversationId, activeConversationKey, effectivePendingApprovals, isActiveConversationServerRunning, messages, serverActiveRunId, timelineByConversationId]);
-  const hasPendingApproval = useMemo(() => {
-    if (effectivePendingApprovals.length > 0) return true;
-    return displayedMessages.some((message) => message.parts.some((part) => part.approval?.status === 'pending'));
-  }, [displayedMessages, effectivePendingApprovals]);
+    return items;
+  }, [activeConversationId, activeConversationKey, activeStreamRunId, activeVisibleRunId, isConversationWaitingForUser, isHandedOffToActiveConversation, remoteSnapshotMessages, selectTimelineMessages]);
+  const hasPendingApproval = useMemo(
+    () => displayedMessages.some((message) => message.parts.some((part) => part.approval?.status === 'pending')),
+    [displayedMessages],
+  );
   const hasPendingHumanInput = useMemo(
     () => displayedMessages.some((message) => message.parts.some(isPendingHumanInputPart)),
     [displayedMessages],
   );
   const activeApprovalRunId = useMemo(() => {
-    const pendingApproval = effectivePendingApprovals.find((approval) => approval.run_id);
-    if (pendingApproval?.run_id) return pendingApproval.run_id;
     for (const message of displayedMessages) {
       const approval = message.parts.find((part) => part.approval?.status === 'pending' && part.approval.run_id)?.approval;
       if (approval?.run_id) return approval.run_id;
     }
     return null;
-  }, [displayedMessages, effectivePendingApprovals]);
+  }, [displayedMessages]);
   const activeHumanInputRunId = useMemo(() => {
     for (const message of displayedMessages) {
       if (message.run_id && message.parts.some(isPendingHumanInputPart)) return message.run_id;
     }
     return null;
   }, [displayedMessages]);
-  const activeStreamRunId = activeConversationKey ? activeStreamRunIdsByConversationKey[activeConversationKey] ?? null : null;
-  const activeVisibleRunId = activeStreamRunId ?? (isActiveConversationServerRunning ? serverActiveRunId : null);
-  const streamProgress = activeStreamRunId
-    ? streamProgressByRunId[activeStreamRunId] ?? []
-    : activeVisibleRunId
-      ? runEventsById[activeVisibleRunId] ?? []
-      : [];
   const isAiUnavailable = aiStatusQuery.data?.enabled === false;
   const isAiStatusUnknown = aiStatusQuery.isError;
   const llmCapabilityState = aiStatusQuery.data?.capabilities.llm;
@@ -819,137 +726,11 @@ export function AiWorkspace({
       quantityTrackingMode: ingredient.quantity_tracking_mode,
     }));
   }, []);
-  function updateLocalMessages(conversationKey: string, updater: (items: AiMessage[]) => AiMessage[]) {
-    setLocalMessagesByConversationKey((current) => ({
-      ...current,
-      [conversationKey]: updater(current[conversationKey] ?? []),
-    }));
-  }
-  function updateStreamLocalMessages(
-    conversationKey: string,
-    runId: string,
-    eventConversationId: string | undefined,
-    updater: (items: AiMessage[], targetConversationKey: string) => AiMessage[],
-  ) {
-    setLocalMessagesByConversationKey((current) => {
-      const mappedKey = streamConversationTargetRef.current[conversationKey] ?? streamConversationTargetRef.current[runId];
-      const remoteKey = eventConversationId && !isPendingConversationKey(eventConversationId) ? eventConversationId : null;
-      const targetConversationKey =
-        mappedKey && current[mappedKey]
-          ? mappedKey
-          : remoteKey && !current[conversationKey]
-            ? remoteKey
-            : conversationKey;
-      return {
-        ...current,
-        [targetConversationKey]: updater(current[targetConversationKey] ?? [], targetConversationKey),
-      };
-    });
-  }
-  function commitTimelineState(conversationId: string, state: AiTimelineState) {
-    timelineByConversationRef.current = {
-      ...timelineByConversationRef.current,
-      [conversationId]: state,
-    };
-    setTimelineByConversationId((current) => ({ ...current, [conversationId]: state }));
-  }
-  function timelineSeedForConversation(conversationId: string): AiMessage[] {
-    const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(queryKeys.aiMessages(conversationId));
-    if (Array.isArray(cached)) return cached;
-    if (cached && typeof cached === 'object' && Array.isArray(cached.messages)) return cached.messages;
-    return localMessagesByConversationKey[conversationId] ?? [];
-  }
-  const invalidatedOperationCacheKeysRef = useRef<Set<string>>(new Set());
-
-  function invalidateSettledOperationBusinessScopes(
-    conversationId: string,
-    card: AiResultCard | null | undefined,
-  ) {
-    if (!card) return;
-    const businessScopes = collectSettledOperationCardCacheScopes(card).filter(
-      (scope) => scope !== 'ai_conversation',
-    );
-    if (businessScopes.length === 0) return;
-    const key = settledOperationResultInvalidationKey(card, businessScopes);
-    if (invalidatedOperationCacheKeysRef.current.has(key)) return;
-    invalidatedOperationCacheKeysRef.current.add(key);
-    void invalidateAfterAiOperationSettled(queryClient, {
-      conversationId,
-      cacheScopes: businessScopes,
-    });
-  }
-
-  function applyTimelineEventSideEffects(event: AiTimelineEvent) {
-    const conversationId = event.conversation_id;
-    const eventPart = event.payload?.part;
-    if (
-      eventPart
-      && typeof eventPart === 'object'
-      && !Array.isArray(eventPart)
-      && (eventPart as { type?: unknown }).type === 'result_card'
-    ) {
-      invalidateSettledOperationBusinessScopes(conversationId, (eventPart as { card?: AiResultCard }).card);
-    }
-    if (event.run_id && (event.event_type === 'part.delta' || event.event_type === 'run.terminal')) {
-      stopThinking(event.run_id);
-    }
-    const statusPayload = event.event_type === 'message.status' && typeof event.payload?.status === 'string'
-      ? event.payload.status.toLowerCase()
-      : '';
-    const isSettledStatusEvent = Boolean(
-      statusPayload && !['pending', 'running', 'cancelling'].includes(statusPayload),
-    );
-    if (event.event_type === 'run.terminal' || event.is_terminal || isSettledStatusEvent) {
-      setHandedOffLiveTail((current) => (
-        current && current.conversationId === conversationId ? null : current
-      ));
-    }
-  }
-
-  function applyTimelineEvent(nextEvent: AiTimelineEvent, sourceConversationKey?: string) {
-    const conversationId = nextEvent.conversation_id;
-    applyTimelineEventSideEffects(nextEvent);
-    let state = timelineByConversationRef.current[conversationId];
-    if (!state) {
-      state = createAiTimelineState(timelineSeedForConversation(conversationId), conversationId);
-      commitTimelineState(conversationId, state);
-    }
-    const result = applyAiTimelineEvent(state, nextEvent);
-    if (!result.needsReplay) {
-      commitTimelineState(conversationId, result.state);
-      if (sourceConversationKey && sourceConversationKey !== conversationId && isPendingConversationKey(sourceConversationKey)) {
-        commitTimelineState(sourceConversationKey, result.state);
-      }
-      return;
-    }
-    const gap = result.state.gap;
-    if (!gap || replayingTimelineConversationRef.current.has(conversationId)) return;
-    replayingTimelineConversationRef.current.add(conversationId);
-    void api.getAiConversationEvents(conversationId, state.lastSequence).then((replay) => {
-      for (const replayedEvent of replay.events) {
-        applyTimelineEventSideEffects(replayedEvent);
-      }
-      const current = timelineByConversationRef.current[conversationId] ?? state;
-      const replayed = mergeAiTimelineReplay(current, replay);
-      const applied = applyAiTimelineEvent(replayed, nextEvent);
-      commitTimelineState(conversationId, applied.state);
-      if (sourceConversationKey && sourceConversationKey !== conversationId && isPendingConversationKey(sourceConversationKey)) {
-        commitTimelineState(sourceConversationKey, applied.state);
-      }
-      if (applied.needsReplay) {
-        void messagesQuery.refetch();
-      }
-    }).catch(() => {
-      void messagesQuery.refetch();
-    }).finally(() => {
-      replayingTimelineConversationRef.current.delete(conversationId);
-    });
-  }
 
   const hasInitialSnapshotOrTimeline = Boolean(
     activeConversationId
     && (
-      Boolean(timelineByConversationId[activeConversationId])
+      Boolean(timelineStore.timelineByConversationId[activeConversationId])
       || !messagesQuery.isLoading
     ),
   );
@@ -962,23 +743,10 @@ export function AiWorkspace({
     && !hasLocalPostStreamForActive
     && isActiveConversationServerRunning,
   );
-  const getLiveTailCursor = useCallback((conversationId: string) => {
-    const timeline = timelineByConversationRef.current[conversationId];
-    if (timeline) {
-      return {
-        lastSequence: timeline.lastSequence,
-        lastEventId: timeline.lastEventId,
-      };
-    }
-    const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(queryKeys.aiMessages(conversationId));
-    const snapshotSequence = cached && !Array.isArray(cached) ? Number(cached.snapshot_sequence || 0) : 0;
-    return { lastSequence: snapshotSequence, lastEventId: null };
-  }, [queryClient]);
   const handleLiveTailSettled = useCallback((conversationId: string, _result: AiTimelineStreamResult) => {
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
   }, [queryClient]);
   const handleLiveTailStopped = useCallback((conversationId: string) => {
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
@@ -986,7 +754,6 @@ export function AiWorkspace({
   const handleVisibilityResync = useCallback((conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
   }, [queryClient]);
   const liveTail = useAiConversationLiveTail({
     conversationId: activeConversationId,
@@ -994,8 +761,8 @@ export function AiWorkspace({
     shouldTail: shouldTailActiveConversation,
     hasLocalPostStream: hasLocalPostStreamForActive,
     handoffToken: activeConversationId ? (handoffTokensByConversationId[activeConversationId] ?? 0) : 0,
-    getCursor: getLiveTailCursor,
-    onTimelineEvent: (event) => applyTimelineEvent(event),
+    getCursor: getTimelineCursor,
+    onTimelineEvent: applyTimelineEvent,
     onStreamSettled: handleLiveTailSettled,
     onStreamStopped: handleLiveTailStopped,
     onInaccessibleConversation: clearInaccessibleConversation,
@@ -1052,256 +819,9 @@ export function AiWorkspace({
     }
     if (!hasLocalPostStreamForActive && !liveTail.isLiveTailStreaming) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(record.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.aiPendingApprovals(record.id) });
     }
   }, [activeConversationId, conversations, hasLocalPostStreamForActive, liveTail.isLiveTailStreaming, queryClient]);
 
-  // These adapters are intentionally limited to streams that explicitly emit
-  // unsequenced message events (for example the ephemeral cooking assistant).
-  // Persisted conversations render only the
-  // canonical timeline state above.
-  function ensureStreamingAssistantMessage(runId: string, conversationKey: string) {
-    const canonicalState = timelineByConversationRef.current[conversationKey]
-      ?? timelineByConversationRef.current[streamConversationTargetRef.current[runId] ?? ''];
-    if (canonicalState && Object.values(canonicalState.messagesById).some(
-      (message) => message.role === 'assistant' && message.run_id === runId,
-    )) return;
-    const messageId = `local-assistant-${runId}`;
-    updateStreamLocalMessages(conversationKey, runId, undefined, (items, targetConversationKey) => {
-      if (items.some((item) => item.id === messageId || item.run_id === runId)) return items;
-      return [...items, createLocalAssistantMessage(runId, targetConversationKey)];
-    });
-  }
-
-  function findLatestKnownMessage(messageId: string, conversationId?: string) {
-    const cached = conversationId && !isPendingConversationKey(conversationId)
-      ? queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(queryKeys.aiMessages(conversationId))
-      : undefined;
-    const cachedMessages = Array.isArray(cached) ? cached : cached?.messages ?? [];
-    return cachedMessages.find((item) => item.id === messageId)
-      ?? displayedMessages.find((item) => item.id === messageId)
-      ?? messages.find((item) => item.id === messageId);
-  }
-
-  function applyStreamDelta(
-    event: { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string },
-    conversationKey: string,
-  ) {
-    if (!event.delta) return;
-    const runId = event.run_id || activeStreamRunIdsByConversationKey[conversationKey] || 'pending';
-    const activeRunId = activeStreamRunIdsByConversationKey[conversationKey];
-    stopThinking(runId);
-    if (activeRunId && activeRunId !== runId) stopThinking(activeRunId);
-    const messageId = streamMessageTargetRef.current[runId] || event.message_id || `local-assistant-${runId}`;
-    const partId = event.part_id || `local-part-${runId}`;
-    const isApprovalContinuation = streamMessageTargetRef.current[runId] === messageId;
-    updateStreamLocalMessages(conversationKey, runId, event.conversation_id, (items, targetConversationKey) => {
-      const existingIndex = items.findIndex((item) => item.id === messageId || item.id === `local-assistant-${runId}` || item.run_id === runId);
-      if (existingIndex < 0) {
-        const sourceMessage = findLatestKnownMessage(messageId, event.conversation_id);
-        const base = sourceMessage ?? {
-          id: messageId,
-          conversation_id: event.conversation_id || targetConversationKey,
-          role: 'assistant' as const,
-          content: '',
-          content_type: 'parts' as const,
-          parts: [],
-          run_id: runId,
-          status: 'running' as const,
-          metadata: {},
-          created_at: new Date().toISOString(),
-        };
-        const nextParts = appendDeltaToMessageParts(base.parts, event.delta, partId, false, isApprovalContinuation);
-        return [...items, {
-          ...base,
-          id: messageId,
-          conversation_id: event.conversation_id || base.conversation_id,
-          content: messageTextFromParts(nextParts),
-          content_type: 'parts',
-          parts: nextParts,
-          run_id: runId,
-          status: 'running',
-        }];
-      }
-      return items.map((item, index) => {
-        if (index !== existingIndex) return item;
-        const nextParts = appendDeltaToMessageParts(item.parts, event.delta, partId, false, isApprovalContinuation);
-        return {
-          ...item,
-          id: messageId,
-          conversation_id: event.conversation_id || item.conversation_id,
-          content: messageTextFromParts(nextParts),
-          content_type: 'parts' as const,
-          parts: nextParts,
-        };
-      });
-    });
-  }
-
-  function applyStreamPart(
-    event: { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart },
-    conversationKey: string,
-  ) {
-    if (!event.part?.id) return;
-    if (event.part.type === 'result_card' && event.part.card?.type === 'operation_result') {
-      invalidateSettledOperationBusinessScopes(event.conversation_id || conversationKey, event.part.card);
-    }
-    const runId = event.run_id || activeStreamRunIdsByConversationKey[conversationKey] || 'pending';
-    const activeRunId = activeStreamRunIdsByConversationKey[conversationKey];
-    if (shouldStopThinkingForPart(event.part)) {
-      stopThinking(runId);
-      if (activeRunId && activeRunId !== runId) stopThinking(activeRunId);
-    } else if (shouldStartThinkingAfterPart(event.part)) {
-      startThinking(runId);
-      if (activeRunId && activeRunId !== runId) startThinking(activeRunId);
-    }
-    const messageId = streamMessageTargetRef.current[runId] || event.message_id || `local-assistant-${runId}`;
-    const mergePart = (parts: AiMessage['parts']) => {
-      let resolvedParts = parts;
-      if (event.part.type === 'result_card' && event.part.card?.type === 'operation_result') {
-        const data = event.part.card.data;
-        const approvalId = data && typeof data === 'object'
-          ? String((data as { approvalId?: unknown; approval_id?: unknown }).approvalId ?? (data as { approval_id?: unknown }).approval_id ?? '')
-          : '';
-        if (approvalId) {
-          resolvedParts = parts.map((part) => part.type === 'approval_request' && part.approval?.id === approvalId
-            ? { ...part, approval: { ...part.approval, status: 'approved' as const, decision: 'approved' as const, submitted_values: part.approval.submitted_values ?? part.approval.initial_values } }
-            : part);
-        }
-      }
-      const index = resolvedParts.findIndex((part) => messagePartKey(part) === messagePartKey(event.part));
-      if (index < 0) return [...resolvedParts, event.part];
-      const merged = mergeMessagePart(resolvedParts[index], event.part);
-      if (event.part.type === 'run_activity' && index < parts.length - 1) {
-        return [...resolvedParts.filter((_, partIndex) => partIndex !== index), merged];
-      }
-      return resolvedParts.map((part, partIndex) => (partIndex === index ? merged : part));
-    };
-    updateStreamLocalMessages(conversationKey, runId, event.conversation_id, (items, targetConversationKey) => {
-      const existingIndex = items.findIndex((item) => item.id === messageId || item.id === `local-assistant-${runId}` || item.run_id === runId);
-      if (existingIndex < 0) {
-        const sourceMessage = findLatestKnownMessage(messageId, event.conversation_id);
-        const base = sourceMessage ?? {
-          id: messageId,
-          conversation_id: event.conversation_id || targetConversationKey,
-          role: 'assistant' as const,
-          content: '',
-          content_type: 'parts' as const,
-          parts: [],
-          run_id: runId,
-          status: 'running' as const,
-          metadata: {},
-          created_at: new Date().toISOString(),
-        };
-        const nextParts = mergePart(base.parts);
-        return [...items, {
-          ...base,
-          id: messageId,
-          conversation_id: event.conversation_id || base.conversation_id,
-          content: messageTextFromParts(nextParts) || base.content,
-          content_type: 'parts',
-          parts: nextParts,
-          run_id: runId,
-          status: 'running',
-        }];
-      }
-      return items.map((item, index) => {
-        if (index !== existingIndex) return item;
-        const nextParts = mergePart(item.parts);
-        return {
-          ...item,
-          id: messageId,
-          conversation_id: event.conversation_id || item.conversation_id,
-          content: messageTextFromParts(nextParts),
-          content_type: 'parts' as const,
-          parts: nextParts,
-        };
-      });
-    });
-  }
-
-  function applyChatResponse(response: AiChatResponse, conversationKey: string, runId: string) {
-    stopThinking(runId);
-    stopThinking(response.run.id);
-    // The response carries the same canonical event log used by history and
-    // replay. Apply it first so the final render cannot append the assistant
-    // message after unrelated local items.
-    if (response.timeline_events?.length) {
-      [...response.timeline_events]
-        .sort((a, b) => a.sequence - b.sequence)
-        .forEach((event) => applyTimelineEvent(event));
-    }
-    const finalStreamEvents = (streamProgressRef.current[runId] ?? []).map((event) => normalizeStreamEventForFinalRun(event, response));
-    const responseEventIds = new Set(response.events.map((event) => event.id));
-    const mergedEvents = [...finalStreamEvents.filter((event) => !responseEventIds.has(event.id)), ...response.events];
-    const targetMessageId = streamMessageTargetRef.current[response.run.id];
-    const includedMessage = attachIncludedApprovalsToMessage(response.message, response.included.approvals);
-    const messageWithIncludedApprovals = targetMessageId && targetMessageId !== includedMessage.id
-      ? { ...includedMessage, id: targetMessageId, run_id: response.run.id }
-      : includedMessage;
-    const hasCanonicalEvents = Boolean(response.timeline_events?.length);
-    setActiveConversationKey((current) => (current === conversationKey ? response.conversation_id : current));
-    setIsStartingNewConversation(false);
-    if (conversationKey !== response.conversation_id) {
-      moveComposerScope(conversationKey, response.conversation_id);
-      moveAttachmentScope(conversationKey, response.conversation_id);
-      moveThinkingTierScope(conversationKey, response.conversation_id);
-    }
-    setLocalMessagesByConversationKey((current) => {
-      const currentItems = current[conversationKey] ?? [];
-      const localStreamMessage = currentItems.find((item) => item.id === messageWithIncludedApprovals.id || item.id === response.message.id || item.run_id === response.run.id);
-      const appendOnlyMessage = hasCanonicalEvents || !localStreamMessage?.parts.length
-        ? messageWithIncludedApprovals
-        : {
-            ...mergeRemoteAndLocalMessage(messageWithIncludedApprovals, localStreamMessage, { preferLocalOrder: true }),
-            metadata: { ...messageWithIncludedApprovals.metadata, ...localStreamMessage.metadata, streamOrderCanonical: true },
-          };
-      const movedItems = [
-        ...currentItems
-          .filter((item) => item.id !== appendOnlyMessage.id && item.id !== response.message.id && item.run_id !== response.run.id)
-          .map((item) => ({ ...item, conversation_id: response.conversation_id })),
-        appendOnlyMessage,
-      ];
-      const next = { ...current };
-      delete next[conversationKey];
-      next[response.conversation_id] = [
-        ...(next[response.conversation_id] ?? []).filter(
-          (item) => !movedItems.some((moved) =>
-            moved.id === item.id
-            || (moved.run_id && item.run_id === moved.run_id)
-            || (moved.client_message_id && moved.client_message_id === item.client_message_id),
-          ),
-        ),
-        ...movedItems,
-      ];
-      return next;
-    });
-    setRunEventsById((current) => ({ ...current, [response.run.id]: mergedEvents }));
-    streamProgressRef.current = { ...streamProgressRef.current, [runId]: [] };
-    delete streamMessageTargetRef.current[response.run.id];
-    delete streamConversationTargetRef.current[conversationKey];
-    delete streamConversationTargetRef.current[response.run.id];
-    setActiveStreamRunIdsByConversationKey((current) => {
-      const next = { ...current };
-      let changed = false;
-      for (const [conversationKey, activeRunId] of Object.entries(current)) {
-        if (activeRunId === runId || activeRunId === response.run.id) {
-          delete next[conversationKey];
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
-    setStreamProgressByRunId((current) => {
-      const next = { ...current };
-      delete next[runId];
-      return next;
-    });
-    for (const card of collectSettledOperationCards(response)) {
-      invalidateSettledOperationBusinessScopes(response.conversation_id, card);
-    }
-    void invalidateAfterAiMessageSent(queryClient, response.conversation_id);
-  }
   function migratePendingConversationScope(sourceConversationKey: string, conversationId: string) {
     setActiveConversationKey((current) => (current === sourceConversationKey ? conversationId : current));
     if (activeConversationKeyRef.current === sourceConversationKey) {
@@ -1312,47 +832,33 @@ export function AiWorkspace({
     moveComposerScope(sourceConversationKey, conversationId);
     moveAttachmentScope(sourceConversationKey, conversationId);
     moveThinkingTierScope(sourceConversationKey, conversationId);
-    setLocalMessagesByConversationKey((current) => {
-      const pendingItems = current[sourceConversationKey];
-      if (!pendingItems) return current;
+    timelineStore.migratePendingScope(sourceConversationKey, conversationId);
+  }
+  function applyChatResponse(response: AiChatResponse, conversationKey: string, runId: string) {
+    stopThinking(runId);
+    stopThinking(response.run.id);
+    timelineStore.applyChatResponse(response, conversationKey);
+    migratePendingConversationScope(conversationKey, response.conversation_id);
+    setActiveStreamRunIdsByConversationKey((current) => {
       const next = { ...current };
-      delete next[sourceConversationKey];
-      const movedItems = pendingItems.map((item) => ({ ...item, conversation_id: conversationId }));
-      next[conversationId] = [
-        ...(next[conversationId] ?? []).filter(
-          (item) => !movedItems.some((moved) => (
-            moved.id === item.id
-            || (moved.client_message_id && moved.client_message_id === item.client_message_id)
-          )),
-        ),
-        ...movedItems,
-      ];
-      return next;
+      let changed = false;
+      for (const [key, activeRunId] of Object.entries(current)) {
+        if (activeRunId === runId || activeRunId === response.run.id) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
     });
-    if (isPendingConversationKey(sourceConversationKey)) {
-      setTimelineByConversationId((current) => {
-        if (!(sourceConversationKey in current)) return current;
-        const next = { ...current };
-        delete next[sourceConversationKey];
-        delete timelineByConversationRef.current[sourceConversationKey];
-        return next;
-      });
+    for (const card of collectSettledOperationCards(response)) {
+      invalidateSettledOperationBusinessScopes(response.conversation_id, card);
     }
+    void invalidateAfterAiMessageSent(queryClient, response.conversation_id);
   }
   function completeStreamFromTimeline(conversationId: string, sourceConversationKey: string, runId: string | null) {
     if (runId) {
       stopThinking(runId);
-      delete streamMessageTargetRef.current[runId];
-      delete streamConversationTargetRef.current[runId];
-      streamProgressRef.current = { ...streamProgressRef.current, [runId]: [] };
-      setStreamProgressByRunId((current) => {
-        if (!(runId in current)) return current;
-        const next = { ...current };
-        delete next[runId];
-        return next;
-      });
     }
-    delete streamConversationTargetRef.current[sourceConversationKey];
     migratePendingConversationScope(sourceConversationKey, conversationId);
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     void invalidateAfterAiMessageSent(queryClient, conversationId);
@@ -1362,7 +868,7 @@ export function AiWorkspace({
       stopThinking(runId);
     }
     migratePendingConversationScope(sourceConversationKey, conversationId);
-    const handoffSequence = timelineByConversationRef.current[conversationId]?.lastSequence ?? 0;
+    const handoffSequence = timelineStore.timelineByConversationRef.current[conversationId]?.lastSequence ?? 0;
     const baselineRecord = conversations.find((item) => item.id === conversationId) ?? null;
     setHandedOffLiveTail({
       conversationId,
@@ -1377,35 +883,10 @@ export function AiWorkspace({
     }));
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
   }
-  function markStreamingAssistantStopped(runId: string | null, text = '已取消这次任务。') {
+  function markStreamingAssistantStopped(conversationKey: string, runId: string | null, text = '已取消这次任务。') {
     if (!runId) return;
     stopThinking(runId);
-    let marked = false;
-    setLocalMessagesByConversationKey((current) => {
-      const next = { ...current };
-      for (const [key, items] of Object.entries(current)) {
-        next[key] = items.map((item) => {
-          if (item.run_id !== runId && item.id !== `local-assistant-${runId}`) return item;
-          marked = true;
-          if (hasSuccessfulOperationResult(item)) return { ...item, status: 'completed' as const };
-          const existingText = item.parts.find((part) => part.type === 'text')?.text?.trim() || item.content;
-          const nextText = text === '已取消这次任务。' ? existingText || text : text;
-          const parts = item.parts.some((part) => part.type === 'text')
-            ? item.parts.map((part) => part.type === 'text' ? { ...part, text: nextText } : part)
-            : [...item.parts, { id: `local-failure-${runId}`, type: 'text' as const, text: nextText }];
-          return { ...item, content: nextText, content_type: 'parts' as const, parts, status: 'failed' as const };
-        });
-      }
-      return next;
-    });
-    if (!marked && activeConversationKey) {
-      updateLocalMessages(activeConversationKey, (items) => [...items, {
-        ...createLocalAssistantMessage(runId, activeConversationKey),
-        content: text,
-        parts: [{ id: `local-failure-${runId}`, type: 'text', text }],
-        status: 'failed',
-      }]);
-    }
+    timelineStore.recordSendFailureMessage(conversationKey, runId, text);
     void refreshAfterApprovalSettled();
   }
   function hasSuccessfulOperationResultForRun(runId: string | null | undefined) {
@@ -1420,10 +901,11 @@ export function AiWorkspace({
         }
         return [];
       });
+    const timelineMessages = Object.values(timelineStore.timelineByConversationRef.current)
+      .flatMap((state) => Object.values(state.messagesById));
     const candidates = [
       ...displayedMessages,
-      ...messages,
-      ...Object.values(localMessagesByConversationKey).flat(),
+      ...timelineMessages,
       ...cachedMessages,
     ];
     const seen = new Set<string>();
@@ -1440,23 +922,43 @@ export function AiWorkspace({
   }
   const runCancellation = useAiRunCancellation({
     onConfirmed: (runId, response) => {
-      const normalizedEvents = response.events.map((event) => ({ ...event, run_id: runId }));
-      setRunEventsById((current) => ({ ...current, [runId]: normalizedEvents }));
-      normalizedEvents.forEach((event) => upsertStreamProgressEvent(event));
-      setStreamProgressByRunId((current) => {
-        const backendEventIds = new Set(normalizedEvents.map((event) => event.id));
-        const nextEvents = [
-          ...(current[runId] ?? []).filter((event) => !backendEventIds.has(event.id)),
-          ...normalizedEvents,
-        ];
-        streamProgressRef.current = { ...streamProgressRef.current, [runId]: nextEvents };
-        return { ...current, [runId]: nextEvents };
-      });
+      const { matchedRealConversationId } = timelineStore.applyRunCancelled(
+        runId,
+        activeConversationKeyRef.current,
+        response.events,
+      );
+      if (matchedRealConversationId) {
+        const pendingKeysForRun = new Set<string>(
+          Object.entries(timelineStore.timelineByConversationRef.current)
+            .filter(([key, state]) => (
+              isPendingConversationKey(key)
+              && Object.values(state.messagesById).some(
+                (message) => message.role === 'assistant' && message.run_id === runId,
+              )
+            ))
+            .map(([key]) => key),
+        );
+        for (const [key, activeRun] of Object.entries(activeStreamRunIdsByConversationKey)) {
+          if (isPendingConversationKey(key) && activeRun === runId) {
+            pendingKeysForRun.add(key);
+          }
+        }
+        if (
+          activeConversationKeyRef.current
+          && isPendingConversationKey(activeConversationKeyRef.current)
+          && getLocalPendingRunId(activeConversationKeyRef.current) === runId
+        ) {
+          pendingKeysForRun.add(activeConversationKeyRef.current);
+        }
+        for (const pendingKey of pendingKeysForRun) {
+          migratePendingConversationScope(pendingKey, matchedRealConversationId);
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(matchedRealConversationId) });
+      }
       stopThinking(runId);
       setHandedOffLiveTail((current) => (
         current && (current.runId === runId || current.conversationId === activeConversationId) ? null : current
       ));
-      delete streamMessageTargetRef.current[runId];
       delete chatAbortByRunIdRef.current[runId];
       void refreshAfterApprovalSettled();
     },
@@ -1464,48 +966,6 @@ export function AiWorkspace({
       void refreshAfterApprovalSettled();
     },
   });
-  function upsertStreamProgressEvent(nextEvent: AiRunEvent) {
-    const currentItems = streamProgressRef.current[nextEvent.run_id] ?? [];
-    const nextEventKey = runActivityCollapseKey(nextEvent) || nextEvent.id;
-    const nextItems = currentItems.some((item) => (runActivityCollapseKey(item) || item.id) === nextEventKey)
-      ? currentItems.map((item) => ((runActivityCollapseKey(item) || item.id) === nextEventKey ? preferredRunActivityEvent(item, nextEvent) : item))
-      : [...currentItems, nextEvent];
-    streamProgressRef.current = { ...streamProgressRef.current, [nextEvent.run_id]: nextItems };
-    setStreamProgressByRunId((current) => ({ ...current, [nextEvent.run_id]: nextItems }));
-    // Explicitly materialize progress into the ephemeral local adapter. This
-    // keeps non-canonical streams visible while persisted conversations still
-    // render run_activity parts delivered by the timeline protocol.
-    setLocalMessagesByConversationKey((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const [conversationKey, items] of Object.entries(current)) {
-        const canonical = timelineByConversationRef.current[conversationKey];
-        if (canonical && Object.values(canonical.messagesById).some((message) => message.run_id === nextEvent.run_id)) continue;
-        const index = items.findIndex((item) => item.role === 'assistant' && item.run_id === nextEvent.run_id);
-        if (index < 0) continue;
-        const message = items[index];
-        const partId = `local-run-activity-${runActivityCollapseKey(nextEvent) || nextEvent.id}`;
-        const part: AiMessagePart = { id: partId, type: 'run_activity', activity: nextEvent };
-        const partIndex = message.parts.findIndex((item) => item.type === 'run_activity' && item.activity && runActivityCollapseKey(item.activity) === runActivityCollapseKey(nextEvent));
-        const parts = partIndex < 0
-          ? [...message.parts, part]
-          : message.parts.map((item, itemIndex) => itemIndex === partIndex ? { ...item, activity: nextEvent } : item);
-        next[conversationKey] = items.map((item, itemIndex) => itemIndex === index ? { ...message, parts, content_type: 'parts' as const } : item);
-        changed = true;
-      }
-      return changed ? next : current;
-    });
-  }
-  function updateThinkingForProgressEvent(nextEvent: AiRunEvent, fallbackRunId?: string | null) {
-    const runIds = Array.from(new Set([nextEvent.run_id, fallbackRunId].filter((runId): runId is string => Boolean(runId))));
-    if (isActiveStreamProgressStatus(nextEvent.status)) {
-      runIds.forEach(stopThinking);
-      return;
-    }
-    if (isCompletedToolProgress(nextEvent)) {
-      runIds.forEach(startThinking);
-    }
-  }
   const {
     startChat,
     startApproval,
@@ -1514,19 +974,12 @@ export function AiWorkspace({
     submittingHumanInputRequestIds,
     submittingHumanInputByRequestId,
   } = useAiConversationStreams({
-    onTimelineEvent: applyTimelineEvent,
+    onTimelineEvent: timelineStore.applyTimelineEvent,
     activeStreamRunIdsByConversationKey,
     chatAbortByRunIdRef,
-    streamMessageTargetRef,
-    streamConversationTargetRef,
     setActiveStreamRunIdsByConversationKey,
     startThinking,
     stopThinking,
-    ensureStreamingAssistantMessage,
-    applyStreamPart,
-    applyStreamDelta,
-    updateThinkingForProgressEvent,
-    upsertStreamProgressEvent,
     applyChatResponse,
     completeStreamFromTimeline,
     handoffStreamToLiveTail,
@@ -1545,18 +998,13 @@ export function AiWorkspace({
         const nextConversation = remainingConversations[0] ?? null;
         setActiveConversationKey(nextConversation?.id ?? null);
         setIsStartingNewConversation(!nextConversation);
-        setLocalMessagesByConversationKey((current) => {
-          const next = { ...current };
-          delete next[conversationId];
-          return next;
-        });
       }
+      timelineStore.removeConversation(conversationId);
       clearComposerScope(conversationId);
       clearAttachmentScope(conversationId);
       clearThinkingTierScope(conversationId);
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
       queryClient.removeQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-      queryClient.removeQueries({ queryKey: queryKeys.aiPendingApprovals(conversationId) });
       setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
       setPendingDeleteConversation(null);
     },
@@ -1678,11 +1126,10 @@ export function AiWorkspace({
   const submittingApprovalId = useMemo(() => {
     if (!activeConversationKey || submittingApprovalIds.size === 0) return null;
     for (const approvalId of submittingApprovalIds) {
-      const approval = effectivePendingApprovals.find((item) => item.id === approvalId)
-        ?? displayedMessages
-          .flatMap((message) => message.parts)
-          .map((part) => part.approval)
-          .find((item) => item?.id === approvalId);
+      const approval = displayedMessages
+        .flatMap((message) => message.parts)
+        .map((part) => part.approval)
+        .find((item) => item?.id === approvalId);
       // Only attribute approvals that belong to the active conversation's visible data.
       // Never fall back to "any sole submitting id" or "any id while a stream is active".
       if (!approval) continue;
@@ -1704,7 +1151,6 @@ export function AiWorkspace({
     activeLocalBusyRunIds,
     activeStreamRunId,
     displayedMessages,
-    effectivePendingApprovals,
     submittingApprovalIds,
   ]);
   const isSubmittingActiveApproval = Boolean(submittingApprovalId);
@@ -1917,13 +1363,8 @@ export function AiWorkspace({
     };
     // Only the user input is optimistic. The assistant row is allocated by
     // the server before streaming and arrives through the canonical timeline.
-    updateLocalMessages(conversationKey, (items) => [...items, tempMessage]);
-    streamProgressRef.current = { ...streamProgressRef.current, [clientRunId]: [] };
-    setStreamProgressByRunId((current) => ({ ...current, [clientRunId]: [] }));
+    timelineStore.addOptimisticUserMessage(conversationKey, tempMessage);
     setActiveStreamRunIdsByConversationKey((current) => ({ ...current, [conversationKey]: clientRunId }));
-    // Keep the local stream responsive until the server's message.created
-    // anchor arrives; canonical timeline state supersedes this row immediately.
-    ensureStreamingAssistantMessage(clientRunId, conversationKey);
     attachmentState.hideAttachments(sendableAttachments.map((attachment) => attachment.clientAttachmentId));
     const sendThinkingTier = availableThinkingTiers.length > 1 ? activeThinkingTier : undefined;
     if (sourceComposerScope !== conversationKey) {
@@ -2031,18 +1472,10 @@ export function AiWorkspace({
   }
   const submitApprovalDecision: AiApprovalDecisionSubmit = async (approval, decision, values, comment) => {
     if (submittingApprovalIds.has(approval.id)) return;
-    if (approval.run_id) {
-      streamProgressRef.current = { ...streamProgressRef.current, [approval.run_id]: [] };
-      setStreamProgressByRunId((current) => ({ ...current, [approval.run_id as string]: [] }));
-    }
     await startApproval({ approval, decision, values, comment });
   };
   const submitHumanInputResponse: AiHumanInputResponseSubmit = async (message, request, response) => {
     if (submittingHumanInputRequestIds.has(request.id)) return;
-    if (message.run_id) {
-      streamProgressRef.current = { ...streamProgressRef.current, [message.run_id]: [] };
-      setStreamProgressByRunId((current) => ({ ...current, [message.run_id as string]: [] }));
-    }
     await startHumanInput({ message, request, response });
   };
   function openRecommendationPlan(item: AiTodayRecommendationItem, card: AiResultCard, messageId: string, partId: string) {
@@ -2083,13 +1516,7 @@ export function AiWorkspace({
       (snapshot) => updateAiConversationSnapshot(snapshot, (items) =>
         items.map((item) => (item.id === updatedMessage.id ? updatedMessage : item))),
     );
-    setLocalMessagesByConversationKey((current) => {
-      const next = { ...current };
-      for (const [conversationKey, items] of Object.entries(current)) {
-        next[conversationKey] = items.map((item) => (item.id === updatedMessage.id ? updatedMessage : item));
-      }
-      return next;
-    });
+    timelineStore.replaceMessage(updatedMessage);
     await queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
     setRecommendationPlanRequest(null);
     setPlanFeedback(`${name} 已加入餐食计划`);
@@ -2115,9 +1542,7 @@ export function AiWorkspace({
         (snapshot) => updateAiConversationSnapshot(snapshot, replaceInMessages),
       );
     }
-    setLocalMessagesByConversationKey((current) => Object.fromEntries(
-      Object.entries(current).map(([conversationKey, items]) => [conversationKey, replaceInMessages(items)]),
-    ));
+    timelineStore.replaceResultCard(conversationId ?? activeConversationKey, card, messageId);
   }
   async function cancelStreamingChat() {
     const runId = activeCancellableRunId;
@@ -2136,7 +1561,6 @@ export function AiWorkspace({
     void invalidateAfterAiApprovalSettled(queryClient, activeConversationId);
     await Promise.all([
       messagesQuery.refetch(),
-      pendingApprovalsQuery.refetch(),
       queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations }),
     ]);
   }
@@ -2148,7 +1572,7 @@ export function AiWorkspace({
     ?? (isSubmittingActiveApproval ? activeApprovalRunId : null)
     ?? (isSubmittingActiveHumanInput ? activeSubmittingHumanInput?.runId ?? null : null);
   const threadAutoScroll = useAiThreadAutoScroll({
-    contentKey: aiThreadAutoScrollKey(displayedMessages, streamProgress, threadThinkingKeys),
+    contentKey: aiThreadAutoScrollKey(displayedMessages, threadThinkingKeys),
     resetKey: activeConversationKey,
     activeOutputKey: activeThreadOutputKey,
     forceScrollKey: latestUserMessageScrollKey(displayedMessages),
@@ -2255,8 +1679,6 @@ export function AiWorkspace({
           currentUser={currentUser}
           resourceOptionLoader={loadResourceOptions}
           messages={displayedMessages}
-          runEventsById={runEventsById}
-          streamProgress={streamProgress}
           thinkingRunIds={thinkingRunIds}
           thinkingMessageIds={thinkingMessageIds}
           activeAssistantRunId={activeVisibleRunId}
@@ -2389,9 +1811,6 @@ export function AiWorkspace({
                       message,
                       latestAssistantMessageId,
                       activeVisibleRunId,
-                      activeStreamRunId,
-                      runEventsById,
-                      streamProgress,
                       thinkingRunIds,
                       thinkingMessageIds,
                     });
@@ -2401,7 +1820,6 @@ export function AiWorkspace({
                         message={message}
                         user={currentUser}
                         resourceOptionLoader={loadResourceOptions}
-                        runEvents={bubbleState.runEvents}
                         isThinking={bubbleState.isThinking}
                         isLatestAssistant={bubbleState.isLatestAssistant}
                         activeStreamRunId={activeStreamRunId}

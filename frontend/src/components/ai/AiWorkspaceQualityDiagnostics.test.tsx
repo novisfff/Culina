@@ -33,7 +33,6 @@ beforeEach(() => {
 describe('AiWorkspace quality diagnostics', () => {
   it('opens recent run quality metrics from the AI status pill', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
     const qualitySpy = vi.spyOn(api, 'getAiQualityMetrics').mockResolvedValue(qualityMetrics());
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);

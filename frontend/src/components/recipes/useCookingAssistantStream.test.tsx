@@ -147,7 +147,7 @@ afterEach(() => {
 describe('useCookingAssistantStream', () => {
   it('does not abort cooking stream when cancel API fails', async () => {
     let streamSignal: AbortSignal | undefined;
-    vi.spyOn(api, 'streamChatAi').mockImplementation((_payload, handlers) => new Promise((_resolve, reject) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation((_payload, handlers) => new Promise((_resolve, reject) => {
       streamSignal = handlers?.signal;
       handlers?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
     }));
@@ -177,7 +177,7 @@ describe('useCookingAssistantStream', () => {
   it('shows cancelling after 202 and waits for cancellation polling', async () => {
     let streamSignal: AbortSignal | undefined;
     let clientRunId = '';
-    vi.spyOn(api, 'streamChatAi').mockImplementation((payload, handlers) => new Promise((_resolve, reject) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation((payload, handlers) => new Promise((_resolve, reject) => {
       clientRunId = payload.client_run_id ?? '';
       streamSignal = handlers?.signal;
       handlers?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
@@ -215,7 +215,7 @@ describe('useCookingAssistantStream', () => {
     let acceptCancellation!: (response: AiRunCancellationResponse) => void;
     let clientRunId = '';
     let streamSignal: AbortSignal | undefined;
-    vi.spyOn(api, 'streamChatAi').mockImplementation((payload, handlers) => new Promise((_resolve, reject) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation((payload, handlers) => new Promise((_resolve, reject) => {
       clientRunId = payload.client_run_id ?? '';
       streamSignal = handlers?.signal;
       handlers?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
@@ -245,7 +245,7 @@ describe('useCookingAssistantStream', () => {
   });
 
   it('keeps an untyped AbortError as a visible connection failure', async () => {
-    vi.spyOn(api, 'streamChatAi').mockRejectedValue(new DOMException('The operation was aborted', 'AbortError'));
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockRejectedValue(new DOMException('The operation was aborted', 'AbortError'));
     renderProbe();
 
     await act(async () => {
@@ -258,7 +258,7 @@ describe('useCookingAssistantStream', () => {
   });
 
   it('renders cancelled cooking progress separately from failure', async () => {
-    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation(async (_payload, handlers) => {
       handlers?.onProgress?.(progressEvent({
         id: 'cancelled-progress',
         status: 'cancelled',
@@ -279,7 +279,7 @@ describe('useCookingAssistantStream', () => {
   });
 
   it('hides fixed cooking skill progress while keeping useful tool progress', async () => {
-    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation(async (_payload, handlers) => {
       handlers?.onProgress?.(progressEvent({
         id: 'skill-event',
         type: 'skill',
@@ -323,7 +323,7 @@ describe('useCookingAssistantStream', () => {
       message: '已完成。',
       data,
     });
-    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation(async (_payload, handlers) => {
       handlers?.onProgress?.(progressEvent({
         id: 'ui-progress',
         internal_code: 'ui.propose_actions',
@@ -354,7 +354,7 @@ describe('useCookingAssistantStream', () => {
 
   it('marks the reply complete when the final response arrives before the stream closes', async () => {
     let releaseStream = () => {};
-    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+    vi.spyOn(api, 'streamCookingAssistantChatAi').mockImplementation(async (_payload, handlers) => {
       handlers?.onMessageDelta?.({ delta: '在呢。' });
       handlers?.onResponse?.(chatResponse('在呢。'));
       await new Promise<void>((resolve) => {

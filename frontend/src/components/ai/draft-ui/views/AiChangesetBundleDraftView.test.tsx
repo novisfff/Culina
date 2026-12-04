@@ -431,8 +431,6 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
         currentUser={null}
         resourceOptionLoader={async () => []}
         messages={[]}
-        runEventsById={{}}
-        streamProgress={[]}
         thinkingRunIds={new Set(['run-1'])}
         thinkingMessageIds={new Set()}
         activeAssistantRunId="run-1"
@@ -546,7 +544,6 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       snapshot_sequence: 1,
       messages: [],
     });
-    vi.spyOn(api, 'getPendingAiApprovals').mockResolvedValue([]);
 
     let capturedRunId = '';
     const neverEndingStream = new Promise<never>(() => undefined);

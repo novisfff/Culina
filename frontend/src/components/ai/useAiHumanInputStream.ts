@@ -4,7 +4,6 @@ import type { AiChatResponse } from '../../api/types/ai';
 import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
 import { isPendingConversationKey } from './AiConversationHistory';
 import {
-  buildStreamProgressEvent,
   clearActiveStreamRun,
   handleInaccessibleStreamError,
   removeRunController,
@@ -30,7 +29,6 @@ export function useAiHumanInputStream(context: StreamMutationContext) {
     }));
     if (runId) {
       context.chatAbortByRunIdRef.current = { ...context.chatAbortByRunIdRef.current, [runId]: controller };
-      context.streamMessageTargetRef.current = { ...context.streamMessageTargetRef.current, [runId]: payload.message.id };
       context.setActiveStreamRunIdsByConversationKey((current) => ({ ...current, [conversationKey]: runId }));
       context.startThinking(runId);
     }
@@ -50,16 +48,6 @@ export function useAiHumanInputStream(context: StreamMutationContext) {
           }
           context.onTimelineEvent?.(event, conversationKey);
         },
-        onProgress: (event) => {
-          const nextEvent = buildStreamProgressEvent(event, runId, 'human-input-stream');
-          if (!context.streamMessageTargetRef.current[nextEvent.run_id]) {
-            context.ensureStreamingAssistantMessage(nextEvent.run_id, conversationKey);
-          }
-          context.updateThinkingForProgressEvent(nextEvent, runId);
-          context.upsertStreamProgressEvent(nextEvent);
-        },
-        onMessagePart: (event) => context.applyStreamPart(event, conversationKey),
-        onMessageDelta: (event) => context.applyStreamDelta(event, conversationKey),
       });
       context.applyChatResponse(response, conversationKey, runId ?? response.run.id);
       return response;
@@ -80,7 +68,11 @@ export function useAiHumanInputStream(context: StreamMutationContext) {
         return null;
       }
       context.stopThinking(runId);
-      context.markStreamingAssistantStopped(runId ?? null, `AI 处理失败：${context.streamFailureMessage(error)}`);
+      context.markStreamingAssistantStopped(
+        conversationKey,
+        runId ?? null,
+        `AI 处理失败：${context.streamFailureMessage(error)}`,
+      );
       throw error;
     } finally {
       if (runId) {
