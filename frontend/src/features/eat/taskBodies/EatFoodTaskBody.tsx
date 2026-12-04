@@ -38,6 +38,7 @@ import {
 import { useImageComposer } from '../../../hooks/useImageComposer';
 import { getMediaIds, getPendingImageJobId } from '../../../lib/aiImages';
 import { resolveAssetUrl } from '../../../lib/assets';
+import { RouteBackedOverlayScope } from '../../../lib/historyBackStack';
 import { getFoodCover, getFoodCoverAsset, splitTags, todayKey } from '../../../lib/ui';
 
 const EAT_FOOD_EDITOR_FORM_ID = 'eat-food-editor-form';
@@ -245,76 +246,78 @@ export function EatFoodTaskBody(props: {
 
   return (
     <>
-      <FoodDetailOverlay
-        food={props.food}
-        recipes={props.recipes}
-        ingredients={props.ingredients}
-        mealLogs={props.mealLogs}
-        foods={props.foods}
-        todayDate={todayKey()}
-        isQuickAdding={props.isQuickAdding}
-        onClose={props.onClose}
-        onEdit={openEditor}
-        onArchive={
-          props.food.recipe_id
-            ? (recipe && props.archiveRecipe
-                ? async () => {
-                    await props.archiveRecipe?.(recipe.id, recipe.row_version);
-                    props.onClose();
-                  }
-                : undefined)
-            : (props.archiveFood
-                ? async (food) => {
-                    await props.archiveFood?.(food.id, food.row_version);
-                    props.onClose();
-                  }
-                : undefined)
-        }
-        onRestore={
-          props.food.recipe_id
-            ? (recipe && props.restoreRecipe
-                ? async () => {
-                    await props.restoreRecipe?.(recipe.id, recipe.row_version);
-                  }
-                : undefined)
-            : (props.restoreFood
-                ? async (food) => {
-                    await props.restoreFood?.(food.id, food.row_version);
-                  }
-                : undefined)
-        }
-        isArchiving={Boolean(props.isArchivingFood || props.isArchivingRecipe)}
-        isRestoreLoading={Boolean(
-          props.food.archived_at
-          && props.food.recipe_id
-          && !recipe
-          && props.isRecipesFallbackLoading
-        )}
-        restoreUnavailableMessage={
-          props.food.archived_at
-          && props.food.recipe_id
-          && !recipe
-          && props.isRecipesFallbackError
-            ? '关联做法加载失败，请关闭后重试查看已归档内容。'
-            : null
-        }
-        onEditRecipe={props.onEditRecipe}
-        onOpenPlanDialog={() => {
-          setPlanError(null);
-          setPlanForm({
-            foodId: props.food.id,
-            planDate: todayKey(),
-            mealType: getDefaultMealType(props.food),
-            note: '',
-          });
-          setPlanFoodSearch(props.food.name);
-          setIsPlanDialogOpen(true);
-        }}
-        onStartCook={props.onStartCook}
-        onQuickAdd={props.onQuickAdd}
-        resolveAssetUrl={resolveUrl}
-        overlayRootClassName="eat-task-body-overlay-root"
-      />
+      <RouteBackedOverlayScope>
+        <FoodDetailOverlay
+          food={props.food}
+          recipes={props.recipes}
+          ingredients={props.ingredients}
+          mealLogs={props.mealLogs}
+          foods={props.foods}
+          todayDate={todayKey()}
+          isQuickAdding={props.isQuickAdding}
+          onClose={props.onClose}
+          onEdit={openEditor}
+          onArchive={
+            props.food.recipe_id
+              ? (recipe && props.archiveRecipe
+                  ? async () => {
+                      await props.archiveRecipe?.(recipe.id, recipe.row_version);
+                      props.onClose();
+                    }
+                  : undefined)
+              : (props.archiveFood
+                  ? async (food) => {
+                      await props.archiveFood?.(food.id, food.row_version);
+                      props.onClose();
+                    }
+                  : undefined)
+          }
+          onRestore={
+            props.food.recipe_id
+              ? (recipe && props.restoreRecipe
+                  ? async () => {
+                      await props.restoreRecipe?.(recipe.id, recipe.row_version);
+                    }
+                  : undefined)
+              : (props.restoreFood
+                  ? async (food) => {
+                      await props.restoreFood?.(food.id, food.row_version);
+                    }
+                  : undefined)
+          }
+          isArchiving={Boolean(props.isArchivingFood || props.isArchivingRecipe)}
+          isRestoreLoading={Boolean(
+            props.food.archived_at
+            && props.food.recipe_id
+            && !recipe
+            && props.isRecipesFallbackLoading
+          )}
+          restoreUnavailableMessage={
+            props.food.archived_at
+            && props.food.recipe_id
+            && !recipe
+            && props.isRecipesFallbackError
+              ? '关联做法加载失败，请关闭后重试查看已归档内容。'
+              : null
+          }
+          onEditRecipe={props.onEditRecipe}
+          onOpenPlanDialog={() => {
+            setPlanError(null);
+            setPlanForm({
+              foodId: props.food.id,
+              planDate: todayKey(),
+              mealType: getDefaultMealType(props.food),
+              note: '',
+            });
+            setPlanFoodSearch(props.food.name);
+            setIsPlanDialogOpen(true);
+          }}
+          onStartCook={props.onStartCook}
+          onQuickAdd={props.onQuickAdd}
+          resolveAssetUrl={resolveUrl}
+          overlayRootClassName="eat-task-body-overlay-root"
+        />
+      </RouteBackedOverlayScope>
 
       {isEditing ? (
         <WorkspaceOverlayFrame

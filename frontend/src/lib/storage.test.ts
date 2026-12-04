@@ -55,4 +55,42 @@ describe('storage helpers', () => {
       'culina:inventory-reconciliation-draft:family-1:user-2',
     );
   });
+
+  it('never throws when window.localStorage getter throws SecurityError or methods throw', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+    try {
+      expect(readJsonStorage('culina-private', { ok: true })).toEqual({ ok: true });
+      expect(() => writeJsonStorage('culina-private', { ok: true })).not.toThrow();
+      expect(readStringStorage('culina-private', 'fallback')).toBe('fallback');
+      expect(() => writeStringStorage('culina-private', 'val')).not.toThrow();
+      expect(() => removeStorage('culina-private')).not.toThrow();
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'localStorage', descriptor);
+      }
+    }
+
+    const failingStorage = {
+      getItem: () => {
+        throw new Error('blocked get');
+      },
+      setItem: () => {
+        throw new Error('blocked set');
+      },
+      removeItem: () => {
+        throw new Error('blocked remove');
+      },
+    };
+    expect(readJsonStorage('k', { safe: 1 }, { storage: failingStorage })).toEqual({ safe: 1 });
+    expect(() => writeJsonStorage('k', { safe: 1 }, failingStorage)).not.toThrow();
+    expect(readStringStorage('k', 'def', failingStorage)).toBe('def');
+    expect(() => writeStringStorage('k', 'x', failingStorage)).not.toThrow();
+    expect(() => removeStorage('k', failingStorage)).not.toThrow();
+  });
 });

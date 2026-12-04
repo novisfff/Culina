@@ -68,7 +68,8 @@ export type AppNavigationTarget =
 export type AppNavigationAction =
   | { type: 'navigate'; target: AppNavigationTarget }
   | { type: 'select-eat-view'; view: EatBaseView }
-  | { type: 'close-task' };
+  | { type: 'close-task' }
+  | { type: 'hydrate'; state: AppNavigationState };
 
 export type PersistedNavigationV2 = {
   version: 2;
@@ -311,6 +312,8 @@ export function reduceNavigation(
       });
     case 'close-task':
       return closeTaskState(state);
+    case 'hydrate':
+      return action.state;
     default: {
       const _exhaustive: never = action;
       return _exhaustive;

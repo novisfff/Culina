@@ -717,4 +717,114 @@ describe('save and default session', () => {
     expect(loaded.restored).toBe(true);
     expect(loaded.session.planItemRowVersion).toBe(2);
   });
+
+  it('degrades gracefully without throwing when storage getItem/setItem/removeItem throw SecurityError or QuotaExceededError', () => {
+    const throwingStorage: Storage = {
+      length: 0,
+      clear() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      getItem() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      key() {
+        return null;
+      },
+      removeItem() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+    const recipe = makeRecipe();
+    const session = buildDefaultCookSessionV3(recipe, {
+      source: 'direct',
+      planItemId: null,
+      completionRequestId: 'cook-throwing-1',
+    });
+
+    expect(() =>
+      saveCookSessionV3({
+        storage: throwingStorage,
+        scope: SCOPE,
+        recipeId: recipe.id,
+        session,
+        savedAt: NOW_ISO,
+      }),
+    ).not.toThrow();
+
+    const loaded = loadOrMigrateCookSession({
+      storage: throwingStorage,
+      scope: SCOPE,
+      recipe,
+      foodId: 'food-1',
+      source: { kind: 'direct' },
+      ownershipVerified: true,
+      now: NOW,
+    });
+    expect(loaded.restored).toBe(false);
+    expect(loaded.session.source).toBe('direct');
+    expect(loaded.session.completionRequestId).toBeTruthy();
+    expect(readActiveCook(throwingStorage, SCOPE)).toBeNull();
+  });
+
+  it('preserves legacy scoped direct cook session without deleting when setItem throws QuotaExceededError', () => {
+    const recipe = makeRecipe();
+    const legacyScopedKey = buildCookSessionV3Key(SCOPE, recipe.id, { kind: 'direct' });
+    const savedSession = buildDefaultCookSessionV3(recipe, {
+      source: 'direct',
+      planItemId: null,
+      date: '2026-07-12',
+      mealType: 'dinner',
+      completionRequestId: 'cook-quota-preserve',
+    });
+    const backing = new Map<string, string>([
+      [
+        legacyScopedKey,
+        JSON.stringify({
+          version: 3,
+          savedAt: NOW_ISO,
+          source: 'direct',
+          planItemId: null,
+          session: savedSession,
+        }),
+      ],
+    ]);
+    const quotaFullStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear() {
+        backing.clear();
+      },
+      getItem(key: string) {
+        return backing.get(key) ?? null;
+      },
+      key(index: number) {
+        return Array.from(backing.keys())[index] ?? null;
+      },
+      removeItem(key: string) {
+        backing.delete(key);
+      },
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+
+    const loaded = loadOrMigrateCookSession({
+      storage: quotaFullStorage,
+      scope: SCOPE,
+      recipe,
+      foodId: 'food-1',
+      source: { kind: 'direct', date: '2026-07-12', mealType: 'dinner' },
+      ownershipVerified: true,
+      now: NOW,
+    });
+
+    // Must keep the legacy record intact instead of deleting it when writing the migrated key fails.
+    expect(backing.has(legacyScopedKey)).toBe(true);
+    expect(loaded.restored).toBe(true);
+    expect(loaded.session.completionRequestId).toBe('cook-quota-preserve');
+  });
 });

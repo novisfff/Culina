@@ -16,6 +16,7 @@ import { FoodPlanDetailModal, type FoodPlanDetailFormState } from '../../../comp
 import { ActionButton } from '../../../components/ui-kit';
 import { resolveAssetUrl } from '../../../lib/assets';
 import { isFoodPlanRecorded } from '../../../lib/foodPlan';
+import { RouteBackedOverlayScope, useTaskBackGuard } from '../../../lib/historyBackStack';
 import { MealCandidateSelector } from '../../meals/MealCandidateSelector';
 import {
   canSubmitWithCandidateResolution,
@@ -233,82 +234,90 @@ export function EatPlanTaskBody(props: {
     )
   ) : null;
 
+  useTaskBackGuard(
+    props.isUpdatingPlan || props.isCompleting || props.isUpdatingMeal ? () => true : null,
+  );
+
   if (recordedMeal) {
     return (
-      <MealEnrichmentModal
-        open
-        meal={recordedMeal}
-        members={props.members}
-        isUpdating={Boolean(props.isUpdatingMeal)}
-        updateMealLog={props.updateMealLog}
-        onClose={props.onClose}
-        overlayRootClassName="eat-task-body-overlay-root"
-        formId="eat-plan-meal-enrichment-form"
-      />
+      <RouteBackedOverlayScope>
+        <MealEnrichmentModal
+          open
+          meal={recordedMeal}
+          members={props.members}
+          isUpdating={Boolean(props.isUpdatingMeal)}
+          updateMealLog={props.updateMealLog}
+          onClose={props.onClose}
+          overlayRootClassName="eat-task-body-overlay-root"
+          formId="eat-plan-meal-enrichment-form"
+        />
+      </RouteBackedOverlayScope>
     );
   }
 
   return (
-    <FoodPlanDetailModal
-      item={props.item}
-      food={props.food}
-      recipes={props.recipes}
-      form={form}
-      isEditing={isEditing}
-      isUpdatingPlan={props.isUpdatingPlan}
-      isCompleting={props.isCompleting}
-      completeDisabled={completeBlockedByCandidates}
-      actionError={completionError}
-      completeExtras={planCompleteExtras}
-      onClose={props.onClose}
-      onChangeForm={setForm}
-      onEditingChange={handleEditingChange}
-      onResetEdit={resetEdit}
-      onReloadLatest={reloadLatestForEdit}
-      onSubmit={(event) => {
-        void handleSubmit(event);
-      }}
-      onComplete={() => {
-        if (props.item.recipe_id && props.onStartCook) {
-          props.onStartCook(props.item.recipe_id, props.item.id);
-          return;
-        }
-        if (completeBlockedByCandidates) return;
-        setCompletionError(null);
-        const completingItemId = props.item.id;
-        const requestId = ++completionRequestRef.current;
-        const target =
-          planCompleteTarget.kind === 'existing'
-            ? {
-                target_meal_log_id: planCompleteTarget.meal_log_id,
-                expected_meal_log_row_version: planCompleteTarget.expected_row_version,
+    <RouteBackedOverlayScope>
+      <FoodPlanDetailModal
+        item={props.item}
+        food={props.food}
+        recipes={props.recipes}
+        form={form}
+        isEditing={isEditing}
+        isUpdatingPlan={props.isUpdatingPlan}
+        isCompleting={props.isCompleting}
+        completeDisabled={completeBlockedByCandidates}
+        actionError={completionError}
+        completeExtras={planCompleteExtras}
+        onClose={props.onClose}
+        onChangeForm={setForm}
+        onEditingChange={handleEditingChange}
+        onResetEdit={resetEdit}
+        onReloadLatest={reloadLatestForEdit}
+        onSubmit={(event) => {
+          void handleSubmit(event);
+        }}
+        onComplete={() => {
+          if (props.item.recipe_id && props.onStartCook) {
+            props.onStartCook(props.item.recipe_id, props.item.id);
+            return;
+          }
+          if (completeBlockedByCandidates) return;
+          setCompletionError(null);
+          const completingItemId = props.item.id;
+          const requestId = ++completionRequestRef.current;
+          const target =
+            planCompleteTarget.kind === 'existing'
+              ? {
+                  target_meal_log_id: planCompleteTarget.meal_log_id,
+                  expected_meal_log_row_version: planCompleteTarget.expected_row_version,
+                }
+              : undefined;
+          void props
+            .onComplete(props.item, target)
+            .then((meal) => {
+              if (activeItemIdRef.current === completingItemId && completionRequestRef.current === requestId) {
+                setRecordedMeal(meal);
               }
-            : undefined;
-        void props
-          .onComplete(props.item, target)
-          .then((meal) => {
-            if (activeItemIdRef.current === completingItemId && completionRequestRef.current === requestId) {
-              setRecordedMeal(meal);
-            }
-          })
-          .catch((reason) => {
-            if (activeItemIdRef.current === completingItemId && completionRequestRef.current === requestId) {
-              setCompletionError(resolveErrorMessage(reason, '记录这餐失败，请稍后重试。'));
-            }
-          });
-      }}
-      onOpenMealRecord={props.onOpenMealRecord}
-      onDelete={() => {
-        setCompletionError(null);
-        void props
-          .onDelete(props.item.id, isEditing ? form.baseRowVersion : props.item.row_version)
-          .then(() => props.onClose())
-          .catch((reason) => {
-            setCompletionError(resolveErrorMessage(reason, '删除餐食计划失败，请稍后重试。'));
-          });
-      }}
-      resolveAssetUrl={resolveUrl}
-      overlayRootClassName="eat-task-body-overlay-root"
-    />
+            })
+            .catch((reason) => {
+              if (activeItemIdRef.current === completingItemId && completionRequestRef.current === requestId) {
+                setCompletionError(resolveErrorMessage(reason, '记录这餐失败，请稍后重试。'));
+              }
+            });
+        }}
+        onOpenMealRecord={props.onOpenMealRecord}
+        onDelete={() => {
+          setCompletionError(null);
+          void props
+            .onDelete(props.item.id, isEditing ? form.baseRowVersion : props.item.row_version)
+            .then(() => props.onClose())
+            .catch((reason) => {
+              setCompletionError(resolveErrorMessage(reason, '删除餐食计划失败，请稍后重试。'));
+            });
+        }}
+        resolveAssetUrl={resolveUrl}
+        overlayRootClassName="eat-task-body-overlay-root"
+      />
+    </RouteBackedOverlayScope>
   );
 }

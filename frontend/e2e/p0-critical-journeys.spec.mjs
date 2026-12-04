@@ -95,7 +95,8 @@ test('@p0 Owner reverts an AI result and restores it after refresh', async ({ ap
   await test.step('撤销由 HTTP 结果替换原卡并保留焦点', () => revertOwnOperation(surface, mocks));
   await test.step('刷新恢复撤销结果与服务端截止时间', async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('button', { name: 'AI', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/ai$/);
+    await expect(surface).toBeVisible();
     await expect(operationCard(surface, '自动收藏结果').locator('.ai-query-card-eyebrow')).toHaveText('已撤销');
     await expect(operationCard(surface, '人工确认结果').locator('.ai-operation-result-revert-note strong'))
       .toHaveText('可撤销至 19:00');
@@ -208,9 +209,10 @@ test('@p0 navigates family surfaces and records a meal that survives refresh', a
   expect(mealRecordRequests).toHaveLength(1);
   await expectNoHorizontalOverflow(page);
 
-  await test.step('刷新后重新进入记录列表，新餐食仍存在且没有重复', async () => {
+  await test.step('刷新后保留记录列表，新餐食仍存在且没有重复', async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await openMealHistory(page, isPhone);
+    await expect(page).toHaveURL(/\/eat\/history$/);
+    await expect(page.locator(isPhone ? '.mobile-log-page' : '.meal-log-desktop-view')).toBeVisible();
     await expect(rows.filter({ hasText: '米饭' })).toHaveCount(1);
     await expect(rows.filter({ hasText: '米饭' })).toContainText('早餐');
     expect(mealRecordRequests).toHaveLength(1);

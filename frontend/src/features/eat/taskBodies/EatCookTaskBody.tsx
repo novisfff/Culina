@@ -15,6 +15,7 @@ import type {
   CookRecipeResponse,
 } from '../../../api/types/recipe';
 import type { CookLaunchContext } from '../../../app/appNavigationModel';
+import { useTaskBackGuard } from '../../../lib/historyBackStack';
 import { FoodWorkspaceNotice } from '../../../components/foods/FoodWorkspaceNotice';
 import { RecipeCookFinishDialog } from '../../../components/recipes/RecipeCookFinishDialog';
 import { RecipeShoppingDialog } from '../../../components/recipes/RecipeShoppingDialog';
@@ -76,6 +77,7 @@ export function EatCookTaskBody(props: {
   const [launchSeeded, setLaunchSeeded] = useState(false);
   // Only auto-start cook once; cards refresh must not re-open the session.
   const [startRecipeId, setStartRecipeId] = useState<string | null>(props.recipe.id);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
   const notifyCook = (nextNotice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => {
     if (props.onNotify) {
@@ -140,11 +142,26 @@ export function EatCookTaskBody(props: {
     return () => props.onResumePromptChange?.(false);
   }, [cookState.cookResumePrompt, props.onResumePromptChange]);
 
+  const hasRunningCookTimer = Boolean(cookState.cookSession?.timers.some((timer) => timer.running));
+  useTaskBackGuard(
+    props.isCookingRecipe || hasRunningCookTimer
+      ? () => {
+          if (props.isCookingRecipe) return true;
+          if (hasRunningCookTimer) {
+            setLeaveConfirmOpen(true);
+            return true;
+          }
+          return false;
+        }
+      : null,
+  );
+
   if (cookState.cookResumePrompt) {
     return (
       <div className="eat-cook-task-body" data-testid="eat-cook-task-body">
         <ConfirmDialog
           open
+          historyBackEntry={false}
           title="继续上次的做菜进度？"
           description="这道菜在当前餐次有最近保存的进度。你可以接着做，也可以重新开始。"
           confirmLabel="继续上次进度"
@@ -166,7 +183,11 @@ export function EatCookTaskBody(props: {
   if (!cookState.activeCookCard || !cookState.cookSession) {
     return (
       <div className="eat-cook-task-body" data-testid="eat-cook-task-body">
-        <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
+        <WorkspaceOverlayFrame
+          rootClassName="eat-task-body-overlay-root"
+          historyBackEntry={false}
+          onClose={props.onClose}
+        >
           <WorkspaceModal title={props.recipe.title || '做菜'} description="烹饪流程准备中" onClose={props.onClose}>
             <StateBlock status="loading" title="正在打开烹饪" description="请稍候。" />
           </WorkspaceModal>
@@ -309,6 +330,23 @@ export function EatCookTaskBody(props: {
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        title="计时器正在运行，确定离开做菜页？"
+        description="离开后计时器会暂停，已完成的步骤与勾选项会自动保留，稍后可继续。"
+        confirmLabel="确认离开"
+        cancelLabel="继续做菜"
+        rootClassName="eat-task-body-overlay-root eat-cook-confirm-root"
+        modalClassName="eat-cook-confirm-modal"
+        onClose={() => setLeaveConfirmOpen(false)}
+        onCancel={() => setLeaveConfirmOpen(false)}
+        onConfirm={() => {
+          setLeaveConfirmOpen(false);
+          cookState.exitCookMode('source');
+          props.onClose();
+        }}
+      />
     </div>
   );
 }

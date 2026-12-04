@@ -1,6 +1,6 @@
 import type { MealType, Recipe } from '../../api/types/recipe';
 import type { StorageLike } from '../../lib/storage';
-import { readJsonStorage, removeStorage, writeJsonStorage } from '../../lib/storage';
+import { readJsonStorage, removeStorage, resolveSafeStorage, writeJsonStorage } from '../../lib/storage';
 import { createMealBusinessDate } from '../../features/meals/MealComposerModel';
 import {
   advanceCookTimers,
@@ -59,7 +59,25 @@ const DIRECT_COOK_SESSION_RETENTION_MS = 24 * 60 * 60 * 1000;
 const PLAN_COOK_SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 function defaultStorage(): StorageLike {
-  return localStorage;
+  return resolveSafeStorage();
+}
+
+function safeGetItem(storage: StorageLike, key: string): string | null {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetItem(storage: StorageLike, key: string, value: string): boolean {
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch {
+    // Ignore quota / private-mode / disabled storage failures.
+    return false;
+  }
 }
 
 export function buildCookSessionV3Key(
@@ -313,7 +331,12 @@ export function readCookSessionV3(
   key: string,
   now: number = Date.now(),
 ): CookSessionReadResult {
-  const raw = storage.getItem(key);
+  let raw: string | null;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return { kind: 'missing' };
+  }
   if (raw == null) return { kind: 'missing' };
 
   let parsed: unknown;
@@ -526,7 +549,7 @@ export function compareAndClearCookSession(args: {
   const storage = args.storage ?? defaultStorage();
   const clearedDescriptor = compareAndClearActiveCook(storage, args.scope, args.expectedDescriptor);
 
-  const raw = storage.getItem(args.expectedSessionKey);
+  const raw = safeGetItem(storage, args.expectedSessionKey);
   if (raw == null) {
     return clearedDescriptor;
   }
@@ -649,14 +672,19 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
         mealType: legacyScopedRead.bundle.session.mealType,
       });
       const targetRead = readCookSessionV3(storage, legacyTargetKey, now);
+      let migrated = targetRead.kind !== 'missing';
       if (targetRead.kind === 'missing') {
-        const raw = storage.getItem(legacyScopedKey);
-        if (raw != null) storage.setItem(legacyTargetKey, raw);
+        const raw = safeGetItem(storage, legacyScopedKey);
+        if (raw != null) {
+          migrated = safeSetItem(storage, legacyTargetKey, raw);
+        }
       }
-      removeStorage(legacyScopedKey, storage);
-      migratedScopedDirectKey = true;
+      if (migrated) {
+        removeStorage(legacyScopedKey, storage);
+        migratedScopedDirectKey = true;
+      }
       if (legacyTargetKey === sessionKey) {
-        readResult = readCookSessionV3(storage, sessionKey, now);
+        readResult = migrated ? readCookSessionV3(storage, sessionKey, now) : legacyScopedRead;
       }
     } else if (legacyScopedRead.kind === 'expired' || legacyScopedRead.kind === 'invalid') {
       removeStorage(legacyScopedKey, storage);
@@ -740,7 +768,7 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
     ];
 
     for (const legacyKey of legacyKeys) {
-      const raw = storage.getItem(legacyKey);
+      const raw = safeGetItem(storage, legacyKey);
       if (raw == null) continue;
       let parsed: unknown;
       try {
