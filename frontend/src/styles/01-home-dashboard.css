@@ -579,11 +579,11 @@
   display: grid;
   flex: 0 0 auto;
   place-items: center;
-  border: 1px solid var(--plan-line);
+  border: 0;
   border-radius: var(--radius-xs);
-  color: var(--plan);
-  background: var(--plan-soft);
-  box-shadow: none;
+  color: var(--surface);
+  background: var(--brand-button-bg);
+  box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--accent) 44%, transparent);
 }
 
 .home-compact-calendar-title-icon svg {
