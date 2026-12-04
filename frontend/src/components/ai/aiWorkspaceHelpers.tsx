@@ -6,7 +6,12 @@ export function updateAiConversationSnapshot(
   updateMessages: (messages: AiMessage[]) => AiMessage[],
 ): AiConversationSnapshot | undefined {
   if (!snapshot) return snapshot;
-  return { ...snapshot, messages: updateMessages(snapshot.messages) };
+  const messages = updateMessages(snapshot.messages);
+  const snapshotSequence = Math.max(
+    Number(snapshot.snapshot_sequence || 0),
+    ...messages.map((message) => Number(message.snapshot_sequence ?? 0)),
+  );
+  return { ...snapshot, snapshot_sequence: snapshotSequence, messages };
 }
 
 /**
@@ -214,13 +219,6 @@ export function preferredRunActivityEvent(current: AiRunEvent, next: AiRunEvent)
   const nextRank = runActivityStatusRank(next.status);
   if (nextRank !== currentRank) return nextRank > currentRank ? next : current;
   return runActivityTimeValue(next) >= runActivityTimeValue(current) ? next : current;
-}
-
-export function messageTextFromParts(parts: AiMessage['parts']) {
-  return parts
-    .filter((part) => part.type === 'text' && part.text?.trim())
-    .map((part) => part.text?.trim() ?? '')
-    .join('\n\n');
 }
 
 export function resolveMessageBubbleState(args: {

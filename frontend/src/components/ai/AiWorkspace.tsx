@@ -254,6 +254,9 @@ export function AiWorkspace({
       statusPayload && !['pending', 'running', 'cancelling'].includes(statusPayload),
     );
     if (event.event_type === 'run.terminal' || event.is_terminal || isSettledStatusEvent) {
+      if (event.run_id) {
+        stopThinking(event.run_id);
+      }
       setHandedOffLiveTail((current) => (
         current && current.conversationId === conversationId ? null : current
       ));
@@ -320,9 +323,13 @@ export function AiWorkspace({
   const mobileVoiceButtonRef = useRef<HTMLButtonElement>(null);
   const activeConversationId = isPendingConversationKey(activeConversationKey) ? null : activeConversationKey;
   const localPendingConversations = useMemo<AiConversation[]>(() => {
-    return Object.entries(timelineStore.optimisticUserMessagesByScope)
-      .filter(([key]) => isPendingConversationKey(key))
-      .map(([key, messages]) => ({
+    const pendingKeys = Array.from(new Set([
+      ...Object.keys(optimisticUserMessagesByScope),
+      ...Object.keys(timelineByConversationId),
+    ])).filter((key) => isPendingConversationKey(key));
+    return pendingKeys.map((key) => {
+      const messages = selectTimelineMessages(key, null, []);
+      return {
         id: key,
         family_id: 'local',
         owner_user_id: currentUser?.id ?? 'local-user',
@@ -340,8 +347,9 @@ export function AiWorkspace({
         status: 'active',
         last_message_at: messages[messages.length - 1]?.created_at ?? messages[0]?.created_at ?? new Date().toISOString(),
         last_run_status: 'running',
-      }));
-  }, [currentUser?.display_name, currentUser?.id, timelineStore.optimisticUserMessagesByScope]);
+      };
+    });
+  }, [currentUser?.display_name, currentUser?.id, optimisticUserMessagesByScope, selectTimelineMessages, timelineByConversationId]);
   const historyConversations = useMemo(
     () => [...localPendingConversations, ...conversations],
     [conversations, localPendingConversations],
@@ -435,7 +443,8 @@ export function AiWorkspace({
     if (serverConversationByRunId.size === 0) return;
 
     const pendingKeys = Array.from(new Set([
-      ...Object.keys(timelineStore.optimisticUserMessagesByScope),
+      ...Object.keys(optimisticUserMessagesByScope),
+      ...Object.keys(timelineByConversationId),
       ...Object.keys(activeStreamRunIdsByConversationKey),
     ])).filter((key) => isPendingConversationKey(key));
     const migrations = pendingKeys
@@ -468,7 +477,7 @@ export function AiWorkspace({
       moveAttachmentScope(migration.pendingKey, migration.conversationId);
       moveThinkingTierScope(migration.pendingKey, migration.conversationId);
     }
-  }, [activeStreamRunIdsByConversationKey, conversations, migrateTimelinePendingScope, moveAttachmentScope, moveComposerScope, moveThinkingTierScope, optimisticUserMessagesByScope]);
+  }, [activeStreamRunIdsByConversationKey, conversations, migrateTimelinePendingScope, moveAttachmentScope, moveComposerScope, moveThinkingTierScope, optimisticUserMessagesByScope, timelineByConversationId]);
   function clearInaccessibleConversation(conversationId: string) {
     if (clearingInaccessibleConversationRef.current === conversationId) return;
     clearingInaccessibleConversationRef.current = conversationId;
@@ -606,7 +615,7 @@ export function AiWorkspace({
   const activeVisibleRunId = activeStreamRunId ?? (isActiveConversationServerRunning ? serverActiveRunId : null);
   const displayedMessages = useMemo(() => {
     const rawItems = selectTimelineMessages(activeConversationKey, activeConversationId, remoteSnapshotMessages);
-    const items = isConversationWaitingForUser && !activeStreamRunId
+    const items = isConversationWaitingForUser && !activeStreamRunId && !isHandedOffToActiveConversation
       ? rawItems.map((message) => (
           message.role === 'assistant'
           && message.status === 'running'
@@ -636,7 +645,7 @@ export function AiWorkspace({
       ];
     }
     return items;
-  }, [activeConversationId, activeConversationKey, activeStreamRunId, activeVisibleRunId, isConversationWaitingForUser, remoteSnapshotMessages, selectTimelineMessages]);
+  }, [activeConversationId, activeConversationKey, activeStreamRunId, activeVisibleRunId, isConversationWaitingForUser, isHandedOffToActiveConversation, remoteSnapshotMessages, selectTimelineMessages]);
   const hasPendingApproval = useMemo(
     () => displayedMessages.some((message) => message.parts.some((part) => part.approval?.status === 'pending')),
     [displayedMessages],
@@ -913,7 +922,39 @@ export function AiWorkspace({
   }
   const runCancellation = useAiRunCancellation({
     onConfirmed: (runId, response) => {
-      timelineStore.applyRunCancelled(runId, activeConversationKeyRef.current, response.events);
+      const { matchedRealConversationId } = timelineStore.applyRunCancelled(
+        runId,
+        activeConversationKeyRef.current,
+        response.events,
+      );
+      if (matchedRealConversationId) {
+        const pendingKeysForRun = new Set<string>(
+          Object.entries(timelineStore.timelineByConversationRef.current)
+            .filter(([key, state]) => (
+              isPendingConversationKey(key)
+              && Object.values(state.messagesById).some(
+                (message) => message.role === 'assistant' && message.run_id === runId,
+              )
+            ))
+            .map(([key]) => key),
+        );
+        for (const [key, activeRun] of Object.entries(activeStreamRunIdsByConversationKey)) {
+          if (isPendingConversationKey(key) && activeRun === runId) {
+            pendingKeysForRun.add(key);
+          }
+        }
+        if (
+          activeConversationKeyRef.current
+          && isPendingConversationKey(activeConversationKeyRef.current)
+          && getLocalPendingRunId(activeConversationKeyRef.current) === runId
+        ) {
+          pendingKeysForRun.add(activeConversationKeyRef.current);
+        }
+        for (const pendingKey of pendingKeysForRun) {
+          migratePendingConversationScope(pendingKey, matchedRealConversationId);
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(matchedRealConversationId) });
+      }
       stopThinking(runId);
       setHandedOffLiveTail((current) => (
         current && (current.runId === runId || current.conversationId === activeConversationId) ? null : current

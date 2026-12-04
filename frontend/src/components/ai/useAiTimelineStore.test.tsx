@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import type { AiConversationReplay, AiMessage, AiResultCard, AiTimelineEvent } from '../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery } from '../../test/renderWithQuery';
+import { createPendingConversationKey } from './AiConversationHistory';
 import { useAiTimelineStore } from './useAiTimelineStore';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -214,9 +215,9 @@ describe('useAiTimelineStore', () => {
     mounted.unmount();
   });
 
-  it('rejects lagging snapshots, deduplicates optimistic messages, and migrates pending scope', async () => {
+  it('rejects lagging snapshots, deduplicates optimistic messages, migrates pending scope, and blocks post-migration resurrection', async () => {
     const mounted = await mountStore();
-    const pendingKey = 'pending-agent_run-1';
+    const pendingKey = createPendingConversationKey('agent_run-1');
     const optimisticUser: AiMessage = {
       id: 'local-user-1',
       conversation_id: pendingKey,
@@ -252,12 +253,28 @@ describe('useAiTimelineStore', () => {
         }, { conversation_id: 'conv-real', message_id: 'server-asst-1' }),
         pendingKey,
       );
+    });
+    // Before migration, pendingKey mirrors the live canonical timeline.
+    expect(mounted.store.selectMessages(pendingKey, null, []).map((m) => m.id)).toEqual(['server-user-1', 'server-asst-1']);
+
+    act(() => {
       mounted.store.migratePendingScope(pendingKey, 'conv-real');
     });
 
     // Optimistic user message is deduplicated against server user message by client_message_id.
     const migrated = mounted.store.selectMessages('conv-real', 'conv-real', []);
     expect(migrated.map((m) => m.id)).toEqual(['server-user-1', 'server-asst-1']);
+    expect(mounted.store.timelineByConversationId[pendingKey]).toBeUndefined();
+
+    // A late event carrying the migrated pendingKey must NOT resurrect pendingKey in the store.
+    act(() => {
+      mounted.store.applyTimelineEvent(
+        makeEvent(3, 'part.appended', { part: { id: 'p-late', type: 'text', text: '晚到片段' } }, { conversation_id: 'conv-real', message_id: 'server-asst-1', part_id: 'p-late' }),
+        pendingKey,
+      );
+    });
+    expect(mounted.store.timelineByConversationId[pendingKey]).toBeUndefined();
+    expect(mounted.store.selectMessages('conv-real', 'conv-real', [])[1]?.parts[0]?.text).toBe('晚到片段');
 
     // Lagging snapshot with lower sequence is rejected.
     act(() => {
@@ -269,7 +286,164 @@ describe('useAiTimelineStore', () => {
       expect(result).toBeNull();
     });
     expect(mounted.store.selectMessages('conv-real', 'conv-real', [])).toHaveLength(2);
-    expect(mounted.store.getCursor('conv-real')).toEqual({ lastSequence: 2, lastEventId: 'evt-2' });
+    expect(mounted.store.getCursor('conv-real')).toEqual({ lastSequence: 3, lastEventId: 'evt-3' });
+    mounted.unmount();
+  });
+
+  it('advances lastSequence and unseals terminalMessageIds on replaceMessage when pending approval is attached', async () => {
+    const mounted = await mountStore();
+    act(() => {
+      mounted.store.hydrateSnapshot('conv-1', {
+        conversation_id: 'conv-1',
+        snapshot_sequence: 4,
+        messages: [
+          assistantMessage({ id: 'msg-1', run_id: 'run-1', status: 'completed', snapshot_sequence: 4 }),
+        ],
+      }, 4);
+    });
+    expect(mounted.store.timelineByConversationId['conv-1']?.terminalMessageIds.has('msg-1')).toBe(true);
+
+    // Quick draft creation attaches a pending approval with higher snapshot_sequence.
+    act(() => {
+      mounted.store.replaceMessage(assistantMessage({
+        id: 'msg-1',
+        run_id: 'run-1',
+        status: 'completed',
+        snapshot_sequence: 7,
+        parts: [
+          {
+            id: 'approval-part-1',
+            type: 'approval_request',
+            approval: {
+              id: 'approval-quick-1',
+              conversation_id: 'conv-1',
+              message_id: 'msg-1',
+              run_id: 'run-1',
+              draft_id: 'draft-1',
+              draft_version: 1,
+              draft_schema_version: 'inventory.v1',
+              approval_type: 'inventory.dispose',
+              status: 'pending',
+              title: '确认丢弃',
+              instruction: '',
+              approve_label: '确认',
+              reject_label: '取消',
+              require_reject_comment: false,
+              field_schema: [],
+              initial_values: {},
+              submitted_values: {},
+              decision: null,
+              comment: null,
+              resolved_at: null,
+              expires_at: null,
+              created_at: '2026-05-30T00:00:00Z',
+            },
+          },
+        ],
+      }));
+    });
+    expect(mounted.store.getCursor('conv-1')).toEqual({ lastSequence: 7, lastEventId: null });
+    expect(mounted.store.timelineByConversationId['conv-1']?.terminalMessageIds.has('msg-1')).toBe(false);
+
+    // Subsequent canonical event at sequence 8 applies cleanly without integrity error.
+    act(() => {
+      mounted.store.applyTimelineEvent(
+        makeEvent(8, 'part.appended', { part: { id: 'after-quick-draft', type: 'text', text: '已确认处理。' } }, { message_id: 'msg-1', part_id: 'after-quick-draft' }),
+      );
+    });
+    expect(mounted.store.selectMessages('conv-1', 'conv-1', [])[0]?.parts.at(-1)?.text).toBe('已确认处理。');
+    mounted.unmount();
+  });
+
+  it('updates both real and pending scopes on applyRunCancelled without blocking trailing cancellation events', async () => {
+    const mounted = await mountStore();
+    const pendingKey = createPendingConversationKey('run-cancel-1');
+    act(() => {
+      mounted.store.applyTimelineEvent(
+        makeEvent(1, 'message.created', { message: assistantMessage({ id: 'msg-cancel-1', conversation_id: 'conv-cancel', run_id: 'run-cancel-1' }) }, { conversation_id: 'conv-cancel', run_id: 'run-cancel-1', message_id: 'msg-cancel-1' }),
+        pendingKey,
+      );
+    });
+
+    let cancelResult: { matchedRealConversationId: string | null } = { matchedRealConversationId: null };
+    act(() => {
+      cancelResult = mounted.store.applyRunCancelled('run-cancel-1', pendingKey, [{
+        id: 'cancel-evt-1',
+        run_id: 'run-cancel-1',
+        type: 'cancel',
+        internal_code: 'user_cancel',
+        user_message: '已取消这次任务',
+        status: 'cancelled',
+        created_at: '2026-05-30T00:00:01Z',
+      }]);
+    });
+    expect(cancelResult.matchedRealConversationId).toBe('conv-cancel');
+    expect(mounted.store.selectMessages(pendingKey, null, [])[0]?.status).toBe('cancelled');
+    expect(mounted.store.selectMessages('conv-cancel', 'conv-cancel', [])[0]?.status).toBe('cancelled');
+    expect(mounted.store.timelineByConversationId['conv-cancel']?.activeRunId).toBeNull();
+
+    // Trailing finalize_run_cancellation part.appended + run.terminal still apply cleanly.
+    act(() => {
+      mounted.store.applyTimelineEvent(
+        makeEvent(2, 'part.appended', { part: { id: 'cancelled-text:run-cancel-1', type: 'text', text: '已停止生成。' } }, { conversation_id: 'conv-cancel', run_id: 'run-cancel-1', message_id: 'msg-cancel-1', part_id: 'cancelled-text:run-cancel-1' }),
+      );
+      mounted.store.applyTimelineEvent(
+        makeEvent(3, 'run.terminal', { status: 'cancelled' }, { conversation_id: 'conv-cancel', run_id: 'run-cancel-1', message_id: 'msg-cancel-1' }),
+      );
+    });
+    expect(mounted.store.selectMessages('conv-cancel', 'conv-cancel', [])[0]?.parts.some((p) => p.text === '已停止生成。')).toBe(true);
+    mounted.unmount();
+  });
+
+  it('orders side effects during gap replay, falls back on integrity errors, and marks running canonical messages failed on send failure', async () => {
+    const sideEffectOrder: string[] = [];
+    const fallbackIds: string[] = [];
+    vi.spyOn(api, 'getAiConversationEvents').mockResolvedValueOnce({
+      conversation_id: 'conv-1',
+      from_sequence: 1,
+      to_sequence: 2,
+      events: [
+        makeEvent(2, 'part.appended', { part: { id: 'tool-1', type: 'run_activity', activity: { id: 'a-1', run_id: 'run-1', type: 'tool', internal_code: 'inventory.read', user_message: '查询库存', status: 'completed', created_at: '2026-05-30T00:00:01Z' } } }, { part_id: 'tool-1' }),
+      ],
+    });
+
+    const mounted = await mountStore({
+      onTimelineEventSideEffect: (event) => sideEffectOrder.push(`${event.sequence}:${event.event_type}`),
+      onReplayFallbackRefetch: (conversationId) => fallbackIds.push(conversationId),
+    });
+
+    act(() => {
+      mounted.store.applyTimelineEvent(makeEvent(1, 'message.created', { message: assistantMessage() }));
+      // Duplicate seq 1 must NOT re-fire side effect.
+      mounted.store.applyTimelineEvent(makeEvent(1, 'message.created', { message: assistantMessage() }));
+      // Out-of-order seq 3 triggers gap replay for seq 2; seq 2 side effect must fire BEFORE seq 3!
+      mounted.store.applyTimelineEvent(makeEvent(3, 'run.terminal', { status: 'completed' }));
+    });
+    await flushAsync();
+
+    expect(sideEffectOrder).toEqual(['1:message.created', '2:part.appended', '3:run.terminal']);
+
+    // Integrity error (unknown part id, no sequence gap) must trigger fallback refetch instead of silent drop.
+    act(() => {
+      mounted.store.hydrateSnapshot('conv-2', {
+        conversation_id: 'conv-2',
+        snapshot_sequence: 1,
+        messages: [assistantMessage({ id: 'msg-2', conversation_id: 'conv-2', run_id: 'run-2', status: 'running' })],
+      }, 1);
+      mounted.store.applyTimelineEvent(
+        makeEvent(2, 'part.delta', { delta: 'bad' }, { conversation_id: 'conv-2', run_id: 'run-2', message_id: 'msg-2', part_id: 'missing-part' }),
+      );
+    });
+    expect(fallbackIds).toEqual(['conv-2']);
+
+    // Mid-stream ApiError after message.created marks the running canonical assistant failed & clears activeRunId.
+    act(() => {
+      mounted.store.recordSendFailureMessage('conv-2', 'run-2', 'AI 处理失败：请求超时');
+    });
+    const failedMsg = mounted.store.selectMessages('conv-2', 'conv-2', [])[0];
+    expect(failedMsg?.status).toBe('failed');
+    expect(failedMsg?.content).toContain('请求超时');
+    expect(mounted.store.timelineByConversationId['conv-2']?.activeRunId).toBeNull();
     mounted.unmount();
   });
 

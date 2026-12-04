@@ -2456,4 +2456,119 @@ describe('AiWorkspace live sync and conversation migration', () => {
     expect(getMessagesSpy.mock.calls.length).toBeGreaterThan(initialMessageCalls);
     rendered.unmount();
   });
+
+  it('keeps a newly-created pending conversation visible in history after user message.created deduplicates optimistic input', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      const runId = payload.client_run_id ?? 'run-new-sidebar';
+      const userMsg: AiMessage = {
+        id: 'server-user-sidebar',
+        conversation_id: 'conv-server-sidebar',
+        role: 'user',
+        content: '帮我安排周末菜谱',
+        content_type: 'text',
+        parts: [{ id: 'u-p', type: 'text', text: '帮我安排周末菜谱' }],
+        status: 'completed',
+        metadata: {},
+        client_message_id: payload.client_message_id,
+        created_at: '2026-05-30T00:00:00Z',
+        timeline_position: 1,
+      };
+      const assistant = assistantMessageForRun('conv-server-sidebar', runId, 'server-asst-sidebar', { timeline_position: 2 });
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: userMsg },
+        { conversation_id: 'conv-server-sidebar', run_id: null, message_id: userMsg.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        2,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conv-server-sidebar', run_id: runId, message_id: assistant.id },
+      ));
+      handlers?.onTimelineEvent?.(timelineEvent(
+        3,
+        'part.appended',
+        { part: { id: 'p-1', type: 'text', text: '好的，我先看看库存。' } },
+        { conversation_id: 'conv-server-sidebar', run_id: runId, message_id: assistant.id, part_id: 'p-1' },
+      ));
+      return new Promise<AiChatResponse>(() => undefined);
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+    changeInput(rendered.container.querySelector<HTMLTextAreaElement>('textarea.text-input') as HTMLTextAreaElement, '帮我安排周末菜谱');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
+    const historyItems = Array.from(desktopView.querySelectorAll('.ai-conversation-item'));
+    expect(historyItems).toHaveLength(1);
+    expect(historyItems[0]?.textContent).toContain('帮我安排周末菜谱');
+    expect(desktopView.textContent).toContain('好的，我先看看库存。');
+    rendered.unmount();
+  });
+
+  it('cancels a newly-created pending conversation cleanly and migrates it to the real conversation scope', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    let streamedRunId = '';
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
+      streamedRunId = payload.client_run_id ?? 'run-new-cancel';
+      const assistant = assistantMessageForRun('conv-new-cancel', streamedRunId, 'msg-asst-cancel');
+      handlers?.onTimelineEvent?.(timelineEvent(
+        1,
+        'message.created',
+        { message: assistant },
+        { conversation_id: 'conv-new-cancel', run_id: streamedRunId, message_id: assistant.id },
+      ));
+      return new Promise<AiChatResponse>((_resolve, reject) => {
+        handlers?.signal?.addEventListener('abort', () => {
+          reject(new Error('BodyStreamBuffer was aborted'));
+        });
+      });
+    });
+    vi.spyOn(aiApi, 'cancelAiRun').mockImplementation(async (runId) => ({
+      outcome: 'cancelled',
+      request: { run_id: runId, status: 'applied', requested_at: '2026-05-30T00:00:01Z' },
+      run: {
+        id: runId,
+        agent_key: 'workspace_orchestrator',
+        intent: 'general_chat',
+        status: 'cancelled',
+        model: 'fake',
+        created_at: '2026-05-30T00:00:00Z',
+      },
+      events: [{
+        id: 'evt-cancel-new',
+        run_id: runId,
+        type: 'cancel',
+        internal_code: 'user_cancel',
+        user_message: '已取消这次任务',
+        status: 'cancelled',
+        created_at: '2026-05-30T00:00:01Z',
+      }],
+    }));
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
+    await flushAsync();
+    changeInput(rendered.container.querySelector<HTMLTextAreaElement>('textarea.text-input') as HTMLTextAreaElement, '取消测试');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-send-button')?.click();
+    });
+    await flushAsync();
+
+    const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
+    expect(desktopView.textContent).toContain('已取消这次任务');
+    expect(desktopView.querySelector<HTMLButtonElement>('.ai-send-button')?.getAttribute('aria-label')).toBe('发送消息');
+    expect(desktopView.textContent).not.toContain('消息发送失败');
+    rendered.unmount();
+  });
 });

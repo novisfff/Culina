@@ -910,15 +910,6 @@ export interface AiChatResponse {
   };
 }
 
-export interface AiApprovalDecisionResponse {
-  approval: AiApprovalRequest;
-  draft?: AiTaskDraft | null;
-  changeset?: Record<string, unknown> | null;
-  operation?: Record<string, unknown> | null;
-  operations?: Array<Record<string, unknown>>;
-  business_entity?: Recipe | Record<string, unknown> | null;
-}
-
 export interface ImageInputValue {
   referenceAsset?: MediaAsset;
   generatedAsset?: MediaAsset;

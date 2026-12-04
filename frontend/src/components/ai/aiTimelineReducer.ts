@@ -99,7 +99,7 @@ function isActiveRunMessageStatus(status: string | null | undefined) {
   return ACTIVE_RUN_MESSAGE_STATUSES.has((status ?? '').toLowerCase());
 }
 
-function hasPendingInteractionPart(message: AiMessage) {
+export function hasPendingInteractionPart(message: AiMessage) {
   return message.parts.some((part) => (
     (part.type === 'approval_request' && part.approval?.status === 'pending')
     || (part.type === 'human_input_request' && (part.status ?? 'pending') === 'pending')

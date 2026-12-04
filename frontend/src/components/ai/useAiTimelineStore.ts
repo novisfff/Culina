@@ -12,10 +12,11 @@ import type {
   AiTimelineEvent,
 } from '../../api/types';
 import { isPendingConversationKey } from './AiConversationHistory';
+import { hasSuccessfulOperationResult } from './aiWorkspaceHelpers';
 import {
   applyAiTimelineEvent,
   createAiTimelineState,
-  mergeAiTimelineReplay,
+  hasPendingInteractionPart,
   selectAiTimelineMessages,
   type AiTimelineState,
 } from './aiTimelineReducer';
@@ -77,6 +78,7 @@ export function useAiTimelineStore({
   const [localFailureMessagesByScope, setLocalFailureMessagesByScope] = useState<Record<string, AiMessage[]>>({});
 
   const replayingConversationsRef = useRef<Set<string>>(new Set());
+  const migratedPendingScopesRef = useRef<Set<string>>(new Set());
   const dirtyConversationIdsRef = useRef<Set<string>>(new Set());
   const scheduledFrameRef = useRef<ScheduledFrame | null>(null);
 
@@ -192,7 +194,6 @@ export function useAiTimelineStore({
 
   const applyTimelineEvent = useCallback((nextEvent: AiTimelineEvent, sourceConversationKey?: string) => {
     const conversationId = nextEvent.conversation_id;
-    onSideEffectRef.current?.(nextEvent);
 
     let state = timelineByConversationRef.current[conversationId];
     if (!state) {
@@ -203,12 +204,22 @@ export function useAiTimelineStore({
       };
     }
 
+    const canMirrorPendingScope = Boolean(
+      sourceConversationKey
+      && sourceConversationKey !== conversationId
+      && isPendingConversationKey(sourceConversationKey)
+      && !migratedPendingScopesRef.current.has(sourceConversationKey),
+    );
+
     const result = applyAiTimelineEvent(state, nextEvent);
     if (!result.needsReplay) {
+      if (result.state !== state) {
+        onSideEffectRef.current?.(nextEvent);
+      }
       const isDelta = nextEvent.event_type === 'part.delta';
       const commit = isDelta ? writeTimelineDelta : writeTimelineStateSync;
       commit(conversationId, result.state);
-      if (sourceConversationKey && sourceConversationKey !== conversationId && isPendingConversationKey(sourceConversationKey)) {
+      if (canMirrorPendingScope && sourceConversationKey) {
         commit(sourceConversationKey, result.state);
       }
       if (nextEvent.event_type === 'message.created') {
@@ -233,19 +244,39 @@ export function useAiTimelineStore({
     }
 
     const gap = result.state.gap;
-    if (!gap || replayingConversationsRef.current.has(conversationId)) return;
+    if (!gap) {
+      // Reducer reported an integrity error without a sequence gap (e.g.
+      // unknown part id or duplicate part id). Trigger a canonical snapshot
+      // refetch to self-heal instead of silently dropping the stream state.
+      onReplayFallbackRef.current?.(conversationId);
+      return;
+    }
+    if (replayingConversationsRef.current.has(conversationId)) return;
     replayingConversationsRef.current.add(conversationId);
     void api.getAiConversationEvents(conversationId, state.lastSequence).then((replay) => {
       if (!(conversationId in timelineByConversationRef.current)) return;
-      for (const replayedEvent of replay.events) {
-        onSideEffectRef.current?.(replayedEvent);
-      }
       const current = timelineByConversationRef.current[conversationId];
       if (!current) return;
-      const replayed = mergeAiTimelineReplay(current, replay);
+      let replayed = current;
+      const sortedReplayEvents = [...replay.events].sort((a, b) => a.sequence - b.sequence);
+      for (const replayedEvent of sortedReplayEvents) {
+        const step = applyAiTimelineEvent(replayed, replayedEvent);
+        if (!step.needsReplay && step.state !== replayed) {
+          onSideEffectRef.current?.(replayedEvent);
+        }
+        replayed = step.state;
+      }
       const applied = applyAiTimelineEvent(replayed, nextEvent);
+      if (!applied.needsReplay && applied.state !== replayed) {
+        onSideEffectRef.current?.(nextEvent);
+      }
       writeTimelineStateSync(conversationId, applied.state);
-      if (sourceConversationKey && sourceConversationKey !== conversationId && isPendingConversationKey(sourceConversationKey)) {
+      if (
+        sourceConversationKey
+        && sourceConversationKey !== conversationId
+        && isPendingConversationKey(sourceConversationKey)
+        && !migratedPendingScopesRef.current.has(sourceConversationKey)
+      ) {
         writeTimelineStateSync(sourceConversationKey, applied.state);
       }
       if (applied.needsReplay) {
@@ -306,13 +337,42 @@ export function useAiTimelineStore({
   }, []);
 
   const recordSendFailureMessage = useCallback((scopeKey: string, runId: string, text: string) => {
-    const canonical = timelineByConversationRef.current[scopeKey];
-    const hasCanonicalRunMessage = Boolean(
-      canonical && Object.values(canonical.messagesById).some(
+    let matchedAnyCanonical = false;
+    for (const [key, state] of Object.entries(timelineByConversationRef.current)) {
+      const matched = Object.values(state.messagesById).find(
         (message) => message.role === 'assistant' && message.run_id === runId,
-      ),
-    );
-    if (hasCanonicalRunMessage) return;
+      );
+      if (!matched) continue;
+      matchedAnyCanonical = true;
+      const normalizedStatus = matched.status.toLowerCase();
+      const isActive = ['pending', 'running', 'cancelling'].includes(normalizedStatus);
+      if (!isActive || hasSuccessfulOperationResult(matched)) {
+        continue;
+      }
+      const failurePartId = `local-failure-part-${runId}`;
+      const hasFailurePart = matched.parts.some(
+        (part) => part.id === failurePartId || (part.type === 'text' && part.text === text),
+      );
+      const nextParts: AiMessagePart[] = hasFailurePart
+        ? matched.parts
+        : [...matched.parts, { id: failurePartId, type: 'text', text }];
+      const nextMessage: AiMessage = {
+        ...matched,
+        status: 'failed',
+        content: matched.content ? `${matched.content}\n\n${text}` : text,
+        content_type: 'parts',
+        parts: nextParts,
+      };
+      writeTimelineStateSync(key, {
+        ...state,
+        messagesById: {
+          ...state.messagesById,
+          [matched.id]: nextMessage,
+        },
+        activeRunId: state.activeRunId === runId ? null : state.activeRunId,
+      });
+    }
+    if (matchedAnyCanonical) return;
     const failureMessage: AiMessage = {
       id: `local-failure-${runId}`,
       conversation_id: scopeKey,
@@ -332,13 +392,13 @@ export function useAiTimelineStore({
         failureMessage,
       ],
     }));
-  }, []);
+  }, [writeTimelineStateSync]);
 
   const applyRunCancelled = useCallback((
     runId: string,
     fallbackScopeKey: string | null,
     events: AiRunEvent[],
-  ) => {
+  ): { matchedRealConversationId: string | null } => {
     const normalizedEvents = events.map((event) => ({ ...event, run_id: runId }));
     const activityParts: AiMessagePart[] = normalizedEvents.map((event) => ({
       id: `activity-${event.id}`,
@@ -346,23 +406,25 @@ export function useAiTimelineStore({
       activity: event,
     }));
 
-    let matchedConversationId: string | null = null;
-    let matchedMessageId: string | null = null;
-    for (const [conversationId, state] of Object.entries(timelineByConversationRef.current)) {
+    const matches: Array<{ scopeKey: string; messageId: string }> = [];
+    let matchedRealConversationId: string | null = null;
+    for (const [scopeKey, state] of Object.entries(timelineByConversationRef.current)) {
       const matched = Object.values(state.messagesById).find(
         (message) => message.role === 'assistant' && message.run_id === runId,
       );
       if (matched) {
-        matchedConversationId = conversationId;
-        matchedMessageId = matched.id;
-        break;
+        matches.push({ scopeKey, messageId: matched.id });
+        if (!isPendingConversationKey(scopeKey)) {
+          matchedRealConversationId = scopeKey;
+        }
       }
     }
 
-    if (matchedConversationId && matchedMessageId) {
-      const current = timelineByConversationRef.current[matchedConversationId];
-      const existingMessage = current?.messagesById[matchedMessageId];
-      if (current && existingMessage) {
+    if (matches.length > 0) {
+      for (const { scopeKey, messageId } of matches) {
+        const current = timelineByConversationRef.current[scopeKey];
+        const existingMessage = current?.messagesById[messageId];
+        if (!current || !existingMessage) continue;
         const existingActivityIds = new Set(
           existingMessage.parts
             .filter((part) => part.type === 'run_activity' && part.activity?.id)
@@ -376,22 +438,24 @@ export function useAiTimelineStore({
           status: 'cancelled',
           parts: [...existingMessage.parts, ...newParts],
         };
-        const terminalMessageIds = new Set(current.terminalMessageIds);
-        terminalMessageIds.add(matchedMessageId);
-        writeTimelineStateSync(matchedConversationId, {
+        // Do NOT add messageId to terminalMessageIds here: backend
+        // finalize_run_cancellation may still emit trailing parts before
+        // run.terminal seals the message.
+        writeTimelineStateSync(scopeKey, {
           ...current,
           messagesById: {
             ...current.messagesById,
-            [matchedMessageId]: nextMessage,
+            [messageId]: nextMessage,
           },
           activeRunId: current.activeRunId === runId ? null : current.activeRunId,
-          terminalMessageIds,
         });
       }
-      return;
+      return { matchedRealConversationId };
     }
 
-    if (!fallbackScopeKey || activityParts.length === 0) return;
+    if (!fallbackScopeKey || activityParts.length === 0) {
+      return { matchedRealConversationId: null };
+    }
     const cancelledMessage: AiMessage = {
       id: `local-cancelled-${runId}`,
       conversation_id: fallbackScopeKey,
@@ -411,18 +475,47 @@ export function useAiTimelineStore({
         cancelledMessage,
       ],
     }));
+    return { matchedRealConversationId: null };
   }, [writeTimelineStateSync]);
 
   const replaceMessage = useCallback((updatedMessage: AiMessage) => {
     const conversationId = updatedMessage.conversation_id;
     const current = timelineByConversationRef.current[conversationId];
     if (!current || !(updatedMessage.id in current.messagesById)) return;
+    const updatedSeq = Number(updatedMessage.snapshot_sequence ?? 0);
+    const advancedSequence = updatedSeq > current.lastSequence;
+    const nextLastSequence = advancedSequence ? updatedSeq : current.lastSequence;
+    const normalizedStatus = updatedMessage.status.toLowerCase();
+    const isTerminalStatus = ['completed', 'failed', 'cancelled'].includes(normalizedStatus);
+    const shouldSealTerminal =
+      isTerminalStatus
+      && updatedMessage.role === 'assistant'
+      && Boolean(updatedMessage.run_id)
+      && !hasPendingInteractionPart(updatedMessage);
+    const terminalMessageIds = new Set(current.terminalMessageIds);
+    if (shouldSealTerminal) {
+      terminalMessageIds.add(updatedMessage.id);
+    } else {
+      terminalMessageIds.delete(updatedMessage.id);
+    }
+    const nextActiveRunId =
+      updatedMessage.role === 'assistant'
+      && updatedMessage.run_id
+      && ['pending', 'running', 'cancelling'].includes(normalizedStatus)
+        ? updatedMessage.run_id
+        : updatedMessage.run_id && current.activeRunId === updatedMessage.run_id
+          ? null
+          : current.activeRunId;
     writeTimelineStateSync(conversationId, {
       ...current,
       messagesById: {
         ...current.messagesById,
         [updatedMessage.id]: updatedMessage,
       },
+      lastSequence: nextLastSequence,
+      lastEventId: advancedSequence ? null : current.lastEventId,
+      activeRunId: nextActiveRunId,
+      terminalMessageIds,
     });
   }, [writeTimelineStateSync]);
 
@@ -454,6 +547,9 @@ export function useAiTimelineStore({
 
   const migratePendingScope = useCallback((pendingKey: string, conversationId: string) => {
     if (!pendingKey || !conversationId || pendingKey === conversationId) return;
+    if (isPendingConversationKey(pendingKey)) {
+      migratedPendingScopesRef.current.add(pendingKey);
+    }
     setOptimisticUserMessagesByScope((current) => {
       const pendingItems = current[pendingKey];
       if (!pendingItems?.length) return current;
@@ -496,6 +592,7 @@ export function useAiTimelineStore({
   }, [flushPendingDeltas]);
 
   const removeConversation = useCallback((conversationId: string) => {
+    migratedPendingScopesRef.current.delete(conversationId);
     if (conversationId in timelineByConversationRef.current) {
       const nextMap = { ...timelineByConversationRef.current };
       delete nextMap[conversationId];
