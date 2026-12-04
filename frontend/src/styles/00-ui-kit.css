@@ -3028,6 +3028,8 @@
 .ui-mobile-topbar-logo {
   width: 36px;
   height: 36px;
+  font-size: 36px;
+  line-height: 1;
   flex-shrink: 0;
   display: inline-grid;
   place-items: center;
