@@ -591,8 +591,11 @@
 
 .ui-date-range-picker-head > button,
 .ui-date-range-picker-month-head > button {
+  display: inline-grid;
+  place-items: center;
   width: var(--tap-min);
   height: var(--tap-min);
+  padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;

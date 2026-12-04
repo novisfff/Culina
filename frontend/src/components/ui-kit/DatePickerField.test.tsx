@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatePickerField } from './DatePickerField';
+import { WorkspaceModal, WorkspaceOverlayFrame } from './index';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -153,5 +154,43 @@ describe('DatePickerField', () => {
     expect(document.querySelector('.ui-date-picker-month-head strong')?.textContent).toBe('2026年9月');
     expect(document.querySelector<HTMLButtonElement>('[data-date-key="2026-09-04"]')?.disabled).toBe(true);
     expect(document.querySelector<HTMLButtonElement>('[data-date-key="2026-09-05"]')?.disabled).toBe(false);
+  });
+
+  it('keeps Tab navigation inside the portaled calendar when opened inside a WorkspaceOverlayFrame modal', () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <WorkspaceOverlayFrame onClose={vi.fn()}>
+          <WorkspaceModal title="测试弹窗" onClose={vi.fn()}>
+            <DatePickerField ariaLabel="到期日" value="2026-07-28" onChange={vi.fn()} />
+          </WorkspaceModal>
+        </WorkspaceOverlayFrame>,
+      );
+    });
+
+    const trigger = container.querySelector<HTMLButtonElement>('.ui-date-picker-trigger');
+    act(() => trigger?.click());
+
+    const popover = document.querySelector<HTMLElement>('.ui-date-picker-popover');
+    expect(popover).not.toBeNull();
+    expect(popover?.contains(document.activeElement)).toBe(true);
+
+    const todayBtn = popover?.querySelector<HTMLButtonElement>('.ui-date-picker-today');
+    act(() => {
+      todayBtn?.focus();
+      todayBtn?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(popover?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('上个月');
+
+    act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    expect(popover?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(todayBtn);
   });
 });

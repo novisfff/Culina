@@ -21,7 +21,7 @@
   width: min(760px, calc(100vw - 48px));
   max-height: min(680px, calc(var(--app-visual-viewport-height) - 84px));
   display: grid;
-  grid-template-rows: auto;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-lg);
@@ -137,6 +137,9 @@
 .global-search-guide {
   display: grid;
   gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-5) var(--space-6) var(--space-5);
 }
 
