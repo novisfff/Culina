@@ -1,11 +1,19 @@
 import { act, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readStringStorage, writeStringStorage } from '../lib/storage';
+import { registerTaskBackGuard, resetHistoryBackStackForTests } from './historyBackStack';
 import { useAppNavigationState } from './useAppNavigationState';
 
 beforeEach(() => {
+  resetHistoryBackStackForTests();
+  window.history.replaceState(null, '', '/');
   localStorage.clear();
+});
+
+afterEach(() => {
+  resetHistoryBackStackForTests();
+  vi.restoreAllMocks();
 });
 
 describe('useAppNavigationState', () => {
@@ -129,5 +137,95 @@ describe('useAppNavigationState', () => {
     await user.click(screen.getByRole('button', { name: '打开家常菜' }));
     await user.click(screen.getByRole('button', { name: '关闭任务' }));
     expect(screen.getByRole('region', { name: '发现列表' })).toHaveFocus();
+  });
+
+  it('prefers explicit non-root URL over persisted localStorage and syncs URL on navigate/closeTask', () => {
+    writeStringStorage(
+      'culina-navigation-v2',
+      JSON.stringify({ version: 2, primaryTab: 'ingredients', eatBaseView: 'discover' }),
+    );
+    window.history.replaceState(null, '', '/eat/foods/food-42');
+
+    const pushSpy = vi.spyOn(window.history, 'pushState');
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+    const backSpy = vi.spyOn(window.history, 'back');
+
+    const { result } = renderHook(() => useAppNavigationState());
+    expect(result.current.state.primaryTab).toBe('eat');
+    expect(result.current.state.eat.task).toEqual({
+      kind: 'food-detail',
+      foodId: 'food-42',
+      returnTo: 'discover',
+    });
+
+    // Closing a deep-linked task uses replaceState to returnTo instead of window.history.back().
+    act(() => result.current.closeTask());
+    expect(window.location.pathname).toBe('/eat');
+    expect(backSpy).not.toHaveBeenCalled();
+
+    pushSpy.mockClear();
+    replaceSpy.mockClear();
+    // Navigating to the exact same URL deduplicates via replaceState.
+    act(() => result.current.navigate({ workspace: 'eat', view: 'discover' }));
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalled();
+
+    // Navigating to a new tab pushes a history entry.
+    act(() => result.current.navigate({ workspace: 'ingredients' }));
+    expect(window.location.pathname).toBe('/ingredients');
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('hydrates state from popstate, yields to FamilyModelSettings workspace guard, and honors task guards', () => {
+    const { result } = renderHook(() => useAppNavigationState());
+    act(() => result.current.navigate({ workspace: 'eat', view: 'food', foodId: 'food-7' }));
+    expect(window.location.pathname).toBe('/eat/foods/food-7');
+
+    // Task back guard intercepts Back and keeps URL on the task.
+    const removeGuard = registerTaskBackGuard('cook-guard', () => true);
+    act(() => {
+      window.history.replaceState(null, '', '/eat');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(result.current.state.eat.task).toMatchObject({ kind: 'food-detail', foodId: 'food-7' });
+    expect(window.location.pathname).toBe('/eat/foods/food-7');
+    removeGuard();
+
+    // Without guard, popstate navigates back cleanly to '/'.
+    act(() => {
+      window.history.replaceState(null, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(result.current.state.primaryTab).toBe('home');
+    expect(result.current.state.eat.task).toBeNull();
+
+    // When on family.view === 'aiServices', useAppNavigationState yields popstate to FamilyModelSettingsWorkspace.
+    act(() => result.current.navigate({ workspace: 'family', view: 'aiServices' }));
+    expect(window.location.pathname).toBe('/family/ai-services');
+    act(() => {
+      window.history.replaceState(null, '', '/family');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(result.current.state.family.view).toBe('aiServices');
+  });
+
+  it('survives private mode where window.localStorage getter throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+    try {
+      const { result } = renderHook(() => useAppNavigationState());
+      expect(result.current.state.primaryTab).toBe('home');
+      act(() => result.current.navigate({ workspace: 'ingredients' }));
+      expect(result.current.state.primaryTab).toBe('ingredients');
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(globalThis, 'localStorage', descriptor);
+      }
+    }
   });
 });

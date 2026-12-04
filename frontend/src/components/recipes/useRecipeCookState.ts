@@ -14,6 +14,7 @@ import type {
 import type { CookLaunchContext } from '../../app/appNavigationModel';
 import { deriveCandidatePresentation } from '../../features/meals/MealComposerModel';
 import { useMealCandidateData } from '../../features/meals/useMealCandidateData';
+import { resolveSafeStorage } from '../../lib/storage';
 import {
   advanceCookTimers,
   buildCookPayload,
@@ -420,7 +421,7 @@ export function useRecipeCookState(args: {
       const source = sourceRefForCook(planItemId, launch);
       if (forceNew) {
         const sessionKey = buildCookSessionV3Key(scope, card.recipe.id, source);
-        const current = readCookSessionV3(localStorage, sessionKey);
+        const current = readCookSessionV3(resolveSafeStorage(), sessionKey);
         if (current.kind === 'ready') {
           compareAndClearCookSession({
             scope,

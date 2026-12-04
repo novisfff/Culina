@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { useOverlayBackStack } from '../../app/historyBackStack';
 import { useOverlayFocusLifecycle } from './useOverlayFocusLifecycle';
 
 export type WorkspaceOverlayFrameProps = {
@@ -53,6 +54,11 @@ export function WorkspaceOverlayFrame({
     busy,
     initialFocusRef,
     restoreFocusTo,
+  });
+
+  useOverlayBackStack({
+    busy,
+    onClose,
   });
 
   useEffect(() => {

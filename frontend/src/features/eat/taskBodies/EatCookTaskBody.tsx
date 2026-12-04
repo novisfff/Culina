@@ -15,6 +15,7 @@ import type {
   CookRecipeResponse,
 } from '../../../api/types/recipe';
 import type { CookLaunchContext } from '../../../app/appNavigationModel';
+import { useTaskBackGuard } from '../../../app/historyBackStack';
 import { FoodWorkspaceNotice } from '../../../components/foods/FoodWorkspaceNotice';
 import { RecipeCookFinishDialog } from '../../../components/recipes/RecipeCookFinishDialog';
 import { RecipeShoppingDialog } from '../../../components/recipes/RecipeShoppingDialog';
@@ -76,6 +77,7 @@ export function EatCookTaskBody(props: {
   const [launchSeeded, setLaunchSeeded] = useState(false);
   // Only auto-start cook once; cards refresh must not re-open the session.
   const [startRecipeId, setStartRecipeId] = useState<string | null>(props.recipe.id);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const { notice, showNotice, clearNotice } = useNotice();
   const notifyCook = (nextNotice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => {
     if (props.onNotify) {
@@ -139,6 +141,20 @@ export function EatCookTaskBody(props: {
     props.onResumePromptChange?.(Boolean(cookState.cookResumePrompt));
     return () => props.onResumePromptChange?.(false);
   }, [cookState.cookResumePrompt, props.onResumePromptChange]);
+
+  const hasRunningCookTimer = Boolean(cookState.cookSession?.timers.some((timer) => timer.running));
+  useTaskBackGuard(
+    props.isCookingRecipe || hasRunningCookTimer
+      ? () => {
+          if (props.isCookingRecipe) return true;
+          if (hasRunningCookTimer) {
+            setLeaveConfirmOpen(true);
+            return true;
+          }
+          return false;
+        }
+      : null,
+  );
 
   if (cookState.cookResumePrompt) {
     return (
@@ -309,6 +325,23 @@ export function EatCookTaskBody(props: {
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        title="计时器正在运行，确定离开做菜页？"
+        description="离开后仍会保留当前做菜进度，稍后可继续。"
+        confirmLabel="确认离开"
+        cancelLabel="继续做菜"
+        rootClassName="eat-task-body-overlay-root eat-cook-confirm-root"
+        modalClassName="eat-cook-confirm-modal"
+        onClose={() => setLeaveConfirmOpen(false)}
+        onCancel={() => setLeaveConfirmOpen(false)}
+        onConfirm={() => {
+          setLeaveConfirmOpen(false);
+          cookState.exitCookMode('source');
+          props.onClose();
+        }}
+      />
     </div>
   );
 }

@@ -324,6 +324,10 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
         props.onBack();
         return;
       }
+      // If a child overlay popped back onto this workspace guard, stay in workspace.
+      if (window.history.state?.culinaWorkspaceGuard === historyMarker) {
+        return;
+      }
       if (props.isPhoneViewport && state.state.mobileTaskStack.length > 0) {
         preserveWorkspaceHistory();
         state.actions.popMobileTask();

@@ -4,8 +4,25 @@ export type StorageLike = {
   removeItem(key: string): void;
 };
 
-function defaultStorage(): StorageLike {
-  return localStorage;
+export const NOOP_STORAGE: StorageLike = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+};
+
+export function getSafeLocalStorage(): StorageLike | null {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return null;
+    }
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveSafeStorage(storage?: StorageLike | null): StorageLike {
+  return storage ?? getSafeLocalStorage() ?? NOOP_STORAGE;
 }
 
 export function readJsonStorage<T>(
@@ -13,7 +30,7 @@ export function readJsonStorage<T>(
   fallback: T,
   options: { clearOnError?: boolean; storage?: StorageLike } = {},
 ): T {
-  const storage = options.storage ?? defaultStorage();
+  const storage = resolveSafeStorage(options.storage);
   try {
     const raw = storage.getItem(key);
     if (!raw) {
@@ -22,31 +39,47 @@ export function readJsonStorage<T>(
     return JSON.parse(raw) as T;
   } catch {
     if (options.clearOnError ?? true) {
-      storage.removeItem(key);
+      try {
+        storage.removeItem(key);
+      } catch {
+        // Ignore secondary failures when storage is blocked or read-only.
+      }
     }
     return fallback;
   }
 }
 
-export function writeJsonStorage<T>(key: string, value: T, storage: StorageLike = defaultStorage()): void {
+export function writeJsonStorage<T>(key: string, value: T, storage?: StorageLike): void {
   try {
-    storage.setItem(key, JSON.stringify(value));
+    resolveSafeStorage(storage).setItem(key, JSON.stringify(value));
   } catch {
     // QuotaExceeded / private mode / disabled storage — callers on hot paths
     // (cook timer autosave) must not crash the React tree.
   }
 }
 
-export function readStringStorage(key: string, fallback: string, storage: StorageLike = defaultStorage()): string {
-  return storage.getItem(key) ?? fallback;
+export function readStringStorage(key: string, fallback: string, storage?: StorageLike): string {
+  try {
+    return resolveSafeStorage(storage).getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
 
-export function writeStringStorage(key: string, value: string, storage: StorageLike = defaultStorage()): void {
-  storage.setItem(key, value);
+export function writeStringStorage(key: string, value: string, storage?: StorageLike): void {
+  try {
+    resolveSafeStorage(storage).setItem(key, value);
+  } catch {
+    // QuotaExceeded / private mode / disabled storage must fail safely.
+  }
 }
 
-export function removeStorage(key: string, storage: StorageLike = defaultStorage()): void {
-  storage.removeItem(key);
+export function removeStorage(key: string, storage?: StorageLike): void {
+  try {
+    resolveSafeStorage(storage).removeItem(key);
+  } catch {
+    // Disabled or read-only storage must fail safely.
+  }
 }
 
 /** Local draft key for inventory reconciliation. Scoped to family + user only. */

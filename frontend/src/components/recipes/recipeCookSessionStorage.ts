@@ -1,6 +1,6 @@
 import type { MealType, Recipe } from '../../api/types/recipe';
 import type { StorageLike } from '../../lib/storage';
-import { readJsonStorage, removeStorage, writeJsonStorage } from '../../lib/storage';
+import { readJsonStorage, removeStorage, resolveSafeStorage, writeJsonStorage } from '../../lib/storage';
 import { createMealBusinessDate } from '../../features/meals/MealComposerModel';
 import {
   advanceCookTimers,
@@ -59,7 +59,7 @@ const DIRECT_COOK_SESSION_RETENTION_MS = 24 * 60 * 60 * 1000;
 const PLAN_COOK_SESSION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 function defaultStorage(): StorageLike {
-  return localStorage;
+  return resolveSafeStorage();
 }
 
 export function buildCookSessionV3Key(
@@ -313,7 +313,12 @@ export function readCookSessionV3(
   key: string,
   now: number = Date.now(),
 ): CookSessionReadResult {
-  const raw = storage.getItem(key);
+  let raw: string | null;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return { kind: 'missing' };
+  }
   if (raw == null) return { kind: 'missing' };
 
   let parsed: unknown;

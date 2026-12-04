@@ -117,6 +117,22 @@ function App() {
     taskKind: navigation.state.eat.task?.kind,
     familyView: navigation.state.family.view,
   });
+  useEffect(() => {
+    if (!workspaceQueriesAuthenticated || !membership) return;
+    if (
+      membership.role !== 'Owner' &&
+      navigation.state.primaryTab === 'family' &&
+      navigation.state.family.view === 'aiServices'
+    ) {
+      navigation.navigate({ workspace: 'family', view: 'profile' }, null, { replace: true });
+    }
+  }, [
+    membership,
+    navigation,
+    navigation.state.family.view,
+    navigation.state.primaryTab,
+    workspaceQueriesAuthenticated,
+  ]);
   const workspaceQueries = useAppWorkspaceQueries({
     navigationState: navigation.state,
     isAuthenticated: workspaceQueriesAuthenticated,
