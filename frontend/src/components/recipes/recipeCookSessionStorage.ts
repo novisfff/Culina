@@ -62,6 +62,22 @@ function defaultStorage(): StorageLike {
   return resolveSafeStorage();
 }
 
+function safeGetItem(storage: StorageLike, key: string): string | null {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetItem(storage: StorageLike, key: string, value: string): void {
+  try {
+    storage.setItem(key, value);
+  } catch {
+    // Ignore quota / private-mode / disabled storage failures.
+  }
+}
+
 export function buildCookSessionV3Key(
   scope: RecipeCookSessionScope,
   recipeId: string,
@@ -531,7 +547,7 @@ export function compareAndClearCookSession(args: {
   const storage = args.storage ?? defaultStorage();
   const clearedDescriptor = compareAndClearActiveCook(storage, args.scope, args.expectedDescriptor);
 
-  const raw = storage.getItem(args.expectedSessionKey);
+  const raw = safeGetItem(storage, args.expectedSessionKey);
   if (raw == null) {
     return clearedDescriptor;
   }
@@ -655,8 +671,8 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
       });
       const targetRead = readCookSessionV3(storage, legacyTargetKey, now);
       if (targetRead.kind === 'missing') {
-        const raw = storage.getItem(legacyScopedKey);
-        if (raw != null) storage.setItem(legacyTargetKey, raw);
+        const raw = safeGetItem(storage, legacyScopedKey);
+        if (raw != null) safeSetItem(storage, legacyTargetKey, raw);
       }
       removeStorage(legacyScopedKey, storage);
       migratedScopedDirectKey = true;
@@ -745,7 +761,7 @@ export function loadOrMigrateCookSession(input: LoadOrMigrateCookSessionInput): 
     ];
 
     for (const legacyKey of legacyKeys) {
-      const raw = storage.getItem(legacyKey);
+      const raw = safeGetItem(storage, legacyKey);
       if (raw == null) continue;
       let parsed: unknown;
       try {

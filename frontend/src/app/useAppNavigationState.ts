@@ -3,6 +3,7 @@ import {
   parsePersistedNavigation,
   persistedNavigationFromState,
   reduceNavigation,
+  type AppNavigationAction,
   type AppNavigationState,
   type AppNavigationTarget,
   type EatBaseView,
@@ -10,10 +11,13 @@ import {
 import { decodeUrlToNavigation, encodeNavigationToUrl } from './appUrlCodec';
 import {
   activateHistoryBackStack,
+  chainOnPendingSyntheticNavPop,
+  expectSyntheticNavPop,
+  hasPendingSyntheticNavPop,
   isOverlaySentinelState,
   isPopStateConsumed,
   runTaskBackGuards,
-} from './historyBackStack';
+} from '../lib/historyBackStack';
 import { readStringStorage, writeJsonStorage } from '../lib/storage';
 
 export type NavigateOptions = {
@@ -30,13 +34,33 @@ export type AppNavigationService = {
 };
 
 type FocusIntent = 'task' | 'restore' | null;
+type HistoryTransitionMode = 'push' | 'replace' | 'pop-if-parent';
 
 type CulinaHistoryEntryState = {
   culinaNavUrl: string;
   culinaNavState: AppNavigationState;
+  culinaSessionId: string;
+  culinaDepth: number;
+  culinaParentUrl: string | null;
+};
+
+type EntryMeta = {
+  url: string;
+  depth: number;
+  parentUrl: string | null;
 };
 
 const NAVIGATION_V2_KEY = 'culina-navigation-v2';
+
+let fallbackSessionCounter = 0;
+
+function createNavigationSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  fallbackSessionCounter += 1;
+  return `culina-nav-${Date.now()}-${fallbackSessionCounter}`;
+}
 
 function hasWindowHistory(): boolean {
   return (
@@ -64,11 +88,62 @@ function extractHistoryNavState(rawState: unknown, expectedUrl: string): AppNavi
   return candidate as AppNavigationState;
 }
 
-function buildHistoryEntryState(url: string, state: AppNavigationState): CulinaHistoryEntryState {
+function extractHistoryEntryMeta(
+  rawState: unknown,
+  sessionId: string,
+  expectedUrl: string,
+): EntryMeta | null {
+  if (!isRecord(rawState)) return null;
+  if (rawState.culinaSessionId !== sessionId) return null;
+  if (rawState.culinaNavUrl !== expectedUrl) return null;
+  if (typeof rawState.culinaDepth !== 'number' || !Number.isInteger(rawState.culinaDepth) || rawState.culinaDepth < 0) {
+    return null;
+  }
+  const parentUrl = typeof rawState.culinaParentUrl === 'string' ? rawState.culinaParentUrl : null;
+  return {
+    url: expectedUrl,
+    depth: rawState.culinaDepth,
+    parentUrl,
+  };
+}
+
+function buildHistoryEntryState(
+  url: string,
+  state: AppNavigationState,
+  sessionId: string,
+  depth: number,
+  parentUrl: string | null,
+): CulinaHistoryEntryState {
   return {
     culinaNavUrl: url,
     culinaNavState: state,
+    culinaSessionId: sessionId,
+    culinaDepth: depth,
+    culinaParentUrl: parentUrl,
   };
+}
+
+function safePushState(state: Record<string, unknown>, url: string): void {
+  try {
+    window.history.pushState(state, '', url);
+  } catch {
+    // Ignore restricted history environments.
+  }
+}
+
+function safeReplaceState(state: Record<string, unknown>, url: string): void {
+  try {
+    window.history.replaceState(state, '', url);
+  } catch {
+    // Ignore restricted history environments.
+  }
+}
+
+function canGoBackSteps(steps: number): boolean {
+  if (steps <= 0) return false;
+  if (typeof window.history.go !== 'function') return false;
+  if (typeof window.history.length === 'number' && window.history.length <= steps) return false;
+  return true;
 }
 
 function restoreNavigationState(): AppNavigationState {
@@ -105,73 +180,148 @@ export function useAppNavigationState(): AppNavigationService {
 
   const stateRef = useRef<AppNavigationState>(state);
   stateRef.current = state;
-  const isInitialSyncRef = useRef(true);
-  const skipNextHistorySyncRef = useRef(false);
-  const pendingHistoryModeRef = useRef<'push' | 'replace'>('push');
-  const prevFamilyViewRef = useRef(state.family.view);
-
-  const canonicalUrl = encodeNavigationToUrl(state);
+  const sessionIdRef = useRef<string>(createNavigationSessionId());
+  const currentMetaRef = useRef<EntryMeta>({
+    url: encodeNavigationToUrl(state),
+    depth: 0,
+    parentUrl: null,
+  });
 
   useEffect(() => {
     writeJsonStorage(NAVIGATION_V2_KEY, persistedNavigationFromState(state));
   }, [state.primaryTab, state.eat.baseView, state.eat.discoverSection, state.ai.view, state.family.view]);
 
-  // Synchronize AppNavigationState -> browser URL/History synchronously before effects & overlay microtasks.
+  // Seed the initial history entry once on mount without clobbering any child workspace guard.
   useLayoutEffect(() => {
-    const previousFamilyView = prevFamilyViewRef.current;
-    prevFamilyViewRef.current = state.family.view;
-
     if (!hasWindowHistory()) return;
+    const initialState = stateRef.current;
+    const initialUrl = encodeNavigationToUrl(initialState);
+    currentMetaRef.current = { url: initialUrl, depth: 0, parentUrl: null };
+    const existing = isRecord(window.history.state) ? window.history.state : {};
+    const entryState = buildHistoryEntryState(initialUrl, initialState, sessionIdRef.current, 0, null);
+    safeReplaceState({ ...existing, ...entryState }, initialUrl);
+  }, []);
 
-    const currentBrowserUrl = `${window.location.pathname}${window.location.search}`;
-    const entryState = buildHistoryEntryState(canonicalUrl, state);
+  const syncHistoryForTransition = useCallback(
+    (
+      prevState: AppNavigationState,
+      nextState: AppNavigationState,
+      mode: HistoryTransitionMode,
+    ) => {
+      if (!hasWindowHistory()) return;
 
-    if (isInitialSyncRef.current) {
-      isInitialSyncRef.current = false;
-      const existing = isRecord(window.history.state) ? window.history.state : {};
-      try {
-        window.history.replaceState({ ...existing, ...entryState }, '', canonicalUrl);
-      } catch {
-        // Ignore restricted history environments.
+      if (hasPendingSyntheticNavPop()) {
+        chainOnPendingSyntheticNavPop(() => {
+          syncHistoryForTransition(prevState, nextState, mode);
+        });
+        return;
       }
-      return;
-    }
 
-    if (skipNextHistorySyncRef.current) {
-      skipNextHistorySyncRef.current = false;
-      if (currentBrowserUrl !== canonicalUrl) {
-        try {
-          window.history.replaceState(entryState, '', canonicalUrl);
-        } catch {
-          // Ignore restricted history environments.
+      const sessionId = sessionIdRef.current;
+      const prevUrl = encodeNavigationToUrl(prevState);
+      const nextUrl = encodeNavigationToUrl(nextState);
+      const currentMeta = currentMetaRef.current;
+
+      const onSentinel = isOverlaySentinelState(window.history.state);
+      const onWorkspaceGuard = hasWorkspaceGuard(window.history.state);
+      const extraTopLayers = (onSentinel ? 1 : 0) + (onWorkspaceGuard ? 1 : 0);
+
+      const leavingAiServicesToProfile =
+        prevState.primaryTab === 'family' &&
+        prevState.family.view === 'aiServices' &&
+        nextState.primaryTab === 'family' &&
+        nextState.family.view === 'profile';
+
+      const applyEntry = (
+        kind: 'push' | 'replace',
+        url: string,
+        depth: number,
+        parentUrl: string | null,
+      ) => {
+        currentMetaRef.current = { url, depth, parentUrl };
+        const entryState = buildHistoryEntryState(url, nextState, sessionId, depth, parentUrl);
+        if (kind === 'push') {
+          safePushState(entryState, url);
+        } else {
+          safeReplaceState(entryState, url);
+        }
+      };
+
+      // 1. Identical URL: keep current history slot (and preserve active sentinel/guard if any).
+      if (nextUrl === prevUrl) {
+        if (extraTopLayers === 0) {
+          applyEntry('replace', nextUrl, currentMeta.depth, currentMeta.parentUrl);
+        }
+        return;
+      }
+
+      // 2. Pop back cleanly to parent when closing a task or exiting FamilyModelSettings to /family.
+      const shouldPopToParent =
+        (mode === 'pop-if-parent' || leavingAiServicesToProfile) &&
+        currentMeta.depth > 0 &&
+        currentMeta.parentUrl === nextUrl;
+
+      if (shouldPopToParent) {
+        const stepsBack = 1 + extraTopLayers;
+        if (canGoBackSteps(stepsBack)) {
+          const fallbackDepth = Math.max(0, currentMeta.depth - 1);
+          const cancel = expectSyntheticNavPop(() => {
+            const landedMeta = extractHistoryEntryMeta(window.history.state, sessionId, nextUrl);
+            const resolvedMeta = landedMeta ?? {
+              url: nextUrl,
+              depth: fallbackDepth,
+              parentUrl: null,
+            };
+            applyEntry('replace', nextUrl, resolvedMeta.depth, resolvedMeta.parentUrl);
+          });
+          try {
+            window.history.go(-stepsBack);
+            return;
+          } catch {
+            cancel();
+          }
         }
       }
-      return;
-    }
 
-    const leavingAiServicesToProfile =
-      previousFamilyView === 'aiServices' &&
-      state.primaryTab === 'family' &&
-      state.family.view === 'profile';
-
-    const shouldReplace =
-      pendingHistoryModeRef.current === 'replace' ||
-      leavingAiServicesToProfile ||
-      canonicalUrl === currentBrowserUrl ||
-      isOverlaySentinelState(window.history.state);
-
-    pendingHistoryModeRef.current = 'push';
-
-    try {
-      if (shouldReplace) {
-        window.history.replaceState(entryState, '', canonicalUrl);
-      } else {
-        window.history.pushState(entryState, '', canonicalUrl);
+      // 3. Replace semantics (deep-link closeTask, non-matching parent closeTask, explicit replace, or aiServices -> profile fallback).
+      if (mode === 'replace' || mode === 'pop-if-parent' || leavingAiServicesToProfile) {
+        if (extraTopLayers > 0 && canGoBackSteps(extraTopLayers)) {
+          const cancel = expectSyntheticNavPop(() => {
+            applyEntry('replace', nextUrl, currentMeta.depth, currentMeta.parentUrl);
+          });
+          try {
+            window.history.go(-extraTopLayers);
+            return;
+          } catch {
+            cancel();
+          }
+        }
+        applyEntry('replace', nextUrl, currentMeta.depth, currentMeta.parentUrl);
+        return;
       }
-    } catch {
-      // Ignore restricted history environments.
-    }
-  }, [canonicalUrl, state]);
+
+      // 4. Push semantics: reuse a single transient sentinel/guard slot above prevUrl so Back returns cleanly to prevUrl.
+      const nextDepth = currentMeta.depth + 1;
+      const nextParentUrl = prevUrl;
+      if (extraTopLayers === 1) {
+        applyEntry('replace', nextUrl, nextDepth, nextParentUrl);
+        return;
+      }
+      if (extraTopLayers > 1 && canGoBackSteps(extraTopLayers - 1)) {
+        const cancel = expectSyntheticNavPop(() => {
+          applyEntry('replace', nextUrl, nextDepth, nextParentUrl);
+        });
+        try {
+          window.history.go(-(extraTopLayers - 1));
+          return;
+        } catch {
+          cancel();
+        }
+      }
+      applyEntry('push', nextUrl, nextDepth, nextParentUrl);
+    },
+    [],
+  );
 
   // Activate the shared LIFO overlay back-stack coordinator and handle browser Back/Forward.
   useEffect(() => {
@@ -190,30 +340,55 @@ export function useAppNavigationState(): AppNavigationService {
         return;
       }
 
-      // If an active EatTask (such as live cooking) intercepts Back, stay on the task and re-push its URL.
+      // If an active EatTask (such as live cooking or dirty recipe edit) intercepts Back, stay and re-push its URL.
       if (current.eat.task && runTaskBackGuards()) {
         const currentUrl = encodeNavigationToUrl(current);
-        try {
-          window.history.pushState(buildHistoryEntryState(currentUrl, current), '', currentUrl);
-        } catch {
-          // Ignore restricted history environments.
-        }
+        const meta = currentMetaRef.current;
+        safePushState(
+          buildHistoryEntryState(currentUrl, current, sessionIdRef.current, meta.depth, meta.parentUrl),
+          currentUrl,
+        );
         return;
       }
 
       const decoded = decodeUrlToNavigation(window.location.pathname, window.location.search);
       const targetState =
         extractHistoryNavState(event.state, decoded.canonicalUrl) ?? decoded.state;
+      const targetUrl = encodeNavigationToUrl(targetState);
+
+      const landedMeta = extractHistoryEntryMeta(event.state, sessionIdRef.current, decoded.canonicalUrl);
+      currentMetaRef.current = landedMeta ?? {
+        url: targetUrl,
+        depth: 0,
+        parentUrl: null,
+      };
+
+      const currentBrowserUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentBrowserUrl !== targetUrl) {
+        safeReplaceState(
+          buildHistoryEntryState(
+            targetUrl,
+            targetState,
+            sessionIdRef.current,
+            currentMetaRef.current.depth,
+            currentMetaRef.current.parentUrl,
+          ),
+          targetUrl,
+        );
+      }
 
       if (current.eat.task && !targetState.eat.task) {
         focusIntentRef.current = 'restore';
-      } else if (!current.eat.task && targetState.eat.task) {
+      } else if (
+        targetState.eat.task &&
+        (!current.eat.task || encodeNavigationToUrl(current) !== targetUrl)
+      ) {
         focusIntentRef.current = 'task';
       } else {
         focusIntentRef.current = null;
       }
 
-      skipNextHistorySyncRef.current = true;
+      stateRef.current = targetState;
       dispatch({ type: 'hydrate', state: targetState });
     };
 
@@ -224,28 +399,42 @@ export function useAppNavigationState(): AppNavigationService {
     };
   }, []);
 
+  const commitTransition = useCallback(
+    (action: AppNavigationAction, mode: HistoryTransitionMode) => {
+      const prevState = stateRef.current;
+      const nextState = reduceNavigation(prevState, action);
+      // Sync browser history synchronously BEFORE dispatch so child useLayoutEffects
+      // (such as FamilyModelSettingsWorkspace's culinaWorkspaceGuard) see the target URL already pushed.
+      syncHistoryForTransition(prevState, nextState, mode);
+      stateRef.current = nextState;
+      dispatch(action);
+    },
+    [syncHistoryForTransition],
+  );
+
   const navigate = useCallback(
     (target: AppNavigationTarget, trigger?: HTMLElement | null, options?: NavigateOptions) => {
       triggerRef.current = trigger ?? null;
       focusIntentRef.current = targetOpensEatTask(target) ? 'task' : null;
-      pendingHistoryModeRef.current = options?.replace ? 'replace' : 'push';
-      dispatch({ type: 'navigate', target });
+      commitTransition({ type: 'navigate', target }, options?.replace ? 'replace' : 'push');
     },
-    [],
+    [commitTransition],
   );
 
   const closeTask = useCallback(() => {
     focusIntentRef.current = 'restore';
-    pendingHistoryModeRef.current = 'replace';
-    dispatch({ type: 'close-task' });
-  }, []);
+    commitTransition({ type: 'close-task' }, 'pop-if-parent');
+  }, [commitTransition]);
 
-  const selectEatView = useCallback((view: EatBaseView, trigger?: HTMLElement | null) => {
-    triggerRef.current = trigger ?? null;
-    focusIntentRef.current = state.eat.task ? 'restore' : null;
-    pendingHistoryModeRef.current = 'push';
-    dispatch({ type: 'select-eat-view', view });
-  }, [state.eat.task]);
+  const selectEatView = useCallback(
+    (view: EatBaseView, trigger?: HTMLElement | null) => {
+      triggerRef.current = trigger ?? null;
+      const closingTask = Boolean(stateRef.current.eat.task);
+      focusIntentRef.current = closingTask ? 'restore' : null;
+      commitTransition({ type: 'select-eat-view', view }, closingTask ? 'pop-if-parent' : 'push');
+    },
+    [commitTransition],
+  );
 
   const registerTaskHeading = useCallback((element: HTMLElement | null) => {
     taskHeadingRef.current = element;

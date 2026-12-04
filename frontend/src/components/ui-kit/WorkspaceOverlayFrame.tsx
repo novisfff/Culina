@@ -5,7 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { useOverlayBackStack } from '../../app/historyBackStack';
+import { RouteBackedOverlayScope, useOverlayBackStack } from '../../lib/historyBackStack';
 import { useOverlayFocusLifecycle } from './useOverlayFocusLifecycle';
 
 export type WorkspaceOverlayFrameProps = {
@@ -17,6 +17,8 @@ export type WorkspaceOverlayFrameProps = {
   initialFocusRef?: RefObject<HTMLElement | null>;
   restoreFocusTo?: HTMLElement | null;
   closeOnBackdrop?: boolean;
+  /** Set false when this overlay is the root chrome of a URL-backed route. Defaults to true. */
+  historyBackEntry?: boolean;
   rootClassName?: string;
   backdropClassName?: string;
 };
@@ -29,6 +31,7 @@ export function WorkspaceOverlayFrame({
   initialFocusRef,
   restoreFocusTo,
   closeOnBackdrop = true,
+  historyBackEntry,
   rootClassName,
   backdropClassName,
 }: WorkspaceOverlayFrameProps) {
@@ -59,6 +62,7 @@ export function WorkspaceOverlayFrame({
   useOverlayBackStack({
     busy,
     onClose,
+    enabled: historyBackEntry,
   });
 
   useEffect(() => {
@@ -106,7 +110,9 @@ export function WorkspaceOverlayFrame({
         className={['workspace-overlay-backdrop', backdropClassName].filter(Boolean).join(' ')}
         onClick={handleBackdropClick}
       />
-      {children}
+      <RouteBackedOverlayScope value={false}>
+        {children}
+      </RouteBackedOverlayScope>
     </div>
   );
 }

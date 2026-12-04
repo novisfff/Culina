@@ -21,6 +21,7 @@ import { ActionButton, ConfirmDialog, StateBlock, WorkspaceModal, WorkspaceOverl
 import { useImageComposer } from '../../../hooks/useImageComposer';
 import { getPendingImageJobId } from '../../../lib/aiImages';
 import { resolveAssetUrl } from '../../../lib/assets';
+import { useTaskBackGuard } from '../../../lib/historyBackStack';
 import { getImagePreview, splitTags } from '../../../lib/ui';
 
 const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
@@ -82,6 +83,19 @@ function EatRecipeEditTaskBody(props: {
 
   const isDirty = Boolean(
     initialSnapshotRef.current !== null && buildEditSnapshot(editor) !== initialSnapshotRef.current,
+  );
+
+  useTaskBackGuard(
+    props.isUpdatingRecipe || isDirty
+      ? () => {
+          if (props.isUpdatingRecipe) return true;
+          if (isDirty) {
+            setConfirmDiscard(true);
+            return true;
+          }
+          return false;
+        }
+      : null,
   );
 
   function requestClose() {
@@ -223,6 +237,7 @@ function EatRecipeEditTaskBody(props: {
       {props.isModalOverlay ? (
         <WorkspaceOverlayFrame
           rootClassName="eat-task-body-overlay-root"
+          historyBackEntry={false}
           onClose={requestClose}
           closeOnBackdrop={!props.isUpdatingRecipe && !confirmDiscard}
           busy={Boolean(props.isUpdatingRecipe)}
@@ -322,7 +337,11 @@ export function EatRecipeTaskBody(props: {
 
   if (!selectedCard) {
     return (
-      <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
+      <WorkspaceOverlayFrame
+        rootClassName="eat-task-body-overlay-root"
+        historyBackEntry={false}
+        onClose={props.onClose}
+      >
         <WorkspaceModal title="做法" description="正在加载做法详情。" onClose={props.onClose}>
           <StateBlock status="loading" title="请稍候" description="正在整理做法内容。" />
         </WorkspaceModal>
@@ -416,6 +435,7 @@ export function EatRecipeTaskBody(props: {
     return (
       <WorkspaceOverlayFrame
         rootClassName="eat-task-body-overlay-root"
+        historyBackEntry={false}
         onClose={props.onClose}
         closeOnBackdrop
       >

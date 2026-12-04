@@ -1,8 +1,14 @@
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readStringStorage, writeStringStorage } from '../lib/storage';
-import { registerTaskBackGuard, resetHistoryBackStackForTests } from './historyBackStack';
+import {
+  isOverlaySentinelState,
+  registerOverlayBackEntry,
+  registerTaskBackGuard,
+  resetHistoryBackStackForTests,
+} from '../lib/historyBackStack';
 import { useAppNavigationState } from './useAppNavigationState';
 
 beforeEach(() => {
@@ -102,6 +108,12 @@ describe('useAppNavigationState', () => {
             打开家常菜
           </button>
         ) : null}
+        <button
+          type="button"
+          onClick={() => navigation.navigate({ workspace: 'eat', view: 'recipe', recipeId: 'recipe-1' })}
+        >
+          打开做法
+        </button>
         <section
           ref={navigation.registerBaseViewFocusTarget}
           tabIndex={-1}
@@ -111,7 +123,15 @@ describe('useAppNavigationState', () => {
         </section>
         {navigation.state.eat.task ? (
           <section role="dialog" aria-label="家常菜任务">
-            <h2 ref={navigation.registerTaskHeading} tabIndex={-1}>家常菜详情</h2>
+            <h2
+              key={navigation.state.eat.task.kind}
+              ref={navigation.registerTaskHeading}
+              tabIndex={-1}
+            >
+              {navigation.state.eat.task.kind === 'recipe' || navigation.state.eat.task.kind === 'recipe-target'
+                ? '做法详情'
+                : '家常菜详情'}
+            </h2>
             <button type="button" onClick={navigation.closeTask}>关闭任务</button>
           </section>
         ) : null}
@@ -139,6 +159,20 @@ describe('useAppNavigationState', () => {
     expect(screen.getByRole('region', { name: '发现列表' })).toHaveFocus();
   });
 
+  it('re-focuses the destination task heading on popstate between two different EatTasks', async () => {
+    const user = userEvent.setup();
+    render(<NavigationFocusHarness />);
+    await user.click(screen.getByRole('button', { name: '打开家常菜' }));
+    await user.click(screen.getByRole('button', { name: '打开做法' }));
+    expect(screen.getByRole('heading', { name: '做法详情' })).toHaveFocus();
+
+    act(() => {
+      window.history.replaceState(null, '', '/eat/foods/food-1');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(screen.getByRole('heading', { name: '家常菜详情' })).toHaveFocus();
+  });
+
   it('prefers explicit non-root URL over persisted localStorage and syncs URL on navigate/closeTask', () => {
     writeStringStorage(
       'culina-navigation-v2',
@@ -148,7 +182,7 @@ describe('useAppNavigationState', () => {
 
     const pushSpy = vi.spyOn(window.history, 'pushState');
     const replaceSpy = vi.spyOn(window.history, 'replaceState');
-    const backSpy = vi.spyOn(window.history, 'back');
+    const goSpy = vi.spyOn(window.history, 'go');
 
     const { result } = renderHook(() => useAppNavigationState());
     expect(result.current.state.primaryTab).toBe('eat');
@@ -158,10 +192,10 @@ describe('useAppNavigationState', () => {
       returnTo: 'discover',
     });
 
-    // Closing a deep-linked task uses replaceState to returnTo instead of window.history.back().
+    // Closing a deep-linked task uses replaceState to returnTo instead of history.go().
     act(() => result.current.closeTask());
     expect(window.location.pathname).toBe('/eat');
-    expect(backSpy).not.toHaveBeenCalled();
+    expect(goSpy).not.toHaveBeenCalled();
 
     pushSpy.mockClear();
     replaceSpy.mockClear();
@@ -173,6 +207,120 @@ describe('useAppNavigationState', () => {
     // Navigating to a new tab pushes a history entry.
     act(() => result.current.navigate({ workspace: 'ingredients' }));
     expect(window.location.pathname).toBe('/ingredients');
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('pops cleanly back to parent on closeTask without duplicating /eat (including with an active child sentinel)', async () => {
+    const { result } = renderHook(() => useAppNavigationState());
+    act(() => result.current.navigate({ workspace: 'eat', view: 'discover' }));
+    act(() => result.current.navigate({ workspace: 'eat', view: 'food', foodId: 'food-9' }));
+    expect(window.location.pathname).toBe('/eat/foods/food-9');
+
+    // Programmatic closeTask pops /eat/foods/food-9 via history.go(-1) back to /eat.
+    const goSpy = vi.spyOn(window.history, 'go');
+    act(() => result.current.closeTask());
+    expect(goSpy).toHaveBeenCalledWith(-1);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/eat');
+    });
+    expect(result.current.state.eat.task).toBeNull();
+
+    // Pressing Back once from /eat lands directly on '/' (no duplicate /eat).
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/');
+      expect(result.current.state.primaryTab).toBe('home');
+    });
+
+    // When a child overlay sentinel is active above the task, closeTask pops both (-2).
+    goSpy.mockClear();
+    act(() => result.current.navigate({ workspace: 'eat', view: 'discover' }));
+    act(() => result.current.navigate({ workspace: 'eat', view: 'food', foodId: 'food-10' }));
+    const removeChild = registerOverlayBackEntry({
+      id: 'child-confirm',
+      isBusy: () => false,
+      onClose: vi.fn(),
+    });
+    expect(isOverlaySentinelState(window.history.state)).toBe(true);
+
+    act(() => {
+      result.current.closeTask();
+      removeChild();
+    });
+    expect(goSpy).toHaveBeenCalledWith(-2);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/eat');
+    });
+  });
+
+  it('pushes /family/ai-services synchronously BEFORE child useLayoutEffect mounts culinaWorkspaceGuard', async () => {
+    const events: string[] = [];
+
+    function MockFamilyModelSettingsChild() {
+      useLayoutEffect(() => {
+        events.push(`child-mount:${window.location.pathname}`);
+        const prev = window.history.state;
+        window.history.pushState(
+          { ...(prev && typeof prev === 'object' ? prev : {}), culinaWorkspaceGuard: 'family-model-settings:fam-1' },
+          '',
+          window.location.href,
+        );
+      }, []);
+      return <div>AI 服务设置</div>;
+    }
+
+    function Harness() {
+      const navigation = useAppNavigationState();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => navigation.navigate({ workspace: 'family', view: 'profile' })}
+          >
+            我的
+          </button>
+          <button
+            type="button"
+            onClick={() => navigation.navigate({ workspace: 'family', view: 'aiServices' })}
+          >
+            打开 AI 服务
+          </button>
+          <button
+            type="button"
+            onClick={() => navigation.navigate({ workspace: 'eat', view: 'discover' })}
+          >
+            去吃什么
+          </button>
+          {navigation.state.primaryTab === 'family' && navigation.state.family.view === 'aiServices' ? (
+            <MockFamilyModelSettingsChild />
+          ) : null}
+        </>
+      );
+    }
+
+    const user = userEvent.setup();
+    render(<Harness />);
+
+    await user.click(screen.getByRole('button', { name: '我的' }));
+    expect(window.location.pathname).toBe('/family');
+
+    await user.click(screen.getByRole('button', { name: '打开 AI 服务' }));
+    // Child useLayoutEffect must observe /family/ai-services ALREADY pushed, not stale /family.
+    expect(events).toEqual(['child-mount:/family/ai-services']);
+    expect(window.location.pathname).toBe('/family/ai-services');
+    expect(window.history.state?.culinaWorkspaceGuard).toBe('family-model-settings:fam-1');
+
+    // Navigating away via sidebar tab replaces the workspace guard slot cleanly, then navigating to /family pushes on top of /eat.
+    await user.click(screen.getByRole('button', { name: '去吃什么' }));
+    expect(window.location.pathname).toBe('/eat');
+    expect(window.history.state?.culinaWorkspaceGuard).toBeUndefined();
+
+    const pushSpy = vi.spyOn(window.history, 'pushState');
+    await user.click(screen.getByRole('button', { name: '我的' }));
+    expect(window.location.pathname).toBe('/family');
+    // Must push /family rather than replacing /eat (previous primaryTab was 'eat', not 'family').
     expect(pushSpy).toHaveBeenCalledTimes(1);
   });
 

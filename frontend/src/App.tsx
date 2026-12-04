@@ -128,7 +128,7 @@ function App() {
     }
   }, [
     membership,
-    navigation,
+    navigation.navigate,
     navigation.state.family.view,
     navigation.state.primaryTab,
     workspaceQueriesAuthenticated,

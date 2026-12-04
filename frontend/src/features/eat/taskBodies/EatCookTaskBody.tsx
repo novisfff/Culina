@@ -15,7 +15,7 @@ import type {
   CookRecipeResponse,
 } from '../../../api/types/recipe';
 import type { CookLaunchContext } from '../../../app/appNavigationModel';
-import { useTaskBackGuard } from '../../../app/historyBackStack';
+import { useTaskBackGuard } from '../../../lib/historyBackStack';
 import { FoodWorkspaceNotice } from '../../../components/foods/FoodWorkspaceNotice';
 import { RecipeCookFinishDialog } from '../../../components/recipes/RecipeCookFinishDialog';
 import { RecipeShoppingDialog } from '../../../components/recipes/RecipeShoppingDialog';
@@ -161,6 +161,7 @@ export function EatCookTaskBody(props: {
       <div className="eat-cook-task-body" data-testid="eat-cook-task-body">
         <ConfirmDialog
           open
+          historyBackEntry={false}
           title="继续上次的做菜进度？"
           description="这道菜在当前餐次有最近保存的进度。你可以接着做，也可以重新开始。"
           confirmLabel="继续上次进度"
@@ -182,7 +183,11 @@ export function EatCookTaskBody(props: {
   if (!cookState.activeCookCard || !cookState.cookSession) {
     return (
       <div className="eat-cook-task-body" data-testid="eat-cook-task-body">
-        <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
+        <WorkspaceOverlayFrame
+          rootClassName="eat-task-body-overlay-root"
+          historyBackEntry={false}
+          onClose={props.onClose}
+        >
           <WorkspaceModal title={props.recipe.title || '做菜'} description="烹饪流程准备中" onClose={props.onClose}>
             <StateBlock status="loading" title="正在打开烹饪" description="请稍候。" />
           </WorkspaceModal>
@@ -329,7 +334,7 @@ export function EatCookTaskBody(props: {
       <ConfirmDialog
         open={leaveConfirmOpen}
         title="计时器正在运行，确定离开做菜页？"
-        description="离开后仍会保留当前做菜进度，稍后可继续。"
+        description="离开后计时器会暂停，已完成的步骤与勾选项会自动保留，稍后可继续。"
         confirmLabel="确认离开"
         cancelLabel="继续做菜"
         rootClassName="eat-task-body-overlay-root eat-cook-confirm-root"

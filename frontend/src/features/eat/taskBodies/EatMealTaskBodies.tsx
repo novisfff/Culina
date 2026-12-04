@@ -21,6 +21,7 @@ import {
   WorkspaceModal,
   WorkspaceOverlayFrame,
 } from '../../../components/ui-kit';
+import { RouteBackedOverlayScope, useTaskBackGuard } from '../../../lib/historyBackStack';
 import { formatDateTime, MEAL_TYPE_LABELS } from '../../../lib/ui';
 import { MealComposer } from '../../meals/MealComposer';
 import {
@@ -65,7 +66,11 @@ export function EatMealTaskBody(props: {
 
   return (
     <>
-      <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
+      <WorkspaceOverlayFrame
+        rootClassName="eat-task-body-overlay-root"
+        historyBackEntry={false}
+        onClose={props.onClose}
+      >
         <WorkspaceModal
           title="这餐详情"
           description="查看这次餐食的评价、备注和照片。"
@@ -268,52 +273,57 @@ function EatFreeMealComposerBody(props: {
     candidateResolution.status === 'error' ||
     state.requiresTargetReconfirm;
 
+  const freeComposerBusy = state.busy || Boolean(props.isSubmitting);
+  useTaskBackGuard(freeComposerBusy ? () => true : null);
+
   return (
-    <MealComposer
-      open={state.open}
-      date={state.date}
-      mealType={state.mealType}
-      dateOptions={dateOptions}
-      foods={state.foods}
-      candidates={data.candidates}
-      selectedCandidateId={state.selectedCandidateId}
-      candidateMode={state.candidateMode}
-      target={state.target}
-      searchQuery={searchQuery}
-      searchResults={data.foods}
-      isSearchingFoods={data.isSearchingFoods}
-      foodSearchError={data.foodSearchError ? resolveErrorMessage(data.foodSearchError, '暂时无法搜索食物，请重试') : null}
-      onRetryFoodSearch={() => {
-        void data.refetchFoodSearch();
-      }}
-      busy={state.busy || Boolean(props.isSubmitting)}
-      submitDisabled={submitBlocked}
-      candidateSelectionDisabled={candidatesBusy || candidateResolution.status === 'error'}
-      error={
-        state.error ??
-        (candidateResolution.status === 'error' ? candidateResolution.message : null)
-      }
-      statusMessage={
-        !state.error && candidateResolution.status === 'loading'
-          ? '正在查找可加入的餐食…'
-          : null
-      }
-      plannedFoodRefsByFoodId={plannedFoodRefsByFoodId}
-      overlayRootClassName="eat-task-body-overlay-root"
-      onClose={() => {
-        if (state.busy || props.isSubmitting) return;
-        state.close();
-        props.onClose();
-      }}
-      onDateChange={state.setDate}
-      onMealTypeChange={state.setMealType}
-      onSearchQueryChange={setSearchQuery}
-      onFoodsChange={state.setFoods}
-      onTargetChange={state.setTarget}
-      onSubmit={() => {
-        void actions.submitRecord();
-      }}
-    />
+    <RouteBackedOverlayScope>
+      <MealComposer
+        open={state.open}
+        date={state.date}
+        mealType={state.mealType}
+        dateOptions={dateOptions}
+        foods={state.foods}
+        candidates={data.candidates}
+        selectedCandidateId={state.selectedCandidateId}
+        candidateMode={state.candidateMode}
+        target={state.target}
+        searchQuery={searchQuery}
+        searchResults={data.foods}
+        isSearchingFoods={data.isSearchingFoods}
+        foodSearchError={data.foodSearchError ? resolveErrorMessage(data.foodSearchError, '暂时无法搜索食物，请重试') : null}
+        onRetryFoodSearch={() => {
+          void data.refetchFoodSearch();
+        }}
+        busy={freeComposerBusy}
+        submitDisabled={submitBlocked}
+        candidateSelectionDisabled={candidatesBusy || candidateResolution.status === 'error'}
+        error={
+          state.error ??
+          (candidateResolution.status === 'error' ? candidateResolution.message : null)
+        }
+        statusMessage={
+          !state.error && candidateResolution.status === 'loading'
+            ? '正在查找可加入的餐食…'
+            : null
+        }
+        plannedFoodRefsByFoodId={plannedFoodRefsByFoodId}
+        overlayRootClassName="eat-task-body-overlay-root"
+        onClose={() => {
+          if (state.busy || props.isSubmitting) return;
+          state.close();
+          props.onClose();
+        }}
+        onDateChange={state.setDate}
+        onMealTypeChange={state.setMealType}
+        onSearchQueryChange={setSearchQuery}
+        onFoodsChange={state.setFoods}
+        onTargetChange={state.setTarget}
+        onSubmit={() => {
+          void actions.submitRecord();
+        }}
+      />
+    </RouteBackedOverlayScope>
   );
 }
 
@@ -444,10 +454,19 @@ function EatPrefixedMealCreateBody(props: {
     }
   }, [food, planItem, props]);
 
+  const mutationBusy = Boolean(
+    controller.record?.busy || props.isSubmitting || props.isCompletingPlan,
+  );
+  useTaskBackGuard(mutationBusy ? () => true : null);
+
   // Plan without food is invalid after free-composer branch; show empty only as last resort.
   if (!food || !controller.record) {
     return (
-      <WorkspaceOverlayFrame rootClassName="eat-task-body-overlay-root" onClose={props.onClose}>
+      <WorkspaceOverlayFrame
+        rootClassName="eat-task-body-overlay-root"
+        historyBackEntry={false}
+        onClose={props.onClose}
+      >
         <WorkspaceModal title="记录一餐" onClose={props.onClose}>
           <StateBlock
             status="empty"
@@ -472,10 +491,6 @@ function EatPrefixedMealCreateBody(props: {
     ? [effectiveDate]
     : createMealRecordDateOptions(businessToday);
   const candidatesPending = needsCandidates && !canSubmitWithCandidateResolution(candidateResolution);
-  const mutationBusy =
-    activeRecord.busy ||
-    Boolean(props.isSubmitting) ||
-    Boolean(props.isCompletingPlan);
   const isBusy = mutationBusy || candidatesPending;
 
   async function handleSubmit() {
@@ -516,37 +531,39 @@ function EatPrefixedMealCreateBody(props: {
   }
 
   return (
-    <MealQuickRecordView
-      {...buildMealQuickRecordViewProps({
-        record: {
-          ...activeRecord,
-          date: effectiveDate,
-          mealType: effectiveMealType,
-          candidates,
-          candidateResolution,
-        },
-        recipes: props.recipes,
-        dateOptions,
-        isSubmitting: Boolean(props.isSubmitting || props.isCompletingPlan),
-        slotLocked,
-        overlayRootClassName: 'eat-task-body-overlay-root',
-        onClose: props.onClose,
-        onDateChange: (next) => {
-          if (slotLocked) return;
-          setSlot((current) => ({ ...current, date: next }));
-          controller.changeDate(next);
-        },
-        onMealTypeChange: (next) => {
-          if (slotLocked) return;
-          setSlot((current) => ({ ...current, mealType: next }));
-          controller.changeMealType(next);
-        },
-        onTargetChange: controller.changeTarget,
-        onSubmit: () => {
-          void handleSubmit();
-        },
-      })}
-    />
+    <RouteBackedOverlayScope>
+      <MealQuickRecordView
+        {...buildMealQuickRecordViewProps({
+          record: {
+            ...activeRecord,
+            date: effectiveDate,
+            mealType: effectiveMealType,
+            candidates,
+            candidateResolution,
+          },
+          recipes: props.recipes,
+          dateOptions,
+          isSubmitting: Boolean(props.isSubmitting || props.isCompletingPlan),
+          slotLocked,
+          overlayRootClassName: 'eat-task-body-overlay-root',
+          onClose: props.onClose,
+          onDateChange: (next) => {
+            if (slotLocked) return;
+            setSlot((current) => ({ ...current, date: next }));
+            controller.changeDate(next);
+          },
+          onMealTypeChange: (next) => {
+            if (slotLocked) return;
+            setSlot((current) => ({ ...current, mealType: next }));
+            controller.changeMealType(next);
+          },
+          onTargetChange: controller.changeTarget,
+          onSubmit: () => {
+            void handleSubmit();
+          },
+        })}
+      />
+    </RouteBackedOverlayScope>
   );
 }
 

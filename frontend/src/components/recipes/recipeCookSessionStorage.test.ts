@@ -717,4 +717,55 @@ describe('save and default session', () => {
     expect(loaded.restored).toBe(true);
     expect(loaded.session.planItemRowVersion).toBe(2);
   });
+
+  it('degrades gracefully without throwing when storage getItem/setItem/removeItem throw SecurityError or QuotaExceededError', () => {
+    const throwingStorage: Storage = {
+      length: 0,
+      clear() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      getItem() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      key() {
+        return null;
+      },
+      removeItem() {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+      setItem() {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      },
+    };
+    const recipe = makeRecipe();
+    const session = buildDefaultCookSessionV3(recipe, {
+      source: 'direct',
+      planItemId: null,
+      completionRequestId: 'cook-throwing-1',
+    });
+
+    expect(() =>
+      saveCookSessionV3({
+        storage: throwingStorage,
+        scope: SCOPE,
+        recipeId: recipe.id,
+        session,
+        savedAt: NOW_ISO,
+      }),
+    ).not.toThrow();
+
+    const loaded = loadOrMigrateCookSession({
+      storage: throwingStorage,
+      scope: SCOPE,
+      recipe,
+      foodId: 'food-1',
+      source: { kind: 'direct' },
+      ownershipVerified: true,
+      now: NOW,
+    });
+    expect(loaded.restored).toBe(false);
+    expect(loaded.session.source).toBe('direct');
+    expect(loaded.session.completionRequestId).toBeTruthy();
+    expect(readActiveCook(throwingStorage, SCOPE)).toBeNull();
+  });
 });

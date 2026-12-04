@@ -346,6 +346,7 @@ export function FoodPlanDetailModal(props: Props) {
     </WorkspaceOverlayFrame>
     <ConfirmDialog
       open={confirmingDelete}
+      historyBackEntry={true}
       title="删除这条餐食安排"
       description={`将从 ${formatDate(props.item.plan_date)} ${MEAL_TYPE_LABELS[props.item.meal_type]} 移除「${props.item.food_name}」。删除后无法恢复，但不会影响已记录的餐食历史。`}
       confirmLabel="确认删除"
