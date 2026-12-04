@@ -309,4 +309,75 @@ describe('AuthProvider refresh sessions', () => {
     });
     expect(queryClient.getQueryData(familyBKey)).toEqual(['family-b-dish']);
   });
+
+  it('syncs Service Worker family scope on login/switch and purges culina-api-* caches on logout', async () => {
+    const originalSw = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    const originalCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    const postMessage = vi.fn();
+    const cacheKeys = new Set(['culina-api-family-a', 'culina-shell-v1']);
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { controller: { postMessage } },
+    });
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: {
+        keys: vi.fn(async () => Array.from(cacheKeys)),
+        delete: vi.fn(async (key: string) => cacheKeys.delete(key)),
+        open: vi.fn(async () => ({ delete: vi.fn(async () => true) })),
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/auth/logout')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify(authPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }));
+
+    try {
+      renderAuth();
+      expect(await screen.findByText('Owner')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(postMessage).toHaveBeenCalledWith({
+          type: 'SET_FAMILY_SCOPE',
+          familyId: 'family-a',
+        });
+      });
+
+      // Switch to Family B -> notifies SW and deletes culina-api-family-a directly.
+      setAuthenticatedSession(otherAuthPayload);
+      await waitFor(() => {
+        expect(postMessage).toHaveBeenCalledWith({
+          type: 'SET_FAMILY_SCOPE',
+          familyId: 'family-b',
+        });
+      });
+      expect(cacheKeys.has('culina-api-family-a')).toBe(false);
+      expect(cacheKeys.has('culina-shell-v1')).toBe(true);
+
+      // Logout -> posts CLEAR_API_CACHE and deletes remaining family-b cache.
+      cacheKeys.add('culina-api-family-b');
+      fireEvent.click(screen.getByRole('button', { name: 'logout' }));
+      await waitFor(() => {
+        expect(postMessage).toHaveBeenCalledWith({ type: 'CLEAR_API_CACHE' });
+      });
+      expect(cacheKeys.has('culina-api-family-b')).toBe(false);
+      expect(cacheKeys.has('culina-shell-v1')).toBe(true);
+    } finally {
+      if (originalSw) {
+        Object.defineProperty(navigator, 'serviceWorker', originalSw);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+      }
+      if (originalCaches) {
+        Object.defineProperty(globalThis, 'caches', originalCaches);
+      } else {
+        delete (globalThis as Record<string, unknown>).caches;
+      }
+    }
+  });
 });

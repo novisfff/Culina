@@ -8,6 +8,8 @@ describe('useOnlineStatus', () => {
   afterEach(() => {
     if (originalOnLine) {
       Object.defineProperty(navigator, 'onLine', originalOnLine);
+    } else {
+      delete (navigator as unknown as Record<string, unknown>).onLine;
     }
   });
 

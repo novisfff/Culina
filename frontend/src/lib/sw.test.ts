@@ -328,4 +328,70 @@ describe('public/sw.js (Option A offline kitchen PWA)', () => {
     await sw2.dispatchMessage({ type: 'CLEAR_API_CACHE' });
     expect(await sharedCaches.keys()).not.toContain('culina-api-fam-c');
   });
+
+  it('prevents an in-flight Family A response from poisoning Family B cache or resurrecting Family A cache after scope switch', async () => {
+    let resolveFamilyA: ((res: Response) => void) | undefined;
+    const sw = bootServiceWorker(async () => {
+      return await new Promise<Response>((resolve) => {
+        resolveFamilyA = resolve;
+      });
+    });
+
+    await sw.dispatchMessage({ type: 'SET_FAMILY_SCOPE', familyId: 'fam-a' });
+    const inFlightA = sw.dispatchFetch(new Request('https://culina.local/api/shopping-list')).responsePromise!;
+
+    // Yield so handleAllowlistedApiRequest captures pre-flight scope and enters fetch().
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Switch to Family B BEFORE Family A's HTTP response arrives.
+    await sw.dispatchMessage({ type: 'SET_FAMILY_SCOPE', familyId: 'fam-b' });
+
+    // Now stale Family A response resolves with 200.
+    resolveFamilyA?.(
+      makeBasicResponse(JSON.stringify([{ id: 'secret-fam-a-item' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await inFlightA;
+
+    // Neither culina-api-fam-b nor culina-api-fam-a may contain Family A's stale payload.
+    expect(sw.caches.stores.get('culina-api-fam-b')?.entries.size ?? 0).toBe(0);
+    expect(await sw.caches.keys()).not.toContain('culina-api-fam-a');
+  });
+
+  it('does not purge active family cache when a late pre-refresh 401 arrives after a newer SET_FAMILY_SCOPE epoch', async () => {
+    let callIndex = 0;
+    let resolveLate401: ((res: Response) => void) | undefined;
+
+    const sw = bootServiceWorker(async () => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return await new Promise<Response>((resolve) => {
+          resolveLate401 = resolve;
+        });
+      }
+      return makeBasicResponse(JSON.stringify([{ id: 'fresh-item' }]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    await sw.dispatchMessage({ type: 'SET_FAMILY_SCOPE', familyId: 'fam-1' });
+    const staleReqPromise = sw.dispatchFetch(new Request('https://culina.local/api/shopping-list')).responsePromise!;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Another request refreshes the session and re-syncs scope (bumping scopeEpoch), then caches fresh data.
+    await sw.dispatchMessage({ type: 'SET_FAMILY_SCOPE', familyId: 'fam-1' });
+    await sw.dispatchFetch(new Request('https://culina.local/api/recipes')).responsePromise!;
+    expect(await sw.caches.keys()).toContain('culina-api-fam-1');
+
+    // Now the late pre-refresh 401 completes; because its startEpoch is stale, it must NOT wipe culina-api-fam-1.
+    resolveLate401?.(makeBasicResponse(JSON.stringify({ detail: 'Expired token' }), { status: 401 }));
+    const staleRes = await staleReqPromise;
+    expect(staleRes.status).toBe(401);
+    expect(await sw.caches.keys()).toContain('culina-api-fam-1');
+  });
 });

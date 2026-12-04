@@ -1,5 +1,8 @@
 /* Culina Service Worker — Option A (Strict Auth Boundary) Offline Kitchen PWA */
 
+// Stamped with the manifest content hash in dist/sw.js at build time so browser
+// byte-comparison triggers SW updates whenever core shell assets change.
+const SW_BUILD_VERSION = '__CULINA_SW_VERSION__';
 const SHELL_CACHE_PREFIX = 'culina-shell-';
 const API_CACHE_PREFIX = 'culina-api-';
 const META_CACHE_NAME = 'culina-sw-meta';
@@ -23,6 +26,8 @@ const CORE_PUBLIC_SHELL_PATHS = new Set([
 
 let memoryFamilyId = undefined;
 let memoryShellCacheName = null;
+let scopeEpoch = 0;
+let scopeMutationQueue = Promise.resolve();
 
 function normalizeFamilyId(value) {
   if (typeof value !== 'string') return null;
@@ -42,6 +47,12 @@ function isCacheableApiPath(pathname) {
 
 function buildHeaderlessCacheKey(href) {
   return new Request(href, { method: 'GET' });
+}
+
+function enqueueScopeMutation(task) {
+  const next = scopeMutationQueue.then(task, task);
+  scopeMutationQueue = next.catch(() => undefined);
+  return next;
 }
 
 async function persistMetaValue(metaUrl, payload) {
@@ -73,24 +84,72 @@ async function readMetaValue(metaUrl) {
   }
 }
 
-async function getActiveFamilyId() {
+async function getActiveFamilyScope() {
+  // Wait for any queued SET_FAMILY_SCOPE / CLEAR_API_CACHE / purge to finish first.
+  await scopeMutationQueue;
   if (memoryFamilyId !== undefined) {
-    return memoryFamilyId;
+    return { familyId: memoryFamilyId, epoch: scopeEpoch };
   }
+  const readEpoch = scopeEpoch;
   const stored = await readMetaValue(FAMILY_SCOPE_META_URL);
-  memoryFamilyId = normalizeFamilyId(stored && stored.familyId);
-  return memoryFamilyId;
+  // Guard against a concurrent SET_FAMILY_SCOPE or CLEAR_API_CACHE that ran during the async read.
+  if (scopeEpoch === readEpoch && memoryFamilyId === undefined) {
+    memoryFamilyId = normalizeFamilyId(stored && stored.familyId);
+  }
+  return { familyId: memoryFamilyId === undefined ? null : memoryFamilyId, epoch: scopeEpoch };
 }
 
-async function setActiveFamilyId(familyId) {
-  const normalized = normalizeFamilyId(familyId);
-  memoryFamilyId = normalized;
-  if (normalized === null) {
-    await purgeAllApiCaches();
-    return;
+async function deleteApiCachesMatching(predicate) {
+  try {
+    const keys = await caches.keys();
+    await Promise.all(
+      keys
+        .filter((key) => key.startsWith(API_CACHE_PREFIX) && predicate(key))
+        .map((key) => caches.delete(key)),
+    );
+  } catch {
+    // Ignore cache cleanup errors.
   }
-  await persistMetaValue(FAMILY_SCOPE_META_URL, { familyId: normalized });
-  await purgeOtherFamilyApiCaches(normalized);
+}
+
+function purgeAllApiCaches(expectedEpoch) {
+  return enqueueScopeMutation(async () => {
+    if (expectedEpoch !== undefined && scopeEpoch !== expectedEpoch) {
+      return;
+    }
+    scopeEpoch += 1;
+    memoryFamilyId = null;
+    await persistMetaValue(FAMILY_SCOPE_META_URL, null);
+    await deleteApiCachesMatching(() => true);
+  });
+}
+
+function setActiveFamilyId(familyId) {
+  const normalized = normalizeFamilyId(familyId);
+  if (normalized === null) {
+    return purgeAllApiCaches();
+  }
+  return enqueueScopeMutation(async () => {
+    scopeEpoch += 1;
+    memoryFamilyId = normalized;
+    const keepCacheName = `${API_CACHE_PREFIX}${normalized}`;
+    await persistMetaValue(FAMILY_SCOPE_META_URL, { familyId: normalized });
+    await deleteApiCachesMatching((key) => key !== keepCacheName);
+  });
+}
+
+function writeApiCacheIfCurrent(familyId, expectedEpoch, cacheKey, response) {
+  return enqueueScopeMutation(async () => {
+    if (!familyId || scopeEpoch !== expectedEpoch || memoryFamilyId !== familyId) {
+      return;
+    }
+    try {
+      const cache = await caches.open(`${API_CACHE_PREFIX}${familyId}`);
+      await cache.put(cacheKey, response);
+    } catch {
+      // Ignore quota / private-mode storage errors.
+    }
+  });
 }
 
 async function getActiveShellCacheName() {
@@ -115,41 +174,13 @@ async function getActiveShellCacheName() {
   return null;
 }
 
-async function purgeAllApiCaches() {
-  memoryFamilyId = null;
-  await persistMetaValue(FAMILY_SCOPE_META_URL, null);
-  try {
-    const keys = await caches.keys();
-    await Promise.all(
-      keys
-        .filter((key) => key.startsWith(API_CACHE_PREFIX))
-        .map((key) => caches.delete(key)),
-    );
-  } catch {
-    // Ignore cache cleanup errors.
-  }
-}
-
-async function purgeOtherFamilyApiCaches(keepFamilyId) {
-  const keepCacheName = `${API_CACHE_PREFIX}${keepFamilyId}`;
-  try {
-    const keys = await caches.keys();
-    await Promise.all(
-      keys
-        .filter((key) => key.startsWith(API_CACHE_PREFIX) && key !== keepCacheName)
-        .map((key) => caches.delete(key)),
-    );
-  } catch {
-    // Ignore cache cleanup errors.
-  }
-}
-
 async function precacheShell() {
   try {
     const response = await fetch(MANIFEST_URL, { cache: 'no-store' });
     if (!response.ok) return null;
     const manifest = await response.json();
-    const version = manifest && typeof manifest.version === 'string' ? manifest.version.trim() : '';
+    const manifestVersion = manifest && typeof manifest.version === 'string' ? manifest.version.trim() : '';
+    const version = manifestVersion || (SW_BUILD_VERSION !== '__CULINA_SW_VERSION__' ? SW_BUILD_VERSION : '');
     const assets = Array.isArray(manifest && manifest.assets)
       ? manifest.assets.filter((item) => typeof item === 'string' && item.startsWith('/'))
       : [];
@@ -183,7 +214,7 @@ async function precacheShell() {
 
 async function cleanupOldCaches() {
   const activeShell = await getActiveShellCacheName();
-  const activeFamilyId = await getActiveFamilyId();
+  const { familyId: activeFamilyId } = await getActiveFamilyScope();
   const activeApiCache = activeFamilyId ? `${API_CACHE_PREFIX}${activeFamilyId}` : null;
   try {
     const keys = await caches.keys();
@@ -276,29 +307,25 @@ async function handleCorePublicShellRequest(request, url) {
 
 async function handleAllowlistedApiRequest(request, url) {
   const cacheKey = buildHeaderlessCacheKey(url.href);
+  // Capture pre-flight family scope & epoch so a slow response from Family A can never
+  // poison Family B's cache or overwrite a newer session after SET_FAMILY_SCOPE/CLEAR_API_CACHE.
+  const { familyId: startFamilyId, epoch: startEpoch } = await getActiveFamilyScope();
   try {
     const response = await fetch(request);
     if (response.status === 401 || response.status === 403) {
-      await purgeAllApiCaches();
+      // Only purge if no newer session/scope epoch has already superseded this pre-flight request.
+      await purgeAllApiCaches(startEpoch);
       return response;
     }
-    if (response.status === 200 && response.type === 'basic') {
-      const familyId = await getActiveFamilyId();
-      if (familyId) {
-        try {
-          const cache = await caches.open(`${API_CACHE_PREFIX}${familyId}`);
-          await cache.put(cacheKey, response.clone());
-        } catch {
-          // Ignore quota / private-mode storage errors.
-        }
-      }
+    if (response.status === 200 && response.type === 'basic' && startFamilyId) {
+      await writeApiCacheIfCurrent(startFamilyId, startEpoch, cacheKey, response.clone());
     }
     return response;
   } catch (error) {
-    const familyId = await getActiveFamilyId();
-    if (familyId) {
+    const { familyId: currentFamilyId, epoch: currentEpoch } = await getActiveFamilyScope();
+    if (currentFamilyId && currentFamilyId === startFamilyId && currentEpoch === startEpoch) {
       try {
-        const cache = await caches.open(`${API_CACHE_PREFIX}${familyId}`);
+        const cache = await caches.open(`${API_CACHE_PREFIX}${currentFamilyId}`);
         const cached = await cache.match(cacheKey);
         if (cached) {
           return cached;

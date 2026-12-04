@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
 export const SW_PRECACHE_MANIFEST_FILE = 'sw-precache-manifest.json';
+export const SW_VERSION_PLACEHOLDER = '__CULINA_SW_VERSION__';
 
 export const CORE_PUBLIC_SHELL_ASSETS = [
   '/',
@@ -33,11 +36,16 @@ function sourceToBuffer(value) {
   return Buffer.from(String(value ?? ''), 'utf8');
 }
 
+function isPureCssFacadeChunk(fileName, chunk) {
+  const facade = String(chunk?.facadeModuleId ?? '');
+  return fileName.endsWith('.js') && /\.css(\?.*)?$/i.test(facade);
+}
+
 /**
  * Builds a deterministic, compact Service Worker precache manifest containing only
  * the core application shell (index HTML, entry JS/CSS, static entry imports, boot
- * shell stylesheets, icons, and webmanifest). Lazy domain workspaces and private data
- * are never included.
+ * shell stylesheets, icons, and webmanifest). Empty CSS-facade JS stubs, lazy domain
+ * workspaces, and private data are never included.
  */
 export function buildSwPrecacheManifest(bundle = {}) {
   const chunksByFile = new Map();
@@ -60,7 +68,9 @@ export function buildSwPrecacheManifest(bundle = {}) {
     visitedChunks.add(fileName);
     const chunk = chunksByFile.get(fileName);
     if (!chunk) return;
-    selectedFiles.add(fileName);
+    if (!isPureCssFacadeChunk(fileName, chunk)) {
+      selectedFiles.add(fileName);
+    }
     for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
       selectedFiles.add(cssFile);
     }
@@ -83,8 +93,14 @@ export function buildSwPrecacheManifest(bundle = {}) {
   }
   for (const [fileName, chunk] of chunksByFile.entries()) {
     const facade = String(chunk.facadeModuleId ?? '');
-    if (CORE_BOOT_STYLE_PATTERN.test(facade) || CORE_BOOT_STYLE_PATTERN.test(fileName)) {
-      visitStaticChunk(fileName);
+    if (CORE_BOOT_STYLE_PATTERN.test(facade)) {
+      // Pure CSS facade chunks are stripped by vite:css-post; only include their emitted CSS assets.
+      for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
+        selectedFiles.add(cssFile);
+      }
+      if (!isPureCssFacadeChunk(fileName, chunk)) {
+        visitStaticChunk(fileName);
+      }
     }
   }
 
@@ -116,9 +132,31 @@ export function buildSwPrecacheManifest(bundle = {}) {
   };
 }
 
+export async function stampServiceWorkerVersion(outDir, version) {
+  const swPath = path.join(outDir, 'sw.js');
+  let source;
+  try {
+    source = await readFile(swPath, 'utf8');
+  } catch {
+    return false;
+  }
+  if (!source.includes(SW_VERSION_PLACEHOLDER)) {
+    return false;
+  }
+  await writeFile(swPath, source.replaceAll(SW_VERSION_PLACEHOLDER, version), 'utf8');
+  return true;
+}
+
 export function viteSwPrecacheManifestPlugin() {
+  let latestVersion = null;
+  let resolvedOutDir = null;
+
   return {
     name: 'culina-sw-precache-manifest',
+    enforce: 'post',
+    configResolved(config) {
+      resolvedOutDir = path.resolve(config.root, config.build.outDir);
+    },
     configureServer(server) {
       server.middlewares.use(`/${SW_PRECACHE_MANIFEST_FILE}`, (_req, res) => {
         res.statusCode = 200;
@@ -129,11 +167,17 @@ export function viteSwPrecacheManifestPlugin() {
     },
     generateBundle(_outputOptions, bundle) {
       const manifest = buildSwPrecacheManifest(bundle);
+      latestVersion = manifest.version;
       this.emitFile({
         type: 'asset',
         fileName: SW_PRECACHE_MANIFEST_FILE,
         source: `${JSON.stringify(manifest, null, 2)}\n`,
       });
+    },
+    async closeBundle() {
+      if (resolvedOutDir && latestVersion) {
+        await stampServiceWorkerVersion(resolvedOutDir, latestVersion);
+      }
     },
   };
 }

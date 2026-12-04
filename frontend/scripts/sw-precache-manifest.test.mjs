@@ -1,8 +1,13 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   CORE_PUBLIC_SHELL_ASSETS,
   SW_PRECACHE_MANIFEST_FILE,
+  SW_VERSION_PLACEHOLDER,
   buildSwPrecacheManifest,
+  stampServiceWorkerVersion,
   viteSwPrecacheManifestPlugin,
 } from './sw-precache-manifest.mjs';
 
@@ -49,6 +54,14 @@ describe('sw-precache-manifest', () => {
         type: 'asset',
         source: '.app-shell { display: block; }',
       },
+      'assets/foundation-STUB.js': {
+        type: 'chunk',
+        isEntry: false,
+        facadeModuleId: '/repo/frontend/src/styles/foundation.css',
+        code: '',
+        imports: [],
+        viteMetadata: { importedCss: ['assets/foundation-CCC.css'] },
+      },
       'assets/AiWorkspace-ZZZ.css': {
         type: 'asset',
         source: '.ai-workspace { display: grid; }',
@@ -66,6 +79,8 @@ describe('sw-precache-manifest', () => {
     expect(manifest.assets).toContain('/assets/foundation-CCC.css');
     expect(manifest.assets).toContain('/assets/primitives-DDD.css');
     expect(manifest.assets).toContain('/assets/route-shell-EEE.css');
+    // Pure CSS-facade JS stubs stripped by vite:css-post must never appear in the precache list.
+    expect(manifest.assets).not.toContain('/assets/foundation-STUB.js');
     expect(manifest.assets).not.toContain('/assets/AiWorkspace-ZZZ.js');
     expect(manifest.assets).not.toContain('/assets/AiWorkspace-ZZZ.css');
 
@@ -130,5 +145,21 @@ describe('sw-precache-manifest', () => {
     middleware({}, res);
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(body)).toEqual({ version: 'dev', assets: [] });
+  });
+
+  it('stamps SW_BUILD_VERSION into dist/sw.js during closeBundle so browser updates trigger across releases', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'culina-sw-stamp-'));
+    try {
+      const swFile = path.join(tempDir, 'sw.js');
+      await writeFile(swFile, `const SW_BUILD_VERSION = '${SW_VERSION_PLACEHOLDER}';\n`, 'utf8');
+
+      const stamped = await stampServiceWorkerVersion(tempDir, 'deadbeef1234');
+      expect(stamped).toBe(true);
+      const updated = await readFile(swFile, 'utf8');
+      expect(updated).toContain("const SW_BUILD_VERSION = 'deadbeef1234';");
+      expect(updated).not.toContain(SW_VERSION_PLACEHOLDER);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

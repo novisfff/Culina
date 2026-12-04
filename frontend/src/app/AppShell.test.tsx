@@ -479,6 +479,27 @@ describe('AppShell mobile keyboard layout', () => {
     } finally {
       if (originalOnLine) {
         Object.defineProperty(navigator, 'onLine', originalOnLine);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).onLine;
+      }
+    }
+  });
+
+  it('uses floating offline banner class on mobile AI view so fixed AI page cannot cover it', () => {
+    const originalOnLine = Object.getOwnPropertyDescriptor(navigator, 'onLine');
+    Object.defineProperty(navigator, 'onLine', {
+      configurable: true,
+      get: () => false,
+    });
+    try {
+      renderAppShell(<div>AI 对话</div>, 'ai', true);
+      const banner = screen.getByText(/当前处于离线查看模式/).closest('[role="status"]');
+      expect(banner?.classList.contains('app-offline-banner-floating')).toBe(true);
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(navigator, 'onLine', originalOnLine);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).onLine;
       }
     }
   });

@@ -49,6 +49,14 @@
     gap: 0;
   }
 
+  .app-offline-banner {
+    margin-top: calc(env(safe-area-inset-top, 0px) + var(--space-3));
+  }
+
+  .app-offline-banner-floating {
+    margin-top: 0;
+  }
+
   @supports (overflow: clip) {
     body,
     .app-shell {

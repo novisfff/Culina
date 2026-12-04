@@ -1,4 +1,7 @@
-import { clearServiceWorkerApiCaches } from '../lib/serviceWorkerBridge';
+import {
+  clearServiceWorkerApiCaches,
+  syncServiceWorkerFamilyScope,
+} from '../lib/serviceWorkerBridge';
 import { removeStorage } from '../lib/storage';
 import {
   publishAuthCookieTransition,
@@ -273,6 +276,14 @@ export function assertAuthorizedResponseIdentity(response: Response): void {
   }
 }
 
+function extractFamilyIdFromIdentity(identity: string | null): string | null {
+  if (!identity) return null;
+  const sepIndex = identity.indexOf(':');
+  if (sepIndex < 0) return null;
+  const familyId = identity.slice(sepIndex + 1).trim();
+  return familyId.length > 0 ? familyId : null;
+}
+
 export async function authorizedFetch(
   path: string,
   init: RequestInit = {},
@@ -286,6 +297,13 @@ export async function authorizedFetch(
   if (response.status === 401 && tokenUsed && canRefreshAfterUnauthorized(path)) {
     if (authToken === tokenUsed) {
       await refreshAuthSession(behavior);
+    } else if (authIdentity) {
+      // Another concurrent request already rotated the token; re-sync SW family scope in case
+      // this late 401 arrived in the Service Worker before SET_FAMILY_SCOPE settled.
+      const currentFamilyId = extractFamilyIdFromIdentity(authIdentity);
+      if (currentFamilyId) {
+        void syncServiceWorkerFamilyScope(currentFamilyId);
+      }
     }
     tokenUsed = authToken;
     identityUsed = authIdentity;

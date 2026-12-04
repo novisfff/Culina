@@ -543,7 +543,17 @@ export function AppShell({
 
         <div className={isAiActive ? 'app-content app-content-ai' : 'app-content'}>
           {!isOnline && (
-            <div className="app-offline-banner" role="status" aria-live="polite">
+            <div
+              className={
+                isAiActive
+                  ? (isPhoneViewport
+                      ? 'app-offline-banner app-offline-banner-floating'
+                      : 'app-offline-banner app-offline-banner-ai')
+                  : 'app-offline-banner'
+              }
+              role="status"
+              aria-live="polite"
+            >
               <span className="app-offline-banner-dot" aria-hidden="true" />
               <span>当前处于离线查看模式，可查看最近同步的购物清单与菜谱；新增或修改需联网后提交</span>
             </div>

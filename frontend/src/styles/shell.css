@@ -1155,6 +1155,10 @@
   font-weight: 600;
 }
 
+.app-content:has(> .app-offline-banner) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 .app-offline-banner {
   display: flex;
   align-items: center;
@@ -1171,8 +1175,18 @@
   box-shadow: var(--shadow-sm);
 }
 
-.app-content-ai > .app-offline-banner {
+.app-offline-banner-ai {
   margin: var(--space-3) var(--space-4) 0;
+}
+
+.app-offline-banner-floating {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + var(--space-3));
+  left: var(--space-4);
+  right: var(--space-4);
+  z-index: var(--z-notification);
+  margin: 0;
+  pointer-events: none;
 }
 
 .app-offline-banner-dot {
