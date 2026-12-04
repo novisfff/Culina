@@ -14,6 +14,7 @@ from app.services.dietary_avoidances import (
     recipe_matches_avoidances,
 )
 from app.services.ingredient_inventory_state import state_is_physically_present
+from app.services.ingredient_units import UnitConversionError
 from app.services.inventory_usage import (
     inventory_has_remaining_clause,
     load_available_inventory_by_ingredient,
@@ -311,9 +312,14 @@ def build_recipe_discovery(
         for recipe in recipes
     }
 
+    def availability_for(recipe: Recipe) -> dict | None:
+        return availability_by_recipe_id.get(recipe.id)
+
     def score(recipe: Recipe) -> float:
-        availability = availability_by_recipe_id[recipe.id]
-        availability_band = {"ready": 40, "partial": 15, "missing": 0}.get(availability["availability"], 0)
+        availability = availability_for(recipe)
+        availability_state = availability["availability"] if availability else "missing"
+        availability_score = availability["availability_score"] if availability else 0.0
+        availability_band = {"ready": 40, "partial": 15, "missing": 0}.get(availability_state, 0)
         last_used = last_used_at.get(recipe.id)
         recent_penalty = 0
         if last_used is not None:
@@ -326,7 +332,7 @@ def build_recipe_discovery(
                 recent_penalty = 25
         return (
             (120 if recipe.id in favorite_recipe_ids else 0)
-            + availability["availability_score"] * 100
+            + availability_score * 100
             + availability_band
             + min(usage_counts.get(recipe.id, 0) * 15, 60)
             + (20 if recipe.prep_minutes <= 20 else 10 if recipe.prep_minutes <= 35 else 0)
@@ -347,13 +353,13 @@ def build_recipe_discovery(
             recipes,
             key=lambda recipe: (
                 score(recipe),
-                availability_by_recipe_id[recipe.id]["availability_score"],
+                (availability_for(recipe) or {}).get("availability_score", 0.0),
                 recipe.updated_at,
             ),
             reverse=True,
         )[:limit],
         "ready": sorted(
-            [recipe for recipe in recipes if availability_by_recipe_id[recipe.id]["availability"] == "ready"],
+            [recipe for recipe in recipes if (availability_for(recipe) or {}).get("availability") == "ready"],
             key=lambda recipe: (recipe.prep_minutes, recipe.updated_at),
         )[:limit],
         "quick": sorted(
@@ -361,8 +367,8 @@ def build_recipe_discovery(
             key=lambda recipe: (recipe.prep_minutes, recipe.updated_at),
         )[:limit],
         "missing": sorted(
-            [recipe for recipe in recipes if availability_by_recipe_id[recipe.id]["availability"] != "ready"],
-            key=lambda recipe: (availability_by_recipe_id[recipe.id]["availability_score"], recipe.updated_at),
+            [recipe for recipe in recipes if (availability_for(recipe) or {}).get("availability") != "ready"],
+            key=lambda recipe: ((availability_for(recipe) or {}).get("availability_score", 0.0), recipe.updated_at),
             reverse=True,
         )[:limit],
     }
@@ -465,15 +471,19 @@ def build_availability_map(
             ingredients_by_id=ingredients_by_id,
         )
     )
-    return {
-        recipe.id: recipe_availability_summary(
-            db,
-            family_id=family_id,
-            recipe=recipe,
-            today=today,
-            inventory_by_ingredient=resolved_inventory,
-            ingredients_by_id=ingredients_by_id,
-            presence_states_by_ingredient=presence_states_by_ingredient,
-        )
-        for recipe in recipes
-    }
+    availability_by_recipe_id: dict[str, dict] = {}
+    for recipe in recipes:
+        try:
+            availability_by_recipe_id[recipe.id] = recipe_availability_summary(
+                db,
+                family_id=family_id,
+                recipe=recipe,
+                today=today,
+                inventory_by_ingredient=resolved_inventory,
+                ingredients_by_id=ingredients_by_id,
+                presence_states_by_ingredient=presence_states_by_ingredient,
+            )
+        except UnitConversionError:
+            # Degrade only the incompatible recipe to None instead of failing the whole list.
+            continue
+    return availability_by_recipe_id

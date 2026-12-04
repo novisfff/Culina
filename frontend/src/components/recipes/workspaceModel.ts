@@ -41,6 +41,7 @@ export type RecipeCardViewModel = {
   coverUrl?: string;
   coverAsset?: MediaAsset;
   availability: RecipeAvailability;
+  availabilityKnown?: boolean;
   availabilityLabel: string;
   availabilityDetail: string;
   availabilityScore: number;
@@ -91,6 +92,7 @@ function projectServerAvailability(
   serverAvailability: RecipeAvailabilitySummary | null | undefined,
 ): {
   availability: RecipeAvailability;
+  availabilityKnown: boolean;
   availabilityLabel: string;
   availabilityDetail: string;
   availabilityScore: number;
@@ -103,12 +105,13 @@ function projectServerAvailability(
       ingredient: item.ingredient_id ? ingredientById.get(item.ingredient_id) ?? null : null,
       requiredQuantity: item.quantity,
       availableQuantity: 0,
-      missingQuantity: item.quantity,
+      missingQuantity: 0,
       unit: item.unit,
       ready: false,
     }));
     return {
       availability: 'missing',
+      availabilityKnown: false,
       availabilityLabel: '暂无法判断',
       availabilityDetail: '库存状态待更新',
       availabilityScore: 0,
@@ -200,6 +203,7 @@ function projectServerAvailability(
 
   return {
     availability,
+    availabilityKnown: true,
     availabilityLabel,
     availabilityDetail,
     availabilityScore,
@@ -228,6 +232,7 @@ export function buildRecipeCards(
       coverUrl: recipe.images[0]?.url,
       coverAsset: recipe.images[0],
       availability: projected.availability,
+      availabilityKnown: projected.availabilityKnown,
       availabilityLabel: projected.availabilityLabel,
       availabilityDetail: projected.availabilityDetail,
       availabilityScore: projected.availabilityScore,

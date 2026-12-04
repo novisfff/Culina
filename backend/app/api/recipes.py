@@ -232,15 +232,12 @@ def list_recipes(
     if normalized_availability or sort == "availability":
         today = today_for_family(membership.family_id)
         active_recipes = [recipe for recipe in recipes if recipe.archived_at is None]
-        try:
-            availability_map = build_availability_map(
-                db,
-                family_id=membership.family_id,
-                recipes=active_recipes,
-                today=today,
-            )
-        except UnitConversionError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        availability_map = build_availability_map(
+            db,
+            family_id=membership.family_id,
+            recipes=active_recipes,
+            today=today,
+        )
         computed_availability = True
     if normalized_availability:
         recipes = [recipe for recipe in recipes if availability_map.get(recipe.id, {}).get("availability") == normalized_availability]
@@ -264,15 +261,12 @@ def list_recipes(
         active_page_recipes = [recipe for recipe in recipes if recipe.archived_at is None]
         if active_page_recipes:
             today = today_for_family(membership.family_id)
-            try:
-                availability_map = build_availability_map(
-                    db,
-                    family_id=membership.family_id,
-                    recipes=active_page_recipes,
-                    today=today,
-                )
-            except UnitConversionError as exc:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+            availability_map = build_availability_map(
+                db,
+                family_id=membership.family_id,
+                recipes=active_page_recipes,
+                today=today,
+            )
 
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=[recipe.id for recipe in recipes]))
     now = utcnow()
@@ -298,15 +292,12 @@ def discover_recipes(
     user, membership = auth
     today = today_for_family(membership.family_id)
     recipes = load_recipes_for_family(db, membership.family_id)
-    try:
-        availability_by_recipe_id = build_availability_map(
-            db,
-            family_id=membership.family_id,
-            recipes=recipes,
-            today=today,
-        )
-    except UnitConversionError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    availability_by_recipe_id = build_availability_map(
+        db,
+        family_id=membership.family_id,
+        recipes=recipes,
+        today=today,
+    )
     sections = build_recipe_discovery(
         db,
         family_id=membership.family_id,

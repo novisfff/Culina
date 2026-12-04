@@ -120,6 +120,8 @@ export function RecipeDetailView({
   const [isArchivePending, setIsArchivePending] = useState(false);
 
   const isArchived = Boolean(selectedCard.recipe.archived_at);
+  const isAvailabilityKnown = selectedCard.availabilityKnown ?? true;
+  const isAvailabilityReady = isAvailabilityKnown && selectedCard.availability === 'ready';
   const isArchiveBusy = Boolean(isArchivingRecipe || isArchivePending);
   const allCookLogs = selectedCard.recipe.cook_logs ?? [];
   const hasAnyServerRevertible = allCookLogs.some((log) => Boolean(log.can_revert && log.revertible_until));
@@ -342,7 +344,15 @@ export function RecipeDetailView({
                   <span><RecipeUiIcon name="basket" /></span>
                   <div>
                     <h3>用料与库存</h3>
-                    <p>{selectedShortageCount > 0 ? `当前缺少 ${selectedShortageCount} 项食材` : '当前库存已备齐'}</p>
+                    <p>
+                      {!isAvailabilityKnown
+                        ? selectedCard.availabilityDetail || '库存状态待更新'
+                        : selectedShortageCount > 0
+                          ? `当前缺少 ${selectedShortageCount} 项食材`
+                          : isAvailabilityReady
+                            ? '当前库存已备齐'
+                            : selectedCard.availabilityDetail || '库存信息待更新'}
+                    </p>
                   </div>
                 </div>
                 {selectedCard.ingredientAvailability.length > 0 ? (
@@ -364,8 +374,14 @@ export function RecipeDetailView({
                         </div>
                         <span>{item.item.quantity} {item.item.unit}</span>
                         <span>{item.item.note || '还没有备注'}</span>
-                        <StatusBadge tone={item.ready ? 'success' : 'warning'} size="compact">
-                          {item.ready ? '已备齐' : `缺少 ${item.missingQuantity} ${item.unit}`}
+                        <StatusBadge tone={!isAvailabilityKnown ? 'neutral' : item.ready ? 'success' : 'warning'} size="compact">
+                          {!isAvailabilityKnown
+                            ? '待确认'
+                            : item.ready
+                              ? '已备齐'
+                              : item.shortageType === 'presence'
+                                ? '需补充'
+                                : `缺少 ${item.missingQuantity} ${item.unit}`}
                         </StatusBadge>
                       </article>
                     ))}
@@ -497,30 +513,50 @@ export function RecipeDetailView({
                   <span><RecipeUiIcon name="basket" /></span>
                   <div>
                     <h3>库存情况</h3>
-                    <p>已有库存 {selectedReadyCount} / {selectedIngredientCount} 项</p>
+                    <p>
+                      {!isAvailabilityKnown
+                        ? `共需 ${selectedIngredientCount} 项食材 · 暂无法判断`
+                        : `已有库存 ${selectedReadyCount} / ${selectedIngredientCount} 项`}
+                    </p>
                   </div>
                 </div>
                 <div className={`recipe-detail-stock-summary tone-${selectedCard.availability}`}>
-                  <span><RecipeUiIcon name={selectedShortageCount > 0 ? 'warning' : 'check'} /></span>
-                  <strong>{selectedShortageCount > 0 ? '需要先补齐食材' : '可以立即开始'}</strong>
+                  <span><RecipeUiIcon name={isAvailabilityReady ? 'check' : 'warning'} /></span>
+                  <strong>
+                    {!isAvailabilityKnown
+                      ? '库存状态暂无法判断'
+                      : selectedShortageCount > 0
+                        ? '需要先补齐食材'
+                        : isAvailabilityReady
+                          ? '可以立即开始'
+                          : '库存信息待更新'}
+                  </strong>
                   <small>
-                    {selectedShortageCount > 0
-                      ? `共需 ${selectedIngredientCount} 项食材，还缺少 ${selectedShortageCount} 项`
-                      : `共需 ${selectedIngredientCount} 项食材，已经备齐`}
+                    {!isAvailabilityKnown
+                      ? selectedCard.availabilityDetail || '库存状态待更新'
+                      : selectedShortageCount > 0
+                        ? `共需 ${selectedIngredientCount} 项食材，还缺少 ${selectedShortageCount} 项`
+                        : isAvailabilityReady
+                          ? `共需 ${selectedIngredientCount} 项食材，已经备齐`
+                          : `共需 ${selectedIngredientCount} 项食材，库存信息待更新`}
                   </small>
                 </div>
                 {selectedCard.shortages.length > 0 ? (
                   <div className="recipe-detail-shortage-list">
                     <strong>缺少食材</strong>
                     {selectedCard.shortages.slice(0, 3).map((item) => (
-                      <span key={`${item.ingredientName}-${item.unit}`}>· {item.ingredientName} {item.missingQuantity} {item.unit}</span>
+                      <span key={`${item.recipeIngredientId ?? item.ingredientName}-${item.unit}`}>
+                        · {item.ingredientName} {item.shortageType === 'presence' ? '需补充' : `${item.missingQuantity} ${item.unit}`}
+                      </span>
                     ))}
                     {selectedCard.shortages.length > 3 ? (
                       <span className="recipe-detail-shortage-more">等 {selectedCard.shortages.length} 项缺料</span>
                     ) : null}
                   </div>
-                ) : (
+                ) : isAvailabilityReady ? (
                   <p className="subtle">主要用料已经备齐。</p>
+                ) : (
+                  <p className="subtle">{selectedCard.availabilityDetail || '库存状态待更新。'}</p>
                 )}
                 {showShoppingAction && (
                   <button className="recipe-detail-link-button" type="button" onClick={() => onShopping(selectedCard)}>

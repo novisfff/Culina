@@ -83,8 +83,6 @@ export function useFoodWorkspaceData(args: FoodWorkspaceDataArgs) {
     args.foods,
     args.governanceIssueFilter,
     args.ingredients,
-    args.inventoryItems,
-    args.inventoryStates,
     args.lensFilter,
     args.matchedFoodIds,
     args.mealFilter,

@@ -414,7 +414,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.recipes)).toBe(true);
   });
 
-  it('record with stock deduction invalidates inventory, overview, operations and foods', async () => {
+  it('record with stock deduction invalidates inventory, overview, operations, foods, and recipes', async () => {
     const queryClient = fakeQueryClient();
     await invalidateAfterMealRecorded(queryClient, { createdFood: false, deductedStock: true });
     const keys = invalidatedKeys(queryClient);
@@ -423,9 +423,10 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
+    expect(containsKey(keys, queryKeys.recipes)).toBe(true);
   });
 
-  it('revert with stock rollback invalidates inventory, overview, operations and foods', async () => {
+  it('revert with stock rollback invalidates inventory, overview, operations, foods, and recipes', async () => {
     const queryClient = fakeQueryClient();
     await invalidateAfterMealRecordReverted(queryClient, { removedFood: false, revertedStock: true });
     const keys = invalidatedKeys(queryClient);
@@ -434,9 +435,10 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
+    expect(containsKey(keys, queryKeys.recipes)).toBe(true);
   });
 
-  it('plan completion with stock deduction invalidates inventory and foods', async () => {
+  it('plan completion with stock deduction invalidates inventory, foods, and recipes', async () => {
     const queryClient = fakeQueryClient();
     await invalidateAfterFoodPlanCompleted(queryClient, { deductedStock: true });
     const keys = invalidatedKeys(queryClient);
@@ -446,6 +448,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.inventory)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOverviewRoot)).toBe(true);
     expect(containsKey(keys, queryKeys.inventoryOperations)).toBe(true);
+    expect(containsKey(keys, queryKeys.recipes)).toBe(true);
     expect(containsKey(keys, queryKeys.recipeDiscovery)).toBe(true);
     expect(containsKey(keys, queryKeys.searchRoot)).toBe(true);
   });

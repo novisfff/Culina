@@ -197,6 +197,51 @@ describe('RecipeDetailView', () => {
     expect(screen.getByText('家庭成员')).toBeInTheDocument();
     expect(view.container.textContent).not.toContain('user-uuid-1234');
   });
+
+  it('renders neutral status instead of contradictory ready or shortage badges when availability is unknown', () => {
+    const unknownCard = makeCard({
+      availability: 'missing',
+      availabilityKnown: false,
+      availabilityLabel: '暂无法判断',
+      availabilityDetail: '库存状态待更新',
+      shortages: [],
+      ingredientAvailability: [
+        {
+          item: makeRecipe().ingredient_items[0]!,
+          ingredient: null,
+          requiredQuantity: 500,
+          availableQuantity: 0,
+          missingQuantity: 0,
+          unit: '克',
+          ready: false,
+        },
+      ],
+    });
+
+    const view = render(
+      <RecipeDetailView
+        selectedCard={unknownCard}
+        selectedReadyCount={0}
+        selectedIngredientCount={1}
+        selectedShortageCount={0}
+        selectedRecentCookLog={null}
+        selectedRecipePlanItems={[]}
+        members={[]}
+        onBack={vi.fn()}
+        onCook={vi.fn()}
+        onPlan={vi.fn()}
+        onShopping={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    expect(view.container.textContent).toContain('库存状态暂无法判断');
+    expect(view.container.textContent).toContain('待确认');
+    expect(view.container.textContent).not.toContain('可以立即开始');
+    expect(view.container.textContent).not.toContain('当前库存已备齐');
+    expect(view.container.textContent).not.toContain('缺少 500 克');
+  });
 });
 
 describe('RecipeDetailView cook revert actions', () => {

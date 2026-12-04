@@ -157,6 +157,36 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     await waitFor(() => {
       expect(onRestore).toHaveBeenCalledTimes(1);
     });
+
+    const unknownRecipe = makeRecipe({
+      archived_at: '2026-07-02T08:00:00Z',
+      availability: null,
+      ingredient_items: [
+        { id: 'ri-unknown-1', ingredient_id: 'ing-1', ingredient_name: '鸡蛋', quantity: 2, unit: '个', note: '' },
+      ],
+    });
+    const unknownCard = buildRecipeCards([unknownRecipe], [], [], [])[0];
+    const { container } = render(
+      <FoodDetailDrawer
+        {...baseProps}
+        food={makeFood({ type: 'selfMade', recipe_id: unknownRecipe.id, archived_at: '2026-07-02T08:00:00Z' })}
+        normalizedType="selfMade"
+        isOutsideFood={false}
+        recipe={unknownRecipe}
+        relation={{
+          linkedRecipeCard: unknownCard,
+          lastMealLog: null,
+          relationFacts: [],
+          shortagePreview: [],
+          summary: `${unknownRecipe.title} · ${unknownCard.availabilityLabel}`,
+          detail: unknownCard.availabilityDetail,
+        }}
+      />,
+    );
+    expect(container.textContent).toContain('暂无法判断');
+    expect(container.textContent).toContain('2 个');
+    expect(container.textContent).not.toContain('食材齐全');
+    expect(container.textContent).not.toContain('缺少 2 个');
   });
 
   it('excludes archived foods from repeatFoods, repeatFoodCount, and needsInfo lens while updating resetKey', () => {
