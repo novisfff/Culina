@@ -42,6 +42,7 @@ from app.schemas.ai import (
     AIChatRequest,
     AIChatResponse,
     AIConversationOut,
+    AIConversationThinkingTierRequest,
     AIConversationVisibilityRequest,
     AIConversationReplayDTO,
     AIConversationSnapshotDTO,
@@ -304,6 +305,56 @@ def update_ai_conversation_visibility(
     )
 
 
+@router.patch("/api/ai/conversations/{conversation_id}/thinking-tier", response_model=AIConversationOut)
+def update_ai_conversation_thinking_tier(
+    conversation_id: str,
+    payload: AIConversationThinkingTierRequest,
+    response: Response,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+    capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
+) -> dict:
+    user, membership = auth
+    try:
+        conversation = require_ai_conversation_access(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            conversation_id=conversation_id,
+            capability="contribute",
+            for_update=True,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    active = find_active_conversation_run(db, family_id=membership.family_id, conversation_id=conversation.id)
+    if (
+        conversation.last_run_status in {"pending", "running", "cancelling"}
+        or (active is not None and active.status in {"pending", "running", "cancelling"})
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="会话正在生成回复，请先等待完成或取消当前任务")
+    next_context = dict(conversation.context) if isinstance(conversation.context, dict) else {}
+    next_context["thinking_tier"] = payload.thinking_tier
+    conversation.context = next_context
+    owner_name = (
+        user.display_name
+        if conversation.owner_user_id == user.id
+        else (
+            db.scalar(select(User.display_name).where(User.id == conversation.owner_user_id))
+            or ""
+        )
+    )
+    commit_session(db)
+    set_ai_client_aware_headers(response)
+    return project_ai_conversation(
+        serialize_ai_conversation(
+            conversation,
+            owner_display_name=owner_name,
+            current_user_id=user.id,
+        ),
+        capabilities,
+    )
+
+
 @router.delete("/api/ai/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_ai_conversation(
     conversation_id: str,
@@ -379,6 +430,7 @@ def chat_ai(
             quick_task=payload.quick_task,
             subject=payload.subject.model_dump() if payload.subject else {},
             attachments=[attachment.model_dump() for attachment in payload.attachments],
+            thinking_tier=payload.thinking_tier,
             generation_contracts=capabilities.values,
         )
     except ClientContractUpgradeRequired as exc:
@@ -476,6 +528,7 @@ def stream_chat_ai(
                 quick_task=payload.quick_task,
                 subject=payload.subject.model_dump() if payload.subject else {},
                 attachments=[attachment.model_dump() for attachment in payload.attachments],
+                thinking_tier=payload.thinking_tier,
                 generation_contracts=capabilities.values,
                 discard_history_on_terminal=not payload.persist_history,
                 emit_timeline_prelude=True,

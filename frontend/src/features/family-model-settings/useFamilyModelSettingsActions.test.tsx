@@ -310,4 +310,51 @@ describe('useFamilyModelSettingsActions', () => {
     expect(result.current.errorMessage).toBe('配置已在别处更新，请刷新后继续编辑。');
     expect(result.current.busyAction).toBeNull();
   });
+
+  it('uses updated_draft_version_number from testCapability for subsequent saveDraft and validateDraft calls', async () => {
+    const queryClient = new QueryClient();
+    vi.mocked(familyModelSettingsApi.testCapability).mockResolvedValue({
+      capability: 'llm',
+      variant_key: 'primary',
+      status: 'succeeded',
+      detail: '已识别思考档位：关闭思考 / medium / high（支持展示思考过程）。',
+      checked_at: '2026-12-04T02:00:00Z',
+      updated_draft_version_number: 8,
+    });
+    vi.mocked(familyModelSettingsApi.saveDraft).mockResolvedValue({
+      ...draft,
+      draft_version_number: 9,
+    });
+    vi.mocked(familyModelSettingsApi.validateDraft).mockResolvedValue({
+      valid: true,
+      draft_version_number: 9,
+      errors: [],
+      config_checksum: 'cfg-9',
+      price_checksum: 'prc-9',
+    });
+
+    const { result } = renderHook(
+      () => useFamilyModelSettingsActions({ familyId: 'family-a', settings, draft, queryClient }),
+      { wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider> },
+    );
+
+    await act(async () => {
+      await result.current.actions.testCapability('llm', 'primary', true, 7);
+    });
+
+    // Even before background draft refetch settles, immediate saveDraft/validateDraft must send version >= 8.
+    await act(async () => {
+      await result.current.actions.saveDraft({ ...draft.payload, base_draft_version_number: 7 });
+    });
+    expect(familyModelSettingsApi.saveDraft).toHaveBeenCalledWith(expect.objectContaining({
+      base_draft_version_number: 8,
+    }));
+
+    await act(async () => {
+      await result.current.actions.validateDraft(7);
+    });
+    expect(familyModelSettingsApi.validateDraft).toHaveBeenCalledWith({
+      base_draft_version_number: 9,
+    });
+  });
 });

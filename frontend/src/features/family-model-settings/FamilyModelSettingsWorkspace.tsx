@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { CapabilityTestProvider } from './CapabilityTestState';
 import { PageLoadingState, StateBlock } from '../../components/ui-kit';
 import type {
+  FamilyModelBindingDraft,
   FamilyModelConfigDraft,
   FamilyModelCapabilityTestOverride,
   FamilyModelDraftValidation,
@@ -279,13 +280,47 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
   ) => {
     const currentDraft = (state.state.dirty || savingRef.current) ? await persistDraft() : serverDraft;
     if (!currentDraft) throw new Error('家庭模型设置还没有加载完成，请稍后再试。');
-    return mutationState.actions.testCapability(
+    const result = await mutationState.actions.testCapability(
       capability,
       variantKey,
       confirmBillable,
       currentDraft.draft_version_number,
       override,
     );
+    const nextVersion = typeof result.updated_draft_version_number === 'number'
+      ? result.updated_draft_version_number
+      : null;
+    const detectedProfile = capability === 'llm' ? result.detected_reasoning_profile ?? null : null;
+    if (nextVersion !== null) {
+      const patchBindings = (bindings: FamilyModelBindingDraft[]): FamilyModelBindingDraft[] => (
+        detectedProfile === null
+          ? bindings
+          : bindings.map((binding) => (
+            binding.capability === 'llm' && binding.variant_key === variantKey
+              ? { ...binding, reasoning_profile: detectedProfile }
+              : binding
+          ))
+      );
+      setServerDraft((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          draft_version_number: Math.max(current.draft_version_number, nextVersion),
+          payload: {
+            ...current.payload,
+            bindings: patchBindings(current.payload.bindings),
+          },
+        };
+      });
+      const syncedLocalDraft: FamilyModelSettingsDraft = {
+        ...draftRef.current,
+        base_draft_version_number: Math.max(draftRef.current.base_draft_version_number, nextVersion),
+        bindings: patchBindings(draftRef.current.bindings),
+      };
+      draftRef.current = syncedLocalDraft;
+      setDraft(syncedLocalDraft);
+    }
+    return result;
   }, [mutationState.actions, persistDraft, serverDraft, state.state.dirty]);
 
   const exitWorkspace = useCallback(() => {

@@ -52,12 +52,32 @@ from app.repos.model_usage.catalog import next_price_version_number
 from app.services.ai_audio.config import realtime_endpoint_url
 from app.services.ai_audio import cosyvoice, dashscope_realtime
 from app.services.ai_audio.dashscope_protocols import audio_binding_issue, is_cosyvoice_model, tts_output_format
-from app.services.family_model_settings.probe_contracts import (audio_preview, image_probe, llm_probe, probe_response_detail, silence_wav, speech_probe_matches)
+from app.services.family_model_settings.probe_contracts import (
+    audio_preview,
+    image_probe,
+    inspect_llm_probe_reasoning,
+    llm_probe,
+    probe_response_detail,
+    silence_wav,
+    speech_probe_matches,
+)
+from app.services.family_model_settings.reasoning_profile import (
+    DeepEffortValue,
+    FastEffortValue,
+    ReasoningProtocolFlavor,
+    StandardEffortValue,
+    make_reasoning_profile_record,
+    normalized_model_basename,
+    summarize_reasoning_profile_zh,
+)
 from app.services.family_model_settings.credentials import (
     FamilyModelCredentialCipher,
     operation_request_fingerprint,
 )
-from app.services.family_model_settings.drafts import _safe_payload_from_raw
+from app.services.family_model_settings.drafts import (
+    _safe_payload_from_raw,
+    persist_probed_llm_reasoning_profile,
+)
 from app.services.family_model_settings.errors import (
     FamilyModelDraftInvalid,
     FamilyModelOperationInProgress,
@@ -127,15 +147,22 @@ class CapabilityTestResult:
     checked_at: datetime
     # Ephemeral sample: excluded from the durable idempotency record. Replays do not resend.
     audio_preview_data_url: str | None = None
+    detected_reasoning_profile: dict[str, object] | None = None
+    updated_draft_version_number: int | None = None
 
     def response_record(self) -> dict[str, object]:
-        return {
+        record: dict[str, object] = {
             "capability": self.capability,
             "variant_key": self.variant_key,
             "status": self.status,
             "detail": self.detail,
             "checked_at": self.checked_at.isoformat(),
         }
+        if self.detected_reasoning_profile is not None:
+            record["detected_reasoning_profile"] = dict(self.detected_reasoning_profile)
+        if self.updated_draft_version_number is not None:
+            record["updated_draft_version_number"] = self.updated_draft_version_number
+        return record
 
     @classmethod
     def from_response_record(cls, payload: object) -> "CapabilityTestResult":
@@ -158,12 +185,22 @@ class CapabilityTestResult:
             or not detail
         ):
             raise FamilyModelOperationInProgress()
+        raw_profile = payload.get("detected_reasoning_profile")
+        detected_profile = dict(raw_profile) if isinstance(raw_profile, Mapping) else None
+        raw_version = payload.get("updated_draft_version_number")
+        updated_version = (
+            raw_version
+            if isinstance(raw_version, int) and not isinstance(raw_version, bool)
+            else None
+        )
         return cls(
             capability=capability,  # type: ignore[arg-type]
             variant_key=variant_key,
             status=status,  # type: ignore[arg-type]
             detail=detail,
             checked_at=checked_at,
+            detected_reasoning_profile=detected_profile,
+            updated_draft_version_number=updated_version,
         )
 
 
@@ -328,6 +365,311 @@ def _estimate(binding: ResolvedCapabilityBinding) -> UsageEstimate:
             tts_characters_per_lease_cap=1,
         )
     raise FamilyModelProviderProtocolUnsupported()
+
+
+def _send_llm_probe_variant(
+    *,
+    binding: ResolvedCapabilityBinding,
+    credential: DispatchCredential,
+    transport: ProviderTransport,
+    enable_thinking: bool | None = None,
+    reasoning_effort: str | None = None,
+    reasoning_summary: str | None = None,
+) -> ProviderResponse:
+    suffix, payload = llm_probe(
+        binding,
+        enable_thinking=enable_thinking,
+        reasoning_effort=reasoning_effort,
+        reasoning_summary=reasoning_summary,
+    )
+    headers = _headers(binding, credential)
+    url = _binding_url(binding, suffix)
+    if binding.adapter_kind == "dashscope":
+        url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    return transport.request("POST", url, headers=headers, json=payload)
+
+
+def _is_probe_parameter_rejection(response: ProviderResponse) -> bool:
+    return response.status_code in {400, 422}
+
+
+def _is_probe_summary_rejection(response: ProviderResponse) -> bool:
+    if not _is_probe_parameter_rejection(response):
+        return False
+    text = response.content.decode("utf-8", errors="ignore").lower()
+    return any(token in text for token in ("summary", "reasoning.summary", "verified", "organization"))
+
+
+@dataclass(slots=True)
+class _LlmReasoningProbeOutcome:
+    final_response: ProviderResponse
+    billable_responses: list[ProviderResponse]
+    detected_profile: dict[str, object] | None
+    content_invalid: bool = False
+
+
+def _run_llm_reasoning_probe(
+    *,
+    binding: ResolvedCapabilityBinding,
+    credential: DispatchCredential,
+    transport: ProviderTransport,
+    now: datetime,
+    billable_responses: list[ProviderResponse] | None = None,
+) -> _LlmReasoningProbeOutcome:
+    """Probe an LLM binding's supported reasoning tiers once during capability testing."""
+
+    if billable_responses is None:
+        billable_responses = []
+    any_reasoning_text = False
+    is_responses = (
+        binding.adapter_kind != "dashscope"
+        and binding.options.get("runtime_protocol") == "responses"
+    )
+    supports_summary = is_responses
+    last_ok_response: ProviderResponse | None = None
+    last_response: ProviderResponse | None = None
+
+    def try_variant(
+        *,
+        enable_thinking: bool | None = None,
+        reasoning_effort: str | None = None,
+    ) -> tuple[bool, bool]:
+        """Return (succeeded, hard_stop).
+
+        hard_stop=True means a non-parameter HTTP error or malformed 200 occurred
+        and probing must abort immediately.
+        """
+        nonlocal any_reasoning_text, supports_summary, last_ok_response, last_response
+
+        use_summary = (
+            is_responses
+            and supports_summary
+            and reasoning_effort not in {None, "none", "no_think"}
+        )
+        resp = _send_llm_probe_variant(
+            binding=binding,
+            credential=credential,
+            transport=transport,
+            enable_thinking=enable_thinking,
+            reasoning_effort=reasoning_effort,
+            reasoning_summary="auto" if use_summary else None,
+        )
+        last_response = resp
+        if use_summary and _is_probe_summary_rejection(resp):
+            supports_summary = False
+            resp = _send_llm_probe_variant(
+                binding=binding,
+                credential=credential,
+                transport=transport,
+                enable_thinking=enable_thinking,
+                reasoning_effort=reasoning_effort,
+                reasoning_summary=None,
+            )
+            last_response = resp
+
+        if 200 <= resp.status_code < 300:
+            billable_responses.append(resp)
+            try:
+                probe_response_detail(binding, resp, transport)
+            except Exception:
+                return False, True
+            returns_text, _has_tokens = inspect_llm_probe_reasoning(binding, resp)
+            if returns_text:
+                any_reasoning_text = True
+            last_ok_response = resp
+            return True, False
+
+        if _is_probe_parameter_rejection(resp):
+            return False, False
+        return False, True
+
+    def abort_outcome() -> _LlmReasoningProbeOutcome:
+        assert last_response is not None
+        return _LlmReasoningProbeOutcome(
+            final_response=last_response,
+            billable_responses=billable_responses,
+            detected_profile=None,
+            content_invalid=200 <= last_response.status_code < 300,
+        )
+
+    def make_profile(
+        *,
+        supported: bool,
+        protocol_flavor: ReasoningProtocolFlavor,
+        fast_effort: FastEffortValue | None = None,
+        standard_effort: StandardEffortValue | None = None,
+        deep_effort: DeepEffortValue | None = None,
+    ) -> _LlmReasoningProbeOutcome:
+        assert last_ok_response is not None
+        profile = make_reasoning_profile_record(
+            provider_profile_id=binding.provider_profile_id,
+            requested_model=binding.requested_model,
+            runtime_protocol=str(binding.options.get("runtime_protocol") or "chat_completions"),
+            supports_reasoning_effort=True,
+            supported=supported,
+            protocol_flavor=protocol_flavor,
+            fast_effort=fast_effort,
+            standard_effort=standard_effort,
+            deep_effort=deep_effort,
+            supports_summary=bool(is_responses and supports_summary and supported),
+            returns_reasoning_text=bool(any_reasoning_text and supported),
+            probed_at=now,
+        )
+        return _LlmReasoningProbeOutcome(
+            final_response=last_ok_response,
+            billable_responses=billable_responses,
+            detected_profile=profile,
+        )
+
+    if binding.adapter_kind == "dashscope":
+        ok, stop = try_variant(enable_thinking=True, reasoning_effort="medium")
+        if stop:
+            return abort_outcome()
+        if ok:
+            fast_off_ok, stop = try_variant(enable_thinking=False)
+            if stop:
+                return abort_outcome()
+            fast_val: FastEffortValue | None
+            if fast_off_ok:
+                fast_val = "dashscope_off"
+            else:
+                low_ok, stop = try_variant(enable_thinking=True, reasoning_effort="low")
+                if stop:
+                    return abort_outcome()
+                fast_val = "low" if low_ok else None
+            return make_profile(
+                supported=True,
+                protocol_flavor="dashscope_hybrid",
+                fast_effort=fast_val,
+                standard_effort="medium",
+                deep_effort="high",
+            )
+
+        toggle_on_ok, stop = try_variant(enable_thinking=True)
+        if stop:
+            return abort_outcome()
+        if toggle_on_ok:
+            toggle_off_ok, stop = try_variant(enable_thinking=False)
+            if stop:
+                return abort_outcome()
+            if toggle_off_ok:
+                return make_profile(
+                    supported=True,
+                    protocol_flavor="dashscope_toggle",
+                    fast_effort="dashscope_off",
+                    standard_effort="dashscope_off",
+                    deep_effort="dashscope_on",
+                )
+            return make_profile(supported=False, protocol_flavor="none")
+
+        plain_ok, stop = try_variant()
+        if stop or not plain_ok:
+            return abort_outcome()
+        return make_profile(supported=False, protocol_flavor="none")
+
+    flavor: ReasoningProtocolFlavor = "responses_reasoning" if is_responses else "reasoning_effort"
+    base = normalized_model_basename(binding.requested_model)
+    prefer_high_tier = base.startswith(("kimi-k3", "glm-5"))
+    prefer_hy4 = base.startswith(("hy4", "hunyuan-4"))
+    skip_none_first = prefer_high_tier or base.startswith(("gemini-3", "gemini-4"))
+
+    standard_effort: StandardEffortValue | None = None
+    deep_effort: DeepEffortValue | None = None
+    supported = True
+
+    if prefer_high_tier:
+        high_ok, stop = try_variant(reasoning_effort="high")
+        if stop:
+            return abort_outcome()
+        if high_ok:
+            max_ok, stop = try_variant(reasoning_effort="max")
+            if stop:
+                return abort_outcome()
+            if max_ok:
+                standard_effort = "high"
+                deep_effort = "max"
+            else:
+                med_ok, stop = try_variant(reasoning_effort="medium")
+                if stop:
+                    return abort_outcome()
+                if med_ok:
+                    standard_effort = "medium"
+                    deep_effort = "high"
+                else:
+                    deep_effort = "high"
+        else:
+            supported = False
+    elif prefer_hy4:
+        high_ok, stop = try_variant(reasoning_effort="high")
+        if stop:
+            return abort_outcome()
+        if high_ok:
+            deep_effort = "high"
+        else:
+            supported = False
+    else:
+        med_ok, stop = try_variant(reasoning_effort="medium")
+        if stop:
+            return abort_outcome()
+        if med_ok:
+            standard_effort = "medium"
+            deep_effort = "high"
+        else:
+            high_ok, stop = try_variant(reasoning_effort="high")
+            if stop:
+                return abort_outcome()
+            if high_ok:
+                max_ok, stop = try_variant(reasoning_effort="max")
+                if stop:
+                    return abort_outcome()
+                if max_ok:
+                    standard_effort = "high"
+                    deep_effort = "max"
+                else:
+                    deep_effort = "high"
+            else:
+                supported = False
+
+    if not supported:
+        plain_ok, stop = try_variant()
+        if stop or not plain_ok:
+            return abort_outcome()
+        return make_profile(supported=False, protocol_flavor="none")
+
+    fast_candidates: tuple[FastEffortValue, ...] = (
+        ("no_think", "none", "low")
+        if prefer_hy4
+        else ("low", "none")
+        if skip_none_first
+        else ("none", "low", "no_think")
+    )
+    fast_effort: FastEffortValue | None = None
+    for candidate in fast_candidates:
+        cand_ok, stop = try_variant(reasoning_effort=candidate)
+        if stop:
+            return abort_outcome()
+        if cand_ok:
+            fast_effort = candidate
+            break
+
+    if standard_effort is None:
+        if fast_effort is not None:
+            standard_effort = fast_effort
+        else:
+            # Model only accepted `high`; cannot vary effort across tiers.
+            return make_profile(supported=False, protocol_flavor="none")
+
+    if fast_effort is None:
+        # Fallback if no fast candidate succeeded: keep fast equal to standard (only standard/deep exposed).
+        fast_effort = "low" if standard_effort == "low" else None
+
+    return make_profile(
+        supported=True,
+        protocol_flavor=flavor,
+        fast_effort=fast_effort,
+        standard_effort=standard_effort,
+        deep_effort=deep_effort,
+    )
 
 
 def _run_http_probe(
@@ -994,12 +1336,58 @@ def run_family_capability_test(
     now = dependencies.now()
     credential: DispatchCredential | None = None
     provider_response: ProviderResponse | None = None
+    reasoning_outcome: _LlmReasoningProbeOutcome | None = None
+    probe_billable_responses: list[ProviderResponse] = []
+    probe_llm_reasoning = (
+        binding.capability == "llm"
+        and binding.options.get("supports_reasoning_effort") is True
+    )
+
+    def _record_probe_billable_responses() -> str | None:
+        last_event_id: str | None = None
+        for idx, _resp in enumerate(probe_billable_responses):
+            attempt_suffix = "" if idx == 0 else f":probe-{idx}"
+            last_event_id = record_simple_usage(
+                build_simple_usage_record_for_binding(
+                    binding=binding,
+                    attribution=UsageAttribution(
+                        family_id=command.family_id,
+                        attribution_kind=ModelUsageAttributionKind.USER,
+                        actor_user_id=command.actor_user_id,
+                        operation_source=ModelUsageOperationSource.INTERACTIVE,
+                        logical_operation_id=f"family-model-capability-test:{claim.receipt.id}",
+                    ),
+                    meters=_estimate(binding).meters,
+                    measurement_status=ModelUsageMeasurementStatus.ESTIMATED,
+                    reported_model=binding.requested_model,
+                    attempt_key=(
+                        f"family-model-capability-test:{claim.receipt.id}:"
+                        f"{binding.capability}:{binding.variant_key}{attempt_suffix}"
+                    ),
+                    dispatched_at=now,
+                    completed_at=dependencies.now(),
+                    estimation_reason="capability_test_probe",
+                ),
+                session_factory=dependencies.session_factory,
+            )
+        return last_event_id
+
     try:
         credential = resolver.resolve_dispatch_credential(binding, None)
         runner = CAPABILITY_TEST_RUNNERS[binding.capability]
         if binding.capability == "realtime_audio":
             runner(binding=binding, credential=credential, transport=dependencies.transport)
             response_status = 200
+        elif probe_llm_reasoning:
+            reasoning_outcome = _run_llm_reasoning_probe(
+                binding=binding,
+                credential=credential,
+                transport=dependencies.transport,
+                now=now,
+                billable_responses=probe_billable_responses,
+            )
+            provider_response = reasoning_outcome.final_response
+            response_status = provider_response.status_code
         else:
             provider_response = runner(
                 binding=binding,
@@ -1011,11 +1399,22 @@ def run_family_capability_test(
         result = _safe_result(command, status="failed", now=dependencies.now())
         return _complete_result(db, claim=claim, result=result, result_id=None)
     except Exception as exc:
+        if probe_billable_responses:
+            try:
+                _record_probe_billable_responses()
+            except Exception:
+                pass
         raise FamilyModelProviderTransportError(
             "family_model_capability_test_transport_failed"
         ) from exc
     finally:
         credential = None
+
+    # Record usage for any billable 2xx responses from a multi-step reasoning probe
+    # even if a subsequent step failed with HTTP 4xx/5xx or malformed content.
+    usage_event_id: str | None = None
+    if probe_billable_responses:
+        usage_event_id = _record_probe_billable_responses()
 
     if not 200 <= response_status < 300 and response_status not in {400, 401, 403, 404, 405, 406, 413, 415, 422, 429}:
         raise FamilyModelProviderTransportError("family_model_capability_test_transport_failed")
@@ -1029,44 +1428,85 @@ def run_family_capability_test(
             if provider_response is not None
             else None,
         )
-        return _complete_result(db, claim=claim, result=result, result_id=None)
+        return _complete_result(db, claim=claim, result=result, result_id=usage_event_id)
 
-    usage_event_id = record_simple_usage(
-        build_simple_usage_record_for_binding(
-            binding=binding,
-            attribution=UsageAttribution(
-                family_id=command.family_id,
-                attribution_kind=ModelUsageAttributionKind.USER,
-                actor_user_id=command.actor_user_id,
-                operation_source=ModelUsageOperationSource.INTERACTIVE,
-                logical_operation_id=f"family-model-capability-test:{claim.receipt.id}",
+    if reasoning_outcome is None:
+        usage_event_id = record_simple_usage(
+            build_simple_usage_record_for_binding(
+                binding=binding,
+                attribution=UsageAttribution(
+                    family_id=command.family_id,
+                    attribution_kind=ModelUsageAttributionKind.USER,
+                    actor_user_id=command.actor_user_id,
+                    operation_source=ModelUsageOperationSource.INTERACTIVE,
+                    logical_operation_id=f"family-model-capability-test:{claim.receipt.id}",
+                ),
+                meters=_estimate(binding).meters,
+                measurement_status=ModelUsageMeasurementStatus.ESTIMATED,
+                reported_model=binding.requested_model,
+                attempt_key=(
+                    f"family-model-capability-test:{claim.receipt.id}:"
+                    f"{binding.capability}:{binding.variant_key}"
+                ),
+                dispatched_at=now,
+                completed_at=dependencies.now(),
+                estimation_reason="capability_test_probe",
             ),
-            meters=_estimate(binding).meters,
-            measurement_status=ModelUsageMeasurementStatus.ESTIMATED,
-            reported_model=binding.requested_model,
-            attempt_key=(
-                f"family-model-capability-test:{claim.receipt.id}:"
-                f"{binding.capability}:{binding.variant_key}"
-            ),
-            dispatched_at=now,
-            completed_at=dependencies.now(),
-            estimation_reason="capability_test_probe",
-        ),
-        session_factory=dependencies.session_factory,
-    )
+            session_factory=dependencies.session_factory,
+        )
+
     # A 2xx request may have been billed even when its content is unusable.
     # Keep the recorded event, but never label that capability test successful.
     try:
+        if reasoning_outcome is not None and reasoning_outcome.content_invalid:
+            raise ValueError("probe_content_invalid")
         preview = None
         if binding.capability == "tts" and provider_response is not None:
             preview = audio_preview(binding, provider_response, dependencies.transport)
-        detail = ("已收到当前音色的音频数据。" if preview else
-                  probe_response_detail(binding, provider_response, dependencies.transport) if provider_response is not None
-                  else "音频上传、转写响应与音频合成协议通过；静音样本不验证识别准确率。")
-        result = replace(_safe_result(command, status="succeeded", now=dependencies.now(), detail=detail), audio_preview_data_url=preview)
+        detail = (
+            "已收到当前音色的音频数据。"
+            if preview
+            else probe_response_detail(binding, provider_response, dependencies.transport)
+            if provider_response is not None
+            else "音频上传、转写响应与音频合成协议通过；静音样本不验证识别准确率。"
+        )
+        detected_profile = (
+            reasoning_outcome.detected_profile
+            if reasoning_outcome is not None
+            else None
+        )
+        updated_draft_version_number: int | None = None
+        if detected_profile is not None:
+            detail = f"{detail} {summarize_reasoning_profile_zh(detected_profile)}"
+            if command.provider_profile_id is None and command.requested_model is None:
+                try:
+                    with db.begin_nested():
+                        updated_draft_version_number = persist_probed_llm_reasoning_profile(
+                            db,
+                            family_id=command.family_id,
+                            actor_user_id=command.actor_user_id,
+                            variant_key=command.variant_key,
+                            reasoning_profile=detected_profile,
+                            idempotency_key=f"probe-reasoning-profile:{claim.receipt.id}",
+                            cipher=dependencies.cipher,
+                            network_policy=dependencies.network_policy,
+                        )
+                except Exception:
+                    # Do not discard a valid probe result if the draft moved concurrently.
+                    updated_draft_version_number = None
+        result = replace(
+            _safe_result(command, status="succeeded", now=dependencies.now(), detail=detail),
+            audio_preview_data_url=preview,
+            detected_reasoning_profile=detected_profile,
+            updated_draft_version_number=updated_draft_version_number,
+        )
     except Exception:
-        result = _safe_result(command, status="failed", now=dependencies.now(),
-                              detail="服务已响应，但返回内容与功能配置不符。请检查模型能力、协议或向量维度；本次请求可能已计费。")
+        result = _safe_result(
+            command,
+            status="failed",
+            now=dependencies.now(),
+            detail="服务已响应，但返回内容与功能配置不符。请检查模型能力、协议或向量维度；本次请求可能已计费。",
+        )
     return _complete_result(db, claim=claim, result=result, result_id=usage_event_id)
 
 

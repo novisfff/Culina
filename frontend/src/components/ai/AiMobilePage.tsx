@@ -8,6 +8,7 @@ import type {
   AiProductLoopPrompt,
   AiResultCard,
   AiRunEvent,
+  AiThinkingTier,
   AiTodayRecommendationItem,
   UserSummary,
 } from '../../api/types';
@@ -15,6 +16,7 @@ import type { AppNavigationTarget } from '../../app/appNavigationModel';
 import { MessageBubble, type AiApprovalDecisionSubmit, type AiHumanInputResponseSubmit, type AiResourceOptionLoader } from './AiConversationThread';
 import { AiComposerAttachments } from './AiComposerAttachments';
 import { AiMobileChrome } from './AiMobileChrome';
+import { AiThinkingTierSelector } from './AiThinkingTierSelector';
 import { AiVoiceInputButton } from './AiVoiceInputButton';
 import { AiWelcomePrompt } from './AiWelcomePrompt';
 import { resolveMessageBubbleState } from './aiWorkspaceHelpers';
@@ -57,6 +59,10 @@ type Props = {
   isCancellationInFlight: boolean;
   cancellationError?: string;
   voiceInputStatus: 'idle' | 'recording' | 'recognizing';
+  availableThinkingTiers?: readonly AiThinkingTier[];
+  thinkingTier?: AiThinkingTier;
+  thinkingTierDisabled?: boolean;
+  onThinkingTierChange?: (tier: AiThinkingTier) => void;
   isComposerPaused: boolean;
   composerPauseMessage?: string;
   messagesLoading: boolean;
@@ -434,6 +440,17 @@ export function AiMobilePage(props: Props) {
             </button>
           </div>
         </form>
+        {(props.availableThinkingTiers?.length ?? 0) > 1 && props.onThinkingTierChange ? (
+          <div className="ai-composer-footer-bar">
+            <AiThinkingTierSelector
+              compact
+              tiers={props.availableThinkingTiers ?? []}
+              value={props.thinkingTier ?? 'standard'}
+              disabled={Boolean(props.thinkingTierDisabled)}
+              onChange={props.onThinkingTierChange}
+            />
+          </div>
+        ) : null}
       </div>
     </section>
   );

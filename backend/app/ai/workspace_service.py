@@ -119,6 +119,7 @@ class AIApplicationService:
         quick_task: str | None = None,
         subject: dict[str, Any] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        thinking_tier: str | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
         from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
@@ -133,6 +134,7 @@ class AIApplicationService:
             quick_task=quick_task,
             subject=subject,
             attachments=attachments,
+            thinking_tier=thinking_tier,
             generation_contracts=frozenset(generation_contracts or ()),
         )
 
@@ -148,6 +150,7 @@ class AIApplicationService:
         quick_task: str | None = None,
         subject: dict[str, Any] | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        thinking_tier: str | None = None,
         generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
         discard_history_on_terminal: bool = False,
         emit_timeline_prelude: bool = False,
@@ -164,6 +167,7 @@ class AIApplicationService:
             quick_task=quick_task,
             subject=subject,
             attachments=attachments,
+            thinking_tier=thinking_tier,
             generation_contracts=frozenset(generation_contracts or ()),
             discard_history_on_terminal=discard_history_on_terminal,
             emit_timeline_prelude=emit_timeline_prelude,

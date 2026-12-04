@@ -24,6 +24,7 @@ import { avatarColor, initials } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import type { AiApprovalDecisionSubmit, AiResourceOptionLoader } from './AiApprovalPanel';
 import { AiMessageImageGrid } from './AiMessageImageGrid';
+import { AiReasoningBlock } from './AiReasoningBlock';
 import { AiApprovalHost } from './views/AiApprovalHost';
 import { AiHumanInputHost } from './views/AiHumanInputHost';
 import { AiMessagePartRenderer, type NormalizedAiMessagePart } from './views/AiMessagePartRenderer';
@@ -280,6 +281,7 @@ function RunActivityInline({
 type MessageTimelineItem =
   | { key: string; type: 'activity_group'; entries: RunActivityEventEntry[] }
   | { key: string; type: 'image_group'; images: AiMessageImagePartData[] }
+  | { key: string; type: 'reasoning'; partId: string; text: string; status?: string | null; durationMs?: number | null }
   | { key: string; type: 'text'; text: string }
   | { key: string; type: 'part'; part: AiMessage['parts'][number] };
 
@@ -322,6 +324,19 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
           entries: [entry],
         });
       }
+      return;
+    }
+    if (part.type === 'reasoning') {
+      const trimmed = (part.text ?? '').trim();
+      if (!trimmed) return;
+      durableItems.push({
+        key: `reasoning:${part.id || partIndex}`,
+        type: 'reasoning',
+        partId: part.id || `reasoning-${partIndex}`,
+        text: trimmed,
+        status: part.status,
+        durationMs: part.duration_ms,
+      });
       return;
     }
     if (part.type === 'text') {
@@ -473,18 +488,22 @@ export const MessageBubble = memo(function MessageBubble({
   const messageTime = formatMessageTime(message.created_at);
   const displayParts = operationResultDisplayParts(message.parts);
   const hasRenderableParts = displayParts.some((part) => {
-    if (part.type === 'text') return Boolean(part.text?.trim());
+    if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim());
     if (part.type === 'run_activity') return Boolean(part.activity);
     if (part.type === 'plan_progress') return Boolean(part.plan?.steps?.length);
     if (part.type === 'image') return Boolean(part.image);
     if (part.type === 'error_recovery') return Boolean(part.card || part.text?.trim());
     return Boolean(part.card || part.approval || part.draft || part.request);
   });
+  const isAssistantRunning = !isUser && (isUnfinishedAssistantMessage(message) || isAssistantResponseActive);
+  const hasLiveReasoningPart = isAssistantRunning && displayParts.some(
+    (part) => part.type === 'reasoning' && Boolean(part.text?.trim()) && part.status !== 'done',
+  );
   const isGeneratingDraft = !isUser && message.status === 'running' && runEvents.some(isDraftToolEvent) && !hasDraftOutcome(message);
   const hasPendingApprovalPart = message.parts.some(isPendingApprovalPart);
   const hasPendingHumanInputRequest = message.parts.some(isPendingHumanInputPart);
   const hasPendingInteractivePart = hasPendingApprovalPart || (hasPendingHumanInputRequest && !isThinking);
-  const hasSpecificProgressCue = hasActiveRunEvent(runEvents) || isGeneratingDraft || hasPendingInteractivePart;
+  const hasSpecificProgressCue = hasActiveRunEvent(runEvents) || isGeneratingDraft || hasPendingInteractivePart || hasLiveReasoningPart;
   const shouldShowThinking =
     !isUser
     && !hasSpecificProgressCue
@@ -567,6 +586,18 @@ export const MessageBubble = memo(function MessageBubble({
                 <div key={item.key} className="ai-message-part ai-message-image-part">
                   <AiMessageImageGrid images={item.images} />
                 </div>
+              );
+            }
+            if (item.type === 'reasoning') {
+              return (
+                <AiReasoningBlock
+                  key={item.key}
+                  partId={item.partId}
+                  text={item.text}
+                  status={item.status}
+                  durationMs={item.durationMs}
+                  isMessageRunning={isAssistantRunning}
+                />
               );
             }
             if (item.type === 'text') {

@@ -220,11 +220,25 @@ interface FamilyModelBindingDraftBase<C extends FamilyModelCapability, V extends
   billing_scheme_key: string;
 }
 
+export interface FamilyModelLlmReasoningProfile {
+  target_fingerprint: string;
+  supported: boolean;
+  protocol_flavor: 'none' | 'reasoning_effort' | 'responses_reasoning' | 'dashscope_hybrid' | 'dashscope_toggle';
+  fast_effort?: 'none' | 'no_think' | 'low' | 'dashscope_off' | null;
+  standard_effort?: 'medium' | 'high' | 'none' | 'no_think' | 'low' | 'dashscope_off' | null;
+  deep_effort?: 'high' | 'max' | 'dashscope_on' | null;
+  supports_summary: boolean;
+  returns_reasoning_text: boolean;
+  probed_at?: string | null;
+}
+
 export interface FamilyModelLlmBindingDraft
   extends FamilyModelBindingDraftBase<'llm', 'primary' | 'fast' | 'fallback'> {
   billing_scheme_key: 'llm-split-v1';
   max_output_tokens: number;
   supports_vision: boolean;
+  supports_reasoning_effort?: boolean;
+  reasoning_profile?: FamilyModelLlmReasoningProfile | null;
   prompt_cache_enabled: boolean;
   runtime_protocol?: 'chat_completions' | 'responses';
 }
@@ -399,6 +413,8 @@ export interface FamilyModelCapabilityTestResult {
   status: 'succeeded' | 'failed' | 'blocked';
   detail: string;
   checked_at: string;
+  detected_reasoning_profile?: FamilyModelLlmReasoningProfile | null;
+  updated_draft_version_number?: number | null;
 }
 
 export interface FamilyModelSearchReplacementBasePayload {

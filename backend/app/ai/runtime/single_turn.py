@@ -158,6 +158,8 @@ class SingleTurnRequest:
     usage_attribution: UsageAttribution | None = None
     enable_thinking: bool | None = None
     reasoning_effort: str | None = None
+    reasoning_summary: str | None = None
+    send_explicit_none_effort: bool = False
     include_encrypted_reasoning: bool | None = None
 
 
@@ -167,13 +169,22 @@ def _positive_int(value: Any, *, default: int) -> int:
     return value if value > 0 else default
 
 
-def _normalized_reasoning_effort(value: Any) -> str | None:
+def _normalized_reasoning_effort(value: Any, *, allow_explicit_none: bool = False) -> str | None:
     if not isinstance(value, str):
         return None
     cleaned = value.strip()
-    if not cleaned or cleaned.lower() == "none":
+    if not cleaned:
+        return None
+    lowered = cleaned.lower()
+    if lowered == "none" and not allow_explicit_none:
         return None
     return cleaned
+
+
+def _is_active_reasoning_effort(value: str | None) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return value.strip().lower() not in {"none", "no_think"}
 
 
 def _normalized_model_basename(model_name: str) -> str:
@@ -183,9 +194,87 @@ def _normalized_model_basename(model_name: str) -> str:
 
 def _is_openai_reasoning_model(model_name: str) -> bool:
     base = _normalized_model_basename(model_name)
-    return base in {"o1", "o3", "o4", "gpt-5"} or base.startswith(
-        ("o1-", "o1.", "o3-", "o3.", "o4-", "o4.", "gpt-5-", "gpt-5.", "codex-")
+    return base in {"o1", "o3", "o4", "gpt-5", "gpt-6"} or base.startswith(
+        (
+            "o1-",
+            "o1.",
+            "o3-",
+            "o3.",
+            "o4-",
+            "o4.",
+            "gpt-5-",
+            "gpt-5.",
+            "gpt-6-",
+            "gpt-6.",
+            "codex-",
+        )
     )
+
+
+_THINK_OPEN_TAG = "<think>"
+_THINK_CLOSE_TAG = "</think>"
+
+
+class _ThinkTagStreamSplitter:
+    """Incremental parser that separates inline `<think>...</think>` blocks from text deltas."""
+
+    def __init__(self) -> None:
+        self._in_think = False
+        self._pending = ""
+        self._saw_think = False
+
+    @property
+    def saw_think(self) -> bool:
+        return self._saw_think
+
+    def feed(self, chunk: str) -> list[tuple[Literal["reasoning", "text"], str]]:
+        if not chunk:
+            return []
+        self._pending += chunk
+        out: list[tuple[Literal["reasoning", "text"], str]] = []
+        while self._pending:
+            tag = _THINK_CLOSE_TAG if self._in_think else _THINK_OPEN_TAG
+            idx = self._pending.find(tag)
+            if idx != -1:
+                before = self._pending[:idx]
+                if before:
+                    out.append(("reasoning" if self._in_think else "text", before))
+                self._pending = self._pending[idx + len(tag) :]
+                if not self._in_think:
+                    self._saw_think = True
+                self._in_think = not self._in_think
+                continue
+            # Hold back any suffix that could be a partial prefix of `tag`.
+            keep = 0
+            max_check = min(len(self._pending), len(tag) - 1)
+            for size in range(max_check, 0, -1):
+                if tag.startswith(self._pending[-size:]):
+                    keep = size
+                    break
+            emit_len = len(self._pending) - keep
+            if emit_len > 0:
+                piece = self._pending[:emit_len]
+                self._pending = self._pending[emit_len:]
+                out.append(("reasoning" if self._in_think else "text", piece))
+            break
+        return out
+
+    def finish(self) -> list[tuple[Literal["reasoning", "text"], str]]:
+        if not self._pending:
+            return []
+        remainder = self._pending
+        self._pending = ""
+        return [("reasoning" if self._in_think else "text", remainder)]
+
+
+def _split_think_tags(text: str) -> tuple[str, str]:
+    if not text or _THINK_OPEN_TAG not in text:
+        return "", text
+    splitter = _ThinkTagStreamSplitter()
+    events = splitter.feed(text) + splitter.finish()
+    reasoning = "".join(piece for kind, piece in events if kind == "reasoning")
+    visible = "".join(piece for kind, piece in events if kind == "text")
+    return reasoning, visible.lstrip("\r\n") if reasoning else visible
 
 
 def _is_chat_reasoning_content_model(model_name: str, options: Mapping[str, Any]) -> bool:
@@ -666,7 +755,10 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
 
     def _effective_chat_reasoning_effort(self, request: SingleTurnRequest) -> str | None:
         if request.reasoning_effort is not None:
-            return _normalized_reasoning_effort(request.reasoning_effort)
+            return _normalized_reasoning_effort(
+                request.reasoning_effort,
+                allow_explicit_none=request.send_explicit_none_effort,
+            )
         if self.binding is not None:
             return _normalized_reasoning_effort(self.binding.options.get("reasoning_effort"))
         return None
@@ -777,15 +869,24 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             if self.binding is not None and isinstance(self.binding.options.get("supports_temperature"), bool)
             else None
         )
-        if effective_enable_thinking is True or effective_reasoning_effort is not None or is_openai_reasoning:
+        effort_active = _is_active_reasoning_effort(effective_reasoning_effort)
+        effort_explicitly_off = (
+            isinstance(effective_reasoning_effort, str)
+            and effective_reasoning_effort.strip().lower() in {"none", "no_think"}
+        )
+        if (
+            effective_enable_thinking is True
+            or effort_active
+            or (is_openai_reasoning and not effort_explicitly_off)
+        ):
             reasoning_active: bool | None = True
             effective_reasoning_mode = (
                 "chat_reasoning_content"
                 if effective_enable_thinking is True
-                else ("openai_reasoning_effort" if effective_reasoning_effort is not None else self.capabilities.reasoning_mode)
+                else ("openai_reasoning_effort" if effort_active else self.capabilities.reasoning_mode)
             )
         elif (
-            effective_enable_thinking is False
+            (effective_enable_thinking is False or effort_explicitly_off)
             and explicit_supports_temp is not False
             and not _is_chat_reasoning_content_model(self.model_name, {})
         ):
@@ -946,6 +1047,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             or field_value(message, "reasoning")
             or ""
         )
+        if not reasoning and _THINK_OPEN_TAG in text:
+            reasoning, text = _split_think_tags(text)
         raw_calls = field_value(message, "tool_calls")
         parsed_calls: list[SingleTurnToolCall] = []
         if isinstance(raw_calls, list):
@@ -1006,6 +1109,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         token_usage: dict[str, Any] | None = None
         reported_model: str | None = None
         provider_request_id: str | None = None
+        saw_explicit_reasoning_field = False
+        think_splitter = _ThinkTagStreamSplitter()
 
         with closing_provider_stream(stream):
             for raw_chunk in stream:
@@ -1030,12 +1135,39 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                     if not isinstance(reasoning_piece, str) or not reasoning_piece:
                         reasoning_piece = delta.get("reasoning")
                     if isinstance(reasoning_piece, str) and reasoning_piece:
+                        if not saw_explicit_reasoning_field:
+                            for kind, piece in think_splitter.finish():
+                                if kind == "reasoning":
+                                    reasoning_chunks.append(piece)
+                                    yield ModelStreamEvent(kind="reasoning_delta", text=piece)
+                                else:
+                                    if think_splitter.saw_think and not chunks:
+                                        piece = piece.lstrip("\r\n")
+                                        if not piece:
+                                            continue
+                                    chunks.append(piece)
+                                    yield ModelStreamEvent(kind="text_delta", text=piece)
+                        saw_explicit_reasoning_field = True
                         reasoning_chunks.append(reasoning_piece)
                         yield ModelStreamEvent(kind="reasoning_delta", text=reasoning_piece)
                     content = delta.get("content")
                     if isinstance(content, str) and content:
-                        chunks.append(content)
-                        yield ModelStreamEvent(kind="text_delta", text=content)
+                        if saw_explicit_reasoning_field:
+                            chunks.append(content)
+                            yield ModelStreamEvent(kind="text_delta", text=content)
+                        else:
+                            for kind, piece in think_splitter.feed(content):
+                                if kind == "reasoning":
+                                    reasoning_chunks.append(piece)
+                                    yield ModelStreamEvent(kind="reasoning_delta", text=piece)
+                                else:
+                                    # Trim leading newlines immediately after </think> before first visible text.
+                                    if think_splitter.saw_think and not chunks:
+                                        piece = piece.lstrip("\r\n")
+                                        if not piece:
+                                            continue
+                                    chunks.append(piece)
+                                    yield ModelStreamEvent(kind="text_delta", text=piece)
                     for item in delta.get("tool_calls") if isinstance(delta.get("tool_calls"), list) else []:
                         if not isinstance(item, dict):
                             continue
@@ -1050,6 +1182,18 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                         if arg_delta:
                             current["args"] += arg_delta
                         if current["name"] and index not in previewed_indices:
+                            if not saw_explicit_reasoning_field:
+                                for kind, piece in think_splitter.finish():
+                                    if kind == "reasoning":
+                                        reasoning_chunks.append(piece)
+                                        yield ModelStreamEvent(kind="reasoning_delta", text=piece)
+                                    else:
+                                        if think_splitter.saw_think and not chunks:
+                                            piece = piece.lstrip("\r\n")
+                                            if not piece:
+                                                continue
+                                        chunks.append(piece)
+                                        yield ModelStreamEvent(kind="text_delta", text=piece)
                             previewed_indices.add(index)
                             yield ModelStreamEvent(
                                 kind="tool_call_preview",
@@ -1058,6 +1202,19 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                                 tool_name=name_map.get(current["name"], current["name"]),
                                 arguments_delta=arg_delta,
                             )
+
+        if not saw_explicit_reasoning_field:
+            for kind, piece in think_splitter.finish():
+                if kind == "reasoning":
+                    reasoning_chunks.append(piece)
+                    yield ModelStreamEvent(kind="reasoning_delta", text=piece)
+                else:
+                    if think_splitter.saw_think and not chunks:
+                        piece = piece.lstrip("\r\n")
+                        if not piece:
+                            continue
+                    chunks.append(piece)
+                    yield ModelStreamEvent(kind="text_delta", text=piece)
 
         reasoning_text = "".join(reasoning_chunks)
         reasoning_items = (
@@ -1295,14 +1452,22 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         request: SingleTurnRequest,
     ) -> tuple[str | None, bool, bool]:
         binding_options = self.binding.options if self.binding is not None else {}
-        explicit_none = isinstance(request.reasoning_effort, str) and request.reasoning_effort.strip().lower() == "none"
+        explicit_none = (
+            isinstance(request.reasoning_effort, str)
+            and request.reasoning_effort.strip().lower() in {"none", "no_think"}
+        )
         if request.reasoning_effort is not None:
-            effort = _normalized_reasoning_effort(request.reasoning_effort)
+            effort = _normalized_reasoning_effort(
+                request.reasoning_effort,
+                allow_explicit_none=request.send_explicit_none_effort,
+            )
         else:
             effort = _normalized_reasoning_effort(binding_options.get("reasoning_effort"))
-        if effort is not None:
+        if _is_active_reasoning_effort(effort):
             reasoning_active = True
-        elif explicit_none and not _is_openai_reasoning_model(self.model_name):
+        elif explicit_none and (
+            request.send_explicit_none_effort or not _is_openai_reasoning_model(self.model_name)
+        ):
             reasoning_active = False
         else:
             reasoning_active = self.capabilities.reasoning_mode == "openai_reasoning_effort"
@@ -1342,7 +1507,10 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         if model_tools:
             payload["tools"] = model_tools
         if effective_effort:
-            payload["reasoning"] = {"effort": effective_effort}
+            reasoning_payload: dict[str, Any] = {"effort": effective_effort}
+            if reasoning_active and request.reasoning_summary:
+                reasoning_payload["summary"] = request.reasoning_summary
+            payload["reasoning"] = reasoning_payload
         if include_encrypted and reasoning_active:
             payload["include"] = ["reasoning.encrypted_content"]
         return payload

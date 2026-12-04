@@ -26,8 +26,14 @@ export function useCapabilityTestState() {
 }
 
 export function capabilityTestFingerprint(binding: FamilyModelBindingDraft, profile?: FamilyModelProviderProfile) {
-  const normalizedBinding = binding.capability === 'llm'
-    ? { ...binding, runtime_protocol: binding.runtime_protocol ?? 'chat_completions' }
-    : binding;
+  let normalizedBinding: Record<string, unknown> = binding as unknown as Record<string, unknown>;
+  if (binding.capability === 'llm') {
+    const { reasoning_profile: _ignored, ...rest } = binding;
+    normalizedBinding = {
+      ...rest,
+      supports_reasoning_effort: Boolean(binding.supports_reasoning_effort),
+      runtime_protocol: binding.runtime_protocol ?? 'chat_completions',
+    };
+  }
   return JSON.stringify([normalizedBinding, profile?.profile_version_number, profile?.version_number, profile?.credential.version_number]);
 }

@@ -18,6 +18,13 @@ from app.services.family_model_settings.adapter_registry import (
     DASHSCOPE_API_BASE_URL,
     DASHSCOPE_WEBSOCKET_BASE_URL,
 )
+from app.services.family_model_settings.reasoning_profile import (
+    DeepEffortValue,
+    FastEffortValue,
+    ReasoningProtocolFlavor,
+    StandardEffortValue,
+    reasoning_profile_target_fingerprint,
+)
 
 
 # Application defaults and input guard, not a claim about every provider model.
@@ -219,6 +226,18 @@ class ProviderConnectionCheckOut(BaseModel):
     models: list[str] = Field(default_factory=list, max_length=200)
 
 
+class LlmReasoningProfile(_StrictModel):
+    target_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    supported: bool
+    protocol_flavor: ReasoningProtocolFlavor
+    fast_effort: FastEffortValue | None = None
+    standard_effort: StandardEffortValue | None = None
+    deep_effort: DeepEffortValue | None = None
+    supports_summary: bool = False
+    returns_reasoning_text: bool = False
+    probed_at: datetime | None = None
+
+
 class LlmBindingDraft(_StrictModel):
     capability: Literal["llm"]
     variant_key: Literal["primary", "fast", "fallback"]
@@ -228,8 +247,26 @@ class LlmBindingDraft(_StrictModel):
     billing_scheme_key: Literal["llm-split-v1"] = "llm-split-v1"
     max_output_tokens: int = Field(ge=1, le=MAX_LLM_OUTPUT_TOKENS)
     supports_vision: bool = False
+    supports_reasoning_effort: bool = False
+    reasoning_profile: LlmReasoningProfile | None = None
     prompt_cache_enabled: bool = True
     runtime_protocol: Literal["chat_completions", "responses"] = "chat_completions"
+
+    @model_validator(mode="after")
+    def _drop_stale_reasoning_profile(self) -> LlmBindingDraft:
+        if not self.supports_reasoning_effort:
+            self.reasoning_profile = None
+            return self
+        if self.reasoning_profile is not None:
+            expected = reasoning_profile_target_fingerprint(
+                provider_profile_id=self.provider_profile_id,
+                requested_model=self.requested_model,
+                runtime_protocol=self.runtime_protocol,
+                supports_reasoning_effort=self.supports_reasoning_effort,
+            )
+            if self.reasoning_profile.target_fingerprint != expected:
+                self.reasoning_profile = None
+        return self
 
 
 class ImageGenerationBindingDraft(_StrictModel):
@@ -541,6 +578,8 @@ class CapabilityTestOut(BaseModel):
     status: Literal["succeeded", "failed", "blocked"]
     detail: str
     checked_at: datetime
+    detected_reasoning_profile: LlmReasoningProfile | None = None
+    updated_draft_version_number: int | None = None
 
 
 class SearchReplacementPreviewOut(BaseModel):

@@ -62,6 +62,7 @@ class OrchestratorNode:
                         current_message_attachments=execution_context.current_message_attachments,
                         current_message_images=execution_context.current_message_images,
                         quick_task=state.get("quick_task"),
+                        thinking_tier=str(state.get("thinking_tier") or "standard"),
                         tool_executor=execution_context.tool_executor,
                         provider=runner.provider,
                         current_run_artifacts=execution_context.current_run_artifacts,

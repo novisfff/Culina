@@ -1,4 +1,4 @@
-import type { AiChatAttachment, AiChatResponse, AiHumanInputRequest, AiMessage } from '../../api/types';
+import type { AiChatAttachment, AiChatResponse, AiHumanInputRequest, AiMessage, AiThinkingTier } from '../../api/types';
 import type { AiApprovalDecisionSubmit } from './AiConversationThread';
 import { useAiHumanInputStream } from './useAiHumanInputStream';
 import { useAiApprovalStream } from './useAiApprovalStream';
@@ -14,6 +14,7 @@ export type ChatStreamPayload = {
   quick_task?: string;
   subject?: Record<string, unknown>;
   attachments?: AiChatAttachment[];
+  thinking_tier?: AiThinkingTier;
 };
 
 export type ApprovalStreamPayload = {
