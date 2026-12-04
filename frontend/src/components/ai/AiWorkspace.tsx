@@ -2244,16 +2244,6 @@ export function AiWorkspace({
                     event.currentTarget.value = '';
                   }}
                 />
-                <button
-                  type="button"
-                  className="ai-attachment-button"
-                  title="添加图片"
-                  aria-label="添加图片"
-                  disabled={effectiveComposerPaused || isAssistantBusy || !attachmentState.canAddMore || isVisionUnavailableForAttachments}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                </button>
                 <textarea
                   ref={textareaRef}
                   className="text-input"
@@ -2272,55 +2262,67 @@ export function AiWorkspace({
                   onKeyDown={handleKeyDown}
                   onPaste={handleComposerPaste}
                 />
-                <div className="ai-composer-actions">
-                  <AiVoiceInputButton
-                    surface="main_ai"
-                    className="ai-composer-voice-button"
-                    disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
-                    buttonRef={desktopVoiceButtonRef}
-                    enableHoldToSend
-                    onStateChange={(state) => setVoiceInputStatusByComposer((current) => (
-                      current.desktop === state.status ? current : { ...current, desktop: state.status }
-                    ))}
-                    onTranscript={handleMainVoiceTranscript}
-                  />
-                  {canSteerActiveRun && draft.trim() ? (
+                <div className="ai-composer-toolbar">
+                  <div className="ai-composer-toolbar-start">
                     <button
-                      className="ai-steer-submit-button"
-                      type="submit"
-                      disabled={isSteering}
-                      aria-label={isSteering ? '正在发送补充指令' : '发送补充指令'}
-                      aria-busy={isSteering}
+                      type="button"
+                      className="ai-attachment-button"
+                      title="添加图片"
+                      aria-label="添加图片"
+                      disabled={effectiveComposerPaused || isAssistantBusy || !attachmentState.canAddMore || isVisionUnavailableForAttachments}
+                      onClick={() => fileInputRef.current?.click()}
                     >
-                      {isSteering ? '发送中…' : '补充'}
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                     </button>
-                  ) : null}
-                  <button
-                    className={`ai-send-button ${isAssistantBusy ? 'is-sending' : ''}`}
-                    type={isAssistantBusy ? 'button' : 'submit'}
-                    disabled={isCancellationInFlight || (!isAssistantBusy && (isAiUnavailable || (voiceInputStatus !== 'recording' && voiceInputStatus !== 'recognizing' && !canSubmitMessage) || isAttachmentSendBlocked || effectiveComposerPaused || isLocalAssistantBusy))}
-                    aria-label={isCancellationInFlight ? '正在停止生成' : isAssistantBusy ? '中止生成' : '发送消息'}
-                    aria-busy={isCancellationInFlight}
-                    onClick={isAssistantBusy ? cancelStreamingChat : undefined}
-                  >
-                    {isAssistantBusy ? (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
-                    )}
-                  </button>
+                    {availableThinkingTiers.length > 1 ? (
+                      <AiThinkingTierSelector
+                        tiers={availableThinkingTiers}
+                        value={activeThinkingTier}
+                        disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy || thinkingTierMutation.isPending}
+                        onChange={handleChangeThinkingTier}
+                      />
+                    ) : null}
+                  </div>
+                  <div className="ai-composer-actions">
+                    <AiVoiceInputButton
+                      surface="main_ai"
+                      className="ai-composer-voice-button"
+                      disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
+                      buttonRef={desktopVoiceButtonRef}
+                      enableHoldToSend
+                      onStateChange={(state) => setVoiceInputStatusByComposer((current) => (
+                        current.desktop === state.status ? current : { ...current, desktop: state.status }
+                      ))}
+                      onTranscript={handleMainVoiceTranscript}
+                    />
+                    {canSteerActiveRun && draft.trim() ? (
+                      <button
+                        className="ai-steer-submit-button"
+                        type="submit"
+                        disabled={isSteering}
+                        aria-label={isSteering ? '正在发送补充指令' : '发送补充指令'}
+                        aria-busy={isSteering}
+                      >
+                        {isSteering ? '发送中…' : '补充'}
+                      </button>
+                    ) : null}
+                    <button
+                      className={`ai-send-button ${isAssistantBusy ? 'is-sending' : ''}`}
+                      type={isAssistantBusy ? 'button' : 'submit'}
+                      disabled={isCancellationInFlight || (!isAssistantBusy && (isAiUnavailable || (voiceInputStatus !== 'recording' && voiceInputStatus !== 'recognizing' && !canSubmitMessage) || isAttachmentSendBlocked || effectiveComposerPaused || isLocalAssistantBusy))}
+                      aria-label={isCancellationInFlight ? '正在停止生成' : isAssistantBusy ? '中止生成' : '发送消息'}
+                      aria-busy={isCancellationInFlight}
+                      onClick={isAssistantBusy ? cancelStreamingChat : undefined}
+                    >
+                      {isAssistantBusy ? (
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </form>
-              {availableThinkingTiers.length > 1 ? (
-                <div className="ai-composer-footer-bar">
-                  <AiThinkingTierSelector
-                    tiers={availableThinkingTiers}
-                    value={activeThinkingTier}
-                    disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy || thinkingTierMutation.isPending}
-                    onChange={handleChangeThinkingTier}
-                  />
-                </div>
-              ) : null}
             </div>
           </section>
         </div>

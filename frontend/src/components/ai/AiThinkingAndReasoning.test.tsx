@@ -97,30 +97,10 @@ describe('AiThinkingTierSelector', () => {
     expect(singleContainer).toBeEmptyDOMElement();
   });
 
-  it('renders desktop radio pills and fires onChange on selection', () => {
+  it('renders inline dropdown trigger, opens upward listbox popover, and fires onChange on selection', () => {
     const onChange = vi.fn();
     render(
       <AiThinkingTierSelector
-        tiers={['fast', 'standard', 'deep']}
-        value="standard"
-        onChange={onChange}
-      />,
-    );
-
-    expect(screen.getByRole('radiogroup', { name: '思考强度' })).toBeInTheDocument();
-    const deepRadio = screen.getByRole('radio', { name: '深度思考' });
-    expect(screen.getByRole('radio', { name: '标准' })).toHaveAttribute('aria-checked', 'true');
-    expect(deepRadio).toHaveAttribute('aria-checked', 'false');
-
-    fireEvent.click(deepRadio);
-    expect(onChange).toHaveBeenCalledWith('deep');
-  });
-
-  it('renders mobile compact trigger with upward listbox popover and Escape dismiss', () => {
-    const onChange = vi.fn();
-    render(
-      <AiThinkingTierSelector
-        compact
         tiers={['fast', 'standard', 'deep']}
         value="standard"
         onChange={onChange}
@@ -128,16 +108,44 @@ describe('AiThinkingTierSelector', () => {
     );
 
     const trigger = screen.getByRole('button', { name: '思考强度：标准' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('listbox', { name: '选择思考强度' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /标准/ })).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(screen.getByRole('option', { name: /深度思考/ }));
+    expect(onChange).toHaveBeenCalledWith('deep');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  });
+
+  it('supports compact trigger, Escape focus restoration, and pointerdown outside-dismiss', () => {
+    const onChange = vi.fn();
+    render(
+      <div>
+        <button type="button">outside</button>
+        <AiThinkingTierSelector
+          compact
+          tiers={['fast', 'standard', 'deep']}
+          value="standard"
+          onChange={onChange}
+        />
+      </div>,
+    );
+
+    const trigger = screen.getByRole('button', { name: '思考强度：标准' });
     fireEvent.click(trigger);
     expect(screen.getByRole('listbox', { name: '选择思考强度' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('option', { name: /快速/ }));
-    expect(onChange).toHaveBeenCalledWith('fast');
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
 
     fireEvent.click(trigger);
     expect(screen.getByRole('listbox')).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'outside' }));
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 });
@@ -262,7 +270,7 @@ describe('aiTimelineReducer reasoning deltas', () => {
     expect(screen.queryByText('正在思考…')).not.toBeInTheDocument();
   });
 
-  it('supports keyboard navigation, pointerdown outside-dismiss, and auto-scroll key tracking for reasoning', () => {
+  it('supports Arrow-key keyboard navigation inside listbox and auto-scroll key tracking for reasoning', () => {
     const onChange = vi.fn();
     render(
       <AiThinkingTierSelector
@@ -271,8 +279,13 @@ describe('aiTimelineReducer reasoning deltas', () => {
         onChange={onChange}
       />,
     );
-    const stdRadio = screen.getByRole('radio', { name: '标准' });
-    fireEvent.keyDown(stdRadio, { key: 'ArrowRight' });
+    const trigger = screen.getByRole('button', { name: '思考强度：标准' });
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const stdOption = screen.getByRole('option', { name: /标准/ });
+    const deepOption = screen.getByRole('option', { name: /深度思考/ });
+    fireEvent.keyDown(stdOption, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(deepOption);
+    fireEvent.click(deepOption);
     expect(onChange).toHaveBeenCalledWith('deep');
 
     const msgBase: AiMessage = {
