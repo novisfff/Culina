@@ -24,7 +24,12 @@ def evaluate_tool_budget(
     execution_definition: ToolDefinition,
 ) -> ToolBudgetDecision:
     current_tool_signature = tool_signature(tool_name, tool_payload)
-    total_tool_count = len(state.historical_tool_signatures) + historical_record_count
+    prior_tool_count = (
+        state.historical_tool_call_count
+        if state.historical_tool_call_count is not None
+        else len(state.historical_tool_signatures)
+    )
+    total_tool_count = prior_tool_count + historical_record_count
     if total_tool_count >= state.budget_config.max_total_tool_calls_per_run:
         output = {
             "error": "本次任务的工具调用预算已经用完。",

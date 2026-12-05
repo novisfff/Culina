@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from app.ai.errors import ToolExecutionError
+from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
@@ -202,7 +204,10 @@ PLAN_UPDATE_RESULT_SCHEMA = {
 def plan_update(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_steps = payload.get("steps")
     if not isinstance(raw_steps, list) or not raw_steps:
-        raise ValueError("plan.update 需要至少 1 个步骤")
+        raise ToolExecutionError(
+            "plan.update 需要至少 1 个步骤",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
     normalized_steps: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for index, raw in enumerate(raw_steps[:12], start=1):
@@ -217,7 +222,10 @@ def plan_update(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]
         seen_ids.add(step_id)
         label = str(raw.get("label") or "").strip()[:160]
         if not label:
-            raise ValueError(f"计划步骤 {step_id} 缺少 label")
+            raise ToolExecutionError(
+                f"计划步骤 {step_id} 缺少 label（新建步骤必须提供 label，更新已有 id 步骤可省略）",
+                code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            )
         status = str(raw.get("status") or "pending").strip()
         if status not in {"pending", "in_progress", "completed", "skipped"}:
             status = "pending"
@@ -232,7 +240,10 @@ def plan_update(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]
             }
         )
     if not normalized_steps:
-        raise ValueError("plan.update 需要至少 1 个有效步骤")
+        raise ToolExecutionError(
+            "plan.update 需要至少 1 个有效步骤",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
     completed_count = sum(1 for item in normalized_steps if item["status"] == "completed")
     title = str(payload.get("title") or "").strip()[:120]
     plan_payload = {

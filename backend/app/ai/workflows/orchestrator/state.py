@@ -22,6 +22,7 @@ class OrchestratorRunState:
     message_id: str
     part_id: str
     historical_tool_signatures: list[str]
+    historical_tool_call_count: int | None = None
     requires_terminal_output: bool = False
     terminal_text_allowed: bool = True
     streamed_text: list[str] = field(default_factory=list)

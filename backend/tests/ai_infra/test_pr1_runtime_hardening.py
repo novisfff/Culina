@@ -23,10 +23,15 @@ from app.ai.tools import build_workspace_tool_registry
 from app.ai.tools.argument_repair import repair_mode_for_side_effect, repair_tool_arguments
 from app.ai.tools.base import ToolContext, ToolDefinition, timed_call
 from app.ai.tools.catalog.intent import plan_update
+from app.ai.tools.catalog.meal_ideas import _require_empty_library_searches
 from app.ai.tools.catalog.meal_plan import TODAY_RECOMMENDATION_INPUT
 from app.ai.tools.catalog.workspace import workspace_read_tape_entry
 from app.ai.tools.executor import ToolExecutor
 from app.ai.tools.validation import collect_validation_issues, expected_shape_for_issues
+from app.ai.workflows.orchestrator.agent import (
+    _context_ever_had_changeset,
+    _context_has_readable_artifacts,
+)
 from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.draft_capture import prepare_tool_payload
 from app.ai.workflows.orchestrator.profiles import (
@@ -35,13 +40,20 @@ from app.ai.workflows.orchestrator.profiles import (
     OrchestratorBudgetConfig,
 )
 from app.ai.workflows.orchestrator.prompts import DEFAULT_ORCHESTRATOR_PROMPT, build_orchestrator_system_prompt
-from app.ai.workflows.orchestrator.signatures import historical_tool_signatures
+from app.ai.workflows.orchestrator.results import OrchestratorResultAssembler
+from app.ai.workflows.orchestrator.signatures import (
+    historical_tool_call_count,
+    historical_tool_signatures,
+)
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
 from app.ai.workflows.orchestrator.skill_runtime import execute_skill_injection
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
+from app.ai.workflows.orchestrator.tool_budget import evaluate_tool_budget
 from app.ai.workflows.orchestrator.tools import OrchestratorToolGateway
-from app.models.domain import AIRunTapeEntry
+from app.models.domain import AIRunChangeset, AIRunTapeEntry
+from app.ai.workflows.orchestrator.continuation import ContinuationValidationError
 from app.services.ai_operations.routing import DraftRouteRequest, _draft_idempotency_key
+from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError
 
 
 def _make_state(**overrides) -> OrchestratorRunState:
@@ -355,14 +367,202 @@ def test_monotonic_conditional_tool_gating_in_visible_tools() -> None:
     assert "changeset.submit" in unlocked_names
 
 
-def test_historical_tool_signatures_resets_after_approval_decision() -> None:
+def test_historical_tool_signatures_and_budget_separate_read_epoch_from_total_count() -> None:
     artifacts = [
         {"type": "tool_call", "signature": "inventory.read_available_items:{}"},
         {"type": "tool_call", "signature": "inventory.read_available_items:{}"},
         {"type": "approval_decision", "status": "approved"},
         {"type": "tool_call", "signature": "food.search:{}"},
+        {"type": "ai_operation_result", "id": "ai_operation_result:draft-1"},
+        {"type": "tool_call", "signature": "recipe.search:{}"},
     ]
-    assert historical_tool_signatures(artifacts) == ["food.search:{}"]
+    assert historical_tool_signatures(artifacts) == ["recipe.search:{}"]
+    assert historical_tool_call_count(artifacts) == 4
+
+    # Per-run total tool budget MUST accumulate across approval/operation boundaries,
+    # while identical read-tool loop dedupe resets after approval_decision / ai_operation_result.
+    pre_approval = [{"type": "tool_call", "signature": "inventory.read_available_items:{}"}] * 9
+    artifacts_with_approval = [*pre_approval, {"type": "approval_decision", "status": "approved"}]
+    budget = OrchestratorBudgetConfig(
+        max_total_tool_calls_per_run=10,
+        max_same_read_tool_calls_per_run=2,
+    )
+    state = _make_state(
+        base_budget_config=budget,
+        budget_config=budget,
+        historical_tool_signatures=historical_tool_signatures(artifacts_with_approval),
+        historical_tool_call_count=historical_tool_call_count(artifacts_with_approval),
+    )
+    read_def = ToolDefinition(
+        name="inventory.read_available_items",
+        display_name="查看库存",
+        description="read",
+        permission="read",
+        input_schema={"type": "object", "properties": {}},
+        output_schema={"type": "object", "properties": {}},
+        handler=lambda _ctx, _payload: {},
+        side_effect="read",
+    )
+    # 10th total call (same read after approval) is allowed because read epoch reset
+    decision_10 = evaluate_tool_budget(
+        state=state,
+        historical_record_count=0,
+        tool_name="inventory.read_available_items",
+        tool_payload={},
+        execution_definition=read_def,
+    )
+    assert decision_10.allowed is True
+
+    # 11th total call (9 prior + 1 in this turn >= 10) MUST be blocked by total budget
+    decision_11 = evaluate_tool_budget(
+        state=state,
+        historical_record_count=1,
+        tool_name="food.search",
+        tool_payload={},
+        execution_definition=read_def,
+    )
+    assert decision_11.allowed is False
+    assert decision_11.output is not None
+    assert decision_11.output["code"] == "tool_budget_exhausted"
+    assert decision_11.output["usage"]["usedToolCalls"] == 10
+
+    assembler = OrchestratorResultAssembler(SkillInjectionManager(build_workspace_skill_registry()))
+    state.tool_signatures_this_call.append("inventory.read_available_items:{}")
+    assert assembler.budget_usage(state)["usedToolCalls"] == 10
+
+
+def test_context_has_readable_artifacts_recognizes_timeline_drafts_and_metadata_ids() -> None:
+    # Real `build_planner_conversation` persisted draft shape: `type` is draft_type (e.g. "meal_plan")
+    ctx_timeline = _make_skill_context()
+    ctx_timeline.conversation = [
+        {
+            "id": "msg-1",
+            "role": "assistant",
+            "content": "已为你准备餐食计划草稿。",
+            "metadata": {},
+            "artifacts": [
+                {
+                    "id": "draft-real-123",
+                    "type": "meal_plan",
+                    "version": 1,
+                    "status": "pending",
+                    "payload": {"draftType": "meal_plan", "items": []},
+                }
+            ],
+        }
+    ]
+    assert _context_has_readable_artifacts(ctx_timeline) is True
+
+    # Metadata draftIds / approvalIds also unlock workspace.read_artifact
+    ctx_meta = _make_skill_context()
+    ctx_meta.conversation = [
+        {
+            "id": "msg-2",
+            "role": "assistant",
+            "content": "等待确认",
+            "metadata": {"approvalIds": ["approval-123"]},
+            "artifacts": [],
+        }
+    ]
+    assert _context_has_readable_artifacts(ctx_meta) is True
+
+    # Synthetic in_run:* draft without persisted IDs does NOT unlock workspace.read_artifact
+    ctx_in_run = _make_skill_context()
+    ctx_in_run.conversation = [
+        {
+            "id": "msg-3",
+            "role": "assistant",
+            "content": "",
+            "metadata": {},
+            "artifacts": [
+                {
+                    "id": "in_run:draft:1",
+                    "type": "meal_plan",
+                    "payload": {"draftType": "meal_plan"},
+                }
+            ],
+        }
+    ]
+    assert _context_has_readable_artifacts(ctx_in_run) is False
+
+
+def test_plan_update_and_read_tape_entry_return_tool_input_validation_failed() -> None:
+    reg = build_workspace_tool_registry()
+    manager = SkillInjectionManager(build_workspace_skill_registry())
+    ctx = _make_skill_context(reg)
+    state = _make_state(has_offloaded_tape_entries=True)
+    gateway = OrchestratorToolGateway(context=ctx, injection_manager=manager, state=state)
+    gateway.refresh_tools()
+
+    with pytest.raises(ToolExecutionError) as plan_exc_info:
+        gateway.call_tool(
+            "plan.update",
+            {"steps": [{"id": "new-step", "status": "pending"}]},
+        )
+    assert plan_exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
+    assert is_argument_failure(plan_exc_info.value.code)
+
+    with pytest.raises(ToolExecutionError) as tape_exc_info:
+        gateway.call_tool("workspace.read_tape_entry", {})
+    assert tape_exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
+    assert is_argument_failure(tape_exc_info.value.code)
+
+
+def test_structured_error_issues_propagate_for_continuation_and_recipe_reference_errors() -> None:
+    # 1. ContinuationValidationError through OrchestratorToolGateway -> tool_error_message
+    reg = build_workspace_tool_registry()
+    manager = SkillInjectionManager(build_workspace_skill_registry())
+    ctx = _make_skill_context(reg)
+    state = _make_state(active_skill_keys=["food_profile"])
+    gateway = OrchestratorToolGateway(context=ctx, injection_manager=manager, state=state)
+    gateway.refresh_tools()
+    with pytest.raises(ToolExecutionError) as cont_exc_info:
+        gateway.call_tool(
+            "food_profile.create_draft",
+            {
+                "draft": {"draftType": "food_profile", "action": "create", "payload": {"name": "番茄炒蛋"}},
+                "continuation": {
+                    "workflowId": "wf-1",
+                    "stepKey": "s1",
+                    "reasonCode": "plan_after_create",
+                    "nextSkillKey": "meal_plan",
+                    "resumeSkillKey": "meal_plan",
+                    "requiredDraftType": "meal_plan",
+                    "stateSchema": "food_to_meal_plan.v1",
+                    "state": {},
+                },
+            },
+        )
+    cont_out = tool_error_message("food_profile.create_draft", cont_exc_info.value)
+    assert cont_out["code"] != "tool_execution_failed"
+    assert cont_out.get("issues")
+    assert "ContinuationValidationError" not in cont_out["error"]
+
+    # 2. RecipeIngredientReferenceError through ToolExecutor -> tool_error_message
+    def _raise_unresolved(_ctx: ToolContext, _payload: dict) -> dict:
+        raise RecipeIngredientReferenceError(
+            [{"index": 0, "ingredient_name": "黑胡椒酱", "reason": "missing_ingredient_id"}]
+        )
+
+    custom_reg = build_workspace_tool_registry()
+    custom_reg._tools["recipe.test_unresolved"] = ToolDefinition(
+        name="recipe.test_unresolved",
+        display_name="测试菜谱",
+        description="test",
+        permission="draft",
+        input_schema={"type": "object", "properties": {}},
+        output_schema={"type": "object", "properties": {}},
+        handler=_raise_unresolved,
+        side_effect="draft",
+    )
+    executor = ToolExecutor(custom_reg, ctx.tool_executor.context)
+    with pytest.raises(ToolExecutionError) as recipe_exc_info:
+        executor.call("recipe.test_unresolved", {})
+    recipe_out = tool_error_message("recipe.test_unresolved", recipe_exc_info.value)
+    assert recipe_out["code"] == "recipe_unresolved_ingredients"
+    assert recipe_out["issues"] == [{"index": 0, "ingredient_name": "黑胡椒酱", "reason": "missing_ingredient_id"}]
+    assert recipe_out.get("hint")
+    assert "RecipeIngredientReferenceError" not in recipe_out["error"]
 
 
 def test_unknown_skill_returns_allowed_skills_and_cook_page_prompt_omits_snapshot() -> None:
@@ -633,9 +833,262 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
             db.commit()
             db.refresh(dep_draft)
             self.assertEqual(dep_draft.dry_run_status, "error")
+            diags = dep_draft.dry_run_diagnostics or []
             self.assertTrue(
-                any(d.get("code") == "missing_ref" for d in (dep_draft.dry_run_diagnostics or []))
+                any(d.get("code") == "missing_ref" and d.get("targetId") == "ing_nori" for d in diags)
             )
+            # No contradictory unresolved_ref_pending warning for the removed key
+            self.assertFalse(
+                any(
+                    d.get("code") == "unresolved_ref_pending" and d.get("targetId") == "ing_nori"
+                    for d in diags
+                )
+            )
+
+    def test_remove_unrelated_staged_item_preserves_pending_future_ref_warning(self) -> None:
+        with self.SessionLocal() as db:
+            conv, run, msg = self._seed_run_and_message(db, suffix="unrelated_rm")
+            plain = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                message_id=msg.id,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "items": [
+                        {
+                            "title": "鸡蛋",
+                            "quantity": 6,
+                            "unit": "个",
+                            "quantity_mode": "track_quantity",
+                            "reason": "",
+                        }
+                    ],
+                },
+                schema_version="shopping_list.v1",
+                source_tool_call_id="call-plain",
+                tool_name="shopping.create_draft",
+            )
+            pending_dep = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                message_id=msg.id,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list.v1",
+                    "items": [
+                        {
+                            "title": "海带",
+                            "ingredientId": "$ref:ing_future",
+                            "quantity": 1,
+                            "unit": "包",
+                            "quantity_mode": "track_quantity",
+                            "reason": "",
+                        }
+                    ],
+                },
+                schema_version="shopping_list.v1",
+                source_tool_call_id="call-pending",
+                tool_name="shopping.create_draft",
+                depends_on_refs=["ing_future"],
+            )
+            db.commit()
+            pending_draft = db.get(AITaskDraft, pending_dep["itemDraftId"])
+            assert pending_draft is not None
+            self.assertEqual(pending_draft.dry_run_status, "warning")
+
+            # Removing the unrelated non-producer item must NOT flip ing_future to missing_ref error
+            StagingChangesetService.remove_staged_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                run_id=run.id,
+                item_draft_id=plain["itemDraftId"],
+            )
+            db.commit()
+            db.refresh(pending_draft)
+            self.assertEqual(pending_draft.dry_run_status, "warning")
+            diags = pending_draft.dry_run_diagnostics or []
+            self.assertFalse(any(d.get("code") == "missing_ref" for d in diags))
+            self.assertTrue(any(d.get("code") == "unresolved_ref_pending" for d in diags))
+
+    def test_ever_had_active_changeset_persists_across_rejected_changeset_resume(self) -> None:
+        with self.SessionLocal() as db:
+            conv, run, _msg = self._seed_run_and_message(db, suffix="rejected_cs")
+            cs = AIRunChangeset(
+                id=create_id("ai_cs"),
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                status="rejected",
+                title="已拒绝方案",
+                summary="",
+                idempotency_key="cs-rejected-1",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(cs)
+            db.commit()
+            self.assertIsNone(
+                StagingChangesetService.summarize_active_changeset(
+                    db, family_id=self.family.id, run_id=run.id
+                )
+            )
+            reg = build_workspace_tool_registry()
+            tool_ctx = ToolContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+            )
+            ctx = SkillContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                conversation=[],
+                current_message="重做方案",
+                tool_executor=ToolExecutor(reg, tool_ctx),
+                active_changeset=None,
+            )
+            self.assertTrue(_context_ever_had_changeset(ctx))
+
+    def test_same_batch_stage_draft_immediately_unlocks_changeset_submit(self) -> None:
+        with self.SessionLocal() as db:
+            conv, run, msg = self._seed_run_and_message(db, suffix="same_batch")
+            reg = build_workspace_tool_registry()
+            manager = SkillInjectionManager(build_workspace_skill_registry())
+            tool_ctx = ToolContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+            )
+            ctx = SkillContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                assistant_message_id=msg.id,
+                conversation=[],
+                current_message="帮我加入购物清单",
+                tool_executor=ToolExecutor(reg, tool_ctx),
+            )
+            state = _make_state(active_skill_keys=["shopping_list"])
+            gateway = OrchestratorToolGateway(context=ctx, injection_manager=manager, state=state)
+            gateway.refresh_tools()
+            self.assertNotIn("changeset.submit", state.current_tool_names)
+
+            staged = gateway.call_tool(
+                "shopping.create_draft",
+                {
+                    "stageInChangeset": True,
+                    "draft": {
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list.v1",
+                        "items": [
+                            {
+                                "title": "牛奶",
+                                "quantity": 1,
+                                "unit": "盒",
+                                "quantity_mode": "track_quantity",
+                                "reason": "",
+                            }
+                        ],
+                    },
+                },
+                tool_call_id="call-stage-1",
+            )
+            self.assertIs(staged.get("staged"), True)
+            self.assertIn("changeset.submit", state.current_tool_names)
+            self.assertIn("changeset.update_item", state.current_tool_names)
+            self.assertIn("changeset.remove_item", state.current_tool_names)
+
+    def test_meal_ideas_empty_search_reads_tape_across_resume_and_invalidates_after_executed_draft(self) -> None:
+        with self.SessionLocal() as db:
+            conv, run, msg = self._seed_run_and_message(db, suffix="meal_ideas_tape")
+            db.add_all(
+                [
+                    AIRunTapeEntry(
+                        id=create_id("ai_tape"),
+                        family_id=self.family.id,
+                        conversation_id=conv.id,
+                        run_id=run.id,
+                        seq=1,
+                        step_index=1,
+                        entry_type="tool_result",
+                        role="tool",
+                        tool_name="food.search",
+                        tool_call_id="call-food-empty",
+                        content_json={"status": "completed", "output": {"items": [], "count": 0}},
+                        summary_text="0 项",
+                        is_offloadable=True,
+                        token_estimate=20,
+                    ),
+                    AIRunTapeEntry(
+                        id=create_id("ai_tape"),
+                        family_id=self.family.id,
+                        conversation_id=conv.id,
+                        run_id=run.id,
+                        seq=2,
+                        step_index=1,
+                        entry_type="tool_result",
+                        role="tool",
+                        tool_name="recipe.search",
+                        tool_call_id="call-recipe-empty",
+                        content_json={"status": "completed", "output": {"items": [], "count": 0}},
+                        summary_text="0 项",
+                        is_offloadable=True,
+                        token_estimate=20,
+                    ),
+                ]
+            )
+            db.commit()
+            ctx = ToolContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+            )
+            # Passes via cross-resume tape lookup without re-calling searches
+            _require_empty_library_searches(ctx)
+
+            # Once a food_profile draft executes in this run, the stale empty proof is invalidated
+            db.add(
+                AITaskDraft(
+                    id=create_id("ai_draft"),
+                    family_id=self.family.id,
+                    conversation_id=conv.id,
+                    message_id=msg.id,
+                    source_run_id=run.id,
+                    draft_type="food_profile",
+                    schema_version="food_profile.v1",
+                    payload={"draftType": "food_profile", "action": "create", "payload": {"name": "新菜"}},
+                    preview_summary="新增新菜",
+                    status="executed",
+                    payload_hash="hash-meal-ideas-1",
+                    idempotency_key="idem-meal-ideas-1",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
+            db.commit()
+            with self.assertRaises(ToolExecutionError) as exc_info:
+                _require_empty_library_searches(ctx)
+            self.assertEqual(exc_info.exception.code, "library_search_required")
 
     def test_workspace_read_tape_entry_accepts_tape_seq_alias(self) -> None:
         with self.SessionLocal() as db:

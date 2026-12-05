@@ -852,6 +852,25 @@ class StagingChangesetService:
     """Manages active per-run Staging Changesets and unified approval packaging."""
 
     @staticmethod
+    def has_any_changeset_for_run(
+        db: Session,
+        *,
+        family_id: str,
+        run_id: str,
+    ) -> bool:
+        return (
+            db.scalar(
+                select(AIRunChangeset.id)
+                .where(
+                    AIRunChangeset.family_id == family_id,
+                    AIRunChangeset.run_id == run_id,
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    @staticmethod
     def find_active_staging_changeset(
         db: Session,
         *,
@@ -1290,14 +1309,7 @@ class StagingChangesetService:
         target.selected_for_commit = False
         target.updated_by = user_id
         remaining = [d for d in drafts if d.id != target.id]
-        if remaining and (
-            removed_ref_key
-            or any(
-                bool(d.depends_on_refs)
-                or (isinstance(d.payload, dict) and has_payload_refs(d.payload))
-                for d in remaining
-            )
-        ):
+        if remaining and removed_ref_key:
             remaining_producers = {
                 d.temp_ref_key: d.draft_type
                 for d in remaining
@@ -1312,10 +1324,17 @@ class StagingChangesetService:
             }
             for item in remaining:
                 item_depends = list(item.depends_on_refs or [])
-                has_refs = isinstance(item.payload, dict) and has_payload_refs(item.payload)
-                if not item_depends and not has_refs:
-                    continue
-                if removed_ref_key and removed_ref_key not in item_depends and not has_refs:
+                payload_refs = (
+                    {
+                        occ.ref_key
+                        for occ in extract_payload_refs(item.draft_type, item.payload)
+                        if occ.ref_key
+                    }
+                    if isinstance(item.payload, dict)
+                    else set()
+                )
+                referenced_keys = set(item_depends) | payload_refs
+                if removed_ref_key not in referenced_keys:
                     continue
                 other_producers = {
                     k: v for k, v in remaining_producers.items() if k != item.temp_ref_key
@@ -1323,6 +1342,15 @@ class StagingChangesetService:
                 other_producer_payloads = {
                     k: v for k, v in remaining_producer_payloads.items() if k != item.temp_ref_key
                 }
+                previously_removed_keys = {
+                    str(d.get("targetId") or "").strip()
+                    for d in (item.dry_run_diagnostics or [])
+                    if isinstance(d, dict) and d.get("code") == "missing_ref" and str(d.get("targetId") or "").strip()
+                }
+                removed_keys_for_item = sorted(
+                    ((previously_removed_keys | {removed_ref_key}) & referenced_keys) - set(other_producers.keys())
+                )
+                removed_key_set = set(removed_keys_for_item)
                 dry_run = run_draft_dry_run(
                     db,
                     family_id=family_id,
@@ -1336,18 +1364,26 @@ class StagingChangesetService:
                     deferred_producers=other_producers,
                     deferred_producer_payloads=other_producer_payloads,
                 )
-                extra_diagnostics: list[dict[str, Any]] = []
-                for dep_key in item_depends:
-                    if dep_key not in other_producers:
-                        extra_diagnostics.append(
-                            _diagnostic(
-                                severity="error",
-                                code="missing_ref",
-                                message=f"前置依赖 tempRefKey「{dep_key}」已被移除，请更新或移除当前草稿项。",
-                                recovery_hint=f"重新暂存 tempRefKey=\"{dep_key}\" 或调用 changeset.update_item 更新当前项。",
-                            )
-                        )
-                all_diagnostics = [*dry_run.diagnostics, *extra_diagnostics]
+                filtered_dry_run_diagnostics = [
+                    d
+                    for d in dry_run.diagnostics
+                    if not (
+                        isinstance(d, dict)
+                        and d.get("code") == "unresolved_ref_pending"
+                        and str(d.get("targetId") or "").strip() in removed_key_set
+                    )
+                ]
+                extra_diagnostics = [
+                    _diagnostic(
+                        severity="error",
+                        code="missing_ref",
+                        message=f"前置依赖 tempRefKey「{dep_key}」已被移除，请更新或移除当前草稿项。",
+                        recovery_hint=f"重新暂存 tempRefKey=\"{dep_key}\" 或调用 changeset.update_item 更新当前项。",
+                        target_id=dep_key,
+                    )
+                    for dep_key in removed_keys_for_item
+                ]
+                all_diagnostics = [*filtered_dry_run_diagnostics, *extra_diagnostics]
                 next_status = (
                     "error"
                     if any(d.get("severity") == "error" for d in all_diagnostics)

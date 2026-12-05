@@ -189,7 +189,12 @@ class OrchestratorResultAssembler:
         }
 
     def budget_usage(self, state: OrchestratorRunState) -> dict[str, Any]:
-        used_tool_calls = len(state.historical_tool_signatures) + len(state.tool_signatures_this_call)
+        prior_tool_count = (
+            state.historical_tool_call_count
+            if state.historical_tool_call_count is not None
+            else len(state.historical_tool_signatures)
+        )
+        used_tool_calls = prior_tool_count + len(state.tool_signatures_this_call)
         max_tool_calls = state.budget_config.max_total_tool_calls_per_run
         return {
             "usedToolCalls": used_tool_calls,

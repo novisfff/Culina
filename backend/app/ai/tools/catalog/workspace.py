@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.ai.errors import ToolExecutionError
+from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
@@ -36,9 +37,12 @@ def workspace_read_artifact(context: ToolContext, payload: dict[str, Any]) -> di
     artifact_id = str(payload.get("id") or "").strip()
     kind = str(payload.get("kind") or "").strip()
     if not artifact_id:
-        raise ValueError("artifact id 不能为空")
+        raise ToolExecutionError("artifact id 不能为空", code=error_codes.TOOL_INPUT_VALIDATION_FAILED)
     if kind not in {"", "draft", "approval"}:
-        raise ValueError("artifact kind 只能是 draft 或 approval")
+        raise ToolExecutionError(
+            "artifact kind 只能是 draft 或 approval",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
 
     if kind in {"", "draft"}:
         draft = context.db.scalar(
@@ -166,18 +170,27 @@ WORKSPACE_READ_TAPE_ENTRY_OUTPUT = {
 def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_seq = payload.get("seq") if payload.get("seq") is not None else payload.get("tapeSeq")
     if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq < 1:
-        raise ValueError("tape seq 必须是大于 0 的整数（请传 `_offloaded: true` 指针中的 tapeSeq）")
+        raise ToolExecutionError(
+            "tape seq 必须是大于 0 的整数（请传 `_offloaded: true` 指针中的 tapeSeq）",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
     raw_offset = payload.get("offset")
     offset = 0
     if raw_offset is not None:
         if isinstance(raw_offset, bool) or not isinstance(raw_offset, int) or raw_offset < 0:
-            raise ValueError("offset 必须是大于等于 0 的整数")
+            raise ToolExecutionError(
+                "offset 必须是大于等于 0 的整数",
+                code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            )
         offset = raw_offset
     raw_max_chars = payload.get("maxChars")
     max_chars = 16000
     if raw_max_chars is not None:
         if isinstance(raw_max_chars, bool) or not isinstance(raw_max_chars, int):
-            raise ValueError("maxChars 必须是整数")
+            raise ToolExecutionError(
+                "maxChars 必须是整数",
+                code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            )
         max_chars = max(200, min(32000, raw_max_chars))
     if not context.run_id:
         raise ValueError("当前上下文缺少运行任务 ID，无法回读执行记录")

@@ -26,11 +26,12 @@ from app.ai.skills.base import SkillContext, SkillResult
 from app.ai.skills.registry import SkillRegistry
 from app.ai.skills.shared import model_name
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
+from app.ai.workflows.compact_context import is_draft_context_artifact
 from app.ai.workflows.orchestrator.completion import OrchestratorCompletionGuard
 from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.profiles import profile_state_value
 from app.ai.workflows.orchestrator.results import OrchestratorResultAssembler
-from app.ai.workflows.orchestrator.signatures import historical_tool_signatures
+from app.ai.workflows.orchestrator.signatures import historical_tool_call_count, historical_tool_signatures
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.streaming import (
     emit_reasoning_delta,
@@ -129,6 +130,11 @@ def _artifact_is_readable_draft_or_approval(artifact: Any) -> bool:
         for key in ("draftId", "sourceDraftId", "approvalId", "sourceApprovalId")
     ):
         return True
+    # `build_planner_conversation` serializes persisted `AITaskDraft` rows as
+    # `{"id": draft.id, "type": draft.draft_type, "version": ..., "status": ..., "payload": ...}`.
+    artifact_id = str(artifact.get("id") or "").strip()
+    if artifact_id and not artifact_id.startswith("in_run:") and is_draft_context_artifact(artifact):
+        return True
     return False
 
 
@@ -145,9 +151,45 @@ def _context_has_readable_artifacts(context: SkillContext) -> bool:
             continue
         if any(_artifact_is_readable_draft_or_approval(item) for item in (message.get("artifacts") or [])):
             return True
+        metadata = message.get("metadata")
+        if isinstance(metadata, dict):
+            for meta_key in ("draftIds", "approvalIds"):
+                values = metadata.get(meta_key)
+                if isinstance(values, list) and any(str(v or "").strip() for v in values):
+                    return True
         for part in message.get("parts") or []:
             if isinstance(part, dict) and str(part.get("type") or "") in {"draft", "approval_request"}:
                 return True
+    return False
+
+
+def _context_ever_had_changeset(context: SkillContext) -> bool:
+    if isinstance(context.active_changeset, dict) and str(context.active_changeset.get("changesetId") or "").strip():
+        return True
+    for artifact in context.current_run_artifacts or []:
+        if not isinstance(artifact, dict):
+            continue
+        if str(artifact.get("changesetId") or "").strip():
+            return True
+        artifact_type = str(artifact.get("type") or "").strip()
+        if artifact_type == "changeset_approval":
+            return True
+        if artifact_type == "tool_call":
+            sig = str(artifact.get("signature") or "").strip()
+            if sig.startswith("changeset."):
+                return True
+        payload = artifact.get("payload")
+        if isinstance(payload, dict) and str(payload.get("changesetId") or "").strip():
+            return True
+    if context.db is not None and context.family_id and context.run_id and hasattr(context.db, "scalar"):
+        from app.services.ai_operations.staging_changeset import StagingChangesetService
+
+        if StagingChangesetService.has_any_changeset_for_run(
+            context.db,
+            family_id=context.family_id,
+            run_id=context.run_id,
+        ):
+            return True
     return False
 
 
@@ -231,6 +273,7 @@ class WorkspaceOrchestratorAgent:
             message_id=message_id,
             part_id=part_id,
             historical_tool_signatures=historical_tool_signatures(context.current_run_artifacts),
+            historical_tool_call_count=historical_tool_call_count(context.current_run_artifacts),
             requires_terminal_output=requires_terminal_output,
             terminal_text_allowed=terminal_text_allowed,
             plan_state=dict(context.plan_state) if isinstance(context.plan_state, dict) else None,
@@ -239,10 +282,7 @@ class WorkspaceOrchestratorAgent:
                 if isinstance(context.active_changeset, dict)
                 else None
             ),
-            ever_had_active_changeset=bool(
-                isinstance(context.active_changeset, dict)
-                and str(context.active_changeset.get("changesetId") or "").strip()
-            ),
+            ever_had_active_changeset=_context_ever_had_changeset(context),
             active_changeset_summary=(
                 dict(context.active_changeset)
                 if isinstance(context.active_changeset, dict)
