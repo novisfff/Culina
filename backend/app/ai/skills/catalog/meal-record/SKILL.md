@@ -18,7 +18,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 
 ## 工作模式
 
-- `query`：使用 `meal_log.read_recent` 或 `meal_log.read_by_id` 查询真实记录，只摘要不生成草稿。
+- `query`：使用 `meal_log.read_recent`（可传 `ids=[...]` 精确读取）查询真实记录，只摘要不生成草稿。
 - `create`：食物、日期和餐别明确后生成新记录；`foods[].servings` 必须大于 0，未说明时默认 1 份。
 - 已发生的用餐可选联动成品库存，但必须由用户明确提出或在审批表单主动勾选 `deductStock=true`；默认始终为 `false`。
 - 只有 `readyMade`、`instant`、`packaged` Food 可联动库存；扣减项必须填写 Food 当前默认单位（`default_unit`）或其已配置的 `unit_conversions` 副单位作为 `stockUnit`，以及大于 0 的 `stockQuantity`（后端按实时库存批次 FEFO 扣减）。
@@ -31,7 +31,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 - 调用 `food.search` 匹配当前家庭真实 Food；`foods[].foodId` 必须来自工具结果，名称与 ID 对应。
 - 不得仅因 Food 出现在餐食记录中推断扣库存；“吃了”“记录一餐”本身不代表同意修改库存。
 - 联动库存前必须重新读取当前家庭 Food 的真实类型、库存数量和单位；不得使用历史摘要或模型自填的类型、数量、单位。
-- `participantUserIds`、`planItemId`（及关联计划时的整数 `expectedPlanItemRowVersion`）只来自真实上下文或 `meal_plan.read_existing` / `meal_plan.read_by_id` 工具结果，不从文字和历史摘要推断。
+- `participantUserIds`、`planItemId`（及关联计划时的整数 `expectedPlanItemRowVersion`）只来自真实上下文或 `meal_plan.read_existing`（可传 `ids=[...]` 精确读取）工具结果，不从文字和历史摘要推断。
 - 当前消息图片只有在用户明确要求作为本次用餐记录照片时，才把 `currentAttachments` 中真实 `mediaId` 写入 `mediaIds`；不得引用历史或跨家庭媒体。
 - 历史记录更新必须先读取详情；需要完整历史 artifact 时调用 `workspace.read_artifact`。
 - `update_composition` 必须提交完整最终 Food 列表，现有条目保留真实 `entryId`，新增条目不填 `entryId`；至少保留一个 Food，同一餐不能重复 Food。组成纠错只修改 MealLog，不补回、追加或重新计算历史库存，也不改变关联计划事实。

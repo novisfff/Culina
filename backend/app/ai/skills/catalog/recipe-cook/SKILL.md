@@ -27,7 +27,7 @@ description: 按已有菜谱实际做一次菜，预览缺料和库存扣减，�
 ## 前置条件
 
 - 先用 `recipe.search` 或 `recipe.read_by_id` 锁定唯一 `recipeId`；目标不存在或不唯一时不得生成执行草稿。
-- 只有用户明确要求关联计划时才调用 `meal_plan.read_existing`，并传入当前 `recipeId`，按需附带 `planDate`、`mealType`。
+- 只有用户明确要求关联计划时才调用 `meal_plan.read_existing`，并传入当前 `recipeId`，按需附带 `date`、`mealType`。
 - `planItemId` 只能来自本次按 `recipeId` 过滤后的返回项，不能来自历史摘要、旧草稿、未过滤列表或旧字段名。
 - 历史 artifact 只有摘要和 ID；需要完整内容时先调用 `workspace.read_artifact`。
 

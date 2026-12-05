@@ -511,11 +511,11 @@ class DryRunBenchmarkProvider(BaseChatProvider):
                 available = {definition.name for definition in tools()}
             existing = tool_handler(
                 "meal_plan.read_existing",
-                {"planDate": "2026-07-15", "mealType": "dinner"},
+                {"date": "2026-07-15", "mealType": "dinner"},
                 None,
                 "dry:c2:read",
             )
-            calls.append({"name": "meal_plan.read_existing", "args": {"planDate": "2026-07-15", "mealType": "dinner"}, "output": existing})
+            calls.append({"name": "meal_plan.read_existing", "args": {"date": "2026-07-15", "mealType": "dinner"}, "output": existing})
             items = existing.get("items") if isinstance(existing, dict) else []
             target = items[0] if items else {}
             update_args = {

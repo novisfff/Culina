@@ -212,16 +212,16 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
         }
         registry = build_workspace_tool_registry()
         read_tape_def = registry.get("workspace.read_tape_entry")
-        inv_read_def = registry.get("inventory.read_available_items")
+        inv_read_def = registry.get("inventory.read")
 
         provider = _ScriptedSingleTurn(
             [
                 # Step 1: huge read output (seq=2)
-                _tool_turn(("call_1", "inventory.read_available_items", {})),
+                _tool_turn(("call_1", "inventory.read", {"view": "available"})),
                 # Steps 2..4: small reads so step 1 ages beyond recent 4-step window by step 5
-                _tool_turn(("call_2", "inventory.read_available_items", {"small": True})),
-                _tool_turn(("call_3", "inventory.read_available_items", {"small": True})),
-                _tool_turn(("call_4", "inventory.read_available_items", {"small": True})),
+                _tool_turn(("call_2", "inventory.read", {"view": "available", "limit": 1})),
+                _tool_turn(("call_3", "inventory.read", {"view": "available", "limit": 1})),
+                _tool_turn(("call_4", "inventory.read", {"view": "available", "limit": 1})),
                 # Step 5: model sees call_1 offloaded as pointer and calls workspace.read_tape_entry(seq=2)
                 _tool_turn(("call_5", "workspace.read_tape_entry", {"seq": 2, "maxChars": 32000})),
                 _text_turn("已回读完整库存并整理完成。"),
@@ -229,8 +229,8 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
         )
 
         def _tool_handler(name: str, args: dict[str, Any], _pid=None, _cid=None) -> dict[str, Any]:
-            if name == "inventory.read_available_items":
-                if args.get("small"):
+            if name == "inventory.read":
+                if args.get("limit") == 1:
                     return {"items": [{"id": "small-1", "name": "葱"}]}
                 return huge_payload
             if name == "workspace.read_tape_entry":

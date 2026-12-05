@@ -1083,16 +1083,15 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
         inventory = build_workspace_skill_registry().get("inventory_analysis").manifest
         tool_names = {tool.name for tool in build_workspace_tool_registry().list()}
 
-        self.assertIn("purchasable.resolve_candidates", inventory.tools)
-        self.assertIn("shopping.read_pending", inventory.tools)
-        self.assertIn("shopping.read_by_id", inventory.tools)
+        self.assertIn("catalog.resolve", inventory.tools)
+        self.assertIn("shopping.read", inventory.tools)
         self.assertIn("food.read_by_id", inventory.tools)
         self.assertIn("inventory.create_intake_draft", inventory.tools)
         self.assertNotIn("inventory.resolve_intake_lines", inventory.tools)
         self.assertNotIn("inventory.preview_intake_candidates", inventory.tools)
         self.assertNotIn("inventory_intake_candidates", inventory.output_types)
         self.assertNotIn("inventory.preview_intake_candidates", inventory.completion_policy.terminal_tools)
-        self.assertIn("purchasable.resolve_candidates", inventory.completion_policy.followup_required_tools)
+        self.assertIn("catalog.resolve", inventory.completion_policy.followup_required_tools)
         self.assertIn("inventory_intake", inventory.draft_types)
         self.assertEqual(inventory.draft_contract["inventory_intake"]["schemaVersion"], "inventory_intake.v1")
         self.assertNotIn("inventory.resolve_intake_lines", tool_names)
@@ -1114,7 +1113,7 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
         self.assertNotIn("shopping_intake", shopping.draft_types)
         self.assertNotIn("inventory.preview_intake_candidates", skill_text)
         self.assertNotIn("shopping.preview_intake_candidates", skill_text)
-        self.assertIn("purchasable.resolve_candidates", skill_text)
+        self.assertIn('catalog.resolve(kind="purchasable"', skill_text)
         self.assertIn("inventory.create_intake_draft", skill_text)
         self.assertIn("九步合同", skill_text)
 
@@ -1141,34 +1140,27 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                 del system, user, message_handler, max_rounds
                 tool_handler("skill.inject", {"skills": ["inventory_analysis"], "reason": "小票入库"})
                 available = {tool.name for tool in tools()}
-                assert "shopping.read_pending" in available
-                assert "purchasable.resolve_candidates" in available
+                assert "shopping.read" in available
+                assert "catalog.resolve" in available
                 assert "inventory.create_intake_draft" in available
                 assert "inventory.preview_intake_candidates" not in available
                 assert "inventory.resolve_intake_lines" not in available
 
-                pending = tool_handler("shopping.read_pending", {"status": "pending", "limit": 50})
-                self.tool_calls.append(("shopping.read_pending", {"status": "pending"}))
+                pending = tool_handler("shopping.read", {"status": "pending", "limit": 50})
+                self.tool_calls.append(("shopping.read", {"status": "pending"}))
                 assert pending["count"] >= 1
 
                 resolve_payload = {
-                    "items": [
-                        {"clientKey": "receipt-tomato", "name": "番茄"},
-                        {"clientKey": "receipt-milk", "name": "牛奶"},
-                        {"clientKey": "receipt-bags", "name": "垃圾袋"},
-                    ]
+                    "kind": "purchasable",
+                    "names": ["番茄", "牛奶", "垃圾袋"],
                 }
-                resolved = tool_handler("purchasable.resolve_candidates", resolve_payload)
-                self.tool_calls.append(("purchasable.resolve_candidates", resolve_payload))
+                resolved = tool_handler("catalog.resolve", resolve_payload)
+                self.tool_calls.append(("catalog.resolve", resolve_payload))
                 assert len(resolved["results"]) == 3
-                assert {item["clientKey"] for item in resolved["results"]} == {
-                    "receipt-tomato",
-                    "receipt-milk",
-                    "receipt-bags",
-                }
+                assert [item["index"] for item in resolved["results"]] == [0, 1, 2]
 
                 tomato = next(item for item in pending["items"] if item["title"] == "番茄")
-                tomato_result = next(item for item in resolved["results"] if item["clientKey"] == "receipt-tomato")
+                tomato_result = resolved["results"][0]
                 assert tomato_result["status"] == "exact"
                 assert tomato_result["candidates"][0]["id"] == tomato["ingredientId"]
 
@@ -1246,11 +1238,11 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
             )
 
         self.assertIn(result["run"]["status"], {"waiting_approval", "completed"})
-        self.assertEqual([name for name, _ in provider.tool_calls[:2]], ["shopping.read_pending", "purchasable.resolve_candidates"])
-        self.assertEqual(provider.tool_calls[1][1]["items"][0]["clientKey"], "receipt-tomato")
-        self.assertEqual(len(provider.tool_calls[1][1]["items"]), 3)
+        self.assertEqual([name for name, _ in provider.tool_calls[:2]], ["shopping.read", "catalog.resolve"])
+        self.assertEqual(provider.tool_calls[1][1]["names"][0], "番茄")
+        self.assertEqual(len(provider.tool_calls[1][1]["names"]), 3)
         self.assertEqual(provider.tool_calls[2][0], "inventory.create_intake_draft")
-        self.assertEqual(len([name for name, _ in provider.tool_calls if name == "purchasable.resolve_candidates"]), 1)
+        self.assertEqual(len([name for name, _ in provider.tool_calls if name == "catalog.resolve"]), 1)
 
     def test_purchase_flow_joins_pending_and_candidate_by_real_target_id(self) -> None:
         with self.SessionLocal() as db:
@@ -1264,13 +1256,13 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                 quantity="4",
             )
             executor = self._executor(db)
-            pending = executor.call("shopping.read_pending", {"status": "pending", "limit": 50})
+            pending = executor.call("shopping.read", {"status": "pending", "limit": 50})
             resolved = executor.call(
-                "purchasable.resolve_candidates",
-                {"items": [{"clientKey": "source-tomato", "name": "番茄"}]},
+                "catalog.resolve",
+                {"kind": "purchasable", "names": ["番茄"]},
             )
             pending_item = next(row for row in pending["items"] if row["id"] == item.id)
-            exact = next(row for row in resolved["results"] if row["clientKey"] == "source-tomato")
+            exact = resolved["results"][0]
             self.assertEqual(exact["status"], "exact")
             self.assertEqual(exact["candidates"][0]["id"], pending_item["ingredientId"])
             self.assertEqual(pending_item["title"], "新鲜番茄")
@@ -1330,8 +1322,8 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                 tools()
                 # Gift/non-purchase: do not auto-use same-name pending.
                 resolved = tool_handler(
-                    "purchasable.resolve_candidates",
-                    {"items": [{"clientKey": "gift-tomato", "name": "番茄"}]},
+                    "catalog.resolve",
+                    {"kind": "purchasable", "names": ["番茄"]},
                 )
                 assert "error" not in resolved, resolved
                 exact = resolved["results"][0]
@@ -1395,11 +1387,11 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             food = self._ready_food(db, food_id="food-extra-milk", name="盒装牛奶")
             executor = self._executor(db)
-            pending = executor.call("shopping.read_pending", {"status": "pending", "limit": 50})
+            pending = executor.call("shopping.read", {"status": "pending", "limit": 50})
             self.assertEqual(pending["count"], 0)
             resolved = executor.call(
-                "purchasable.resolve_candidates",
-                {"items": [{"clientKey": "extra-milk", "name": "盒装牛奶"}]},
+                "catalog.resolve",
+                {"kind": "purchasable", "names": ["盒装牛奶"]},
             )
             exact = resolved["results"][0]
             self.assertEqual(exact["status"], "exact")
@@ -1469,15 +1461,11 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                 }
                 assert model_line_evidence["itemKind"] == "non_inventory"
                 resolve_payload = {
-                    "items": [
-                        {
-                            "clientKey": model_line_evidence["clientKey"],
-                            "name": model_line_evidence["name"],
-                        }
-                    ]
+                    "kind": "purchasable",
+                    "names": [model_line_evidence["name"]],
                 }
-                resolved = tool_handler("purchasable.resolve_candidates", resolve_payload)
-                self.tool_calls.append(("purchasable.resolve_candidates", resolve_payload))
+                resolved = tool_handler("catalog.resolve", resolve_payload)
+                self.tool_calls.append(("catalog.resolve", resolve_payload))
                 assert "error" not in resolved, resolved
                 exact = resolved["results"][0]
                 assert exact["status"] == "exact", exact
@@ -1538,11 +1526,10 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
         self.assertIn(result["run"]["status"], {"waiting_approval", "completed"})
         self.assertEqual(
             [name for name, _ in provider.tool_calls],
-            ["purchasable.resolve_candidates", "inventory.create_intake_draft"],
+            ["catalog.resolve", "inventory.create_intake_draft"],
         )
         resolve_payload = provider.tool_calls[0][1]
-        self.assertEqual(resolve_payload["items"][0]["clientKey"], "maybe-trash")
-        self.assertEqual(resolve_payload["items"][0]["name"], "番茄")
+        self.assertEqual(resolve_payload["names"][0], "番茄")
         self.assertIsNotNone(provider.created_draft)
         draft = provider.created_draft
         self.assertEqual(len(draft["items"]), 1)
@@ -1598,8 +1585,7 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                         model=self.model_name,
                     )
 
-                items = [{"clientKey": f"row-{index}", "name": "番茄"} for index in range(self.row_count)]
-                tool_handler("purchasable.resolve_candidates", {"items": items})
+                tool_handler("catalog.resolve", {"kind": "purchasable", "names": ["番茄"] * self.row_count})
                 self.resolve_calls += 1
                 # Only create a draft for a single resolved representative row in this infra case.
                 try:
@@ -1687,20 +1673,17 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                 del system, user, message_handler, max_rounds
                 tool_handler("skill.inject", {"skills": ["inventory_analysis"], "reason": "统一入库"})
                 tools()
-                pending = tool_handler("shopping.read_pending", {"status": "pending", "limit": 50})
+                pending = tool_handler("shopping.read", {"status": "pending", "limit": 50})
                 tomato = next(item for item in pending["items"] if item["title"] == "番茄")
                 resolved = tool_handler(
-                    "purchasable.resolve_candidates",
+                    "catalog.resolve",
                     {
-                        "items": [
-                            {"clientKey": "src-tomato", "name": "番茄"},
-                            {"clientKey": "src-beef", "name": "卤牛肉"},
-                            {"clientKey": "src-bags", "name": "垃圾袋"},
-                        ]
+                        "kind": "purchasable",
+                        "names": ["番茄", "卤牛肉", "垃圾袋"],
                     },
                 )
-                tomato_id = next(item for item in resolved["results"] if item["clientKey"] == "src-tomato")["candidates"][0]["id"]
-                beef_id = next(item for item in resolved["results"] if item["clientKey"] == "src-beef")["candidates"][0]["id"]
+                tomato_id = resolved["results"][0]["candidates"][0]["id"]
+                beef_id = resolved["results"][1]["candidates"][0]["id"]
                 draft_payload = {
                         "draft": {
                             "draftType": "inventory_intake",
@@ -2123,7 +2106,7 @@ def test_inventory_skill_owns_intake_and_shopping_skill_does_not() -> None:
     registry = build_workspace_skill_registry()
     inventory = registry.get("inventory_analysis").manifest
     shopping = registry.get("shopping_list").manifest
-    assert "purchasable.resolve_candidates" in inventory.tools
+    assert "catalog.resolve" in inventory.tools
     assert "inventory.resolve_intake_lines" not in inventory.tools
     assert "inventory.create_intake_draft" in inventory.tools
     assert inventory.draft_contract["inventory_intake"]["schemaVersion"] == "inventory_intake.v1"

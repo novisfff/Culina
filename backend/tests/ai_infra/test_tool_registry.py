@@ -90,12 +90,10 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     side_effect=fake_hybrid_search,
                 ):
                     output = executor.call(
-                        "ingredient.resolve_candidates",
+                        "catalog.resolve",
                         {
-                            "items": [
-                                {"clientKey": "one", "name": "蛋类候选"},
-                                {"clientKey": "many", "name": "早餐候选"},
-                            ]
+                            "kind": "ingredient",
+                            "names": ["蛋类候选", "早餐候选"],
                         },
                     )
 
@@ -228,29 +226,22 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 )
 
                 ingredient_result = executor.call(
-                    "ingredient.resolve_candidates",
+                    "catalog.resolve",
                     {
-                        "items": [
-                            {"clientKey": "tomato", "name": "番茄"},
-                            {"clientKey": "secret", "name": "其他家庭牛排"},
-                            {"clientKey": "missing", "name": "不存在食材"},
-                        ]
+                        "kind": "ingredient",
+                        "names": ["番茄", "其他家庭牛排", "不存在食材"],
                     },
                 )
                 purchasable_result = executor.call(
-                    "purchasable.resolve_candidates",
+                    "catalog.resolve",
                     {
-                        "items": [
-                            {"clientKey": "yogurt", "name": "原味酸奶"},
-                            {"clientKey": "tomato", "name": "番茄"},
-                            {"clientKey": "secret", "name": "其他家庭酸奶"},
-                        ]
+                        "kind": "purchasable",
+                        "names": ["原味酸奶", "番茄", "其他家庭酸奶"],
                     },
                 )
 
-                self.assertEqual(registry.get("ingredient.resolve_candidates").side_effect, "read")
-                self.assertEqual(registry.get("ingredient.resolve_candidates").draft_types, [])
-                self.assertEqual(registry.get("purchasable.resolve_candidates").side_effect, "read")
+                self.assertEqual(registry.get("catalog.resolve").side_effect, "read")
+                self.assertEqual(registry.get("catalog.resolve").draft_types, [])
                 self.assertEqual(ingredient_result["results"][0]["status"], "exact")
                 self.assertEqual(ingredient_result["results"][0]["candidates"][0]["id"], "ingredient-tomato")
                 self.assertEqual(ingredient_result["results"][1]["status"], "missing")
@@ -276,12 +267,10 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
 
                 with self.assertRaisesRegex(ValueError, "at most 30 items"):
                     executor.call(
-                        "ingredient.resolve_candidates",
+                        "catalog.resolve",
                         {
-                            "items": [
-                                {"clientKey": f"item-{index}", "name": f"食材 {index}"}
-                                for index in range(31)
-                            ]
+                            "kind": "ingredient",
+                            "names": [f"食材 {index}" for index in range(31)],
                         },
                     )
 
@@ -397,11 +386,11 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 )
-                output = executor.call("inventory.read_expiring_items", {"days": 7})
+                output = executor.call("inventory.read", {"view": "expiring", "days": 7})
                 records = executor.records()
 
             self.assertEqual(output["count"], 1)
-            self.assertEqual(records[0]["name"], "inventory.read_expiring_items")
+            self.assertEqual(records[0]["name"], "inventory.read")
             self.assertEqual(records[0]["permission"], "family:read")
             self.assertEqual(records[0]["side_effect"], "read")
             self.assertEqual(records[0]["status"], "completed")
@@ -524,13 +513,13 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 ).scoped(
-                    allowed_tools={"inventory.read_summary", "shopping.create_draft"},
+                    allowed_tools={"inventory.read", "shopping.create_draft"},
                     allowed_side_effects={"read"},
                 )
-                output = executor.call("inventory.read_summary", {})
+                output = executor.call("inventory.read", {"view": "summary"})
                 self.assertEqual(output["availableCount"], 1)
                 with self.assertRaises(PermissionError):
-                    executor.call("inventory.read_available_items", {"limit": 10})
+                    executor.call("food.search", {"limit": 10})
                 with self.assertRaises(PermissionError):
                     executor.call("shopping.create_draft", {"draft": {"items": [{"title": "鸡蛋"}]}})
 
@@ -580,7 +569,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     ),
                 )
                 with self.assertRaises(ValueError):
-                    executor.call("inventory.read_expiring_items", {"days": "七天"})
+                    executor.call("inventory.read", {"view": "expiring", "days": "七天"})
                 with self.assertRaises(ValueError):
                     executor.call("meal_plan.create_draft", {})
                 empty_draft_cases = [
@@ -1241,20 +1230,20 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             for tool in registry.list():
                 self.assertTrue(tool.display_name)
                 self.assertNotIn(".", tool.display_name)
-            expiring = registry.get("inventory.read_expiring_items")
-            self.assertEqual(expiring.display_name, "临期食材")
-            self.assertIn("days", expiring.input_schema["properties"])
-            self.assertEqual(expiring.output_schema["required"], ["queryFocus", "count", "items", "card"])
-            self.assertEqual(expiring.output_schema["properties"]["queryFocus"]["enum"], ["expiring"])
-            self.assertIn("ingredientId", expiring.output_schema["properties"]["items"]["items"]["properties"])
-            self.assertFalse(expiring.requires_followup)
-            self.assertTrue(expiring.terminal_output)
-            self.assertEqual(expiring.output_types, ["inventory_summary"])
-            self.assertTrue(expiring.followup_hint)
-            summary = registry.get("inventory.read_summary")
-            self.assertTrue(summary.terminal_output)
-            self.assertFalse(summary.requires_followup)
-            self.assertTrue(summary.followup_hint)
+            inv_read = registry.get("inventory.read")
+            self.assertEqual(inv_read.display_name, "家庭库存")
+            self.assertIn("days", inv_read.input_schema["properties"])
+            self.assertIn("view", inv_read.input_schema["properties"])
+            self.assertEqual(inv_read.output_schema["required"], ["queryFocus", "count", "items", "card"])
+            self.assertEqual(
+                inv_read.output_schema["properties"]["queryFocus"]["enum"],
+                ["overview", "available", "expiring", "expired", "low_stock"],
+            )
+            self.assertIn("ingredientId", inv_read.output_schema["properties"]["items"]["items"]["properties"])
+            self.assertFalse(inv_read.requires_followup)
+            self.assertTrue(inv_read.terminal_output)
+            self.assertEqual(inv_read.output_types, ["inventory_summary"])
+            self.assertTrue(inv_read.followup_hint)
             recommend_today = registry.get("meal_plan.recommend_today")
             self.assertTrue(recommend_today.terminal_output)
             self.assertFalse(recommend_today.requires_followup)
@@ -1279,19 +1268,17 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             self.assertTrue(ingredient_search.followup_hint)
             ingredient_read = registry.get("ingredient.read_by_id")
             self.assertTrue(ingredient_read.requires_followup)
-            shopping_pending = registry.get("shopping.read_pending")
-            self.assertIn("done", shopping_pending.output_schema["properties"]["items"]["items"]["properties"])
-            self.assertIn("已完成", shopping_pending.description)
+            shopping_read_def = registry.get("shopping.read")
+            self.assertIn("done", shopping_read_def.output_schema["properties"]["items"]["items"]["properties"])
+            self.assertIn("ids", shopping_read_def.input_schema["properties"])
             self.assertEqual(
-                shopping_pending.input_schema["properties"]["status"]["enum"],
-                ["pending", "completed", "all"],
+                shopping_read_def.input_schema["properties"]["status"]["enum"],
+                ["pending", "completed", "all", None],
             )
-            self.assertTrue(shopping_pending.requires_followup)
-            self.assertTrue(registry.get("shopping.read_by_id").requires_followup)
+            self.assertTrue(shopping_read_def.requires_followup)
             meal_plan_existing = registry.get("meal_plan.read_existing")
             self.assertIn("recipeId", meal_plan_existing.output_schema["properties"]["items"]["items"]["properties"])
             self.assertTrue(meal_plan_existing.requires_followup)
-            self.assertTrue(registry.get("meal_plan.read_by_id").requires_followup)
             recipe_search = registry.get("recipe.search")
             recipe_item_schema = recipe_search.output_schema["properties"]["items"]["items"]
             self.assertEqual(recipe_search.output_schema["required"], ["count", "hasMore", "items"])
@@ -1303,7 +1290,6 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             meal_log_recent = registry.get("meal_log.read_recent")
             self.assertIn("mealType", meal_log_recent.output_schema["properties"]["items"]["items"]["properties"])
             self.assertTrue(meal_log_recent.requires_followup)
-            self.assertTrue(registry.get("meal_log.read_by_id").requires_followup)
             self.assertTrue(registry.get("workspace.read_artifact").requires_followup)
             meal_plan_draft = registry.get("meal_plan.create_draft")
             self.assertEqual(meal_plan_draft.display_name, "餐食计划确认表单")
@@ -1369,7 +1355,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 )
 
                 found = executor.call(
-                    "shopping.read_pending",
+                    "shopping.read",
                     {"query": "番茄", "exact": True, "status": "completed"},
                 )
 
@@ -1413,7 +1399,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         stream_writer=stream_writer,
                     ),
                 )
-                executor.call("inventory.read_available_items", {"limit": 10})
+                executor.call("inventory.read", {"view": "available", "limit": 10})
                 executor.call(
                     "meal_plan.create_draft",
                     {
@@ -1427,9 +1413,9 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
 
             messages = [event["data"]["user_message"] for event in events]
             statuses = [event["data"]["status"] for event in events]
-            self.assertEqual(messages, ["调用「可用库存」", "已读取可用库存 1 项", "生成「餐食计划确认表单」", "生成「餐食计划确认表单」"])
+            self.assertEqual(messages, ["调用「家庭库存」", "已读取可用库存 1 项", "生成「餐食计划确认表单」", "生成「餐食计划确认表单」"])
             self.assertEqual(statuses, ["running", "completed", "running", "completed"])
-            self.assertNotIn("inventory.read_available_items", "\n".join(messages))
+            self.assertNotIn("inventory.read", "\n".join(messages))
 
         def test_meal_log_read_by_id_matches_tool_schema(self) -> None:
             with self.SessionLocal() as db:
@@ -1467,9 +1453,9 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 )
-                output = executor.call("meal_log.read_by_id", {"id": meal_log.id})
+                output = executor.call("meal_log.read_recent", {"ids": [meal_log.id]})
 
-            item = output["item"]
+            item = output["items"][0]
             self.assertEqual(item["id"], "meal-log-tool-read-target")
             self.assertEqual(item["mealType"], "dinner")
             self.assertEqual(item["foodEntries"][0]["foodId"], "food-tomato")
@@ -1542,9 +1528,9 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 )
-                output = executor.call("meal_plan.read_by_id", {"id": "food-plan-read-target"})
+                output = executor.call("meal_plan.read_existing", {"ids": ["food-plan-read-target"]})
 
-            item = output["item"]
+            item = output["items"][0]
             self.assertEqual(item["id"], "food-plan-read-target")
             self.assertEqual(item["date"], (date.today() + timedelta(days=1)).isoformat())
             self.assertEqual(item["mealType"], "dinner")
@@ -1580,9 +1566,9 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 )
-                output = executor.call("shopping.read_by_id", {"id": "shopping-read-target"})
+                output = executor.call("shopping.read", {"ids": ["shopping-read-target"]})
 
-            item = output["item"]
+            item = output["items"][0]
             self.assertEqual(item["id"], "shopping-read-target")
             self.assertEqual(item["title"], "牛奶")
             self.assertEqual(item["quantity"], 2.0)
@@ -1681,7 +1667,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 )
                 output = executor.call(
                     "meal_plan.read_existing",
-                    {"recipeId": recipe.id, "planDate": target_date.isoformat(), "mealType": "dinner", "limit": 20},
+                    {"recipeId": recipe.id, "date": target_date.isoformat(), "mealType": "dinner", "limit": 20},
                 )
 
             self.assertEqual(output["count"], 1)

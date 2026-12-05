@@ -889,11 +889,10 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
     ing_read_out = executor.call("ingredient.read_by_id", {"id": egg.id})
     assert ing_read_out["item"]["rowVersion"] == 2
 
-    # 3. meal_plan.read_existing & meal_plan.read_by_id
+    # 3. meal_plan.read_existing (supports ids lookup directly)
     plan_list_out = executor.call("meal_plan.read_existing", {"ids": [plan_item.id]})
     assert plan_list_out["items"][0]["rowVersion"] == 2
-    plan_read_out = executor.call("meal_plan.read_by_id", {"id": plan_item.id})
-    assert plan_read_out["item"]["rowVersion"] == 2
+    assert plan_list_out["missingIds"] == []
 
     # 4. recipe.search, recipe.read_by_id, recipe.preview_cook (with & without planItemId)
     recipe_search_out = executor.call("recipe.search", {"ids": [recipe.id]})
@@ -917,13 +916,12 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
     assert cook_preview_no_plan["recipe"]["rowVersion"] == 3
     assert cook_preview_no_plan["planItem"] is None
 
-    # 5. shopping.read_pending & shopping.read_by_id
-    shop_list_out = executor.call("shopping.read_pending", {"ids": [shopping_item.id]})
+    # 5. shopping.read (supports ids lookup directly)
+    shop_list_out = executor.call("shopping.read", {"ids": [shopping_item.id]})
     assert shop_list_out["items"][0]["rowVersion"] == 2
-    shop_read_out = executor.call("shopping.read_by_id", {"id": shopping_item.id})
-    assert shop_read_out["item"]["rowVersion"] == 2
+    assert shop_list_out["missingIds"] == []
 
-    # 6. inventory read tools (available / expiring / expired / low_stock / summary)
+    # 6. inventory.read views (available / expiring / expired / low_stock / summary)
     expected_inventory_versions = {
         expiring_batch.id: 3,
         f"ingredient:{expiring_batch.id}": 3,
@@ -936,39 +934,38 @@ def test_all_ai_read_tools_expose_integer_row_version_and_validate_schemas(db: S
         f"ingredient:{depleted_milk.id}": 3,
     }
     low_stock_seen_depleted = False
-    for tool_name, args in (
-        ("inventory.read_available_items", {"limit": 20}),
-        ("inventory.read_expiring_items", {"days": 7, "limit": 20}),
-        ("inventory.read_expired_items", {"limit": 20}),
-        ("inventory.read_low_stock_items", {"limit": 20}),
-        ("inventory.read_summary", {"days": 7}),
+    for view_name, args in (
+        ("available", {"view": "available", "limit": 20}),
+        ("expiring", {"view": "expiring", "days": 7, "limit": 20}),
+        ("expired", {"view": "expired", "limit": 20}),
+        ("low_stock", {"view": "low_stock", "limit": 20}),
+        ("summary", {"view": "summary", "days": 7}),
     ):
-        inv_out = executor.call(tool_name, args)
-        assert inv_out["items"], f"{tool_name} expected non-empty items"
+        inv_out = executor.call("inventory.read", args)
+        assert inv_out["items"], f"inventory.read({view_name}) expected non-empty items"
         for item in inv_out["items"]:
-            assert item["id"] in expected_inventory_versions, f"Unexpected item id {item['id']} in {tool_name}"
+            assert item["id"] in expected_inventory_versions, f"Unexpected item id {item['id']} in inventory.read({view_name})"
             assert item["rowVersion"] == expected_inventory_versions[item["id"]]
-            if tool_name == "inventory.read_low_stock_items" and item["id"] == f"ingredient:{depleted_milk.id}":
+            if view_name == "low_stock" and item["id"] == f"ingredient:{depleted_milk.id}":
                 low_stock_seen_depleted = True
     assert low_stock_seen_depleted
 
-    # 7. resolution tools
+    # 7. catalog.resolve
     ing_res_out = executor.call(
-        "ingredient.resolve_candidates",
-        {"items": [{"clientKey": "k1", "name": "鸡蛋"}]},
+        "catalog.resolve",
+        {"kind": "ingredient", "names": ["鸡蛋"]},
     )
     assert ing_res_out["results"][0]["candidates"][0]["rowVersion"] == 2
     purchasable_res_out = executor.call(
-        "purchasable.resolve_candidates",
-        {"items": [{"clientKey": "k2", "name": "冷冻饺子"}]},
+        "catalog.resolve",
+        {"kind": "purchasable", "names": ["冷冻饺子"]},
     )
     assert purchasable_res_out["results"][0]["candidates"][0]["rowVersion"] == 2
 
     # 8. meal_log parity check
     meal_recent_out = executor.call("meal_log.read_recent", {"ids": [meal_log.id]})
     assert meal_recent_out["items"][0]["rowVersion"] == 2
-    meal_read_out = executor.call("meal_log.read_by_id", {"id": meal_log.id})
-    assert meal_read_out["item"]["rowVersion"] == 2
+    assert meal_recent_out["missingIds"] == []
 
 
 def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) -> None:
@@ -1003,11 +1000,11 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         ),
     )
     purchasable_output = executor.call(
-        "purchasable.resolve_candidates",
-        {"items": [{"clientKey": "bread", "name": "全麦吐司"}]},
+        "catalog.resolve",
+        {"kind": "purchasable", "names": ["全麦吐司"]},
     )
     trusted = trusted_sources_from_tool_output(
-        tool_name="purchasable.resolve_candidates",
+        tool_name="catalog.resolve",
         tool_call_id="call-res-1",
         family_id="family-06a",
         output=purchasable_output,
@@ -1040,6 +1037,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         family_id="family-06a",
         trusted_sources=trusted,
         requirements=(requirement,),
+        draft_type="shopping_list",
     )
     assert "targetId" in echoed_validation.verified_fields
     assert echoed_validation.clarity == "explicit_context_resolved"
@@ -1064,6 +1062,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         family_id="family-06a",
         trusted_sources=trusted,
         requirements=(requirement,),
+        draft_type="shopping_list",
     )
     assert "targetId" in omitted_validation.verified_fields
     assert omitted_validation.normalized_evidence["resolutionSources"][0]["rowVersion"] == 2
@@ -1088,6 +1087,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         family_id="family-06a",
         trusted_sources=trusted,
         requirements=(requirement,),
+        draft_type="shopping_list",
     )
     assert "targetId" not in forged_validation.verified_fields
     assert "resolution_source_untrusted" in forged_validation.reason_codes

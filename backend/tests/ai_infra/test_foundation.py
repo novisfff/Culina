@@ -220,7 +220,6 @@ def _recipe_cook_policy_tool_registry() -> ToolRegistry:
     register_fake_tool("recipe.search", side_effect="read", handler=read_handler)
     register_fake_tool("recipe.read_by_id", side_effect="read", handler=read_handler)
     register_fake_tool("recipe.preview_cook", side_effect="read", handler=preview_handler)
-    register_fake_tool("recipe.batch_preview_cook", side_effect="read", handler=read_handler)
     register_fake_tool(
         "recipe.create_cook_draft",
         side_effect="draft",
@@ -228,7 +227,7 @@ def _recipe_cook_policy_tool_registry() -> ToolRegistry:
         requires_confirmation=True,
         draft_types=["recipe_cook"],
     )
-    register_fake_tool("inventory.read_available_items", side_effect="read", handler=read_handler)
+    register_fake_tool("inventory.read", side_effect="read", handler=read_handler)
     register_fake_tool("meal_plan.read_existing", side_effect="read", handler=read_handler)
     return registry
 
@@ -1035,7 +1034,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 )
-                output = executor.call("inventory.read_available_items", {"limit": 50})
+                output = executor.call("inventory.read", {"view": "available", "limit": 50})
             output_text = str(output)
             self.assertIn("番茄", output_text)
             self.assertNotIn("其他家庭牛排", output_text)
@@ -1114,7 +1113,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 tool_calls = [
                     {
                         "id": "call-bad-tool",
-                        "name": "inventory_read_available_items",
+                        "name": "inventory_read",
                         "args": {"limit": -1},
                     }
                 ]
@@ -1129,7 +1128,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client = MagicMock()
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk("我已根据错误调整处理。")]]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="s",
@@ -1175,7 +1174,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 tool_calls = [
                     {
                         "id": "call-read",
-                        "name": "inventory_read_available_items",
+                        "name": "inventory_read",
                         "args": {"limit": 5},
                     }
                 ]
@@ -1197,7 +1196,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 return [_openai_stream_chunk_from_test_chunk(TextChunk("我先基于已有结果总结。"))]
 
             provider, transport = make_transport_chat_provider(_handler, model_name="compatible-model")
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="s",
@@ -1224,7 +1223,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client = MagicMock()
             stream_client.stream.return_value = [EmptyChunk()]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="s",
@@ -1245,14 +1244,14 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     {
                         "index": 0,
                         "id": "call-bad-tool",
-                        "name": "inventory_read_available_items",
+                        "name": "inventory_read",
                         "args": "",
                     }
                 ]
                 tool_calls = [
                     {
                         "id": "call-bad-tool",
-                        "name": "inventory_read_available_items",
+                        "name": "inventory_read",
                         "args": {"limit": -1},
                     }
                 ]
@@ -1267,7 +1266,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client = MagicMock()
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk("我已换一种方式处理。")]]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             previews: list[tuple[str, str, str]] = []
             handler_event_ids: list[str | None] = []
 
@@ -1289,7 +1288,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "我已换一种方式处理。")
-            self.assertEqual(previews, [("inventory.read_available_items", "0", "running")])
+            self.assertEqual(previews, [("inventory.read", "0", "running")])
             self.assertEqual(handler_event_ids, ["event-0"])
             second_messages = stream_client.stream.call_args_list[1].args[0]
             tool_message = next(message for message in second_messages if isinstance(message, dict) and message.get("role") == "tool")
@@ -1301,7 +1300,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 tool_calls = [
                     {
                         "id": "call-read",
-                        "name": "inventory_read_available_items",
+                        "name": "inventory_read",
                         "args": {"limit": 10},
                     }
                 ]
@@ -1316,7 +1315,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client = MagicMock()
             stream_client.stream.side_effect = [[ToolCallChunk()], [TextChunk("读取完成。")]]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="s",
@@ -1418,13 +1417,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client = MagicMock()
             stream_client.stream.side_effect = [
                 [
-                    StreamChunk([{"index": 0, "id": "call-read-items", "name": "inventory_read_available_items", "args": ""}]),
+                    StreamChunk([{"index": 0, "id": "call-read-items", "name": "inventory_read", "args": ""}]),
                     StreamChunk([{"index": 0, "args": "{\"limit\": 50}"}]),
                 ],
                 [TextChunk("读取完成")],
             ]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             previews: list[tuple[str, str, str]] = []
             handler_event_ids: list[str | None] = []
 
@@ -1434,7 +1433,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             def tool_handler(name: str, payload: dict[str, Any], progress_event_id: str | None = None) -> dict[str, Any]:
                 handler_event_ids.append(progress_event_id)
-                self.assertEqual(name, "inventory.read_available_items")
+                self.assertEqual(name, "inventory.read")
                 self.assertEqual(payload, {"limit": 50})
                 return {"items": []}
 
@@ -1447,7 +1446,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(result.status, "completed")
-            self.assertEqual(previews, [("inventory.read_available_items", "0", "running")])
+            self.assertEqual(previews, [("inventory.read", "0", "running")])
             self.assertEqual(handler_event_ids, ["event-0"])
 
         def test_openai_compatible_provider_marks_preview_failed_without_final_tool_call(self) -> None:
@@ -1473,7 +1472,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                             {
                                 "index": 0,
                                 "id": "call-read-items",
-                                "name": "inventory_read_available_items",
+                                "name": "inventory_read",
                                 "args": "{\"limit\": 50}",
                             }
                         ]
@@ -1482,7 +1481,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 [TextChunk("我会先查看库存。")],
             ]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             previews: list[tuple[str, str, str]] = []
             handled: list[tuple[str, dict[str, Any]]] = []
 
@@ -1500,8 +1499,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "我会先查看库存。")
-            self.assertEqual(handled, [("inventory.read_available_items", {"limit": 50})])
-            self.assertEqual(previews, [("inventory.read_available_items", "0", "running")])
+            self.assertEqual(handled, [("inventory.read", {"limit": 50})])
+            self.assertEqual(previews, [("inventory.read", "0", "running")])
 
         def test_openai_compatible_provider_flushes_final_text_before_tool_execution(self) -> None:
             class AggregateChunk:
@@ -1523,12 +1522,12 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client.stream.side_effect = [
                 [
                     AggregateChunk(final_content="我先看一下库存，再继续整理建议。"),
-                    AggregateChunk(chunks=[{"index": 0, "id": "call-read-items", "name": "inventory_read_available_items", "args": "{\"limit\": 50}"}]),
+                    AggregateChunk(chunks=[{"index": 0, "id": "call-read-items", "name": "inventory_read", "args": "{\"limit\": 50}"}]),
                 ],
                 [TextChunk("整理完成。")],
             ]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             order: list[str] = []
 
             def message_handler(delta: str) -> None:
@@ -1553,7 +1552,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 order,
                 [
                     "text:我先看一下库存，再继续整理建议。",
-                    "tool:inventory.read_available_items",
+                    "tool:inventory.read",
                     "text:整理完成。",
                 ],
             )
@@ -1565,7 +1564,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 tool_calls = [
                     {
                         "id": "call-read-items",
-                        "name": "inventory_read_available_items",
+                        "name": "inventory_read",
                         "args": {"limit": 50},
                     }
                 ]
@@ -1577,7 +1576,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 RuntimeError("incomplete chunked read"),
             ]
             provider = _make_stream_chat_provider(stream_client)
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="s",
@@ -1588,7 +1587,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "failed")
             self.assertIn("incomplete chunked read", result.error or "")
-            self.assertEqual(result.tool_calls, [{"id": "call-read-items", "name": "inventory.read_available_items", "args": {"limit": 50}}])
+            self.assertEqual(result.tool_calls, [{"id": "call-read-items", "name": "inventory.read", "args": {"limit": 50}}])
             self.assertEqual(stream_client.stream.call_count, 2)
 
         def test_openai_compatible_provider_continues_after_card_tool_output_for_summary(self) -> None:
@@ -1733,7 +1732,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 model_name="compatible-model",
                 prompt_cache_enabled=True,
             )
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             model_tools = [provider._tool_definition_to_model_tool(tool)]
 
             first = provider._chat_completions_cache_request_options(
@@ -1797,7 +1796,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 supports_vision=True,
             )
             deltas: list[str] = []
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="system prompt",
@@ -1826,7 +1825,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(request["input"][2]["content"][1]["type"], "input_image")
             self.assertNotIn("input_image", str(request["input"][1]["content"]))
             self.assertEqual(request["tools"][0]["type"], "function")
-            self.assertEqual(request["tools"][0]["name"], "inventory_read_available_items")
+            self.assertEqual(request["tools"][0]["name"], "inventory_read")
             self.assertFalse(request["tools"][0]["strict"])
 
         def test_openai_responses_prompt_cache_key_excludes_runtime_user_text(self) -> None:
@@ -1834,7 +1833,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 model_name="gpt-5-mini",
                 supports_vision=False,
             )
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             model_tools = [provider._tool_definition_to_model_tool(tool)]
 
             first = provider._responses_cache_request_options(
@@ -1862,7 +1861,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             function_call = {
                 "type": "function_call",
                 "call_id": "call-read-items",
-                "name": "inventory_read_available_items",
+                "name": "inventory_read",
                 "arguments": "{\"limit\": 5}",
                 "status": "completed",
             }
@@ -1882,7 +1881,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ]
 
             provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             handled: list[tuple[str, dict[str, Any]]] = []
 
             def tool_handler(name: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1898,7 +1897,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.text, "库存读取完成。")
-            self.assertEqual(handled, [("inventory.read_available_items", {"limit": 5})])
+            self.assertEqual(handled, [("inventory.read", {"limit": 5})])
             self.assertEqual(len(transport.requests), 2)
             second_input = transport.requests[1]["input"]
             self.assertIn(function_call, second_input)
@@ -1910,7 +1909,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             function_call = {
                 "type": "function_call",
                 "call_id": "call-auto-draft",
-                "name": "inventory_read_available_items",
+                "name": "inventory_read",
                 "arguments": "{\"limit\": 5}",
                 "status": "completed",
             }
@@ -1922,7 +1921,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ],
                 model_name="gpt-5-mini",
             )
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             control_flow = AutoExecutionBlockRequired(
                 error_code="draft_terminalization_failed",
                 message="自动执行结果未能安全保存，已停止继续重试",
@@ -1943,7 +1942,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             function_call = {
                 "type": "function_call",
                 "call_id": "call-read-items",
-                "name": "inventory_read_available_items",
+                "name": "inventory_read",
                 "arguments": "{\"limit\": 5}",
                 "status": "completed",
             }
@@ -1963,7 +1962,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ]
 
             provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
 
             result = provider.generate_with_tools(
                 system="system prompt",
@@ -1983,13 +1982,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
         def test_openai_responses_provider_preserves_same_name_tool_calls_without_ids(self) -> None:
             first_call = {
                 "type": "function_call",
-                "name": "inventory_read_available_items",
+                "name": "inventory_read",
                 "arguments": "{\"limit\": 1}",
                 "status": "completed",
             }
             second_call = {
                 "type": "function_call",
-                "name": "inventory_read_available_items",
+                "name": "inventory_read",
                 "arguments": "{\"limit\": 2}",
                 "status": "completed",
             }
@@ -2010,7 +2009,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ]
 
             provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
-            tool = build_workspace_tool_registry().get("inventory.read_available_items")
+            tool = build_workspace_tool_registry().get("inventory.read")
             handled: list[tuple[str, dict[str, Any]]] = []
 
             def tool_handler(name: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2029,8 +2028,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(
                 handled,
                 [
-                    ("inventory.read_available_items", {"limit": 1}),
-                    ("inventory.read_available_items", {"limit": 2}),
+                    ("inventory.read", {"limit": 1}),
+                    ("inventory.read", {"limit": 2}),
                 ],
             )
             second_input = transport.requests[1]["input"]
@@ -2209,7 +2208,10 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertEqual(provider.skill_inject_max_items_by_call, [8, 8])
             self.assertIn("meal_plan.create_draft", provider.tool_names_by_call[1])
             self.assertIn("shopping.create_draft", provider.tool_names_by_call[1])
-            self.assertIn("script.validate_meal_plan", provider.tool_names_by_call[1])
+            self.assertIn("inventory.read", provider.tool_names_by_call[1])
+            self.assertIn("shopping.read", provider.tool_names_by_call[1])
+            self.assertIn("catalog.resolve", provider.tool_names_by_call[1])
+            self.assertNotIn("script.validate_meal_plan", provider.tool_names_by_call[1])
             self.assertNotIn("script.suggest_items_from_sources", provider.tool_names_by_call[1])
             self.assertEqual(result.context_summary["orchestrator"]["profileKey"], "main_workspace")
             self.assertEqual(result.context_summary["orchestrator"]["responseStyle"], "markdown_friendly")
@@ -3460,10 +3462,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertFalse(injected_completion_policy["requiresTerminalOutput"])
             self.assertTrue(injected_completion_policy["terminalTextAllowed"])
             self.assertEqual(injected_completion_policy["terminalTools"], {})
-            self.assertEqual(
-                injected_completion_policy["followupRequiredTools"]["script.lint_recipe_draft"],
-                "菜谱草稿 lint 后必须继续修正草稿、请求补充信息，或调用 recipe.create_draft。",
-            )
+            self.assertNotIn("script.lint_recipe_draft", injected_completion_policy["followupRequiredTools"])
+            self.assertIn("catalog.resolve", injected_completion_policy["followupRequiredTools"])
             self.assertIn("ingredient.search", injected_completion_policy["followupRequiredTools"])
             initial_metadata = prompt_contract_metadata(provider.systems[0])
             self.assertEqual(initial_metadata["profileKey"], "main_workspace")
@@ -4254,37 +4254,93 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     del system, user, max_rounds
                     tool_handler("skill.inject", {"skills": ["recipe_draft"], "reason": "需要整理菜谱草稿"})
                     current_tools = {definition.name: definition for definition in tools()}
-                    self.script_definition = current_tools["script.lint_recipe_draft"]
+                    self.script_definition = current_tools["script.fixture_lint"]
                     text = "已准备好检查菜谱草稿。"
                     if message_handler is not None:
                         message_handler(text)
                     return ChatProviderResult(text=text, status="completed", model=self.model_name)
 
-            provider = ScriptPolicyProvider()
-            result = WorkspaceOrchestratorAgent(
-                provider=provider,
-                skill_registry=build_workspace_skill_registry(),
-            ).run(
-                SkillContext(
-                    db=MagicMock(),
-                    family_id=self.family.id,
-                    user_id=self.user.id,
-                    conversation_id="conversation-script-policy",
-                    run_id="run-script-policy",
-                    conversation=[{"id": "message-1", "role": "user", "content": "整理菜谱草稿", "artifacts": []}],
-                    current_message="整理菜谱草稿",
-                    tool_executor=ToolExecutor(
-                        build_workspace_tool_registry(),
-                        ToolContext(
-                            db=MagicMock(),
-                            family_id=self.family.id,
-                            user_id=self.user.id,
-                            conversation_id="conversation-script-policy",
-                            run_id="run-script-policy",
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                skill_dir = Path(tmp_dir) / "recipe-draft"
+                (skill_dir / "scripts").mkdir(parents=True)
+                (skill_dir / "SKILL.md").write_text(
+                    "---\n"
+                    "name: recipe-draft\n"
+                    "description: Fixture recipe draft skill for completion policy test.\n"
+                    "---\n"
+                    "# Fixture Recipe Draft\n",
+                    encoding="utf-8",
+                )
+                (skill_dir / "scripts" / "fixture_lint.py").write_text(
+                    '"""Fixture script for completion policy test."""\n'
+                    "def fixture_lint(title: str) -> dict[str, bool]:\n"
+                    '    """Check fixture recipe draft title."""\n'
+                    "    return {'ok': bool(title)}\n",
+                    encoding="utf-8",
+                )
+                (skill_dir / "skill.yaml").write_text(
+                    "version: 3\n"
+                    "key: recipe_draft\n"
+                    "display_name: 菜谱整理\n"
+                    "intent: recipe_draft\n"
+                    "agent_key: recipe_draft_agent\n"
+                    "approval_policy: draft_then_confirm\n"
+                    "routing:\n"
+                    "  modes: [query, create]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
+                    "allowed_tools:\n"
+                    "- recipe.create_draft\n"
+                    "script_files:\n"
+                    "- scripts/fixture_lint.py\n"
+                    "draft_types:\n"
+                    "- recipe\n"
+                    "draft_contract:\n"
+                    "  recipe:\n"
+                    "    schema_version: recipe.v1\n"
+                    "    approval_config_key: recipe\n"
+                    "    commit_handler_key: recipe\n"
+                    "completion_policy:\n"
+                    "  followup_required_tools:\n"
+                    "    script.fixture_lint: 菜谱草稿 lint 后必须继续修正草稿、请求补充信息，或调用 recipe.create_draft。\n",
+                    encoding="utf-8",
+                )
+                fixture_registry = SkillRegistry()
+                for skill in SkillDirectoryLoader(
+                    Path(tmp_dir),
+                    tool_registry=build_workspace_tool_registry(),
+                ).load():
+                    fixture_registry.register(skill)
+
+                provider = ScriptPolicyProvider()
+                result = WorkspaceOrchestratorAgent(
+                    provider=provider,
+                    skill_registry=fixture_registry,
+                ).run(
+                    SkillContext(
+                        db=MagicMock(),
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conversation-script-policy",
+                        run_id="run-script-policy",
+                        conversation=[{"id": "message-1", "role": "user", "content": "整理菜谱草稿", "artifacts": []}],
+                        current_message="整理菜谱草稿",
+                        tool_executor=ToolExecutor(
+                            build_workspace_tool_registry(),
+                            ToolContext(
+                                db=MagicMock(),
+                                family_id=self.family.id,
+                                user_id=self.user.id,
+                                conversation_id="conversation-script-policy",
+                                run_id="run-script-policy",
+                            ),
                         ),
                     ),
-                ),
-            )
+                )
 
             self.assertEqual(result.status, "completed")
             self.assertIsNotNone(provider.script_definition)
@@ -4301,8 +4357,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 model_name = "catalog-policy-model"
 
                 def __init__(self) -> None:
-                    self.summary_definition: ToolDefinition | None = None
-                    self.available_definition: ToolDefinition | None = None
+                    self.inventory_read_definition: ToolDefinition | None = None
                     self.ingredient_search_definition: ToolDefinition | None = None
                     self.artifact_definition: ToolDefinition | None = None
 
@@ -4322,8 +4377,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     del system, user, max_rounds
                     tool_handler("skill.inject", {"skills": ["inventory_analysis"], "reason": "需要查看库存"})
                     current_tools = {definition.name: definition for definition in tools()}
-                    self.summary_definition = current_tools["inventory.read_summary"]
-                    self.available_definition = current_tools["inventory.read_available_items"]
+                    self.inventory_read_definition = current_tools["inventory.read"]
                     self.ingredient_search_definition = current_tools["ingredient.search"]
                     self.artifact_definition = current_tools["workspace.read_artifact"]
                     text = "已准备好库存能力。"
@@ -4365,21 +4419,17 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(result.status, "completed")
-            self.assertIsNotNone(provider.summary_definition)
-            self.assertIsNotNone(provider.available_definition)
+            self.assertIsNotNone(provider.inventory_read_definition)
             self.assertIsNotNone(provider.ingredient_search_definition)
             self.assertIsNotNone(provider.artifact_definition)
-            assert provider.summary_definition is not None
-            assert provider.available_definition is not None
+            assert provider.inventory_read_definition is not None
             assert provider.ingredient_search_definition is not None
             assert provider.artifact_definition is not None
-            self.assertTrue(provider.summary_definition.terminal_output)
-            self.assertEqual(provider.summary_definition.followup_hint, "库存概览卡可作为库存查询的终态输出。")
-            self.assertFalse(provider.available_definition.requires_followup)
-            self.assertTrue(provider.available_definition.terminal_output)
+            self.assertFalse(provider.inventory_read_definition.requires_followup)
+            self.assertTrue(provider.inventory_read_definition.terminal_output)
             self.assertEqual(
-                provider.available_definition.followup_hint,
-                "可用库存卡可作为库存查询的终态输出。",
+                provider.inventory_read_definition.followup_hint,
+                "库存结果卡（summary/available/expiring/expired/low_stock）可作为库存查询的终态输出。",
             )
             self.assertTrue(provider.ingredient_search_definition.requires_followup)
             self.assertFalse(provider.ingredient_search_definition.terminal_output)
@@ -4399,7 +4449,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
                 def __init__(self, skill_order: list[str]) -> None:
                     self.skill_order = skill_order
-                    self.available_definition: ToolDefinition | None = None
+                    self.inventory_read_definition: ToolDefinition | None = None
 
                 def generate(self, *, system: str, user: str) -> ChatProviderResult:
                     raise AssertionError("orchestrator should use generate_with_tools")
@@ -4420,8 +4470,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                         {"skills": self.skill_order, "reason": "先读库存再安排餐食"},
                     )
                     current_tools = {definition.name: definition for definition in tools()}
-                    self.available_definition = current_tools["inventory.read_available_items"]
-                    tool_handler("inventory.read_available_items", {"limit": 20})
+                    self.inventory_read_definition = current_tools["inventory.read"]
+                    tool_handler("inventory.read", {"view": "available", "limit": 20})
                     text = "我已经读取库存，接下来可以继续安排餐食。"
                     if message_handler is not None:
                         message_handler(text)
@@ -4463,13 +4513,13 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
                     self.assertEqual(result.status, "completed")
                     self.assertEqual(result.cards, [])
-                    self.assertIsNotNone(provider.available_definition)
-                    assert provider.available_definition is not None
-                    self.assertTrue(provider.available_definition.requires_followup)
-                    self.assertFalse(provider.available_definition.terminal_output)
+                    self.assertIsNotNone(provider.inventory_read_definition)
+                    assert provider.inventory_read_definition is not None
+                    self.assertTrue(provider.inventory_read_definition.requires_followup)
+                    self.assertFalse(provider.inventory_read_definition.terminal_output)
                     self.assertEqual(
-                        provider.available_definition.followup_hint,
-                        "可用库存读取后必须说明可安排方向、请求补充信息，或生成推荐/计划草稿。",
+                        provider.inventory_read_definition.followup_hint,
+                        "库存读取（available/expiring 等视图）后必须说明计划影响或可安排方向、请求补充信息，或生成推荐/计划草稿。",
                     )
 
         def test_catalog_completion_policy_applies_to_business_read_tools(self) -> None:

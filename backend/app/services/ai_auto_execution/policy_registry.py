@@ -237,6 +237,7 @@ class AutoExecutionPolicyRegistry:
             family_id=family_id,
             requirements=requirements,
             trusted_sources=trusted_resolution_sources,
+            draft_type=draft_type,
         )
         context = AutoExecutionPolicyContext(
             db=db,

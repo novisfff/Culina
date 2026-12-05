@@ -284,7 +284,8 @@ class RecipeShortageShoppingProvider(BaseChatProvider):
             tool_handler("skill.inject", {"skills": ["shopping_list"], "reason": "生成缺料购物建议"})
             available = {tool.name for tool in (tools() if callable(tools) else tools)}
             assert "shopping.create_draft" in available
-            pending = tool_handler("shopping.read_pending", {"limit": 50})
+            pending = tool_handler("shopping.read", {"limit": 50})
+            assert "error" not in pending, pending
             pending_ids = {
                 item.get("ingredientId")
                 for item in pending.get("items") or []
@@ -362,13 +363,13 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             tool_names = {tool.name for tool in registry.list()}
             self.assertNotIn("inventory.preview_intake_candidates", tool_names)
             self.assertNotIn("shopping.preview_intake_candidates", tool_names)
-            self.assertIn("purchasable.resolve_candidates", tool_names)
+            self.assertIn("catalog.resolve", tool_names)
             self.assertIn("inventory.create_intake_draft", tool_names)
 
             before_count = db.scalar(select(func.count()).select_from(InventoryItem))
             resolved = executor.call(
-                "purchasable.resolve_candidates",
-                {"items": [{"clientKey": "receipt-tomato", "name": "番茄"}]},
+                "catalog.resolve",
+                {"kind": "purchasable", "names": ["番茄"]},
             )
             self.assertEqual(resolved["results"][0]["status"], "exact")
             self.assertEqual(resolved["results"][0]["candidates"][0]["id"], "ingredient-tomato")

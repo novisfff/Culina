@@ -382,8 +382,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 self.assertEqual(run.context_summary["routing"]["skills"], ["meal_plan"])
                 self.assertEqual(run.context_summary["inventoryItemCount"], 1)
                 tool_names = [item["name"] for item in run.tool_calls]
-                self.assertIn("inventory.read_available_items", tool_names)
-                self.assertIn("inventory.read_expiring_items", tool_names)
+                self.assertIn("inventory.read", tool_names)
                 self.assertIn("food.search", tool_names)
                 self.assertIn("meal_log.read_recent", tool_names)
                 self.assertIn("recipe.search", tool_names)

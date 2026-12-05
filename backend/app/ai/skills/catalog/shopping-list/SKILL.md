@@ -21,16 +21,16 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 
 ## 工作模式
 
-- `query`：调用 `shopping.read_pending`；默认 `status=pending`，查询已完成项目使用 `status=completed`，同时查看两类时使用 `status=all`。
-- `create`：先用 `purchasable.resolve_candidates` 解析采购对象，再读取待买项和库存并去重。“低库存”“需要补货”“把库存不足的加入清单”必须调用 `inventory.read_low_stock_items`，因为它包含少量剩余和已经归零但配置了阈值的食材。
-- `update/delete/restore`：先读取真实购物项，草稿携带 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`）。恢复待买按名称调用 `shopping.read_pending(status=completed)`，再生成 `set_done(done=false)`。
+- `query`：调用 `shopping.read`；默认 `status=pending`，查询已完成项目使用 `status=completed`，同时查看两类时使用 `status=all`。
+- `create`：先用 `catalog.resolve(kind="purchasable", names=[...])` 解析采购对象，再读取待买项和库存并去重。“低库存”“需要补货”“把库存不足的加入清单”必须调用 `inventory.read(view="low_stock")`，因为它包含少量剩余和已经归零但配置了阈值的食材。
+- `update/delete/restore`：先读取真实购物项（支持 `shopping.read(ids=[...])`），草稿携带 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`）。恢复待买按名称调用 `shopping.read(status="completed")`，再生成 `set_done(done=false)`。
 - `shopping.create_draft` 不得生成 `set_done(done=true)`；Tool 会拒绝并要求改由 `inventory_analysis` 处理。
 - `quantityMode` 只能是 `track_quantity` 或 `not_track_quantity`。presence-only 采购不硬填精确数量。
 
 ### 采购完成与入库
 
 - 用户说“这些买到了”“按小票入库”“完成并入库”“朋友送的入库”，或“实际只买了 / 剩下继续待买”的部分采购时，不要继续本 Skill 的草稿；路由或注入 `inventory_analysis`。
-- 只有“这些都买到了”但没有小票、卡片选择、artifact 或明确列名时，可先调用 `shopping.read_pending` 帮助用户看清待买项，再用 `human.request_input` 让用户多选；不能默认选择当前家庭全部 pending 项。
+- 只有“这些都买到了”但没有小票、卡片选择、artifact 或明确列名时，可先调用 `shopping.read` 帮助用户看清待买项，再用 `human.request_input` 让用户多选；不能默认选择当前家庭全部 pending 项。
 - 正式匹配、单位处理、忽略行和统一入库草稿都由 `inventory_analysis` 使用既有读工具与 `inventory.create_intake_draft` 完成。
 
 ## 前置条件
@@ -40,14 +40,14 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 
 ## 候选处理
 
-- `purchasable.resolve_candidates` 的 `exact` 可直接绑定；`candidate` / `ambiguous` 必须请求选择。需要进入食材/库存管理的缺失食材走 `missing_ingredient`，缺失 ready-like Food 走 `missing_ready_food`；若是非库存日用品或用户明确不建档，可直接生成自由文本待买项（省略 `ingredientId`/`foodId`）。
+- `catalog.resolve(kind="purchasable")` 的 `exact` 可直接绑定；`candidate` / `ambiguous` 必须请求选择。需要进入食材/库存管理的缺失食材走 `missing_ingredient`，缺失 ready-like Food 走 `missing_ready_food`；若是非库存日用品或用户明确不建档，可直接生成自由文本待买项（省略 `ingredientId`/`foodId`）。
 - 从做菜缺料派生时，只使用同会话最新真实 `recipe_shortage` artifact；逐个调用 `ingredient.read_by_id` 重读当前家庭食材。presence-only 缺料的模型 payload 省略 `quantity` 和 `unit`。
 - 从餐食计划派生时只使用当前运行 `in_run:*` 草稿或同会话可读取的真实 artifact；完整内容通过 `workspace.read_artifact` 读取。
 - `sourceDraftId` 只能来自当前运行 artifact 的 `in_run:*` ID，或同一会话真实存在的持久草稿 ID。
 
 ## Handoff
 
-- `inventory.read_low_stock_items` 返回的 `ingredientId` 才是采购目标；`inventoryItemId` 只是批次 ID，不得写入购物项绑定字段。
+- `inventory.read(view="low_stock")` 返回的 `ingredientId` 才是采购目标；`inventoryItemId` 只是批次 ID，不得写入购物项绑定字段。
 - `missing_ingredient` / `missing_ready_food` continuation 每次只创建一个 profile 草稿；profile 审批成功后恢复本 Skill，不自动提交购物草稿。
 - 本 Skill 不再声明任何采购完成入库 handoff；“买到了”统一由 `inventory_analysis` 处理。
 

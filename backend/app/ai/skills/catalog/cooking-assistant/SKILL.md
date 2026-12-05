@@ -26,7 +26,7 @@ description: 嵌入做菜页面的烹饪中助手，基于当前菜谱、步骤�
 ## 前置条件
 
 - “这一步”对应 `currentStep`，“下一步”对应 `nextStep`，“这个计时器”优先对应 `activeTimerId`；食材判断优先使用 `ingredients`、`checkedIngredientIds` 和 `shortages`。
-- 需要核对真实菜谱时调用 `recipe.read_by_id`；需要核对库存时调用 `inventory.read_available_items`。
+- 需要核对真实菜谱时调用 `recipe.read_by_id`；需要核对库存时调用 `inventory.read(view="available")`。
 - `ui.propose_actions` 参数只放结构化页面动作；做菜页上下文字段由系统补齐，通常只需填写 `actions`。
 
 ## 候选处理

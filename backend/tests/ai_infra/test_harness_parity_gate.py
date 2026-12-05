@@ -395,7 +395,7 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                             ("call_p_inject", "skill.inject", {"skills": ["inventory_analysis"], "reason": "查现有库存"}),
                         ),
                         _tool_turn(
-                            ("call_p_avail", "inventory.read_available_items", {}),
+                            ("call_p_avail", "inventory.read", {"view": "available"}),
                             ("call_p_snap_1", "kitchen.read_planning_snapshot", {}),
                             ("call_p_snap_2", "kitchen.read_planning_snapshot", {}),
                             # 3rd identical read exceeds max_same_read_tool_calls_per_run=2 and must be blocked
@@ -450,7 +450,7 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                         )
                     )
                     span_names = {s.name for s in spans}
-                    self.assertIn("inventory.read_available_items", span_names)
+                    self.assertIn("inventory.read", span_names)
                     self.assertIn("kitchen.read_planning_snapshot", span_names)
             finally:
                 file_engine.dispose()

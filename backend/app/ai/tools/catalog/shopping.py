@@ -44,6 +44,7 @@ SHOPPING_LIST_OUTPUT = {
     "properties": {
         "count": {"type": "integer", "minimum": 0},
         "hasMore": {"type": "boolean"},
+        "missingIds": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": SHOPPING_ITEM_OUTPUT},
     },
 }
@@ -56,12 +57,14 @@ SHOPPING_ITEM_READ_OUTPUT = {
 
 
 def shopping_read_pending(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
-    limit = int(payload.get("limit") or 50)
+    ids = list(dict.fromkeys(str(item).strip() for item in payload.get("ids") or [] if str(item).strip()))
+    raw_limit = payload.get("limit")
+    limit = int(raw_limit) if raw_limit is not None else (max(50, len(ids)) if ids else 50)
     offset = int(payload.get("offset") or 0)
     query = str(payload.get("query") or "").strip()
-    ids = [str(item).strip() for item in payload.get("ids") or [] if str(item).strip()]
     exact = bool(payload.get("exact"))
-    status = str(payload.get("status") or "pending")
+    raw_status = str(payload.get("status") or "").strip()
+    status = raw_status or ("all" if ids else "pending")
     statement = select(ShoppingListItem).where(ShoppingListItem.family_id == context.family_id)
     if status == "pending":
         statement = statement.where(ShoppingListItem.done.is_(False))
@@ -82,11 +85,31 @@ def shopping_read_pending(context: ToolContext, payload: dict[str, Any]) -> dict
     )
     has_more = len(items) > limit
     items = items[:limit]
-    return {
+    result: dict[str, Any] = {
         "items": [serialize_shopping_tool_item(item) for item in items],
         "count": len(items),
         "hasMore": has_more,
     }
+    if ids:
+        has_filters_or_paging = status != "all" or bool(query) or offset > 0 or has_more
+        if has_filters_or_paging:
+            existing_ids = set(
+                context.db.scalars(
+                    select(ShoppingListItem.id).where(
+                        ShoppingListItem.family_id == context.family_id,
+                        ShoppingListItem.id.in_(ids),
+                    )
+                )
+            )
+        else:
+            existing_ids = {item.id for item in items}
+        if not items and not query and offset == 0 and not existing_ids:
+            raise ToolExecutionError("购物项不存在或不属于当前家庭", code="unknown_entity_id")
+        result["missingIds"] = [item_id for item_id in ids if item_id not in existing_ids]
+    return result
+
+
+shopping_read = shopping_read_pending
 
 
 def serialize_shopping_tool_item(item: ShoppingListItem) -> dict[str, Any]:
@@ -142,42 +165,38 @@ def shopping_list_create_draft(context: ToolContext, payload: dict[str, Any]) ->
 def register_shopping_tools(registry: ToolRegistry) -> None:
     register_tool(
         registry,
-        name="shopping.read_pending",
-        display_name="待采购清单",
-        description="按 pending、completed 或 all 状态读取当前家庭待采购或已完成购物项。",
+        name="shopping.read",
+        display_name="购物清单",
+        description=(
+            "读取当前家庭购物清单项（支持按 pending/completed/all 状态、关键词或 ids 精确查询；"
+            "传入 ids 且未指定 status 时默认查询 all 状态，未传 ids 时默认 pending）。"
+        ),
         side_effect="read",
-        handler=shopping_read_pending,
+        handler=shopping_read,
         input_schema={
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "query": {"type": "string", "maxLength": 100},
-                "ids": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1}},
-                "exact": {"type": "boolean"},
-                "status": {
-                    "type": "string",
-                    "enum": ["pending", "completed", "all"],
-                    "default": "pending",
+                "query": {"type": ["string", "null"], "maxLength": 100, "description": "可选：按名称或备注筛选。"},
+                "ids": {
+                    "type": ["array", "null"],
+                    "maxItems": 50,
+                    "items": {"type": "string", "minLength": 1},
+                    "description": "可选：按购物项 ID 精确读取详情（未显式传 status 时自动查 all 状态）。",
                 },
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                "offset": {"type": "integer", "minimum": 0, "maximum": 1000},
+                "exact": {"type": ["boolean", "null"], "description": "可选：是否精确匹配 query。"},
+                "status": {
+                    "type": ["string", "null"],
+                    "enum": ["pending", "completed", "all", None],
+                    "description": "可选：pending=待采购（默认），completed=已完成，all=全部（传 ids 时默认 all）。",
+                },
+                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
+                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000},
             },
         },
         output_schema=SHOPPING_LIST_OUTPUT,
         requires_followup=True,
-        followup_hint="读取待采购清单后必须总结待处理项目、请求补充信息，或继续生成/调整购物清单草稿。",
-    )
-    register_tool(
-        registry,
-        name="shopping.read_by_id",
-        display_name="购物项详情",
-        description="读取当前家庭指定购物项的完整内容。",
-        side_effect="read",
-        handler=shopping_read_by_id,
-        input_schema=READ_BY_ID_INPUT,
-        output_schema=SHOPPING_ITEM_READ_OUTPUT,
-        requires_followup=True,
-        followup_hint="读取购物项详情后必须说明可调整项、请求补充信息，或继续生成/调整购物清单草稿。",
+        followup_hint="读取购物清单后必须总结待处理项目、请求补充信息，或继续生成/调整购物清单草稿。",
     )
     register_tool(
         registry,

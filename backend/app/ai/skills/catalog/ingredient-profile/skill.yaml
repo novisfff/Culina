@@ -8,7 +8,7 @@ context_policy:
 allowed_tools:
 - ingredient.search
 - ingredient.read_by_id
-- ingredient.batch_resolve
+- catalog.resolve
 - human.request_input
 - workspace.read_artifact
 - ingredient_profile.create_draft
@@ -35,7 +35,7 @@ completion_policy:
   followup_required_tools:
     ingredient.search: 食材检索后必须说明候选、请求用户选择，或生成 ingredient_profile 草稿。
     ingredient.read_by_id: 读取食材档案后必须总结现有资料和数量记录方式切换所需的真实库存上下文、请求补充信息，或生成 ingredient_profile 草稿。
-    ingredient.batch_resolve: 批量解析食材后必须说明已存在/缺失项，再请求补充信息或生成 ingredient_profile 草稿。
+    catalog.resolve: 批量解析食材（kind=ingredient）后必须说明已存在/缺失项，再请求补充信息或生成 ingredient_profile 草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或生成/调整 ingredient_profile 草稿。
 examples:
 - 新增鸡胸肉食材，默认单位克，冷冻保存。

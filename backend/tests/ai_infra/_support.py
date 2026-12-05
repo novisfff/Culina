@@ -571,8 +571,8 @@ class FakeChatProvider(BaseChatProvider):
             and approved_draft_type != "meal_plan"
         ):
             emit_visible("我先看一下临期食材和最近餐食。")
-            inventory = call("inventory.read_expiring_items", {"days": 7})
-            call("inventory.read_available_items", {"limit": 80})
+            inventory = call("inventory.read", {"view": "expiring", "days": 7})
+            call("inventory.read", {"view": "available", "limit": 80})
             call("meal_log.read_recent", {"limit": 8})
             foods = call("food.search", {"limit": 24}).get("items", [])
             call("recipe.search", {"limit": 24})
@@ -620,7 +620,16 @@ class FakeChatProvider(BaseChatProvider):
                     items = [dict(item) for item in source_items]
                     if len(items) > 1:
                         items[1].update({"title": "清淡蔬菜豆腐", "reason": "根据要求换成更适合孩子的清淡餐食", "missingIngredients": ["豆腐", "青菜"]})
-            validation = call("script.validate_meal_plan", {"plan": items})["result"]
+            validation = {
+                "valid": bool(items)
+                and all(
+                    isinstance(item, dict)
+                    and bool(item.get("date"))
+                    and item.get("mealType") in {"breakfast", "lunch", "dinner", "snack"}
+                    for item in items
+                ),
+                "errors": [],
+            }
             if not validation.get("valid"):
                 return self._tool_result(
                     {
@@ -838,10 +847,10 @@ class FakeChatProvider(BaseChatProvider):
                 tool_names,
             )
 
-        if "inventory.read_summary" in available_tool_names:
+        if "inventory.read" in available_tool_names and "inventory.create_operation_draft" in available_tool_names:
             emit_visible("我先读取库存概览和临期食材。")
-            summary = call("inventory.read_summary")
-            expiring = call("inventory.read_expiring_items", {"days": 7})
+            summary = call("inventory.read", {"view": "summary"})
+            expiring = call("inventory.read", {"view": "expiring", "days": 7})
             text = f"当前可用库存 {summary.get('availableCount', 0)} 项，临期 {summary.get('expiringCount', 0)} 项，低库存 {summary.get('lowStockCount', 0)} 项。"
             emit_visible(text)
             return self._tool_result(
@@ -864,8 +873,8 @@ class FakeChatProvider(BaseChatProvider):
 
         if "meal_plan.recommend_today" in available_tool_names and "recipe.search" in available_tool_names and "meal_log.read_recent" in available_tool_names:
             emit_visible("我先看一下库存、菜谱和最近餐食。")
-            inventory = call("inventory.read_available_items", {"limit": 50})
-            expiring = call("inventory.read_expiring_items", {"days": 7})
+            inventory = call("inventory.read", {"view": "available", "limit": 50})
+            expiring = call("inventory.read", {"view": "expiring", "days": 7})
             recipes = call("recipe.search", {"limit": 12})
             foods = call("food.search", {"limit": 12})
             recent = call("meal_log.read_recent", {"limit": 5})
@@ -1003,8 +1012,8 @@ class FakeChatProvider(BaseChatProvider):
     def _shopping_tool_result(self, payload: dict, message: str, call, emit_visible, tool_names: list[str]) -> ChatProviderResult:
         del message
         emit_visible("我先核对已有购物项和可用库存。")
-        pending = call("shopping.read_pending", {"limit": 50})
-        call("inventory.read_available_items", {"limit": 80})
+        pending = call("shopping.read", {"limit": 50})
+        call("inventory.read", {"view": "available", "limit": 80})
         plans = [
             artifact
             for key in ("artifacts", "currentRunArtifacts")
@@ -1240,8 +1249,8 @@ class SequenceChatProvider(BaseChatProvider):
                 if isinstance(repaired, dict):
                     decision = repaired
                     items = decision.get("items") if isinstance(decision.get("items"), list) else []
-            call("inventory.read_expiring_items", {"days": 7})
-            call("inventory.read_available_items", {"limit": 80})
+            call("inventory.read", {"view": "expiring", "days": 7})
+            call("inventory.read", {"view": "available", "limit": 80})
             call("meal_log.read_recent", {"limit": 8})
             call("food.search", {"limit": 24})
             call("recipe.search", {"limit": 24})
@@ -1261,7 +1270,16 @@ class SequenceChatProvider(BaseChatProvider):
                     },
                     tool_names,
             )
-            validation = call("script.validate_meal_plan", {"plan": items})["result"]
+            validation = {
+                "valid": bool(items)
+                and all(
+                    isinstance(item, dict)
+                    and bool(item.get("date"))
+                    and item.get("mealType") in {"breakfast", "lunch", "dinner", "snack"}
+                    for item in items
+                ),
+                "errors": [],
+            }
             if not validation.get("valid"):
                 return self._result(
                     {
@@ -1296,8 +1314,8 @@ class SequenceChatProvider(BaseChatProvider):
             )
 
         if "shopping.create_draft" in available_tool_names:
-            call("shopping.read_pending", {"limit": 50})
-            call("inventory.read_available_items", {"limit": 80})
+            call("shopping.read", {"limit": 50})
+            call("inventory.read", {"view": "available", "limit": 80})
             source_id = str(decision.get("sourceArtifactId") or "")
             items = decision.get("items") if isinstance(decision.get("items"), list) else []
             if decision.get("operation") in {"derive", "modify"} and source_id.startswith("missing"):
@@ -2120,17 +2138,13 @@ class AIEvalContext:
         subject = self.resolve_aliases(case.subject)
         today = self.EVAL_TODAY.isoformat()
         common = {
-            "inventory.read_available_items": {"limit": 80},
-            "inventory.read_low_stock_items": {"limit": 80},
-            "inventory.read_expiring_items": {"days": 7},
             "ingredient.search": {"query": "番茄", "limit": 10},
-            "ingredient.resolve_candidates": {"items": [{"clientKey": "tomato", "name": "番茄"}], "limitPerItem": 5},
             "food.search": {"query": "番茄" if case.id == "meal.log_linked_to_plan" else "速冻饺子", "limit": 10},
             "recipe.read_by_id": {"id": subject.get("recipeId") or self.aliases["tomato_egg_recipe"]},
             "food.read_by_id": {"id": subject.get("foodId") or self.aliases["dumpling"]},
-            "meal_log.read_by_id": {"id": subject.get("mealLogId") or self.aliases["meal_log"]},
+            "meal_log.read_recent": {"ids": [subject.get("mealLogId") or self.aliases["meal_log"]]},
             "meal_plan.read_existing": {
-                "planDate": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
+                "date": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
                 "mealType": "dinner",
                 "limit": 10,
             },
@@ -2139,7 +2153,13 @@ class AIEvalContext:
             "human.request_input": {"question": "请选择具体食物", "inputMode": "choice", "options": [{"id": self.aliases["dumpling"], "label": "速冻饺子"}], "required": True},
             "meal_plan.propose_from_inventory": {"title": "番茄清汤", "ingredientIds": [self.aliases["tomato"]], "reason": "使用现有库存"},
         }
-        if name == "shopping.read_pending":
+        if name == "inventory.read":
+            if case.id in {"inventory.low_stock_zero", "shopping.low_stock_remaining", "shopping.low_stock_zero"}:
+                return {"view": "low_stock", "limit": 80}
+            if case.id == "inventory.expiring":
+                return {"view": "expiring", "days": 7}
+            return {"view": "available", "limit": 80}
+        if name == "shopping.read":
             if case.id.startswith("shopping.complete_to_") or case.id.startswith("inventory."):
                 return {"status": "pending", "limit": 50}
             return {
@@ -2147,35 +2167,29 @@ class AIEvalContext:
                 "exact": True,
                 "status": "completed",
             }
-        if name == "purchasable.resolve_candidates":
+        if name == "catalog.resolve":
+            if case.id in {"recipe.create", "clarification.missing_ingredient_first"}:
+                return {"kind": "ingredient", "names": ["番茄"], "limitPerItem": 5}
             if case.id == "shopping.complete_to_food_stock":
-                return {"items": [{"clientKey": case.id, "name": "速冻饺子"}]}
+                return {"kind": "purchasable", "names": ["速冻饺子"]}
             if case.id == "inventory.manual_direct_intake":
-                return {"items": [{"clientKey": case.id, "name": "鸡蛋"}]}
+                return {"kind": "purchasable", "names": ["鸡蛋"]}
             if case.id in {
                 "inventory.receipt_mixed_requires_unit_input",
                 "inventory.receipt_mixed_creates_one_draft",
             }:
-                # Tool input is names only; exact egg/salmon/milk fixtures exist so
-                # the real resolver can return exact matches for scripted drafts.
                 return {
-                    "items": [
-                        {"clientKey": "line-egg", "name": "鸡蛋"},
-                        {"clientKey": "line-salmon", "name": "三文鱼"},
-                        {"clientKey": "line-milk", "name": "牛奶"},
-                        {"clientKey": "line-bag", "name": "垃圾袋"},
-                    ]
+                    "kind": "purchasable",
+                    "names": ["鸡蛋", "三文鱼", "牛奶", "垃圾袋"],
                 }
             if case.id in {
                 "inventory.purchase_source_disambiguation",
                 "inventory.partial_purchase_keeps_remainder",
             }:
-                return {"items": [{"clientKey": case.id, "name": "牛奶"}]}
-            if case.id == "inventory.gift_ignores_pending_shopping":
-                return {"items": [{"clientKey": case.id, "name": "番茄"}]}
-            if case.id == "inventory.date_conflict_requests_input":
-                return {"items": [{"clientKey": case.id, "name": "番茄"}]}
-            return {"items": [{"clientKey": case.id, "name": "番茄"}]}
+                return {"kind": "purchasable", "names": ["牛奶"]}
+            if case.id in {"inventory.gift_ignores_pending_shopping", "inventory.date_conflict_requests_input"}:
+                return {"kind": "purchasable", "names": ["番茄"]}
+            return {"kind": "purchasable", "names": ["番茄"]}
         if name == "human.request_input":
             if case.id == "inventory.purchase_source_disambiguation":
                 return {

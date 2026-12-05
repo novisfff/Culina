@@ -65,6 +65,7 @@ class TrustedResolutionSource:
     family_id: str
     entity_versions: dict[str, int | str | None]
     entity_values: dict[str, dict[str, Any]] = field(default_factory=dict)
+    allowed_draft_types: frozenset[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

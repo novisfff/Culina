@@ -27,6 +27,9 @@ from app.services.family_memories import (
 from app.services.inventory_overview import build_inventory_overview
 
 
+_WEEKDAY_LABELS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+
 KITCHEN_PLANNING_SNAPSHOT_INPUT = {
     "type": "object",
     "additionalProperties": False,
@@ -44,6 +47,7 @@ KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
     "required": [
         "audienceScope",
         "today",
+        "upcomingCalendar",
         "family",
         "familyMemories",
         "inventory",
@@ -54,6 +58,19 @@ KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
     "properties": {
         "audienceScope": {"type": "string", "enum": ["family", "private"]},
         "today": {"type": "string"},
+        "upcomingCalendar": {
+            "type": "array",
+            "description": "从 today 起的未来 14 天日期与中文星期对照表，可直接用于多日排期避免手算星期。",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["date", "weekday"],
+                "properties": {
+                    "date": {"type": "string"},
+                    "weekday": {"type": "string"},
+                },
+            },
+        },
         "family": {"type": "object"},
         "familyMemories": {"type": "array", "items": {"type": "object"}},
         "inventory": {
@@ -324,9 +341,18 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
         else set()
     )
 
+    upcoming_calendar = [
+        {
+            "date": (today + timedelta(days=offset)).isoformat(),
+            "weekday": _WEEKDAY_LABELS[(today + timedelta(days=offset)).weekday()],
+        }
+        for offset in range(14)
+    ]
+
     return {
         "audienceScope": audience_scope,
         "today": today.isoformat(),
+        "upcomingCalendar": upcoming_calendar,
         "family": family_context,
         "familyMemories": family_memories,
         "inventory": {
@@ -436,8 +462,8 @@ def register_kitchen_tools(registry: ToolRegistry) -> None:
         name="kitchen.read_planning_snapshot",
         display_name="家庭厨房规划快照",
         description=(
-            "一次只读调用返回当前家庭饮食偏好与忌口、可用/临期/低库存摘要、近 7 天餐食记录、"
-            "未来 3 天已排计划与待买清单摘要，适合“今晚吃什么”和排期前快速摸底。"
+            "一次只读调用返回当前家庭饮食偏好与忌口、未来 14 天日期星期对照表、可用/临期/低库存摘要、"
+            "近 7 天餐食记录、未来 3 天已排计划与待买清单摘要，适合“今晚吃什么”和排期前快速摸底。"
         ),
         side_effect="read",
         handler=kitchen_read_planning_snapshot,

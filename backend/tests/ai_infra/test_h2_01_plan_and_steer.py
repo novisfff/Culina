@@ -555,7 +555,7 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
             lease = claim_execution(db, family_id=self.family.id, run_id="run-steer-api")
             db.commit()
 
-        inv_def = build_workspace_tool_registry().get("inventory.read_available_items")
+        inv_def = build_workspace_tool_registry().get("inventory.read")
         injected_late_steer = {"done": False}
         consumed_events: list[tuple[int, list[dict[str, Any]]]] = []
 
@@ -581,7 +581,7 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         self_outer = self
         provider = _LateSteerProvider(
             [
-                _tool_turn(("call_st_1", "inventory.read_available_items", {})),
+                _tool_turn(("call_st_1", "inventory.read", {"view": "available"})),
                 _text_turn("初步安排好了周三两人份方案。"),
                 _text_turn("已补充调整：周三两人份，且周五不放辣椒。"),
             ]

@@ -423,8 +423,12 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
             out = executor.call(
                 "recipe.batch_preview_cook",
                 {
-                    "recipeIds": [rec_beef.id, rec_egg_only.id, rec_spinach.id, "rec-missing-id"],
-                    "servingsMap": {rec_spinach.id: 4},
+                    "items": [
+                        {"recipeId": rec_beef.id},
+                        {"recipeId": rec_egg_only.id},
+                        {"recipeId": rec_spinach.id, "servings": 4},
+                        {"recipeId": "rec-missing-id"},
+                    ],
                 },
             )
             self.assertEqual(out["count"], 3)
@@ -447,14 +451,17 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
 
             # Cross-family recipe ID must raise family_scope_violation
             with pytest.raises(ToolExecutionError) as exc_info:
-                executor.call("recipe.batch_preview_cook", {"recipeIds": [rec_egg_only.id, rec_foreign.id]})
+                executor.call(
+                    "recipe.batch_preview_cook",
+                    {"items": [{"recipeId": rec_egg_only.id}, {"recipeId": rec_foreign.id}]},
+                )
             self.assertEqual(exc_info.value.code, "family_scope_violation")
 
-            # > 20 recipeIds must be rejected by schema validation
+            # > 20 items must be rejected by schema validation
             with pytest.raises(ToolExecutionError):
                 executor.call(
                     "recipe.batch_preview_cook",
-                    {"recipeIds": [f"rec-{idx}" for idx in range(21)]},
+                    {"items": [{"recipeId": f"rec-{idx}"} for idx in range(21)]},
                 )
 
     def test_ingredient_and_food_batch_resolve_handle_exact_semantic_missing_and_family_isolation(self) -> None:
@@ -534,8 +541,8 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
             executor = self._executor(db)
             with patch("app.ai.tools.catalog.resolution.hybrid_search", side_effect=fake_hybrid_search):
                 ing_out = executor.call(
-                    "ingredient.batch_resolve",
-                    {"names": ["鸡蛋", "土鸡蛋", "黑松露"]},
+                    "catalog.resolve",
+                    {"kind": "ingredient", "names": ["鸡蛋", "土鸡蛋", "黑松露"]},
                 )
                 self.assertEqual(ing_out["exactCount"], 1)
                 self.assertEqual(ing_out["missingNames"], ["黑松露"])
@@ -545,8 +552,8 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(ing_out["results"][2]["status"], "missing")
 
                 food_out = executor.call(
-                    "food.batch_resolve",
-                    {"names": ["番茄肉酱意面", "意面", "邻居奶茶"]},
+                    "catalog.resolve",
+                    {"kind": "food", "names": ["番茄肉酱意面", "意面", "邻居奶茶"]},
                 )
                 self.assertEqual(food_out["exactCount"], 1)
                 self.assertEqual(food_out["missingNames"], ["邻居奶茶"])
@@ -557,8 +564,8 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
 
                 # foodTypes filter narrows results cleanly
                 filtered_out = executor.call(
-                    "food.batch_resolve",
-                    {"names": ["番茄肉酱意面", "盒装牛奶"], "foodTypes": ["packaged"]},
+                    "catalog.resolve",
+                    {"kind": "food", "names": ["番茄肉酱意面", "盒装牛奶"], "foodTypes": ["packaged"]},
                 )
                 self.assertEqual(filtered_out["exactCount"], 1)
                 self.assertEqual(filtered_out["missingNames"], ["番茄肉酱意面"])
@@ -627,8 +634,8 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
                 with patch("app.ai.tools.catalog.resolution.hybrid_search", side_effect=fake_search):
                     # Duplicate exact matches MUST report 'ambiguous' even when limitPerItem=1
                     dup_out = executor.call(
-                        "food.batch_resolve",
-                        {"names": ["原味酸奶"], "limitPerItem": 1},
+                        "catalog.resolve",
+                        {"kind": "food", "names": ["原味酸奶"], "limitPerItem": 1},
                     )
                     self.assertEqual(dup_out["exactCount"], 0)
                     self.assertEqual(dup_out["ambiguousNames"], ["原味酸奶"])
@@ -637,8 +644,8 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
 
                     # foodTypes filter binds plain str values (PyMySQL safe), widens search_limit, and dedupes repeated queries
                     filtered_out = executor.call(
-                        "food.batch_resolve",
-                        {"names": ["燕麦饮品", "燕麦饮品"], "foodTypes": ["packaged"], "limitPerItem": 1},
+                        "catalog.resolve",
+                        {"kind": "food", "names": ["燕麦饮品", "燕麦饮品"], "foodTypes": ["packaged"], "limitPerItem": 1},
                     )
                     self.assertEqual(filtered_out["results"][0]["status"], "candidate")
                     self.assertEqual(filtered_out["results"][0]["candidates"][0]["id"], packaged_drink.id)
@@ -733,7 +740,10 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
             engine = db.get_bind()
             event.listen(engine, "before_cursor_execute", _count_queries)
             try:
-                out = self._executor(db).call("recipe.batch_preview_cook", {"recipeIds": recipe_ids})
+                out = self._executor(db).call(
+                    "recipe.batch_preview_cook",
+                    {"items": [{"recipeId": rid} for rid in recipe_ids]},
+                )
             finally:
                 event.remove(engine, "before_cursor_execute", _count_queries)
 
@@ -1057,7 +1067,7 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
             self.assertNotEqual(presence_item["displayStatus"], "expiring")
 
             # Batch recipe preview: 1st egg row satisfied, 2nd short -> matchedIngredientCount == 1; foreign shortage ID masked
-            cook_out = executor.call("recipe.batch_preview_cook", {"recipeIds": [rec_dup_row.id]})
+            cook_out = executor.call("recipe.batch_preview_cook", {"items": [{"recipeId": rec_dup_row.id}]})
             cook_item = cook_out["items"][0]
             self.assertEqual(cook_item["matchedIngredientCount"], 1)
             self.assertEqual(cook_item["shortageCount"], 2)
@@ -1065,8 +1075,8 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
 
             # Internal whitespace duplicate exact match with limitPerItem=1 -> ambiguous!
             oat_out = executor.call(
-                "food.batch_resolve",
-                {"names": ["Oat Milk"], "limitPerItem": 1},
+                "catalog.resolve",
+                {"kind": "food", "names": ["Oat Milk"], "limitPerItem": 1},
             )
             self.assertEqual(oat_out["results"][0]["status"], "ambiguous")
             self.assertEqual(oat_out["exactCount"], 0)
@@ -1092,13 +1102,13 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
                 return SimpleNamespace(items=[])
 
             with patch("app.ai.tools.catalog.resolution.hybrid_search", side_effect=paged_search):
-                sem_amb = executor.call("food.batch_resolve", {"names": ["双语义"], "limitPerItem": 1})
+                sem_amb = executor.call("catalog.resolve", {"kind": "food", "names": ["双语义"], "limitPerItem": 1})
                 self.assertEqual(sem_amb["results"][0]["status"], "ambiguous")
                 self.assertEqual(sem_amb["ambiguousNames"], ["双语义"])
 
                 paginated = executor.call(
-                    "food.batch_resolve",
-                    {"names": ["豆奶"], "foodTypes": ["packaged"], "limitPerItem": 1},
+                    "catalog.resolve",
+                    {"kind": "food", "names": ["豆奶"], "foodTypes": ["packaged"], "limitPerItem": 1},
                 )
                 self.assertTrue(paginated.get("filteredByFoodTypes"))
                 self.assertEqual(paginated["results"][0]["status"], "candidate")

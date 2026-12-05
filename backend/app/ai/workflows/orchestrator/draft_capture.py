@@ -361,6 +361,7 @@ def capture_draft_output(
                     family_id=family_id,
                     requirements=(),
                     trusted_sources=trusted_resolution_sources or {},
+                    draft_type=draft_type,
                 )
             ),
         }

@@ -888,10 +888,10 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                summary = executor.call("inventory.read_summary", {})
-                available = executor.call("inventory.read_available_items", {"limit": 20})
-                expiring = executor.call("inventory.read_expiring_items", {"days": 7})
-                low_stock = executor.call("inventory.read_low_stock_items", {"limit": 20})
+                summary = executor.call("inventory.read", {"view": "summary"})
+                available = executor.call("inventory.read", {"view": "available", "limit": 20})
+                expiring = executor.call("inventory.read", {"view": "expiring", "days": 7})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 20})
 
                 self.assertEqual(summary["queryFocus"], "overview")
                 self.assertNotIn("suggestedAction", summary["items"][0])
@@ -917,8 +917,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
 
                 item.expiry_date = today_for_family(self.family.id) - timedelta(days=1)
                 db.flush()
-                expired = executor.call("inventory.read_expired_items", {"limit": 20})
-                expiring_with_expired = executor.call("inventory.read_expiring_items", {"days": 7})
+                expired = executor.call("inventory.read", {"view": "expired", "limit": 20})
+                expiring_with_expired = executor.call("inventory.read", {"view": "expiring", "days": 7})
                 self.assertEqual(expired["queryFocus"], "expired")
                 self.assertEqual(expired["items"][0]["suggestedAction"], "dispose")
                 self.assertEqual(expiring_with_expired["items"], [])
@@ -951,7 +951,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                output = executor.call("inventory.read_expiring_items", {"days": 7, "limit": 3})
+                output = executor.call("inventory.read", {"view": "expiring", "days": 7, "limit": 3})
 
             self.assertEqual(output["count"], 3)
             self.assertEqual(len(output["items"]), 3)
@@ -1016,7 +1016,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                summary = executor.call("inventory.read_summary", {"days": 7})
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
 
                 food_items = [
                     item
@@ -1171,10 +1171,10 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                available = executor.call("inventory.read_available_items", {"limit": 20})
-                expiring = executor.call("inventory.read_expiring_items", {"days": 3})
-                expired = executor.call("inventory.read_expired_items", {"limit": 20})
-                low_stock = executor.call("inventory.read_low_stock_items", {"limit": 20})
+                available = executor.call("inventory.read", {"view": "available", "limit": 20})
+                expiring = executor.call("inventory.read", {"view": "expiring", "days": 3})
+                expired = executor.call("inventory.read", {"view": "expired", "limit": 20})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 20})
 
                 available_food = next(item for item in available["items"] if item["foodId"] == "food-ai-stock-available")
                 self.assertEqual(available_food["sourceType"], "food")
@@ -1257,7 +1257,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                summary = executor.call("inventory.read_summary", {"days": 7})
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
 
                 self.assertEqual(summary["lowStockCount"], 1)
                 self.assertEqual(summary["card"]["data"]["lowStockCount"], 1)
@@ -1324,7 +1324,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                summary = executor.call("inventory.read_summary", {"days": 7})
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
 
             self.assertEqual(summary["lowStockCount"], 7)
             self.assertEqual(summary["card"]["data"]["lowStockCount"], 7)
@@ -1375,8 +1375,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     ),
                 )
 
-                low_stock = executor.call("inventory.read_low_stock_items", {"limit": 20})
-                summary = executor.call("inventory.read_summary", {"days": 7})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 20})
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
 
             low_item = next(
                 item for item in low_stock["items"]
@@ -1964,7 +1964,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                         run_id="run-presence-card",
                     ),
                 )
-                low_stock = executor.call("inventory.read_low_stock_items", {"limit": 20})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 20})
                 card = low_stock["card"]
                 card_item = next(
                     item for item in card["data"]["items"]
@@ -2237,9 +2237,9 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                         run_id="run-expired-snoozed",
                     ),
                 )
-                expired = executor.call("inventory.read_expired_items", {"limit": 20})
-                available = executor.call("inventory.read_available_items", {"limit": 20})
-                expiring = executor.call("inventory.read_expiring_items", {"days": 7})
+                expired = executor.call("inventory.read", {"view": "expired", "limit": 20})
+                available = executor.call("inventory.read", {"view": "available", "limit": 20})
+                expiring = executor.call("inventory.read", {"view": "expiring", "days": 7})
 
                 expired_ids = {
                     record.get("inventoryItemId") or record.get("id")
