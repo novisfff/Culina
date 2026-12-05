@@ -3,13 +3,18 @@ from __future__ import annotations
 import inspect
 import json
 import re
+from dataclasses import dataclass
 from typing import Any
 
+from app.ai.observability import error_codes
 from app.ai.runtime.prompt_cache import canonical_json
 from app.ai.runtime.types import ToolCallHandler
 from app.ai.tools.base import ToolDefinition
+from app.ai.tools.validation import ToolInputValidationError, json_type_name
 from app.services.ai_contracts.drafts import try_compile_strict_json_schema
 from app.services.ai_operations.changeset_dag import ALLOWED_DAG_BUNDLE_DRAFT_TYPES
+
+_CODE_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?```$", re.S)
 
 
 def model_tool_name(name: str) -> str:
@@ -22,6 +27,64 @@ def json_object(text: str) -> dict[str, Any] | None:
     except Exception:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedToolArguments:
+    """Top-level tool-call arguments as parsed from a provider response.
+
+    `error` is a value-free description (decoder message + position) when the
+    arguments could not be turned into a JSON object; `args` is then `{}` and the
+    runtime must report the failure instead of executing the tool with empty input.
+    """
+
+    args: dict[str, Any]
+    error: str | None = None
+    repairs: tuple[str, ...] = ()
+
+
+def parse_tool_arguments(raw: Any) -> ParsedToolArguments:
+    if isinstance(raw, dict):
+        return ParsedToolArguments(args=dict(raw))
+    if raw is None:
+        return ParsedToolArguments(args={})
+    if not isinstance(raw, str):
+        return ParsedToolArguments(args={}, error=f"arguments must be a JSON object, got {json_type_name(raw)}")
+    text = raw.strip()
+    if not text:
+        return ParsedToolArguments(args={})
+    repairs: list[str] = []
+    fence = _CODE_FENCE_RE.match(text)
+    if fence is not None:
+        text = fence.group(1).strip()
+        repairs.append("code_fence_stripped")
+    try:
+        parsed: Any = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return ParsedToolArguments(
+            args={},
+            error=f"{exc.msg} at line {exc.lineno} column {exc.colno} (char {exc.pos} of {len(text)})",
+            repairs=tuple(repairs),
+        )
+    if isinstance(parsed, str):
+        try:
+            inner = json.loads(parsed.strip())
+        except json.JSONDecodeError as exc:
+            return ParsedToolArguments(
+                args={},
+                error=f"arguments were a JSON string whose content is not valid JSON: {exc.msg} (char {exc.pos})",
+                repairs=tuple(repairs),
+            )
+        if isinstance(inner, dict):
+            repairs.append("double_encoded_decoded")
+            parsed = inner
+    if not isinstance(parsed, dict):
+        return ParsedToolArguments(
+            args={},
+            error=f"arguments must be a JSON object, got {json_type_name(parsed)}",
+            repairs=tuple(repairs),
+        )
+    return ParsedToolArguments(args=parsed, repairs=tuple(repairs))
 
 
 def invoke_tool_handler(
@@ -52,14 +115,29 @@ def tool_error_message(name: str, exc: Exception) -> dict[str, Any]:
     # Keep the executor/handler's machine-readable category intact so the
     # model can distinguish malformed arguments from a handler failure and
     # correct the call instead of blindly retrying the same payload.
-    error_code = str(getattr(exc, "code", "") or "") or "tool_execution_failed"
-    return {
+    error_code = str(getattr(exc, "code", "") or "")
+    if not error_code and isinstance(exc, ToolInputValidationError):
+        error_code = error_codes.TOOL_INPUT_VALIDATION_FAILED
+    output: dict[str, Any] = {
         "status": "failed",
-        "code": error_code,
+        "code": error_code or "tool_execution_failed",
         "tool": name,
         "error": str(exc) or exc.__class__.__name__,
         "recoverable": True,
     }
+    details = getattr(exc, "details", None)
+    if not isinstance(details, dict) and isinstance(exc, ToolInputValidationError):
+        details = {"issues": exc.issue_payloads()}
+    if not isinstance(details, dict):
+        cause = exc.__cause__
+        if isinstance(cause, ToolInputValidationError):
+            details = {"issues": cause.issue_payloads()}
+    if isinstance(details, dict):
+        for key in ("issues", "expectedShape", "hint"):
+            value = details.get(key)
+            if value:
+                output[key] = value
+    return output
 
 
 _OPENAI_STRICT_UNSUPPORTED_KEYWORDS = frozenset(

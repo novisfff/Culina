@@ -105,8 +105,13 @@ class ToolBudgetHardStop(Exception):
 
 
 class ToolExecutionError(ValueError):
-    """A Tool handler failure with an optional stable machine-readable code."""
+    """A Tool handler failure with an optional stable machine-readable code.
 
-    def __init__(self, message: str, *, code: str | None = None) -> None:
+    `details` carries optional model-facing, value-free correction metadata
+    (for example structured validation `issues` and an `expectedShape`).
+    """
+
+    def __init__(self, message: str, *, code: str | None = None, details: dict | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.details = dict(details) if isinstance(details, dict) else None

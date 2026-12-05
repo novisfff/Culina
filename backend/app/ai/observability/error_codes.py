@@ -13,6 +13,8 @@ TOOL_OUTPUT_VALIDATION_FAILED = "tool_output_validation_failed"
 TOOL_HANDLER_FAILED = "tool_handler_failed"
 TOOL_BUDGET_EXHAUSTED = "tool_budget_exhausted"
 TOOL_LOOP_DETECTED = "tool_loop_detected"
+TOOL_ARGUMENTS_INVALID_JSON = "tool_arguments_invalid_json"
+TOOL_CIRCUIT_OPEN = "tool_circuit_open"
 
 SCRIPT_INPUT_VALIDATION_FAILED = "script_input_validation_failed"
 SCRIPT_TIMEOUT = "script_timeout"

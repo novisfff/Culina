@@ -2372,10 +2372,12 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     max_rounds: int = 8,
                 ) -> ChatProviderResult:
                     del system, user, tools, max_rounds
-                    self.inject_results.append(tool_handler("skill.inject", {"skills": "meal_plan"}))
                     self.inject_results.append(tool_handler("skill.inject", {"skills": []}))
                     self.inject_results.append(tool_handler("skill.inject", {"skills": ["meal_plan", 123]}))
                     self.inject_results.append(tool_handler("skill.inject", {"skills": ["   "]}))
+                    # A bare string where an array is expected is a recoverable shape
+                    # mistake: the runtime wraps it (conservative repair for control tools).
+                    self.inject_results.append(tool_handler("skill.inject", {"skills": "meal_plan"}))
                     text = "我会重新按正确格式调用技能。"
                     if message_handler is not None:
                         message_handler(text)
@@ -2409,12 +2411,21 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(result.status, "completed")
+            malformed_results = provider.inject_results[:3]
             self.assertEqual(
-                [item["code"] for item in provider.inject_results],
-                ["invalid_skill_inject_payload"] * 4,
+                [item["code"] for item in malformed_results],
+                ["invalid_skill_inject_payload"] * 3,
             )
-            self.assertTrue(all(item["injectedSkills"] == [] for item in provider.inject_results))
-            self.assertEqual(result.context_summary["orchestrator"]["injectedSkills"], [])
+            self.assertTrue(all(item["injectedSkills"] == [] for item in malformed_results))
+            repaired_result = provider.inject_results[3]
+            self.assertNotIn("code", repaired_result)
+            self.assertEqual(
+                [
+                    str(item.get("key") if isinstance(item, dict) else item)
+                    for item in repaired_result["injectedSkills"]
+                ],
+                ["meal_plan"],
+            )
 
         def test_orchestrator_uses_profile_skill_budget_for_dynamic_injection(self) -> None:
             class SkillBudgetProvider(BaseChatProvider):

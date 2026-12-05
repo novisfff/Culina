@@ -15,7 +15,7 @@ or row lock is ever held during upstream LLM streaming:
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 import logging
@@ -56,6 +56,12 @@ from app.ai.runtime.single_turn import (
     SingleTurnRequest,
     SingleTurnResult,
     canonical_messages_from_prompt,
+)
+from app.ai.runtime.tool_argument_guard import (
+    EXECUTION_STATE_KEY as TOOL_ARGUMENT_GUARD_STATE_KEY,
+    ToolArgumentCircuitBreaker,
+    invalid_arguments_output,
+    is_argument_failure,
 )
 from app.ai.runtime.tool_loop import (
     MAX_ROUNDS_FINALIZATION_PROMPT,
@@ -493,6 +499,8 @@ class AgentLoopEngine:
                         "modelName": call.model_name,
                         "args": dict(call.args),
                         **({"raw": call.raw} if call.raw is not None else {}),
+                        **({"argsError": call.args_error} if call.args_error else {}),
+                        **({"argsRepairs": list(call.args_repairs)} if call.args_repairs else {}),
                     }
                 )
 
@@ -905,6 +913,13 @@ class AgentLoopEngine:
                             "tapeSeq": int(steer_entry.seq),
                         }
                     )
+                if consumed_steers and isinstance(execution_state.get(TOOL_ARGUMENT_GUARD_STATE_KEY), dict):
+                    # A user steer may supply the missing information: give every
+                    # tool a fresh consecutive-failure budget (open circuits stay open).
+                    guard = ToolArgumentCircuitBreaker.from_execution_state(execution_state)
+                    guard.reset_streaks()
+                    execution_state[TOOL_ARGUMENT_GUARD_STATE_KEY] = guard.to_state()
+                    run.execution_state = execution_state
 
                 db.execute(
                     update(AIRunExecutionLease)
@@ -1074,6 +1089,9 @@ class AgentLoopEngine:
         seen_signatures: set[str],
     ) -> AgentLoopResult | None:
         tools_by_name = {definition.name: definition for definition in current_tools}
+        guard = ToolArgumentCircuitBreaker.from_execution_state(execution_state)
+        synthetic_results: dict[str, ToolDispatchResult] = {}
+        synthetic_previews: list[tuple[str, str, str]] = []
         # Inspect durable side-effect receipts in a short read-only session first
         # and close it BEFORE emitting previews or dispatching tools so no DB
         # connection is held across tool_preview_handler or tool execution.
@@ -1129,6 +1147,27 @@ class AgentLoopEngine:
                         is_offloadable=False,
                     )
                     continue
+                args_error = str(call.get("argsError") or "").strip()
+                if args_error or guard.is_open(name):
+                    # Never execute a call whose top-level arguments could not be
+                    # parsed, or a tool whose argument circuit is already open.
+                    synthetic_output = (
+                        invalid_arguments_output(name, args_error)
+                        if args_error
+                        else guard.circuit_open_output(name)
+                    )
+                    synthetic_results[call_id] = ToolDispatchResult(
+                        call_id=call_id,
+                        name=name,
+                        model_name=model_name,
+                        args=args,
+                        output=synthetic_output,
+                        status="failed",
+                        error_code=str(synthetic_output["code"]),
+                        is_offloadable=False,
+                    )
+                    synthetic_previews.append((name, str(index), "failed" if args_error else "circuit_open"))
+                    continue
                 pending_specs.append(
                     (
                         index,
@@ -1141,6 +1180,10 @@ class AgentLoopEngine:
                 )
 
         dispatch_items: list[ToolDispatchItem] = []
+        if self.tool_preview_handler is not None:
+            for preview_name, preview_key, preview_status in synthetic_previews:
+                self.tool_preview_handler(preview_name, preview_key, "running")
+                self.tool_preview_handler(preview_name, preview_key, preview_status)
         for index, call_id, name, model_name, args, raw_call in pending_specs:
             preview_id = (
                 self.tool_preview_handler(name, str(index), "running")
@@ -1185,6 +1228,8 @@ class AgentLoopEngine:
             cid = str(call["id"])
             if cid in recovered_results:
                 ordered_results.append(recovered_results[cid])
+            elif cid in synthetic_results:
+                ordered_results.append(synthetic_results[cid])
             elif cid in dispatched_by_id:
                 ordered_results.append(dispatched_by_id[cid])
             elif interrupt_exc is not None and interrupt_item is not None and interrupt_item.call_id == cid:
@@ -1209,6 +1254,12 @@ class AgentLoopEngine:
                     )
                 )
 
+        ordered_results = self._apply_argument_guard(
+            guard,
+            ordered_results,
+            skip_call_ids=set(recovered_results),
+        )
+
         # --- Transaction C: PersistToolResults ---
         updated_state = self._tx_c_persist_tool_results(
             step_index=step_index,
@@ -1216,6 +1267,7 @@ class AgentLoopEngine:
             execution_state=execution_state,
             seen_signatures=seen_signatures,
             interrupt_exc=interrupt_exc,
+            guard_state=guard.to_state(),
         )
         if self.on_after_tx_c is not None:
             self.on_after_tx_c(step_index, ordered_results)
@@ -1249,6 +1301,38 @@ class AgentLoopEngine:
                 execution_state=updated_state,
             )
         return None
+
+    @staticmethod
+    def _apply_argument_guard(
+        guard: ToolArgumentCircuitBreaker,
+        ordered_results: list[ToolDispatchResult],
+        *,
+        skip_call_ids: set[str],
+    ) -> list[ToolDispatchResult]:
+        """Feed executed results to the circuit breaker (in call order) and annotate failures."""
+        annotated: list[ToolDispatchResult] = []
+        for result in ordered_results:
+            if result.call_id in skip_call_ids or result.status not in {"completed", "failed"}:
+                annotated.append(result)
+                continue
+            if result.error_code == str(guard.circuit_open_output(result.name)["code"]):
+                annotated.append(result)
+                continue
+            failed = result.status == "failed"
+            opened = guard.record(result.name, error_code=result.error_code, failed=failed)
+            if failed and is_argument_failure(result.error_code) and isinstance(result.output, dict):
+                if opened:
+                    logger.warning(
+                        "AI tool argument circuit opened tool=%s threshold=%s",
+                        result.name,
+                        guard.threshold,
+                    )
+                annotated.append(
+                    replace(result, output=guard.annotate_failure(result.name, result.output, opened=opened))
+                )
+                continue
+            annotated.append(result)
+        return annotated
 
     @staticmethod
     def _build_interrupt_result(item: ToolDispatchItem, exc: BaseException) -> ToolDispatchResult:
@@ -1298,6 +1382,7 @@ class AgentLoopEngine:
         execution_state: dict[str, Any],
         seen_signatures: set[str],
         interrupt_exc: BaseException | None,
+        guard_state: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         step_made_progress = False
         invoked_non_preread = False
@@ -1374,6 +1459,13 @@ class AgentLoopEngine:
 
                 if invoked_non_preread and not updated_state.get("imagesOffloaded"):
                     updated_state["imagesOffloaded"] = True
+
+                if guard_state is not None and (
+                    guard_state.get("streaks")
+                    or guard_state.get("openTools")
+                    or TOOL_ARGUMENT_GUARD_STATE_KEY in updated_state
+                ):
+                    updated_state[TOOL_ARGUMENT_GUARD_STATE_KEY] = guard_state
 
                 total_tool_calls = int(updated_state.get("totalToolCalls") or 0) + executed_count
                 updated_state["totalToolCalls"] = total_tool_calls
