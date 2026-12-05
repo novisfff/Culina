@@ -1065,10 +1065,16 @@ def register_inventory_tools(registry: ToolRegistry) -> None:
         registry,
         name="inventory.create_operation_draft",
         display_name="库存处理确认表单",
-        description="生成消耗或销毁库存的可编辑草稿，不直接写入库存。统一入库请使用 inventory.create_intake_draft。",
+        description=(
+            "生成消耗（consume）或销毁（dispose）现有库存的可编辑草稿，不直接写入业务表。"
+            "支持食材（targetType='ingredient'+ingredientId）和成品食物（targetType='food'+foodId）；"
+            "consume 可省略 inventoryItemId 由系统按先到期先出扣减，dispose 必须指定 inventoryItemId 与 reason（整批销毁可设 disposeAll=true）。"
+            "采购入库请改用 inventory.create_intake_draft，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=inventory_create_operation_draft,
         input_schema=draft_input_schema(INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(INVENTORY_OPERATION_DRAFT_SCHEMA),
         draft_types=["inventory_operation"],
+        allow_strict_mode=True,
     )

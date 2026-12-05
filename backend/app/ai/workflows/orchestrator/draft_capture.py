@@ -138,6 +138,43 @@ def _validate_draft_wrapper_keys(
         )
 
 
+def _infer_draft_envelope_defaults(
+    draft: dict[str, Any],
+    execution_definition: ToolDefinition,
+) -> dict[str, Any]:
+    """Auto-infer omitted `draftType` and `schemaVersion` for single-draft-type tools."""
+    draft_types = tuple(execution_definition.draft_types or ())
+    if len(draft_types) != 1:
+        return draft
+    inferred_type = draft_types[0]
+    updated = dict(draft)
+    if not str(updated.get("draftType") or updated.get("draft_type") or "").strip():
+        updated["draftType"] = inferred_type
+    if not str(updated.get("schemaVersion") or updated.get("schema_version") or "").strip():
+        has_operations = isinstance(updated.get("operations"), list) and len(updated.get("operations") or []) > 0
+        action = str(updated.get("action") or "").strip()
+        nested_payload = updated.get("payload")
+        has_nested_payload = isinstance(nested_payload, dict) and bool(nested_payload)
+        if inferred_type == "recipe_cook":
+            updated["schemaVersion"] = "recipe_cook_operation.v2"
+        elif inferred_type in {"inventory_intake", "inventory_operation", "family_memory"}:
+            updated["schemaVersion"] = f"{inferred_type}.v1"
+        elif inferred_type in {"shopping_list", "meal_plan"}:
+            updated["schemaVersion"] = f"{inferred_type}_operation.v1" if has_operations else f"{inferred_type}.v1"
+        elif inferred_type == "ingredient_profile":
+            updated["schemaVersion"] = (
+                "ingredient_profile_operation.v1"
+                if has_operations or action in {"update", "transition_tracking_mode"}
+                else "ingredient_profile.v1"
+            )
+        elif inferred_type in {"food_profile", "meal_log", "recipe"}:
+            is_op = (action and action != "create") or (action == "create" and has_nested_payload)
+            updated["schemaVersion"] = f"{inferred_type}_operation.v1" if is_op else f"{inferred_type}.v1"
+        else:
+            updated["schemaVersion"] = f"{inferred_type}.v1"
+    return updated
+
+
 def prepare_tool_payload(
     *,
     payload: dict[str, Any],
@@ -160,10 +197,11 @@ def prepare_tool_payload(
         execution_definition=execution_definition,
         input_properties=input_properties,
     )
+    normalized_draft = _infer_draft_envelope_defaults(payload["draft"], execution_definition)
     tool_payload: dict[str, Any] = (
-        {"draft": payload["draft"]}
+        {"draft": normalized_draft}
         if "draft" in input_properties
-        else payload["draft"]
+        else normalized_draft
     )
     if "intentEvidence" in payload and payload["intentEvidence"] is not None:
         if not isinstance(payload["intentEvidence"], dict):
@@ -213,6 +251,26 @@ def prepare_tool_payload(
     )
 
 
+def _resolve_draft_type(
+    injection_manager: SkillInjectionManager,
+    tool_name: str,
+    draft: dict[str, Any],
+    active_skill_keys: list[str],
+    tool_draft_types: list[str] | tuple[str, ...] | None = None,
+) -> str:
+    if tool_draft_types is not None:
+        try:
+            return injection_manager.draft_type_from_tool_output(
+                tool_name,
+                draft,
+                active_skill_keys,
+                tool_draft_types=tool_draft_types,
+            )
+        except TypeError:
+            pass
+    return injection_manager.draft_type_from_tool_output(tool_name, draft, active_skill_keys)
+
+
 def enforce_single_draft_per_call(
     *,
     state: OrchestratorRunState,
@@ -222,15 +280,18 @@ def enforce_single_draft_per_call(
     stage_in_changeset: bool = False,
     temp_ref_key: str | None = None,
     depends_on_refs: list[str] | None = None,
+    tool_draft_types: list[str] | tuple[str, ...] | None = None,
 ) -> None:
     if not state.draft_created_this_call:
         return
     retry_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
     if retry_draft:
-        retry_draft_type = injection_manager.draft_type_from_tool_output(
+        retry_draft_type = _resolve_draft_type(
+            injection_manager,
             tool_name,
             retry_draft,
             state.active_skill_keys,
+            tool_draft_types,
         )
         if should_stage_in_changeset(
             state=state,
@@ -271,6 +332,7 @@ def capture_draft_output(
     stage_in_changeset: bool = False,
     temp_ref_key: str | None = None,
     depends_on_refs: list[str] | None = None,
+    tool_draft_types: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, Any] | None:
     input_draft = tool_payload.get("draft") if isinstance(tool_payload.get("draft"), dict) else {}
     raw_intent_evidence = (
@@ -280,7 +342,13 @@ def capture_draft_output(
     )
     draft = output.get("draft")
     if isinstance(draft, dict):
-        draft_type = injection_manager.draft_type_from_tool_output(tool_name, draft, state.active_skill_keys)
+        draft_type = _resolve_draft_type(
+            injection_manager,
+            tool_name,
+            draft,
+            state.active_skill_keys,
+            tool_draft_types,
+        )
         if (
             db is not None
             and run_id
@@ -325,10 +393,12 @@ def capture_draft_output(
         if input_draft:
             state.draft_input_keys_this_call.add(
                 (
-                    injection_manager.draft_type_from_tool_output(
+                    _resolve_draft_type(
+                        injection_manager,
                         tool_name,
                         input_draft,
                         state.active_skill_keys,
+                        tool_draft_types,
                     ),
                     json.dumps(input_draft, sort_keys=True, ensure_ascii=False, default=str),
                 )

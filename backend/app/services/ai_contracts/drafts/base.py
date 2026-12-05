@@ -119,7 +119,7 @@ def _compact_pydantic_node(node: Any) -> Any:
             if has_null and isinstance(primary.get("enum"), list) and None not in primary["enum"]:
                 primary["enum"] = [*primary["enum"], None]
             for extra_key, extra_val in cleaned.items():
-                if extra_key != "anyOf" and extra_key not in primary:
+                if extra_key != "anyOf" and (extra_key == "description" or extra_key not in primary):
                     primary[extra_key] = extra_val
             cleaned = primary
         elif all(
@@ -211,7 +211,45 @@ def _make_nullable(schema: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
-def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
+MAX_STRICT_SCHEMA_DEPTH = 5
+
+
+def schema_object_nesting_depth(schema: Any, *, _depth: int = 0) -> int:
+    """Return the maximum nesting depth of JSON objects/arrays in `schema`.
+
+    OpenAI Structured Outputs / Strict Tool Calling enforces a maximum object
+    nesting depth of 5 levels (root object = level 1).
+    """
+    if not isinstance(schema, dict):
+        return _depth
+    schema_type = schema.get("type")
+    is_object = (
+        schema_type == "object"
+        or (isinstance(schema_type, list) and "object" in schema_type)
+        or "properties" in schema
+    )
+    current = _depth + 1 if is_object else _depth
+    max_seen = current
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for prop_schema in properties.values():
+            max_seen = max(max_seen, schema_object_nesting_depth(prop_schema, _depth=current))
+    items = schema.get("items")
+    if isinstance(items, dict):
+        max_seen = max(max_seen, schema_object_nesting_depth(items, _depth=current))
+    for combinator in ("anyOf", "allOf", "oneOf"):
+        branches = schema.get(combinator)
+        if isinstance(branches, list):
+            for branch in branches:
+                max_seen = max(max_seen, schema_object_nesting_depth(branch, _depth=current))
+    return max_seen
+
+
+def try_compile_strict_json_schema(
+    schema: Any,
+    *,
+    max_depth: int = MAX_STRICT_SCHEMA_DEPTH,
+) -> dict[str, Any] | None:
     """Losslessly compile a closed JSON Schema into OpenAI Strict Mode format.
 
     Returns `None` (fail-closed) whenever the schema contains any open/free-form
@@ -219,6 +257,15 @@ def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
     an untyped array (`type: "array"` without `items`), or unsupported combinators (`oneOf`/`not`),
     so callers NEVER silently amputate free-form fields into empty closed objects.
     """
+    compiled = _compile_strict_json_schema_node(schema)
+    if compiled is None:
+        return None
+    if max_depth > 0 and schema_object_nesting_depth(compiled) > max_depth:
+        return None
+    return compiled
+
+
+def _compile_strict_json_schema_node(schema: Any) -> dict[str, Any] | None:
     if not isinstance(schema, dict):
         return None
     if "oneOf" in schema or "not" in schema:
@@ -233,7 +280,7 @@ def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
                 return None
             compiled_defs: dict[str, Any] = {}
             for def_name, def_schema in value.items():
-                strict_def = try_compile_strict_json_schema(def_schema)
+                strict_def = _compile_strict_json_schema_node(def_schema)
                 if strict_def is None:
                     return None
                 compiled_defs[def_name] = strict_def
@@ -244,7 +291,7 @@ def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
                 return None
             compiled_branches: list[dict[str, Any]] = []
             for branch in value:
-                strict_branch = try_compile_strict_json_schema(branch)
+                strict_branch = _compile_strict_json_schema_node(branch)
                 if strict_branch is None:
                     return None
                 compiled_branches.append(strict_branch)
@@ -272,7 +319,7 @@ def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
         raw_required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
         strict_props: dict[str, Any] = {}
         for prop_name, prop_schema in raw_props.items():
-            prop_compiled = try_compile_strict_json_schema(prop_schema)
+            prop_compiled = _compile_strict_json_schema_node(prop_schema)
             if prop_compiled is None:
                 return None
             if prop_name not in raw_required:
@@ -287,7 +334,7 @@ def try_compile_strict_json_schema(schema: Any) -> dict[str, Any] | None:
         raw_items = schema.get("items")
         if not isinstance(raw_items, dict):
             return None
-        strict_items = try_compile_strict_json_schema(raw_items)
+        strict_items = _compile_strict_json_schema_node(raw_items)
         if strict_items is None:
             return None
         compiled["items"] = strict_items

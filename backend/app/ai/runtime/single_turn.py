@@ -915,6 +915,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             "supportsTemperature": self.capabilities.supports_temperature,
             "supportsStrictTools": self.capabilities.supports_strict_tools,
             "strictTools": effective_strict,
+            "strictToolCount": len(strict_schemas_by_name),
+            "nonStrictToolNames": [tool.name for tool in request.tools if tool.name not in strict_schemas_by_name],
             "toolCount": len(request.tools),
             **request.prompt_cache_options,
         }
@@ -1567,6 +1569,8 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             "supportsTemperature": self.capabilities.supports_temperature,
             "supportsStrictTools": self.capabilities.supports_strict_tools,
             "strictTools": effective_strict,
+            "strictToolCount": len(strict_schemas_by_name),
+            "nonStrictToolNames": [tool.name for tool in request.tools if tool.name not in strict_schemas_by_name],
             "toolCount": len(request.tools),
             **request.prompt_cache_options,
         }

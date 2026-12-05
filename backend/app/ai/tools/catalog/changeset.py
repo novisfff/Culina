@@ -184,6 +184,7 @@ def register_changeset_tools(registry: ToolRegistry) -> None:
                 },
             },
             handler=changeset_update_item,
+            allow_strict_mode=False,
         )
     )
     registry.register(

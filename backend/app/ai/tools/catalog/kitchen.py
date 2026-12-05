@@ -34,10 +34,30 @@ KITCHEN_PLANNING_SNAPSHOT_INPUT = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "recentMealDays": {"type": "integer", "minimum": 1, "maximum": 14},
-        "upcomingPlanDays": {"type": "integer", "minimum": 1, "maximum": 14},
-        "expiringDays": {"type": "integer", "minimum": 1, "maximum": 14},
-        "itemLimit": {"type": "integer", "minimum": 1, "maximum": 50},
+        "recentMealDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 14,
+            "description": "可选：回看近期餐食记录的天数窗口（1~14，默认 7）。",
+        },
+        "upcomingPlanDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 14,
+            "description": "可选：前瞻已排餐食计划的天数窗口（1~14，默认 3）。",
+        },
+        "expiringDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 14,
+            "description": "可选：判定临期库存的天数窗口（1~14，默认 5）。",
+        },
+        "itemLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "可选：每类明细列表最多返回条数（1~50，默认 20）。",
+        },
     },
 }
 

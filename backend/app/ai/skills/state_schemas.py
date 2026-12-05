@@ -149,6 +149,15 @@ class InventoryIntakeBlockerRef(ContinuationStateModel):
     ]
 
 
+class InventoryIntakeSourceReferenceState(ContinuationStateModel):
+    mediaId: EntityId | None = None
+    messageId: EntityId | None = None
+    cardId: EntityId | None = None
+    attachmentId: EntityId | None = None
+    sourceLabel: ShortText | None = None
+    note: Instruction | None = None
+
+
 class InventoryIntakeContinuationState(ContinuationStateModel):
     sourceType: Literal[
         "manual_text",
@@ -160,11 +169,18 @@ class InventoryIntakeContinuationState(ContinuationStateModel):
         "initial_inventory",
         "historical_entry",
     ]
-    sourceReference: dict[str, str] | None = None
+    sourceReference: InventoryIntakeSourceReferenceState | None = None
     purchaseIntent: Literal["purchase", "non_purchase", "unknown"]
     dateEvidence: InventoryIntakeDateEvidence
     intakeDate: IsoDate
-    intakeDateSource: Literal["user", "receipt", "family_business_date"]
+    intakeDateSource: Literal[
+        "user_explicit",
+        "receipt",
+        "family_today",
+        "historical",
+        "user",
+        "family_business_date",
+    ]
     lines: Annotated[list[InventoryIntakeContinuationLine], Field(min_length=1, max_length=30)]
     ignoredItems: Annotated[list[InventoryIntakeIgnoredLine], Field(max_length=30)]
     currentBlocker: InventoryIntakeBlockerRef | None = None

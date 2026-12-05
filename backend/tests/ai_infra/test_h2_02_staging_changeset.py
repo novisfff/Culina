@@ -149,7 +149,6 @@ class _ScriptedCompositeChangesetProvider(BaseChatProvider, SingleTurnModelProvi
                         "draftType": "meal_plan",
                         "schemaVersion": "meal_plan.v1",
                         "items": items,
-                        "source": {"days": 5, "mealTypes": ["dinner"]},
                     }
                 },
             )

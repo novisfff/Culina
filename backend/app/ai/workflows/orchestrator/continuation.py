@@ -13,6 +13,7 @@ from app.ai.workflows.orchestrator.profiles import OrchestratorCapabilityPolicy
 CONTINUATION_INPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
+    "description": "可选：仅用于已声明的跨 Skill 审批后续跑（handoff）；普通单草稿或组合变更篮暂存时不得填写。",
     "required": [
         "workflowId",
         "stepKey",
@@ -24,14 +25,14 @@ CONTINUATION_INPUT_SCHEMA: dict[str, Any] = {
         "state",
     ],
     "properties": {
-        "workflowId": {"type": "string", "minLength": 1, "maxLength": 128},
-        "stepKey": {"type": "string", "minLength": 1, "maxLength": 128},
-        "reasonCode": {"type": "string", "minLength": 1, "maxLength": 64},
-        "nextSkillKey": {"type": "string", "minLength": 1, "maxLength": 64},
-        "resumeSkillKey": {"type": "string", "minLength": 1, "maxLength": 64},
-        "requiredDraftType": {"type": "string", "minLength": 1, "maxLength": 64},
-        "stateSchema": {"type": "string", "minLength": 1, "maxLength": 128},
-        "state": {"type": "object"},
+        "workflowId": {"type": "string", "minLength": 1, "maxLength": 128, "description": "本次跨步骤流程唯一标识（如 wf-missing-ing-1）。"},
+        "stepKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "当前等待审批的步骤标识。"},
+        "reasonCode": {"type": "string", "minLength": 1, "maxLength": 64, "description": "触发交接的原因码，必须与来源 Skill 的 handoffs 键完全一致。"},
+        "nextSkillKey": {"type": "string", "minLength": 1, "maxLength": 64, "description": "目标 Skill key（必须与 handoff.target_skill 一致）。"},
+        "resumeSkillKey": {"type": "string", "minLength": 1, "maxLength": 64, "description": "审批通过后恢复执行的 Skill key（必须与 handoff.resume_skill 一致）。"},
+        "requiredDraftType": {"type": "string", "minLength": 1, "maxLength": 64, "description": "必须获批的草稿类型（必须与 handoff.required_draft_type 一致）。"},
+        "stateSchema": {"type": "string", "minLength": 1, "maxLength": 128, "description": "紧凑续跑状态的 schema 名称（必须与 handoff.state_schema 一致）。"},
+        "state": {"type": "object", "description": "紧凑续跑上下文对象，必须严格符合 stateSchema 定义，不复制完整业务草稿。"},
     },
 }
 

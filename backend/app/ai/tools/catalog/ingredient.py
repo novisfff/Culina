@@ -10,7 +10,14 @@ from app.ai.tools.catalog.common import decimal_text, register_tool, row_version
 from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
-from app.ai.tools.schemas import INGREDIENT_PROFILE_DRAFT_SCHEMA, READ_BY_ID_INPUT, SEARCH_INPUT, draft_input_schema, draft_output_schema
+from app.ai.tools.schemas import (
+    INGREDIENT_PROFILE_DRAFT_INPUT_SCHEMA,
+    INGREDIENT_PROFILE_DRAFT_SCHEMA,
+    READ_BY_ID_INPUT,
+    SEARCH_INPUT,
+    draft_input_schema,
+    draft_output_schema,
+)
 from app.models.domain import Ingredient, IngredientInventoryState, InventoryItem
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.ingredient_units import get_supported_units, serialize_unit_conversions
@@ -324,10 +331,16 @@ def register_ingredient_tools(registry: ToolRegistry) -> None:
         registry,
         name="ingredient_profile.create_draft",
         display_name="食材档案确认表单",
-        description="生成食材档案草稿，不写入业务表。",
+        description=(
+            "生成食材档案可编辑草稿，不直接写入业务表。"
+            "单条新建/修改/切换计量方式填 action（create/update/transition_tracking_mode）与 payload（update/切换必填 targetId 与 expectedRowVersion）；"
+            "一次批量新建 2~5 个食材填 operations。不可用于入库或库存消耗（请改用 inventory.create_intake_draft / inventory.create_operation_draft）。"
+            "创建前先查 catalog.resolve(kind='ingredient') 去重，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=ingredient_profile_create_draft,
-        input_schema=draft_input_schema(INGREDIENT_PROFILE_DRAFT_SCHEMA),
+        input_schema=draft_input_schema(INGREDIENT_PROFILE_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(INGREDIENT_PROFILE_DRAFT_SCHEMA),
         draft_types=["ingredient_profile"],
+        allow_strict_mode=False,
     )

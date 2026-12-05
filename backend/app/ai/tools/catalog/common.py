@@ -29,6 +29,7 @@ def register_tool(
     output_types: list[str] | None = None,
     draft_types: list[str] | None = None,
     concurrency_mode: ToolConcurrencyMode | None = None,
+    allow_strict_mode: bool = True,
 ) -> None:
     resolved_permission = permission or ("family:draft" if side_effect == "draft" else "family:read")
     resolved_concurrency: ToolConcurrencyMode = (
@@ -52,6 +53,7 @@ def register_tool(
             output_types=output_types or [],
             draft_types=draft_types or [],
             concurrency_mode=resolved_concurrency,
+            allow_strict_mode=allow_strict_mode,
             handler=handler,
         )
     )

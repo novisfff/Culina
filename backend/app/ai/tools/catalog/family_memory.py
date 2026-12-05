@@ -5,6 +5,7 @@ from typing import Any
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
+from app.ai.tools.schemas import FAMILY_MEMORY_DRAFT_INPUT_SCHEMA, draft_input_schema
 from app.services.ai_contracts.drafts import FamilyMemoryDraftModel, export_draft_json_schema
 from app.services.ai_operations.family_memories import normalize_family_memory_draft
 from app.services.family_memories import (
@@ -23,7 +24,12 @@ FAMILY_MEMORY_READ_INPUT = {
             "enum": [*FAMILY_MEMORY_CATEGORIES, None],
             "description": "可选：按分类筛选记忆。",
         },
-        "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+        "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "可选：最多返回记忆条数（1~50，默认 30）。",
+        },
     },
 }
 
@@ -54,14 +60,7 @@ FAMILY_MEMORY_READ_OUTPUT = {
 }
 
 FAMILY_MEMORY_DRAFT_OBJECT_SCHEMA = export_draft_json_schema(FamilyMemoryDraftModel)
-FAMILY_MEMORY_DRAFT_INPUT = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["draft"],
-    "properties": {
-        "draft": FAMILY_MEMORY_DRAFT_OBJECT_SCHEMA,
-    },
-}
+FAMILY_MEMORY_DRAFT_INPUT = draft_input_schema(FAMILY_MEMORY_DRAFT_INPUT_SCHEMA)
 FAMILY_MEMORY_DRAFT_OUTPUT = {
     "type": "object",
     "additionalProperties": False,
@@ -144,4 +143,5 @@ def register_family_memory_tools(registry: ToolRegistry) -> None:
         handler=execute_family_memory_create_draft,
         input_schema=FAMILY_MEMORY_DRAFT_INPUT,
         output_schema=FAMILY_MEMORY_DRAFT_OUTPUT,
+        allow_strict_mode=True,
     )

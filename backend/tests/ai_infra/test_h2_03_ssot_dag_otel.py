@@ -301,7 +301,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
 
         audit = collect_tool_catalog_audit()
         self.assertEqual(audit.draftToolCount, 10)
-        self.assertLessEqual(audit.draftSchemaChars, 26800)
+        # PR 3 expanded aggregate catalog budget (<= 56,000 across all 10 draft tools) after eliminating
+        # opaque `payload -> {"type": "object"}` collapsing and adding Chinese descriptions across all fields;
+        # per-turn dynamic skill injection only exposes 1-2 draft tools at a time.
+        self.assertLessEqual(audit.draftSchemaChars, 56000)
 
         valid = validate_draft_envelope(
             "meal_plan",

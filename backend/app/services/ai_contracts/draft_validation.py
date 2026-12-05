@@ -122,17 +122,29 @@ def _normalize_shopping_item_payload(
     family_id: str,
     payload: Any,
     existing: ShoppingListItem | None = None,
+    phase: str = "proposal",
 ) -> CreateShoppingListItemRequest:
     if not isinstance(payload, dict):
         raise ValueError("购物清单项目格式不正确")
     normalized = dict(payload)
     has_ingredient_key = "ingredient_id" in normalized or "ingredientId" in normalized
     has_food_key = "food_id" in normalized or "foodId" in normalized
-    raw_ingredient_id = normalized.get("ingredient_id") or normalized.get("ingredientId")
-    raw_food_id = normalized.get("food_id") or normalized.get("foodId")
+    raw_ingredient_id = (
+        normalized["ingredient_id"]
+        if "ingredient_id" in normalized and normalized["ingredient_id"] is not None
+        else normalized.get("ingredientId")
+    )
+    raw_food_id = (
+        normalized["food_id"]
+        if "food_id" in normalized and normalized["food_id"] is not None
+        else normalized.get("foodId")
+    )
     ingredient_id = raw_ingredient_id.strip() if isinstance(raw_ingredient_id, str) and raw_ingredient_id.strip() else None
     food_id = raw_food_id.strip() if isinstance(raw_food_id, str) and raw_food_id.strip() else None
     if existing is not None:
+        # Preserve M1-02B explicit-unbind contract on target IDs (`shopping.create_draft`
+        # is non-strict so OpenAI Strict Mode never synthesizes null here): omitting the
+        # key preserves the existing binding, whereas explicitly sending null / "" unbinds.
         if not has_ingredient_key and food_id is None:
             ingredient_id = existing.ingredient_id
         if not has_food_key and ingredient_id is None:
@@ -178,9 +190,13 @@ def _normalize_shopping_item_payload(
         normalized["food_id"] = None
         normalized["title"] = title
         has_mode_key = "quantity_mode" in normalized or "quantityMode" in normalized
-        raw_mode = normalized.get("quantity_mode") or normalized.get("quantityMode")
+        raw_mode = (
+            normalized["quantity_mode"]
+            if "quantity_mode" in normalized and normalized["quantity_mode"] is not None
+            else normalized.get("quantityMode")
+        )
         if raw_mode is None or raw_mode == "":
-            if not has_mode_key and existing is not None:
+            if (not has_mode_key or (phase == "proposal" and raw_mode is None)) and existing is not None:
                 existing_mode = existing.quantity_mode
                 quantity_mode = (
                     existing_mode
@@ -227,8 +243,12 @@ def _normalize_shopping_item_payload(
     normalized["unit"] = resolved_unit
     if quantity_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY:
         has_display_label_key = "display_label" in normalized or "displayLabel" in normalized
-        raw_display_label = normalized.get("display_label") or normalized.get("displayLabel")
-        if not raw_display_label and not has_display_label_key and existing is not None:
+        raw_display_label = (
+            normalized["display_label"]
+            if "display_label" in normalized and normalized["display_label"] is not None
+            else normalized.get("displayLabel")
+        )
+        if not raw_display_label and (not has_display_label_key or (phase == "proposal" and raw_display_label is None)) and existing is not None:
             raw_display_label = existing.display_label
         normalized["display_label"] = str(raw_display_label or "").strip() or "需要补充"
     else:
@@ -312,6 +332,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
                 family_id=family_id,
                 payload=op_payload,
                 existing=target,
+                phase=phase,
             ).model_dump(mode="json", exclude={"merge_strategy"})
         elif action == "set_done":
             op_payload = operation.get("payload")
@@ -807,11 +828,17 @@ def _normalize_meal_log_operation_draft(
         for key in top_level_business_keys
         if key in payload and payload.get(key) is not None
     )
-    if misplaced_top_level:
-        raise ValueError(
-            f"操作式餐食记录草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
-        )
     incoming_payload = payload.get("payload")
+    if misplaced_top_level:
+        if action == "create" and (incoming_payload is None or incoming_payload == {}):
+            incoming_payload = {
+                key: payload[key]
+                for key in misplaced_top_level
+            }
+        else:
+            raise ValueError(
+                f"操作式餐食记录草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+            )
     if not isinstance(incoming_payload, dict):
         raise ValueError("操作式餐食记录草稿必须提供 payload 对象")
     if action == "create":
@@ -929,10 +956,14 @@ def _normalize_meal_log_operation_draft(
                 "participant_user_ids": incoming_payload.get("participantUserIds") or incoming_payload.get("participant_user_ids"),
                 "notes": incoming_payload.get("notes"),
                 "mood": incoming_payload.get("mood"),
-                "media_ids": incoming_payload.get("mediaIds") or incoming_payload.get("media_ids"),
+                "media_ids": (
+                    incoming_payload["mediaIds"]
+                    if incoming_payload.get("mediaIds") is not None
+                    else incoming_payload.get("media_ids")
+                ),
             }
         ).model_dump(mode="json", exclude_none=True)
-        if "mediaIds" not in incoming_payload and "media_ids" not in incoming_payload:
+        if incoming_payload.get("mediaIds") is None and incoming_payload.get("media_ids") is None:
             normalized["media_ids"] = _bound_media_ids(
                 db,
                 family_id=family_id,
@@ -1020,7 +1051,10 @@ def normalize_recipe_cook_draft(
     if not isinstance(payload, dict):
         raise ValueError("做菜草稿格式不正确")
     _reject_legacy_timestamp_occ(payload, phase=phase)
-    schema_version = require_recipe_cook_schema_version(payload)
+    if phase == "proposal" and not str(payload.get("schemaVersion") or payload.get("schema_version") or "").strip():
+        schema_version = RECIPE_COOK_V2
+    else:
+        schema_version = require_recipe_cook_schema_version(payload)
     if "createMealLog" in payload or "create_meal_log" in payload:
         raise ValueError("recipe_cook_operation.v2 不支持 createMealLog 字段")
     if schema_version != RECIPE_COOK_V2:
@@ -1123,15 +1157,25 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
         raise ValueError("菜谱操作类型不正确")
     misplaced_top_level = sorted(
         key
-        for key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps")
+        for key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps", "tips", "scene_tags", "media_ids", "mediaIds")
         if key in payload and payload.get(key) is not None
     )
+    op_payload = payload.get("payload")
     if misplaced_top_level:
-        raise ValueError(
-            f"操作式菜谱草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
-        )
+        if action == "create" and (op_payload is None or op_payload == {}):
+            op_payload = {
+                key: payload[key]
+                for key in misplaced_top_level
+            }
+        else:
+            strict_misplaced = [
+                key for key in misplaced_top_level
+                if key in {"title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"}
+            ] or misplaced_top_level
+            raise ValueError(
+                f"操作式菜谱草稿的业务字段必须放在 payload 内：{', '.join(strict_misplaced)}"
+            )
     if action == "create":
-        op_payload = payload.get("payload")
         if not isinstance(op_payload, dict):
             raise ValueError("新增菜谱操作必须提供 payload 对象")
         normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=op_payload, phase=phase)
@@ -1163,7 +1207,12 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     incoming_payload = payload.get("payload")
     if not isinstance(incoming_payload, dict):
         raise ValueError("更新菜谱操作必须提供 payload 对象")
-    normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(incoming_payload).model_dump(mode="json"))
+    recipe_input = dict(incoming_payload)
+    if recipe_input.get("media_ids") is None:
+        recipe_input.pop("media_ids", None)
+    if recipe_input.get("mediaIds") is None:
+        recipe_input.pop("mediaIds", None)
+    normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(recipe_input).model_dump(mode="json"))
     existing_ingredient_ids = {
         item.ingredient_id
         for item in recipe.ingredient_items
@@ -1175,7 +1224,7 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
         payload=normalized,
         allowed_archived_ingredient_ids=existing_ingredient_ids,
     )
-    if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
+    if incoming_payload.get("media_ids") is None and incoming_payload.get("mediaIds") is None:
         normalized["media_ids"] = _bound_media_ids(
             db,
             family_id=family_id,
@@ -1314,6 +1363,10 @@ def normalize_food_profile_draft_for_tools(
     ):
         raw_payload["recipe_id"] = existing_food.recipe_id
 
+    if raw_payload.get("media_ids") is None:
+        raw_payload.pop("media_ids", None)
+    if raw_payload.get("mediaIds") is None:
+        raw_payload.pop("mediaIds", None)
     validated_food = CreateFoodRequest.model_validate(raw_payload)
     dumped_food = {
         key: value
@@ -1403,6 +1456,16 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
             "name",
             "type",
             "category",
+            "flavor_tags",
+            "scene_tags",
+            "suitable_meal_types",
+            "source_name",
+            "purchase_source",
+            "scene",
+            "routine_note",
+            "repurchase",
+            "recipe_id",
+            "media_ids",
             "favorite",
             "notes",
             "price",
@@ -1419,11 +1482,17 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         )
         if key in payload and payload.get(key) is not None
     )
-    if misplaced_top_level:
-        raise ValueError(
-            f"操作式食物资料草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
-        )
     incoming_payload = payload.get("payload")
+    if misplaced_top_level:
+        if action == "create" and (incoming_payload is None or incoming_payload == {}):
+            incoming_payload = {
+                key: payload[key]
+                for key in misplaced_top_level
+            }
+        else:
+            raise ValueError(
+                f"操作式食物资料草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+            )
     if not isinstance(incoming_payload, dict):
         raise ValueError("操作式食物资料草稿必须提供 payload 对象")
     if action == "create":
@@ -1470,7 +1539,7 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         existing_food=food,
         phase=phase,
     )
-    if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
+    if incoming_payload.get("media_ids") is None and incoming_payload.get("mediaIds") is None:
         normalized["media_ids"] = _bound_media_ids(
             db,
             family_id=family_id,
@@ -1486,6 +1555,27 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         "before": before,
         "payload": {key: value for key, value in normalized.items() if key not in {"draftType", "schemaVersion"}},
     }
+
+
+_RESOLUTION_CAMEL_TO_SNAKE = {
+    "availabilityLevel": "availability_level",
+    "inventoryStatus": "inventory_status",
+    "purchaseDate": "purchase_date",
+    "expiryDate": "expiry_date",
+    "storageLocation": "storage_location",
+    "markInventoryConfirmed": "mark_inventory_confirmed",
+    "confirmAbsent": "confirm_absent",
+}
+
+
+def _normalize_resolution_keys(raw: Any) -> Any:
+    if not isinstance(raw, dict):
+        return raw
+    normalized: dict[str, Any] = {}
+    for key, value in raw.items():
+        mapped = _RESOLUTION_CAMEL_TO_SNAKE.get(str(key), str(key))
+        normalized[mapped] = value
+    return normalized
 
 
 def _validate_ingredient_profile_fields(ingredient_payload: dict[str, Any]) -> None:
@@ -1621,8 +1711,12 @@ def normalize_ingredient_profile_draft(
                         else []
                     )
                 ),
-                "presence_resolution": incoming.get("presence_resolution") or incoming.get("presenceResolution"),
-                "exact_resolution": incoming.get("exact_resolution") or incoming.get("exactResolution"),
+                "presence_resolution": _normalize_resolution_keys(
+                    incoming.get("presence_resolution") or incoming.get("presenceResolution")
+                ),
+                "exact_resolution": _normalize_resolution_keys(
+                    incoming.get("exact_resolution") or incoming.get("exactResolution")
+                ),
             }
         )
         if phase == "approval":
@@ -1643,7 +1737,12 @@ def normalize_ingredient_profile_draft(
         }
     request_model = CreateIngredientRequest if action == "create" else IngredientPayloadRequest
     incoming_payload = incoming_op_payload
-    ingredient_payload = _strip_transport_fields(request_model.model_validate(incoming_payload).model_dump(mode="json"))
+    ingredient_input = dict(incoming_payload)
+    if ingredient_input.get("media_ids") is None:
+        ingredient_input.pop("media_ids", None)
+    if ingredient_input.get("mediaIds") is None:
+        ingredient_input.pop("mediaIds", None)
+    ingredient_payload = _strip_transport_fields(request_model.model_validate(ingredient_input).model_dump(mode="json"))
     _validate_ingredient_profile_fields(ingredient_payload)
     if action == "create":
         return {
@@ -1671,7 +1770,7 @@ def normalize_ingredient_profile_draft(
     ingredient_payload = _strip_transport_fields(
         IngredientPayloadRequest.model_validate(ingredient_payload).model_dump(mode="json")
     )
-    if "media_ids" not in incoming_payload and "mediaIds" not in incoming_payload:
+    if incoming_payload.get("media_ids") is None and incoming_payload.get("mediaIds") is None:
         ingredient_payload["media_ids"] = _bound_media_ids(
             db,
             family_id=family_id,
@@ -2162,41 +2261,40 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
             )
             if available <= 0:
                 raise ValueError(f"{ingredient.name} 的所选库存批次已无剩余数量")
-            if quantity is None:
-                quantity = convert_quantity_from_default_unit(
-                    available,
-                    ingredient.default_unit,
-                    ingredient.unit_conversions,
-                    unit,
-                )
-                record["quantity"] = float(quantity)
-            requested = convert_quantity_to_default_unit(
-                quantity,
+            available_in_unit = convert_quantity_from_default_unit(
+                available,
                 ingredient.default_unit,
                 ingredient.unit_conversions,
                 unit,
             )
-            if requested > available:
-                available_in_unit = convert_quantity_from_default_unit(
-                    available,
+            explicit_dispose_all = operation.get("disposeAll") is True
+            is_dispose_all = (
+                quantity is None
+                or (
+                    explicit_dispose_all
+                    and quantize_quantity(quantity) == quantize_quantity(available_in_unit)
+                )
+            )
+            if is_dispose_all:
+                quantity = available_in_unit
+                record["quantity"] = float(available_in_unit) if available_in_unit > 0 else None
+                record["disposeAll"] = True
+                requested = available
+            else:
+                requested = convert_quantity_to_default_unit(
+                    quantity,
                     ingredient.default_unit,
                     ingredient.unit_conversions,
                     unit,
                 )
+            if not is_dispose_all and requested > available:
                 raise ValueError(f"{ingredient.name} 当前最多只能销毁 {float(available_in_unit):g}{unit}")
             reserved_by_inventory_item[inventory_item.id] = (
                 reserved_by_inventory_item.get(inventory_item.id, Decimal("0")) + requested
             )
             if not record["reason"]:
                 raise ValueError("销毁库存必须填写原因")
-            record["remainingQuantity"] = float(
-                convert_quantity_from_default_unit(
-                    available,
-                    ingredient.default_unit,
-                    ingredient.unit_conversions,
-                    unit,
-                )
-            )
+            record["remainingQuantity"] = float(available_in_unit)
             record["batchOptions"] = [
                 {
                     "id": inventory_item.id,

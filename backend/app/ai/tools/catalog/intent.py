@@ -34,7 +34,11 @@ def skill_inject_request_schema(
                 "minItems": 1,
                 "maxItems": max_items,
             },
-            "reason": {"type": ["string", "null"], "maxLength": 360},
+            "reason": {
+                "type": ["string", "null"],
+                "maxLength": 360,
+                "description": "可选：说明为何需要注入这些 Skill（便于追踪审计）。",
+            },
         },
         "required": ["skills"],
     }
@@ -55,9 +59,23 @@ HUMAN_INPUT_OPTION_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 120},
-        "label": {"type": "string", "minLength": 1, "maxLength": 160},
-        "description": {"type": ["string", "null"], "maxLength": 360},
+        "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "候选项稳定标识（如实体 ID 或短 slug，供用户选择后恢复定位）。",
+        },
+        "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "展示给用户的简洁中文选项标题。",
+        },
+        "description": {
+            "type": ["string", "null"],
+            "maxLength": 360,
+            "description": "可选：选项补充说明（如剩余量、到期日或换算提示）。",
+        },
     },
     "required": ["id", "label"],
 }
@@ -65,22 +83,46 @@ HUMAN_INPUT_REQUEST_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "question": {"type": "string", "minLength": 1, "maxLength": 240},
-        "inputMode": {"type": "string", "enum": ["choice", "text", "choice_or_text"]},
+        "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "向用户提出的清晰中文问题（一次尽量聚焦同一决策点，最多 500 字）。",
+        },
+        "inputMode": {
+            "type": "string",
+            "enum": ["choice", "text", "choice_or_text"],
+            "description": "输入方式：choice=仅从 options 选择，text=纯自由文本输入，choice_or_text=可选 options 或自由输入。选择 choice/choice_or_text 时 options 不能为空。",
+        },
         "options": {
             "type": "array",
             "items": HUMAN_INPUT_OPTION_SCHEMA,
             "maxItems": 12,
+            "description": "候选项列表（1~12 项）；inputMode 为 choice 或 choice_or_text 时必填非空，text 模式可省略。",
         },
-        "allowMultiple": {"type": "boolean"},
-        "required": {"type": "boolean"},
-        "reason": {"type": ["string", "null"], "maxLength": 360},
+        "allowMultiple": {
+            "type": "boolean",
+            "description": "可选：是否允许多选，默认 false。",
+        },
+        "required": {
+            "type": "boolean",
+            "description": "可选：是否必须回答后才可继续，默认 true。",
+        },
+        "reason": {
+            "type": ["string", "null"],
+            "maxLength": 360,
+            "description": "可选：为何需要用户补充的简短原因说明。",
+        },
         "sourceSkills": {
             "type": "array",
             "items": {"type": "string", "minLength": 1, "maxLength": 80},
             "maxItems": 8,
+            "description": "可选：发起本次提问的 Skill key 列表（如 ['inventory_analysis']）。",
         },
-        "resumeHint": {"type": "object"},
+        "resumeHint": {
+            "type": ["object", "null"],
+            "description": "可选：用户回答后恢复编排所需的结构化提示对象（如 expectedField、state 或 unitMismatch 摘要）。",
+        },
     },
     "required": ["question", "inputMode"],
 }
@@ -105,6 +147,11 @@ def human_request_input(context: ToolContext, payload: dict[str, Any]) -> dict[s
     del context
     input_mode = str(payload.get("inputMode") or "choice_or_text")
     options = payload.get("options") if isinstance(payload.get("options"), list) else []
+    if input_mode in {"choice", "choice_or_text"} and not options:
+        raise ToolExecutionError(
+            "当 inputMode 为 choice 或 choice_or_text 时，必须提供至少 1 个 options 候选项；纯自由文本补充请改用 inputMode='text'。",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
     return {
         "question": str(payload.get("question") or "").strip(),
         "inputMode": input_mode,
@@ -127,7 +174,12 @@ PLAN_PROGRESS_STEP_SCHEMA = {
     "additionalProperties": False,
     "required": ["id", "status"],
     "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "步骤稳定标识（如 step-1、check-stock），同一计划内唯一，后续更新沿用同一 id。",
+        },
         "label": {
             "type": ["string", "null"],
             "maxLength": 160,
@@ -150,7 +202,12 @@ PLAN_PROGRESS_STEP_OUTPUT_SCHEMA = {
     "additionalProperties": False,
     "required": ["id", "label", "status"],
     "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "步骤稳定标识（如 step-1、check-stock），同一计划内唯一，后续更新沿用同一 id。",
+        },
         "label": {"type": "string", "minLength": 1, "maxLength": 160},
         "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "skipped"]},
         "detail": {"type": ["string", "null"], "maxLength": 240},
@@ -175,6 +232,7 @@ PLAN_UPDATE_REQUEST_SCHEMA = {
             "type": "array",
             "minItems": 1,
             "maxItems": 12,
+            "description": "进度步骤列表（1~12 步）；新建步骤必填 id/label/status，更新已有 id 步骤可省略 label。",
             "items": PLAN_PROGRESS_STEP_SCHEMA,
         },
     },
@@ -280,13 +338,15 @@ def register_intent_tools(registry: ToolRegistry) -> None:
         name="human.request_input",
         display_name="询问用户",
         description=(
-            "当信息不足、需要用户从候选项中选择，或需要自由文本补充时调用。"
-            "该工具只收集信息，不代表用户批准写入；正式写入仍必须走 draft approval。"
+            "当必填信息缺失、目标实体存在歧义需要用户从候选项中选择，或需要补充说明时调用。"
+            "必填 question 与 inputMode（choice/choice_or_text 必须提供非空 options；纯自由输入用 text）。"
+            "本工具仅收集输入并暂停等待回答，不代表批准正式写入（正式写入仍须走对应 create_draft 与审批）。"
         ),
         side_effect="control",
         handler=human_request_input,
         input_schema=HUMAN_INPUT_REQUEST_SCHEMA,
         output_schema=HUMAN_INPUT_RESULT_SCHEMA,
+        allow_strict_mode=False,
     )
     register_tool(
         registry,

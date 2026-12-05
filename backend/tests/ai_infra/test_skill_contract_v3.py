@@ -389,6 +389,7 @@ def test_phase3_product_loop_edges_are_declared_and_never_commit_directly() -> N
             "requiredDraftType",
             "resumeSkill",
             "stateSchema",
+            "carrier",
         }
 
     meal_idea_tool = build_workspace_tool_registry().get("meal_plan.propose_from_inventory")
@@ -928,21 +929,52 @@ def test_normalize_continuation_rejects_disallowed_resume_skill(tmp_path: Path) 
 
 
 def test_draft_model_tool_schema_exposes_continuation_not_after_approval() -> None:
-    definition = build_workspace_tool_registry().get("recipe.create_draft")
+    from app.ai.workflows.orchestrator.context_assembler import visible_tools
+    from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
+    from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
+    from app.ai.workflows.orchestrator.state import OrchestratorRunState
 
-    model_tool = chat_tool_definition_to_model_tool(definition)
+    tool_registry = build_workspace_tool_registry()
+    skill_registry = build_workspace_skill_registry()
+
+    # PR 3: recipe.create_draft has no declared continuation carrier and must NOT expose continuation.
+    recipe_definition = tool_registry.get("recipe.create_draft")
+    model_tool = chat_tool_definition_to_model_tool(recipe_definition)
     parameters = model_tool["function"]["parameters"]
 
-    assert "continuation" in parameters["properties"]
+    assert "continuation" not in parameters["properties"]
     assert "afterApproval" not in parameters["properties"]
     assert "arguments.draft.intentEvidence" not in model_tool["function"]["description"]
 
-    food_model_tool = chat_tool_definition_to_model_tool(
-        build_workspace_tool_registry().get("food_profile.create_draft")
-    )
+    # Source-carrier handoff (`food_profile` -> `plan_after_create`) exposes scoped continuation via visible_tools.
+    food_visible = {
+        definition.name: definition
+        for definition in visible_tools(
+            tool_registry.list(),
+            injection_manager=SkillInjectionManager(skill_registry),
+            state=OrchestratorRunState(
+                active_skill_keys=["food_profile"],
+                profile_key=MAIN_WORKSPACE_PROFILE.key,
+                response_style=MAIN_WORKSPACE_PROFILE.response_style,
+                capability_policy=MAIN_WORKSPACE_PROFILE.capability_policy,
+                base_budget_config=MAIN_WORKSPACE_PROFILE.budget_config,
+                budget_config=MAIN_WORKSPACE_PROFILE.budget_config,
+                injection_history=[],
+                trace_round_index=0,
+                message_id="msg-test",
+                part_id="part-test",
+                historical_tool_signatures=[],
+            ),
+        )
+    }
+    food_model_tool = chat_tool_definition_to_model_tool(food_visible["food_profile.create_draft"])
+    food_props = food_model_tool["function"]["parameters"]["properties"]
+    assert "continuation" in food_props
+    assert "afterApproval" not in food_props
+    assert food_props["continuation"]["properties"]["stateSchema"]["enum"] == ["food_to_meal_plan.v1"]
     assert "arguments.intentEvidence" in food_model_tool["function"]["description"]
-    assert "intentEvidence" in food_model_tool["function"]["parameters"]["properties"]
-    assert "intentEvidence" not in food_model_tool["function"]["parameters"]["properties"]["draft"]["properties"]
+    assert "intentEvidence" in food_props
+    assert "intentEvidence" not in food_props["draft"]["properties"]
     assert "never nest it inside arguments.draft or arguments.draft.payload" in food_model_tool["function"]["description"]
 
 

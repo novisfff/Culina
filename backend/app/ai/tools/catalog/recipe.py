@@ -17,7 +17,15 @@ from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_recipe_cook_draft, normalize_recipe_draft_for_tools
 from app.ai.tools.registry import ToolRegistry
-from app.ai.tools.schemas import READ_BY_ID_INPUT, RECIPE_COOK_DRAFT_INPUT_SCHEMA, RECIPE_COOK_DRAFT_SCHEMA, SEARCH_INPUT, draft_input_schema, draft_output_schema
+from app.ai.tools.schemas import (
+    READ_BY_ID_INPUT,
+    RECIPE_COOK_DRAFT_INPUT_SCHEMA,
+    RECIPE_COOK_DRAFT_SCHEMA,
+    RECIPE_TOOL_DRAFT_INPUT_SCHEMA,
+    SEARCH_INPUT,
+    draft_input_schema,
+    draft_output_schema,
+)
 from app.ai.workflows.orchestrator.continuation import normalize_continuation
 from app.ai.workflows.orchestrator.product_continuations import ContinuationBuildError, build_recipe_shortage_continuation
 from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
@@ -260,17 +268,26 @@ def recipe_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str
 def recipe_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
     normalized = normalize_recipe_draft_for_tools(context.db, family_id=context.family_id, payload=draft)
-    recipe_payload = normalized.get("payload") if normalized.get("action") in {"create", "update"} else normalized
+    action = str(normalized.get("action") or "")
+    recipe_payload = (
+        normalized.get("payload")
+        if action in {"create", "update"}
+        else (normalized if not action else None)
+    )
     if isinstance(recipe_payload, dict):
         recipe_payload["media_ids"] = validate_current_attachment_ids(
             context.db,
             family_id=context.family_id,
             requested_media_ids=recipe_payload.get("media_ids") or [],
             current_attachments=context.current_message_attachments,
-            existing_entity_type="recipe" if normalized.get("action") == "update" else None,
+            existing_entity_type="recipe" if action == "update" else None,
             existing_entity_id=str(normalized.get("targetId") or "") or None,
         )
-    return {"draft": normalized, "itemCount": len(normalized.get("ingredient_items", []) or [])}
+    ingredients = normalized.get("ingredient_items")
+    if not isinstance(ingredients, list) and isinstance(normalized.get("payload"), dict):
+        ingredients = normalized["payload"].get("ingredient_items")
+    item_count = len(ingredients) if isinstance(ingredients, list) and ingredients else (1 if action == "delete" else 0)
+    return {"draft": normalized, "itemCount": item_count}
 
 
 def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -684,12 +701,19 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         registry,
         name="recipe.create_draft",
         display_name="菜谱确认表单",
-        description="生成菜谱草稿，不写入业务表。",
+        description=(
+            "生成菜谱可编辑草稿，不直接写入业务表。"
+            "新建菜谱必填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填，可放顶层或 action='create' 的 payload 内）；"
+            "修改/删除填 action='update'|'delete'、targetId、expectedRowVersion 与 payload。"
+            "做菜扣减库存请改用 recipe.create_cook_draft。"
+            "食材 ingredient_id 必须来自 catalog.resolve(kind='ingredient') 或 `$ref:`，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=recipe_create_draft,
-        input_schema=draft_input_schema(RECIPE_TOOL_DRAFT_SCHEMA),
+        input_schema=draft_input_schema(RECIPE_TOOL_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(RECIPE_TOOL_DRAFT_SCHEMA),
         draft_types=["recipe"],
+        allow_strict_mode=False,
     )
     register_tool(
         registry,
@@ -703,9 +727,9 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
             "additionalProperties": False,
             "required": ["recipeId"],
             "properties": {
-                "recipeId": {"type": "string", "minLength": 1},
-                "servings": {"type": "number", "exclusiveMinimum": 0},
-                "planItemId": {"type": "string", "minLength": 1},
+                "recipeId": {"type": "string", "minLength": 1, "description": "要预览做菜的当前家庭菜谱 ID。"},
+                "servings": {"type": "number", "exclusiveMinimum": 0, "description": "可选：预计制作份数，不传按菜谱默认份数计算。"},
+                "planItemId": {"type": "string", "minLength": 1, "description": "可选：关联的餐食计划项 ID，用于返回其状态与并发版本号。"},
             },
         },
         output_schema={
@@ -803,10 +827,16 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         registry,
         name="recipe.create_cook_draft",
         display_name="做菜确认表单",
-        description="生成做菜扣减草稿，不直接写入库存或餐食记录。",
+        description=(
+            "生成做菜扣减库存与可选餐食记录草稿，不直接写入库存或餐食记录。"
+            "必填 recipeId；可选 servings/date/mealType（不传由服务端按菜谱默认份数与家庭今天补齐）；"
+            "按餐食计划做菜时附带 planItemId 与 expectedPlanItemRowVersion。"
+            "previewItems/shortages/inventoryBoundaries 由后端按库存重算，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=recipe_create_cook_draft,
         input_schema=draft_input_schema(RECIPE_COOK_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(RECIPE_COOK_DRAFT_SCHEMA),
         draft_types=["recipe_cook"],
+        allow_strict_mode=True,
     )

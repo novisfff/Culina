@@ -119,6 +119,39 @@ def _with_compact_ui_action_schema(definition: ToolDefinition) -> ToolDefinition
 _CHANGESET_TOOL_NAMES = frozenset({"changeset.update_item", "changeset.remove_item", "changeset.submit"})
 
 
+def _continuation_state_schemas_for_tool(
+    definition: ToolDefinition,
+    *,
+    injection_manager: SkillInjectionManager,
+    active_skill_keys: list[str],
+    capability_policy: OrchestratorCapabilityPolicy,
+) -> tuple[str, ...]:
+    if definition.side_effect != "draft":
+        return ()
+    owner_keys = set(injection_manager.skill_keys_for_tool(definition.name, active_skill_keys))
+    if not owner_keys:
+        return ()
+    tool_draft_types = set(definition.draft_types or ())
+    matched: set[str] = set()
+    for source_skill_key in active_skill_keys:
+        if not capability_policy.allows_skill(source_skill_key):
+            continue
+        manifest = injection_manager.skill_registry.get(source_skill_key).manifest
+        for handoff in manifest.handoffs.values():
+            if not (
+                capability_policy.allows_skill(handoff.target_skill)
+                and capability_policy.allows_skill(handoff.resume_skill)
+            ):
+                continue
+            if handoff.carrier == "source":
+                if source_skill_key in owner_keys:
+                    matched.add(handoff.state_schema)
+            else:
+                if handoff.target_skill in owner_keys and handoff.required_draft_type in tool_draft_types:
+                    matched.add(handoff.state_schema)
+    return tuple(sorted(matched))
+
+
 def visible_tools(
     definitions: list[ToolDefinition],
     *,
@@ -161,6 +194,27 @@ def visible_tools(
                     ),
                 )
             )
+        elif definition.side_effect == "draft":
+            matched_schemas = _continuation_state_schemas_for_tool(
+                definition,
+                injection_manager=injection_manager,
+                active_skill_keys=state.active_skill_keys,
+                capability_policy=state.capability_policy,
+            )
+            expose_continuation = bool(matched_schemas)
+            if (
+                definition.expose_continuation != expose_continuation
+                or definition.continuation_state_schemas != matched_schemas
+            ):
+                resolved.append(
+                    replace(
+                        definition,
+                        expose_continuation=expose_continuation,
+                        continuation_state_schemas=matched_schemas,
+                    )
+                )
+            else:
+                resolved.append(definition)
         else:
             resolved.append(definition)
     resolved.sort(key=lambda item: item.name)

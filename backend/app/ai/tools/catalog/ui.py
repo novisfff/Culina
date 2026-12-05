@@ -30,12 +30,42 @@ COOK_PAGE_ACTION_SCHEMA = {
                 "finish_cooking",
                 "open_shopping_dialog",
             ],
+            "description": (
+                "做菜页动作类型：go_next_step(下一步)、go_previous_step(上一步)、jump_to_step(跳转步骤，必填 stepIndex)、"
+                "switch_tab(切标签，必填 tab)、start_timer/pause_timer/reset_timer(启动/暂停/重置计时器，可选 timerId)、"
+                "add_timer_seconds/set_timer(增减或新建计时器，必填 seconds，可选 timerId/name)、"
+                "delete_timer(删除计时器，必填 timerId，需确认)、reset_cook_session/finish_cooking/open_shopping_dialog(重置/完工/打开购物弹窗，需确认)。"
+            ),
         },
-        "stepIndex": {"type": "integer", "minimum": 0, "maximum": 200},
-        "tab": {"type": "string", "enum": ["step", "ingredients"]},
-        "timerId": {"type": "string", "minLength": 1, "maxLength": 120},
-        "seconds": {"type": "integer", "minimum": 1, "maximum": 21600},
-        "name": {"type": "string", "minLength": 1, "maxLength": 40},
+        "stepIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 200,
+            "description": "可选：目标步骤索引（0-based，即第 1 步传 0，第 2 步传 1）；仅 jump_to_step 必填。",
+        },
+        "tab": {
+            "type": "string",
+            "enum": ["step", "ingredients"],
+            "description": "可选：目标标签页（step=步骤视图，ingredients=食材清单）；仅 switch_tab 必填。",
+        },
+        "timerId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "可选：页面上下文中的计时器 ID；delete_timer 必填，其他计时器动作不传则作用于当前活动计时器。",
+        },
+        "seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 21600,
+            "description": "可选：秒数（1~21600）；add_timer_seconds 与 set_timer 必填。",
+        },
+        "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "可选：计时器显示名称（如“焯水”“焖煮”），用于 set_timer。",
+        },
     },
 }
 
@@ -44,17 +74,39 @@ UI_ACTIONS_INPUT_SCHEMA = {
     "additionalProperties": False,
     "required": ["surface", "recipeId", "cookSessionId", "sessionRevision", "actions"],
     "properties": {
-        "surface": {"type": "string", "enum": ["recipe_cook_page"]},
-        "recipeId": {"type": "string", "minLength": 1, "maxLength": 64},
-        "cookSessionId": {"type": "string", "minLength": 1, "maxLength": 160},
-        "sessionRevision": {"type": "integer", "minimum": 0},
+        "surface": {
+            "type": "string",
+            "enum": ["recipe_cook_page"],
+            "description": "目标前端页面，仅支持 recipe_cook_page（做菜助手页面）。",
+        },
+        "recipeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "当前做菜页对应的菜谱 ID（来自页面上下文）。",
+        },
+        "cookSessionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "当前做菜会话 ID（照抄页面上下文 cookSessionId）。",
+        },
+        "sessionRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "当前做菜会话修订号（照抄页面上下文 sessionRevision，防止过期操作）。",
+        },
         "actions": {
             "type": "array",
             "minItems": 1,
             "maxItems": 4,
+            "description": "按顺序执行的页面动作列表（1~4 项）。",
             "items": COOK_PAGE_ACTION_SCHEMA,
         },
-        "requiresConfirmation": {"type": "boolean"},
+        "requiresConfirmation": {
+            "type": "boolean",
+            "description": "可选：是否要求用户点选确认后再执行（高风险动作由服务端自动强制置为 true）。",
+        },
     },
 }
 
@@ -126,7 +178,13 @@ def register_ui_tools(registry: ToolRegistry) -> None:
         registry,
         name="ui.propose_actions",
         display_name="页面操作建议",
-        description="返回可由前端校验并执行的页面动作建议；不写入业务数据。",
+        description=(
+            "返回可由做菜助手页（surface='recipe_cook_page'）校验并执行的页面动作建议，不写入任何业务表。"
+            "必须照抄页面上下文中的 recipeId、cookSessionId、sessionRevision；"
+            "各动作必填参数：jump_to_step 填 0-based stepIndex（第 1 步=0）；switch_tab 填 tab(step/ingredients)；"
+            "add_timer_seconds/set_timer 填 seconds；delete_timer 填 timerId。"
+            "reset_cook_session/delete_timer/finish_cooking/open_shopping_dialog 会自动要求前端确认。"
+        ),
         side_effect="control",
         handler=ui_propose_actions,
         input_schema=UI_ACTIONS_INPUT_SCHEMA,

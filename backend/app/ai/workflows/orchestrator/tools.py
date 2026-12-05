@@ -294,6 +294,7 @@ class OrchestratorToolGateway:
                 stage_in_changeset=prepared_payload.stage_in_changeset,
                 temp_ref_key=prepared_payload.temp_ref_key,
                 depends_on_refs=prepared_payload.depends_on_refs,
+                tool_draft_types=execution_definition.draft_types,
             )
         if name == "human.request_input" and self.state.human_input_requested_this_call:
             output = repeated_human_input_output()
@@ -332,11 +333,19 @@ class OrchestratorToolGateway:
 
             if has_payload_refs(raw_draft_for_staging):
                 try:
-                    candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
-                        name,
-                        raw_draft_for_staging,
-                        self.state.active_skill_keys,
-                    )
+                    try:
+                        candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                            name,
+                            raw_draft_for_staging,
+                            self.state.active_skill_keys,
+                            tool_draft_types=execution_definition.draft_types,
+                        )
+                    except TypeError:
+                        candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                            name,
+                            raw_draft_for_staging,
+                            self.state.active_skill_keys,
+                        )
                 except ValueError:
                     candidate_draft_type = ""
                 tool_allows_type = (
@@ -702,6 +711,7 @@ class OrchestratorToolGateway:
             stage_in_changeset=stage_in_changeset,
             temp_ref_key=temp_ref_key,
             depends_on_refs=depends_on_refs,
+            tool_draft_types=definition.draft_types if definition is not None else None,
         )
         if routed_result:
             merged = {**output, **routed_result}

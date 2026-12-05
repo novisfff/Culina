@@ -19,8 +19,16 @@ WORKSPACE_READ_ARTIFACT_INPUT = {
     "additionalProperties": False,
     "required": ["id"],
     "properties": {
-        "id": {"type": "string", "minLength": 1},
-        "kind": {"type": ["string", "null"], "enum": ["draft", "approval", None]},
+        "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "当前会话已持久化的历史草稿 ID（sourceDraftId）或审批 ID（sourceApprovalId）；禁止传 in_run:* 或普通业务实体 ID。",
+        },
+        "kind": {
+            "type": ["string", "null"],
+            "enum": ["draft", "approval", None],
+            "description": "可选：限定查询类型（draft=草稿，approval=审批）；省略时自动先查 draft 再查 approval。",
+        },
     },
 }
 WORKSPACE_READ_ARTIFACT_OUTPUT = {
@@ -251,8 +259,9 @@ def register_workspace_tools(registry: ToolRegistry) -> None:
         name="workspace.read_artifact",
         display_name="工作台上下文详情",
         description=(
-            "按 ID 读取当前家庭、当前会话中的完整 AI 草稿或审批详情。"
-            "默认上下文只提供摘要索引；需要复用历史草稿明细时调用该工具。"
+            "按 ID 读取当前家庭、当前会话中已持久化的完整 AI 草稿（sourceDraftId）或审批（sourceApprovalId）详情。"
+            "默认上下文只提供摘要索引；需要复用历史草稿明细时调用，禁止传 in_run:* 临时 ID 或普通业务实体 ID。"
+            "复用历史草稿重建新草稿时只保留目标 create_draft 的输入字段，不要回传 before/impact/summary/source 等只读字段。"
         ),
         side_effect="read",
         handler=workspace_read_artifact,

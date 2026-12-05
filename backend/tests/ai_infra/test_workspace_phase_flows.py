@@ -130,7 +130,6 @@ class SourceOwnedFoodPlanContinuationProvider(BaseChatProvider):
                             "missingIngredients": [],
                         }
                     ],
-                    "source": {"days": 1, "mealTypes": ["dinner"]},
                 }
             },
         )

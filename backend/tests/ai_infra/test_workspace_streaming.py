@@ -322,7 +322,6 @@ class ProgressiveMultiDraftProvider(BaseChatProvider):
                     "missingIngredients": [],
                 }
             ],
-            "source": {"days": 1, "mealTypes": ["dinner"]},
         }
         meal_log_draft = {
             "draftType": "meal_log",

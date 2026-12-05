@@ -12,7 +12,13 @@ from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
 from app.ai.tools.registry import ToolRegistry
-from app.ai.tools.schemas import MEAL_PLAN_DRAFT_SCHEMA, READ_BY_ID_INPUT, draft_input_schema, draft_output_schema
+from app.ai.tools.schemas import (
+    MEAL_PLAN_DRAFT_INPUT_SCHEMA,
+    MEAL_PLAN_DRAFT_SCHEMA,
+    READ_BY_ID_INPUT,
+    draft_input_schema,
+    draft_output_schema,
+)
 from app.core.enums import IngredientQuantityTrackingMode
 from app.core.utils import create_id
 from app.models.domain import Food, FoodPlanItem, Ingredient, IngredientInventoryState, InventoryItem, MealLog, Recipe
@@ -66,17 +72,18 @@ MEAL_PLAN_READ_OUTPUT = {
 RECOMMENDATION_EVIDENCE_INPUT = {
     "type": "object",
     "additionalProperties": True,
+    "description": "单条推荐依据（支持精简对象或直接透传库存/临期条目对象）。",
     "properties": {
-        "id": {"type": ["string", "null"]},
-        "type": {"type": ["string", "null"]},
-        "label": {"type": ["string", "null"], "maxLength": 120},
-        "name": {"type": ["string", "null"], "maxLength": 120},
-        "detail": {"type": ["string", "null"], "maxLength": 200},
-        "status": {"type": ["string", "null"], "maxLength": 40},
-        "displayStatus": {"type": ["string", "null"], "maxLength": 40},
-        "quantity": {"type": ["string", "number", "null"]},
-        "unit": {"type": ["string", "null"], "maxLength": 32},
-        "expiryDate": {"type": ["string", "null"]},
+        "id": {"type": ["string", "null"], "description": "可选：关联库存/食材/菜谱 ID。"},
+        "type": {"type": ["string", "null"], "description": "可选：依据类型（默认 inventory）。"},
+        "label": {"type": ["string", "null"], "maxLength": 120, "description": "可选：展示标题（与 name 至少填一项）。"},
+        "name": {"type": ["string", "null"], "maxLength": 120, "description": "可选：label 的兼容别名，如食材名。"},
+        "detail": {"type": ["string", "null"], "maxLength": 200, "description": "可选：补充细节说明。"},
+        "status": {"type": ["string", "null"], "maxLength": 40, "description": "可选：原始状态。"},
+        "displayStatus": {"type": ["string", "null"], "maxLength": 40, "description": "可选：展示状态（如 expiring/available）。"},
+        "quantity": {"type": ["string", "number", "null"], "description": "可选：数量文本或数值。"},
+        "unit": {"type": ["string", "null"], "maxLength": 32, "description": "可选：单位。"},
+        "expiryDate": {"type": ["string", "null"], "description": "可选：过期日期 YYYY-MM-DD。"},
     },
 }
 
@@ -89,13 +96,14 @@ TODAY_RECOMMENDATION_INPUT = {
             "type": "array",
             "minItems": 1,
             "maxItems": 3,
+            "description": "推荐候选列表（1~3 条），每条必须绑定当前家庭真实 foodId 或 recipeId。",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "foodId": {"type": ["string", "null"]},
-                    "recipeId": {"type": ["string", "null"]},
-                    "reason": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "foodId": {"type": ["string", "null"], "description": "可选：家庭真实食物 ID（与 recipeId 至少提供一项）。"},
+                    "recipeId": {"type": ["string", "null"], "description": "可选：家庭真实菜谱 ID（与 foodId 至少提供一项）。"},
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 300, "description": "推荐理由（结合库存临期、近期避重与家庭口味）。"},
                     "evidence": {
                         "type": "array",
                         "maxItems": 10,
@@ -105,8 +113,12 @@ TODAY_RECOMMENDATION_INPUT = {
                 },
             },
         },
-        "targetDate": {"type": ["string", "null"], "format": "date"},
-        "mealType": {"type": ["string", "null"], "enum": ["breakfast", "lunch", "dinner", "snack", None]},
+        "targetDate": {"type": ["string", "null"], "format": "date", "description": "可选：目标推荐日期 YYYY-MM-DD，不传默认家庭今天。"},
+        "mealType": {
+            "type": ["string", "null"],
+            "enum": ["breakfast", "lunch", "dinner", "snack", None],
+            "description": "可选：推荐餐别（breakfast=早餐、lunch=午餐、dinner=晚餐、snack=加餐）。",
+        },
     },
 }
 
@@ -564,8 +576,8 @@ def register_meal_plan_tools(registry: ToolRegistry) -> None:
                 },
                 "recipeId": {"type": ["string", "null"], "minLength": 1, "description": "可选：按关联菜谱 ID 筛选。"},
                 "date": {"type": ["string", "null"], "format": "date", "description": "可选：按计划日期 YYYY-MM-DD 筛选。"},
-                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
-                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000},
+                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100, "description": "可选：最多返回条数（1~100，默认 20）。"},
+                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000, "description": "可选：分页偏移量（默认 0）。"},
             },
         },
         output_schema=MEAL_PLAN_LIST_OUTPUT,
@@ -576,18 +588,28 @@ def register_meal_plan_tools(registry: ToolRegistry) -> None:
         registry,
         name="meal_plan.create_draft",
         display_name="餐食计划确认表单",
-        description="生成餐食计划草稿，不写入业务表。",
+        description=(
+            "生成餐食计划可编辑草稿，不直接写入业务表。"
+            "纯新增填 draft.items（每项必填 date、mealType、foodId，title 可省略由服务端按 food 补齐）；"
+            "修改、改状态或删除填 draft.operations（必填 targetId 与 expectedRowVersion）。"
+            "若仅做“今晚吃什么”灵感推荐不落计划，请改用 meal_plan.recommend_today。"
+            "foodId/recipeId 必须来自当前家庭真实检索或组合暂存 `$ref:`，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=meal_plan_create_draft,
-        input_schema=draft_input_schema(MEAL_PLAN_DRAFT_SCHEMA, include_intent_evidence=True),
+        input_schema=draft_input_schema(MEAL_PLAN_DRAFT_INPUT_SCHEMA, include_intent_evidence=True),
         output_schema=draft_output_schema(MEAL_PLAN_DRAFT_SCHEMA),
         draft_types=["meal_plan"],
+        allow_strict_mode=False,
     )
     register_tool(
         registry,
         name="meal_plan.recommend_today",
         display_name="即时餐食推荐卡",
-        description="基于已读取的真实食物或菜谱 ID 生成 today_recommendation 结果卡；不创建草稿或审批。",
+        description=(
+            "基于已读取的当前家庭真实 foodId 或 recipeId 生成 today_recommendation 结果卡，不创建草稿或审批。"
+            "仅在用户问吃什么/求推荐且无需写入餐食计划时调用；若家庭库为空请改用 meal_plan.propose_from_inventory。"
+        ),
         side_effect="read",
         handler=meal_plan_recommend_today,
         input_schema=TODAY_RECOMMENDATION_INPUT,
@@ -595,4 +617,5 @@ def register_meal_plan_tools(registry: ToolRegistry) -> None:
         terminal_output=True,
         followup_hint="即时餐食推荐卡可作为今日推荐模式的终态输出。",
         output_types=["today_recommendation"],
+        allow_strict_mode=False,
     )
