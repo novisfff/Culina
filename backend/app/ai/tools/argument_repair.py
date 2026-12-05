@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -31,12 +32,16 @@ from app.ai.tools.validation import (
 )
 
 RepairMode = Literal["lossless", "conservative"]
+_InternalRepairMode = Literal["decode_only", "lossless", "conservative"]
 
 # Root-level subtrees whose shape carries server-verified semantics; only
-# lossless JSON decoding is ever applied inside them.
-LOSSLESS_ONLY_ROOT_KEYS = frozenset({"intentEvidence", "continuation"})
+# lossless JSON container decoding is ever applied inside them (no scalar
+# coercion or conservative normalization).
+DECODE_ONLY_ROOT_KEYS = frozenset({"intentEvidence", "continuation"})
+LOSSLESS_ONLY_ROOT_KEYS = DECODE_ONLY_ROOT_KEYS
 
 _MAX_JSON_DECODE_DEPTH = 2
+_MAX_NUMBER_STR_LEN = 32
 _INTEGER_RE = re.compile(r"-?(?:0|[1-9]\d{0,17})")
 _NUMBER_RE = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _CONTAINER_TYPES = frozenset({"array", "object"})
@@ -95,7 +100,7 @@ def _repair(
     schema: dict[str, Any],
     *,
     path: str,
-    mode: RepairMode,
+    mode: _InternalRepairMode,
     repairs: list[ArgumentRepair],
     is_root: bool = False,
 ) -> Any:
@@ -138,39 +143,48 @@ def _coerce_scalar_shape(
     types: set[str],
     *,
     path: str,
-    mode: RepairMode,
+    mode: _InternalRepairMode,
     repairs: list[ArgumentRepair],
 ) -> Any:
-    # 1. JSON-encoded container sent as a string.
+    # 1. JSON-encoded container sent as a string (applies in all modes including decode_only).
     if isinstance(value, str) and types & _CONTAINER_TYPES and "string" not in types:
         decoded = _decode_json_container(value, types)
         if decoded is not _MISSING:
             repairs.append(ArgumentRepair(path, "json_decoded"))
             return decoded
 
-    # 2. Strict numeric / boolean strings.
+    if mode == "decode_only":
+        return value
+
+    # 2. Strict numeric / boolean strings (lossless & conservative).
     if isinstance(value, str) and "string" not in types:
         text = value.strip()
         if "integer" in types and _INTEGER_RE.fullmatch(text):
             repairs.append(ArgumentRepair(path, "number_coerced"))
             return int(text)
-        if "number" in types and _NUMBER_RE.fullmatch(text):
-            repairs.append(ArgumentRepair(path, "number_coerced"))
-            number = float(text)
-            return int(number) if number.is_integer() and "." not in text and "e" not in text.lower() else number
+        if "number" in types and len(text) <= _MAX_NUMBER_STR_LEN:
+            if "." not in text and "e" not in text.lower():
+                if _INTEGER_RE.fullmatch(text):
+                    repairs.append(ArgumentRepair(path, "number_coerced"))
+                    return int(text)
+            elif _NUMBER_RE.fullmatch(text):
+                number = float(text)
+                if math.isfinite(number):
+                    repairs.append(ArgumentRepair(path, "number_coerced"))
+                    return number
         if "boolean" in types and text in {"true", "false"}:
             repairs.append(ArgumentRepair(path, "boolean_coerced"))
             return text == "true"
 
     # 3. Single value where an array is required (conservative only). Strings that
-    #    look like (broken) JSON containers are never wrapped: they are malformed
-    #    encodings, not single items.
+    #    look like (broken/over-nested) JSON containers or quoted JSON strings are
+    #    never wrapped: they are malformed encodings, not single items.
     if (
         mode == "conservative"
         and "array" in types
         and value is not None
         and not isinstance(value, list)
-        and not (isinstance(value, str) and value.strip()[:1] in {"[", "{"})
+        and not (isinstance(value, str) and value.strip()[:1] in {"[", "{", '"'})
     ):
         item_schema = schema.get("items")
         if isinstance(item_schema, dict):
@@ -196,7 +210,7 @@ def _decode_json_container(value: str, types: set[str]) -> Any:
             return _MISSING
         try:
             current = json.loads(text)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             return _MISSING
         if matches_json_type(current, list(types)):
             return current
@@ -231,7 +245,7 @@ def _repair_object(
     schema: dict[str, Any],
     *,
     path: str,
-    mode: RepairMode,
+    mode: _InternalRepairMode,
     repairs: list[ArgumentRepair],
     is_root: bool,
 ) -> dict[str, Any]:
@@ -250,7 +264,7 @@ def _repair_object(
         if not isinstance(child_schema, dict):
             result[key] = item
             continue
-        child_mode: RepairMode = "lossless" if is_root and key in LOSSLESS_ONLY_ROOT_KEYS else mode
+        child_mode: _InternalRepairMode = "decode_only" if is_root and key in DECODE_ONLY_ROOT_KEYS else mode
         if (
             child_mode == "conservative"
             and item is None

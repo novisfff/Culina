@@ -66,6 +66,14 @@ def parse_tool_arguments(raw: Any) -> ParsedToolArguments:
             error=f"{exc.msg} at line {exc.lineno} column {exc.colno} (char {exc.pos} of {len(text)})",
             repairs=tuple(repairs),
         )
+    except RecursionError:
+        return ParsedToolArguments(
+            args={},
+            error="JSON nesting depth exceeds parser limit",
+            repairs=tuple(repairs),
+        )
+    if parsed is None:
+        return ParsedToolArguments(args={}, repairs=tuple(repairs))
     if isinstance(parsed, str):
         try:
             inner = json.loads(parsed.strip())
@@ -75,6 +83,14 @@ def parse_tool_arguments(raw: Any) -> ParsedToolArguments:
                 error=f"arguments were a JSON string whose content is not valid JSON: {exc.msg} (char {exc.pos})",
                 repairs=tuple(repairs),
             )
+        except RecursionError:
+            return ParsedToolArguments(
+                args={},
+                error="arguments were a JSON string whose nesting depth exceeds parser limit",
+                repairs=tuple(repairs),
+            )
+        if inner is None:
+            return ParsedToolArguments(args={}, repairs=tuple(repairs))
         if isinstance(inner, dict):
             repairs.append("double_encoded_decoded")
             parsed = inner

@@ -445,7 +445,7 @@ def _string_decodes_to(value: str, expected: str | list[str]) -> bool:
         return False
     try:
         decoded = json.loads(stripped)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return False
     return _matches_type(decoded, expected)
 

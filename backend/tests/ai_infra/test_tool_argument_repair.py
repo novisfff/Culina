@@ -128,6 +128,41 @@ def test_ambiguous_scalar_strings_are_left_for_validation(value: str) -> None:
     assert result.args == {"limit": value, "exact": value}
 
 
+def test_number_coercion_preserves_exact_integers_and_rejects_non_finite() -> None:
+    schema = {"type": "object", "properties": {"n": {"type": "number"}}}
+
+    exact = repair_tool_arguments({"n": "123456789012345678"}, schema, mode="lossless")
+    assert exact.args["n"] == 123456789012345678
+    assert isinstance(exact.args["n"], int)
+
+    oversized = repair_tool_arguments({"n": "12345678901234567891"}, schema, mode="lossless")
+    assert oversized.args["n"] == "12345678901234567891"
+    assert oversized.repairs == []
+
+    overflow = repair_tool_arguments({"n": "1e400"}, schema, mode="lossless")
+    assert overflow.args["n"] == "1e400"
+    assert overflow.repairs == []
+
+
+def test_triple_encoded_or_quoted_string_is_not_wrapped_into_array() -> None:
+    import json
+
+    triple = json.dumps(json.dumps(json.dumps(["food-1"])))
+    result = repair_tool_arguments({"query": "x", "ids": triple}, READ_SCHEMA, mode="conservative")
+
+    assert result.args["ids"] == triple
+    assert result.repairs == []
+
+
+def test_deeply_nested_field_string_does_not_raise_recursion_error() -> None:
+    deep = "[" * 10000
+    repaired = repair_tool_arguments({"query": "x", "ids": deep}, READ_SCHEMA, mode="conservative")
+    assert repaired.args["ids"] == deep
+
+    with pytest.raises(ValueError, match="ids must be array, got string"):
+        validate_json_value(repaired.args, READ_SCHEMA, location="t input")
+
+
 def test_decoded_value_must_match_schema_type() -> None:
     # A JSON object string where an array is expected stays untouched.
     result = repair_tool_arguments({"query": "x", "ids": '{"a": 1}'}, READ_SCHEMA, mode="conservative")
@@ -270,14 +305,43 @@ def test_draft_tools_only_get_lossless_repairs() -> None:
     assert result.args["intentEvidence"] == {"quotes": "就要这个", "level": "Explicit"}
 
 
-def test_intent_evidence_and_continuation_subtrees_stay_lossless_even_for_read_mode() -> None:
-    args = {"draft": {"note": None}, "intentEvidence": {"quotes": "一句话", "level": "Explicit"}, "continuation": None}
-    result = repair_tool_arguments(args, DRAFT_MODEL_SCHEMA, mode="conservative")
+def test_intent_evidence_and_continuation_subtrees_are_decode_only() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "draft": {"type": "object", "properties": {"note": {"type": "string"}, "servings": {"type": "integer"}}},
+            "intentEvidence": {
+                "type": "object",
+                "properties": {
+                    "quotes": {"type": "array", "items": {"type": "string"}},
+                    "level": {"type": "string", "enum": ["explicit", "implied"]},
+                    "rowVersion": {"type": "integer"},
+                    "ok": {"type": "boolean"},
+                },
+            },
+            "continuation": {
+                "type": ["object", "null"],
+                "properties": {"nextSkillKey": {"type": "string"}, "step": {"type": "integer"}},
+            },
+        },
+    }
+    args = {
+        "draft": {"note": None, "servings": "2"},
+        "intentEvidence": '{"quotes": "一句话", "level": "Explicit", "rowVersion": "3", "ok": "true"}',
+        "continuation": '{"nextSkillKey": "shopping", "step": "1"}',
+    }
+    result = repair_tool_arguments(args, schema, mode="conservative")
 
-    assert result.args["intentEvidence"] == {"quotes": "一句话", "level": "Explicit"}
-    assert "continuation" in result.args
+    # Container strings decode, but no scalar coercion or conservative normalization inside.
+    assert result.args["intentEvidence"] == {
+        "quotes": "一句话",
+        "level": "Explicit",
+        "rowVersion": "3",
+        "ok": "true",
+    }
+    assert result.args["continuation"] == {"nextSkillKey": "shopping", "step": "1"}
     # The draft subtree itself follows the requested mode.
-    assert "note" not in result.args["draft"]
+    assert result.args["draft"] == {"servings": 2}
 
 
 def test_fields_are_never_moved_across_levels() -> None:
@@ -374,3 +438,103 @@ def test_gateway_uses_draft_wrapper_schema_with_lossless_mode() -> None:
     )
 
     assert repaired == {"draft": {"servings": 2, "note": None}}
+
+
+def _real_gateway(active_skills: list[str], *, message: str = "今晚吃什么") -> OrchestratorToolGateway:
+    from unittest.mock import MagicMock
+
+    from app.ai.skills.base import SkillContext
+    from app.ai.skills.registry import build_workspace_skill_registry
+    from app.ai.tools.base import ToolContext
+    from app.ai.tools.executor import ToolExecutor
+    from app.ai.tools.registry import build_workspace_tool_registry
+    from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
+    from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
+    from app.ai.workflows.orchestrator.state import OrchestratorRunState
+
+    registry = build_workspace_tool_registry()
+    skill_registry = build_workspace_skill_registry()
+    injection_manager = SkillInjectionManager(skill_registry)
+    assembler = ContextAssembler(injection_manager)
+    tool_executor = ToolExecutor(
+        registry,
+        ToolContext(
+            db=MagicMock(),
+            family_id="fam-1",
+            user_id="user-1",
+            conversation_id="conv-1",
+            run_id="run-1",
+        ),
+    )
+    context = SkillContext(
+        db=MagicMock(),
+        family_id="fam-1",
+        user_id="user-1",
+        conversation_id="conv-1",
+        run_id="run-1",
+        conversation=[],
+        current_message=message,
+        tool_executor=tool_executor,
+    )
+    profile_state = assembler.profile_state(context)
+    capability_policy = assembler.capability_policy(profile_state)
+    base_budget = assembler.budget_config(profile_state, capability_policy)
+    budget = injection_manager.budget_config_for(active_skills, base_budget, capability_policy)
+    state = OrchestratorRunState(
+        active_skill_keys=list(active_skills),
+        profile_key=str(profile_state.get("key") or ""),
+        response_style=str(profile_state.get("responseStyle") or ""),
+        capability_policy=capability_policy,
+        base_budget_config=base_budget,
+        budget_config=budget,
+        injection_history=[],
+        trace_round_index=1,
+        message_id="msg-1",
+        part_id="part-1",
+        historical_tool_signatures=[],
+    )
+    gateway = OrchestratorToolGateway(
+        context=context,
+        injection_manager=injection_manager,
+        state=state,
+    )
+    gateway.refresh_tools()
+    return gateway
+
+
+def test_gateway_prepare_parallel_read_repairs_before_returning_payload() -> None:
+    gateway = _real_gateway(["meal_plan"])
+
+    short_circuit, prepared, _runtime_def, _sig = gateway.prepare_parallel_read(
+        "meal_plan.recommend_today",
+        dict(REAL_STRINGIFIED_RECOMMENDATIONS),
+    )
+
+    assert short_circuit is None
+    assert prepared is not None
+    assert isinstance(prepared["recommendations"], list)
+    assert len(prepared["recommendations"]) == 3
+
+
+def test_gateway_call_tool_still_rejects_intent_evidence_nested_inside_json_string_draft() -> None:
+    import json
+
+    from app.ai.errors import ToolExecutionError
+    from app.ai.observability import error_codes
+
+    gateway = _real_gateway(["food_profile"], message="收藏这道菜")
+    nested_draft_str = json.dumps(
+        {
+            "draftType": "food_profile",
+            "schemaVersion": "food_profile_operation.v1",
+            "action": "set_favorite",
+            "targetId": "food-1",
+            "expectedRowVersion": 1,
+            "payload": {"favorite": True, "intentEvidence": {"level": "explicit", "quotes": ["收藏"]}},
+        }
+    )
+    with pytest.raises(ToolExecutionError) as exc_info:
+        gateway.call_tool("food_profile.create_draft", {"draft": nested_draft_str})
+
+    assert exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
+    assert "top-level arguments.intentEvidence" in str(exc_info.value)

@@ -16,7 +16,25 @@ def test_plain_object_and_empty_arguments() -> None:
     assert parse_tool_arguments("").args == {}
     assert parse_tool_arguments("   ").error is None
     assert parse_tool_arguments(None).args == {}
+    assert parse_tool_arguments("null").args == {}
+    assert parse_tool_arguments("null").error is None
+    assert parse_tool_arguments('"null"').args == {}
+    assert parse_tool_arguments('"null"').error is None
     assert parse_tool_arguments({"a": 1}).args == {"a": 1}
+
+
+def test_deeply_nested_json_returns_error_instead_of_recursion_error() -> None:
+    deep = '{"secretKey":' + "[" * 10000
+    parsed = parse_tool_arguments(deep)
+
+    assert parsed.args == {}
+    assert parsed.error is not None
+    assert "secretKey" not in parsed.error
+
+    double_deep = json.dumps(deep)
+    parsed_double = parse_tool_arguments(double_deep)
+    assert parsed_double.args == {}
+    assert parsed_double.error is not None
 
 
 def test_code_fence_is_stripped() -> None:

@@ -916,9 +916,13 @@ class AgentLoopEngine:
                 if consumed_steers and isinstance(execution_state.get(TOOL_ARGUMENT_GUARD_STATE_KEY), dict):
                     # A user steer may supply the missing information: give every
                     # tool a fresh consecutive-failure budget (open circuits stay open).
+                    # Rebind a fresh dict so SQLAlchemy always marks the JSON column dirty.
                     guard = ToolArgumentCircuitBreaker.from_execution_state(execution_state)
                     guard.reset_streaks()
-                    execution_state[TOOL_ARGUMENT_GUARD_STATE_KEY] = guard.to_state()
+                    execution_state = {
+                        **execution_state,
+                        TOOL_ARGUMENT_GUARD_STATE_KEY: guard.to_state(),
+                    }
                     run.execution_state = execution_state
 
                 db.execute(
@@ -1091,7 +1095,7 @@ class AgentLoopEngine:
         tools_by_name = {definition.name: definition for definition in current_tools}
         guard = ToolArgumentCircuitBreaker.from_execution_state(execution_state)
         synthetic_results: dict[str, ToolDispatchResult] = {}
-        synthetic_previews: list[tuple[str, str, str]] = []
+        synthetic_previews_by_id: dict[str, tuple[str, str, str]] = {}
         # Inspect durable side-effect receipts in a short read-only session first
         # and close it BEFORE emitting previews or dispatching tools so no DB
         # connection is held across tool_preview_handler or tool execution.
@@ -1166,7 +1170,7 @@ class AgentLoopEngine:
                         error_code=str(synthetic_output["code"]),
                         is_offloadable=False,
                     )
-                    synthetic_previews.append((name, str(index), "failed" if args_error else "circuit_open"))
+                    synthetic_previews_by_id[call_id] = (name, str(index), "failed" if args_error else "circuit_open")
                     continue
                 pending_specs.append(
                     (
@@ -1180,10 +1184,6 @@ class AgentLoopEngine:
                 )
 
         dispatch_items: list[ToolDispatchItem] = []
-        if self.tool_preview_handler is not None:
-            for preview_name, preview_key, preview_status in synthetic_previews:
-                self.tool_preview_handler(preview_name, preview_key, "running")
-                self.tool_preview_handler(preview_name, preview_key, preview_status)
         for index, call_id, name, model_name, args, raw_call in pending_specs:
             preview_id = (
                 self.tool_preview_handler(name, str(index), "running")
@@ -1228,15 +1228,6 @@ class AgentLoopEngine:
             cid = str(call["id"])
             if cid in recovered_results:
                 ordered_results.append(recovered_results[cid])
-            elif cid in synthetic_results:
-                ordered_results.append(synthetic_results[cid])
-            elif cid in dispatched_by_id:
-                ordered_results.append(dispatched_by_id[cid])
-            elif interrupt_exc is not None and interrupt_item is not None and interrupt_item.call_id == cid:
-                saw_interrupt = True
-                ordered_results.append(
-                    self._build_interrupt_result(interrupt_item, interrupt_exc)
-                )
             elif saw_interrupt and interrupt_item is not None:
                 ordered_results.append(
                     ToolDispatchResult(
@@ -1252,6 +1243,19 @@ class AgentLoopEngine:
                         status="skipped_due_to_interrupt",
                         is_offloadable=False,
                     )
+                )
+            elif cid in synthetic_results:
+                ordered_results.append(synthetic_results[cid])
+                if self.tool_preview_handler is not None and cid in synthetic_previews_by_id:
+                    preview_name, preview_key, preview_status = synthetic_previews_by_id[cid]
+                    self.tool_preview_handler(preview_name, preview_key, "running")
+                    self.tool_preview_handler(preview_name, preview_key, preview_status)
+            elif cid in dispatched_by_id:
+                ordered_results.append(dispatched_by_id[cid])
+            elif interrupt_exc is not None and interrupt_item is not None and interrupt_item.call_id == cid:
+                saw_interrupt = True
+                ordered_results.append(
+                    self._build_interrupt_result(interrupt_item, interrupt_exc)
                 )
 
         ordered_results = self._apply_argument_guard(

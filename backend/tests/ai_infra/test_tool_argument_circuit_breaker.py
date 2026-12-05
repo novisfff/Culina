@@ -307,6 +307,64 @@ def test_engine_steer_resets_consecutive_counter() -> None:
         engine_db.dispose()
 
 
+def test_engine_skips_trailing_synthetic_bad_args_after_interrupt() -> None:
+    from app.ai.errors import ApprovalRequired
+
+    engine_db, sf = _memory_session_factory()
+    try:
+        family_id, conv_id, run_id, lease = _seed_run(sf)
+        previews: list[tuple[str, str]] = []
+
+        def interrupt_handler(name: str, args: dict[str, Any], _p=None, call_id: str | None = None) -> dict[str, Any]:
+            if name == "meal_plan.create_draft":
+                raise ApprovalRequired("approval required", draft={"id": "draft-1", "status": "pending"})
+            return {"ok": True}
+
+        provider = _ScriptedSingleTurnProvider(
+            [
+                SingleTurnResult(
+                    text="",
+                    tool_calls=[
+                        SingleTurnToolCall(
+                            id="c_draft",
+                            name="meal_plan.create_draft",
+                            model_name="meal_plan_create_draft",
+                            args={"draft": {}},
+                        ),
+                        _call("c_bad_after", args_error="Expecting ',' delimiter at line 1 column 2 (char 1 of 4)"),
+                    ],
+                )
+            ]
+        )
+        engine = AgentLoopEngine(
+            session_factory=sf,
+            provider=provider,
+            lease=lease,
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conv_id,
+            system_prompt_builder=lambda _s: "SYS",
+            user_input_builder=lambda _s: "安排晚餐",
+            tools_provider=lambda _s: [
+                _tool_def("meal_plan.create_draft", side_effect="draft", concurrency_mode="serial"),
+                _tool_def(TOOL),
+            ],
+            tool_handler=interrupt_handler,
+            tool_preview_handler=lambda name, key, status: previews.append((name, status)) or f"evt-{key}",
+        )
+        result = engine.run()
+
+        assert result.status == "waiting_approval"
+        outputs = _tool_outputs(sf, family_id, run_id)
+        assert outputs[0]["status"] == "waiting_approval"
+        assert outputs[1]["status"] == "skipped"
+        assert outputs[1]["reason"] == "interrupted_by_prior_tool_call"
+        assert (TOOL, "failed") not in previews
+        assert _guard_state(sf, run_id) == {}
+    finally:
+        engine_db.dispose()
+
+
 # --- Legacy in-process tool loop -----------------------------------------------
 
 
