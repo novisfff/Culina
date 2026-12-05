@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { AiQualityMetrics } from '../../api/types';
+import { StateBlock, StatusBadge } from '../ui-kit';
 import {
   AI_INTENT_LABELS,
   AI_DIAGNOSTIC_LABELS,
@@ -113,16 +114,14 @@ export function AiQualityDiagnosticsCard({ metrics, isLoading, isError, onRetry 
 
   if (isError) {
     return (
-      <section className="ai-quality-card is-warning" aria-label="AI 使用情况">
-        <div className="ai-quality-card-head">
-          <div>
-            <span className="ai-quality-eyebrow">处理概览</span>
-            <strong>暂时读不到指标</strong>
-          </div>
-        </div>
-        <button className="tertiary-button ai-quality-retry" type="button" onClick={onRetry}>
-          重新读取
-        </button>
+      <section className="ai-quality-card is-error" aria-label="AI 使用情况">
+        <StateBlock
+          status="error"
+          title="暂时读不到指标"
+          description="读取最近的 AI 处理情况失败，请稍后重试。"
+          actionLabel="重新读取"
+          onAction={onRetry}
+        />
       </section>
     );
   }
@@ -176,9 +175,12 @@ export function AiQualityDiagnosticsCard({ metrics, isLoading, isError, onRetry 
           <span className="ai-quality-eyebrow">表现概览</span>
           <strong>最近 {metrics.run_count} 次处理</strong>
         </div>
-        <span className={`ai-quality-health ${hasRunWarning ? 'is-attention' : 'is-stable'}`}>
+        <StatusBadge
+          tone={hasRunWarning ? 'warning' : 'success'}
+          className={`ai-quality-health ${hasRunWarning ? 'is-attention' : 'is-stable'}`}
+        >
           {hasRunWarning ? '有待处理提醒' : '处理正常'}
-        </span>
+        </StatusBadge>
       </div>
 
       <div className="ai-quality-stats" aria-label="核心表现指标">

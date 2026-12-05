@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import type {
   ModelUsageFamilyRequestLog,
   ModelUsageMeter,
@@ -6,6 +7,7 @@ import type {
 } from '../../api/types/modelUsage';
 import { StateBlock, StatusBadge } from '../../components/ui-kit';
 import { MODEL_USAGE_CAPABILITY_OPTIONS, MODEL_USAGE_METER_OPTIONS } from './modelUsageOptions';
+import { MODEL_USAGE_METER_UNIT_LABELS } from './modelUsageChartModel';
 import { formatModelUsageCny, formatModelUsageQuantity } from './modelUsageModel';
 
 const compactMeterLabels: Partial<Record<ModelUsageMeter, string>> = {
@@ -19,6 +21,12 @@ function readableDiagnosticText(value?: string | null): string | null {
   const trimmed = value?.trim();
   if (!trimmed || INTERNAL_IDENTIFIER_PATTERN.test(trimmed)) return null;
   return trimmed;
+}
+
+function formatMeterValue(meter: ModelUsageMeter, quantity: string): string {
+  const formatted = formatModelUsageQuantity(quantity);
+  const unitLabel = MODEL_USAGE_METER_UNIT_LABELS[meter];
+  return unitLabel ? `${formatted} ${unitLabel}` : formatted;
 }
 
 function dateTime(value: string): string {
@@ -35,18 +43,24 @@ function RequestLogEntry(props: {
   providerNames?: Record<string, string>;
 }) {
   const { item, familyItem } = props;
+  const [isExpanded, setIsExpanded] = useState(false);
+  const detailId = useId();
   const pricingKnown = item.pricing_status === 'priced';
   const subjectLabel = familyItem ? readableDiagnosticText(familyItem.subject_label) : null;
   const resolvedProviderName = familyItem?.provider
     ? (props.providerNames?.[familyItem.provider]?.trim() || readableDiagnosticText(familyItem.provider))
     : null;
-  const modelLabel = familyItem && resolvedProviderName
-    ? readableDiagnosticText(familyItem.billing_model || familyItem.requested_model)
+  const requestedModelLabel = familyItem && resolvedProviderName
+    ? readableDiagnosticText(familyItem.requested_model)
     : null;
+  const billingModelLabel = familyItem && resolvedProviderName
+    ? readableDiagnosticText(familyItem.billing_model)
+    : null;
+  const modelLabel = billingModelLabel || requestedModelLabel;
   const modelMeta = [resolvedProviderName, modelLabel].filter(Boolean).join(' · ');
 
   return (
-    <article className={`model-usage-request-record ${familyItem ? 'is-family' : 'is-personal'}`} role="listitem">
+    <article className={`model-usage-request-record ${familyItem ? 'is-family' : 'is-personal'} ${isExpanded ? 'is-expanded' : ''}`} role="listitem">
       <time className="model-usage-request-record-time" dateTime={item.occurred_at}>{dateTime(item.occurred_at)}</time>
       <div className="model-usage-request-record-identity">
         <div className="model-usage-request-record-identity-head">
@@ -60,7 +74,7 @@ function RequestLogEntry(props: {
           {item.meters.map((meter, index) => (
             <div key={`${meter.meter}:${index}`} data-meter={meter.meter} title={MODEL_USAGE_METER_OPTIONS[meter.meter].label}>
               <dt>{compactMeterLabels[meter.meter] ?? MODEL_USAGE_METER_OPTIONS[meter.meter].label}</dt>
-              <dd>{formatModelUsageQuantity(meter.quantity)}{meter.meter === 'generated_images' ? ' 张' : meter.meter === 'audio_input_seconds' || meter.meter === 'audio_output_seconds' ? ' 秒' : ''}</dd>
+              <dd>{formatMeterValue(meter.meter, meter.quantity)}</dd>
             </div>
           ))}
         </dl>
@@ -71,11 +85,73 @@ function RequestLogEntry(props: {
           : <span>{pricingKnown ? '费用待确认' : '未定价'}</span>}
       </div> : null}
       <div className="model-usage-request-record-statuses">
-        {item.measurement_status === 'exact' && pricingKnown
-          ? <StatusBadge tone="success" className="model-usage-request-record-normal">已记录</StatusBadge> : null}
-        {item.measurement_status === 'estimated' ? <StatusBadge tone="neutral">估算用量</StatusBadge> : null}
-        {!familyItem && !pricingKnown ? <StatusBadge tone="warning">未定价</StatusBadge> : null}
+        <span className="model-usage-request-status-badges">
+          {item.measurement_status === 'exact' && pricingKnown
+            ? <StatusBadge tone="success" className="model-usage-request-record-normal">已记录</StatusBadge> : null}
+          {item.measurement_status === 'estimated' ? <StatusBadge tone="neutral">估算用量</StatusBadge> : null}
+          {!familyItem && !pricingKnown ? <StatusBadge tone="warning">未定价</StatusBadge> : null}
+        </span>
+        <button
+          type="button"
+          className="model-usage-request-expand-button"
+          aria-expanded={isExpanded}
+          aria-controls={detailId}
+          aria-label={isExpanded ? '收起请求详情' : '展开请求详情'}
+          onClick={() => setIsExpanded((current) => !current)}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
       </div>
+      {isExpanded ? (
+        <div id={detailId} className="model-usage-request-record-detail">
+          <dl className="model-usage-request-detail-grid">
+            <div>
+              <dt>统计方式</dt>
+              <dd>{item.measurement_status === 'exact' ? '精确统计' : '估算用量'}</dd>
+            </div>
+            <div>
+              <dt>计费状态</dt>
+              <dd>{pricingKnown ? '已定价' : '未定价'}</dd>
+            </div>
+            {resolvedProviderName ? (
+              <div>
+                <dt>模型服务</dt>
+                <dd>{resolvedProviderName}</dd>
+              </div>
+            ) : null}
+            {requestedModelLabel ? (
+              <div>
+                <dt>请求模型</dt>
+                <dd>{requestedModelLabel}</dd>
+              </div>
+            ) : null}
+            {billingModelLabel && billingModelLabel !== requestedModelLabel ? (
+              <div>
+                <dt>计费模型</dt>
+                <dd>{billingModelLabel}</dd>
+              </div>
+            ) : null}
+            {subjectLabel ? (
+              <div>
+                <dt>使用成员</dt>
+                <dd>{subjectLabel}</dd>
+              </div>
+            ) : null}
+          </dl>
+          {item.meters.length > 0 ? (
+            <dl className="model-usage-request-detail-meters">
+              {item.meters.map((meter, index) => (
+                <div key={`detail:${meter.meter}:${index}`}>
+                  <dt>{MODEL_USAGE_METER_OPTIONS[meter.meter].label}</dt>
+                  <dd className="model-usage-number">{formatMeterValue(meter.meter, meter.quantity)}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   );
 }

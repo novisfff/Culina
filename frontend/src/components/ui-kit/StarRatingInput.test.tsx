@@ -75,4 +75,68 @@ describe('StarRatingInput', () => {
     });
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('supports compact bounded mode with Home/End keys and optional label/clear suppression', () => {
+    const onChange = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <StarRatingInput
+          value=""
+          onChange={onChange}
+          min={0.5}
+          showValueLabel={false}
+          allowClear={false}
+        />,
+      );
+    });
+    const slider = container.querySelector<HTMLElement>('.ui-star-rating-stars');
+    expect(slider?.getAttribute('aria-valuemin')).toBe('0.5');
+    expect(slider?.getAttribute('aria-valuenow')).toBe('0.5');
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.querySelector('.ui-star-rating-clear')).toBeNull();
+
+    act(() => {
+      slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith('5');
+
+    act(() => {
+      slider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith('0.5');
+  });
+
+  it('deduplicates pointer drags within the same half-star bucket and ignores zero-width targets', () => {
+    const { onChange, slider } = renderRating('4');
+    Object.defineProperty(slider!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ left: 0, width: 100, top: 0, height: 44, right: 100, bottom: 44 }),
+    });
+
+    act(() => {
+      const pointerDown = new Event('pointerdown', { bubbles: true });
+      Object.defineProperty(pointerDown, 'clientX', { value: 80 });
+      slider?.dispatchEvent(pointerDown);
+
+      const pointerMove = new Event('pointermove', { bubbles: true });
+      Object.defineProperty(pointerMove, 'buttons', { value: 1 });
+      Object.defineProperty(pointerMove, 'clientX', { value: 81 });
+      slider?.dispatchEvent(pointerMove);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    Object.defineProperty(slider!, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ left: 0, width: 0, top: 0, height: 0, right: 0, bottom: 0 }),
+    });
+    act(() => {
+      const pointerDownZero = new Event('pointerdown', { bubbles: true });
+      Object.defineProperty(pointerDownZero, 'clientX', { value: 50 });
+      slider?.dispatchEvent(pointerDownZero);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

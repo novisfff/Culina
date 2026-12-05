@@ -1740,13 +1740,44 @@
   white-space: normal;
 }
 
+.ingredients-create-rules-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.ingredients-create-rules-header-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.ingredients-create-rules-header-copy .subtle {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+.ingredients-create-rules-toggle {
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .ingredients-create-rules-toggle {
+    min-height: var(--tap-min);
+  }
+}
+
 .ingredients-workbench-section,
 .ingredients-storage-group,
 .ingredient-detail-hero,
 .ingredient-detail-section {
   min-height: 0;
-  border: 1px solid var(--ingredient-line);
-  background: var(--ingredient-soft-surface);
+  border: 1px solid var(--line-soft);
+  background: var(--surface-warm);
 }
 
 .ingredients-workbench-section {
@@ -4749,6 +4780,10 @@
   gap: 24px;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
   align-items: start;
+}
+
+.ingredients-create-layout.is-single-column {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .ingredients-create-side {

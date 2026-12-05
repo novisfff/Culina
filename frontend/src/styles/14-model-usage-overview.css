@@ -411,6 +411,12 @@
 .model-usage-ledger .model-usage-meter-group dl > .is-total { border-left-color: var(--info); }
 .model-usage-ledger .model-usage-meter-group dd { font-size: var(--text-lg); font-weight: 600; }
 .model-usage-ledger .model-usage-meter-group dt { font-size: var(--text-sm); line-height: 1.4; }
+.model-usage-meter-unit {
+  margin-left: var(--space-1);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
 
 .model-usage-ledger .model-usage-breakdown-head { align-items: center; }
 .model-usage-ledger .model-usage-group-field { padding: 0; border: 0; background: transparent; }
