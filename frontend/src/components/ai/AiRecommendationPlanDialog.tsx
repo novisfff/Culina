@@ -100,7 +100,11 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
       >
         <form id={planFormId} className="ai-recommendation-plan-form" onSubmit={submit}>
           <div className="ai-recommendation-plan-food">
-            <ResultImage asset={activeRequest.recommendation.image} alt={activeRequest.recommendation.name} />
+            <ResultImage
+              asset={activeRequest.recommendation.image}
+              alt={activeRequest.recommendation.name}
+              category={activeRequest.recommendation.category ?? (activeRequest.recommendation.entityType === 'recipe' ? '家常菜' : undefined)}
+            />
             <div>
               <span>即将加入</span>
               <strong>{activeRequest.recommendation.name}</strong>
@@ -136,8 +140,10 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
 
           <label className="ai-recommendation-plan-note">
             <span>备注</span>
-            <input
-              className="text-input"
+            <textarea
+              className="text-input ai-recommendation-plan-note-input"
+              rows={2}
+              maxLength={255}
               value={note}
               disabled={isSubmitting}
               onChange={(event) => setNote(event.target.value)}

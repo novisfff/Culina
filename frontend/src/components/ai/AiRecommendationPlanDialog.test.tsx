@@ -67,6 +67,8 @@ describe('AiRecommendationPlanDialog', () => {
     expect(dateTrigger?.getAttribute('aria-label')).toContain('计划日期');
     expect(dateTrigger?.textContent).toContain('2026年6月15日');
     expect(view.querySelector<HTMLButtonElement>('.ai-recommendation-meal-options button[role="radio"][aria-checked="true"]')?.textContent).toBe('晚餐');
+    expect(view.querySelector<HTMLTextAreaElement>('textarea.ai-recommendation-plan-note-input')?.value).toBe('来自 AI 推荐：适合明晚快速准备。');
+    expect(view.querySelector('.ai-recommendation-plan-food .ai-query-card-placeholder.cat-dish')).not.toBeNull();
 
     await act(async () => {
       view.querySelector<HTMLFormElement>('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));

@@ -132,6 +132,90 @@ const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
   },
 };
 
+const SKILL_NAME_LABELS: Record<string, string> = {
+  inventory: '库存分析',
+  inventory_analysis: '库存查看与处理',
+  'inventory-analysis': '库存查看与处理',
+  meal_plan: '餐食安排',
+  meal_planning: '餐食安排',
+  'meal-planning': '餐食安排',
+  shopping_list: '采购清单',
+  'shopping-list': '采购清单',
+  meal_log: '用餐记录',
+  meal_record: '用餐记录',
+  'meal-record': '用餐记录',
+  food_profile: '食物资料',
+  'food-profile': '食物资料',
+  ingredient_profile: '食材资料',
+  'ingredient-profile': '食材资料',
+  recipe_draft: '菜谱整理',
+  'recipe-draft': '菜谱整理',
+  recipe_cook: '按菜谱做菜',
+  'recipe-cook': '按菜谱做菜',
+  cooking_assistant: '烹饪助手',
+  'cooking-assistant': '烹饪助手',
+  family_memory: '家庭记忆',
+  'family-memory': '家庭记忆',
+};
+
+const TOOL_NAME_LABELS: Record<string, string> = {
+  'skill.inject': '加载专项能力',
+  'human.request_input': '向用户确认信息',
+  'plan.update': '更新处理计划',
+  'family.read_context': '读取家庭概况',
+  'family_memory.read': '读取家庭记忆',
+  'family_memory.create_draft': '生成家庭记忆草稿',
+  'kitchen.read_planning_snapshot': '读取厨房安排快照',
+  'inventory.read_summary': '查询家庭库存概览',
+  'inventory.read_available_items': '查询可用库存',
+  'inventory.read_expiring_items': '查询临期食材',
+  'inventory.read_expired_items': '查询已过期食材',
+  'inventory.read_low_stock_items': '查询低库存食材',
+  'inventory.create_intake_draft': '生成加入库存草稿',
+  'inventory.create_operation_draft': '生成库存变更草稿',
+  list_inventory: '查询家庭库存',
+  'meal_plan.read_existing': '读取餐食计划',
+  'meal_plan.read_by_id': '读取餐食计划详情',
+  'meal_plan.recommend_today': '推荐今日餐食',
+  'meal_plan.propose_from_inventory': '按库存生成菜单方案',
+  'meal_plan.create_draft': '生成餐食计划草稿',
+  recommend_meals: '推荐餐食方案',
+  'shopping.read_pending': '读取待买清单',
+  'shopping.read_by_id': '读取待买清单详情',
+  'shopping.create_draft': '生成采购清单草稿',
+  'meal_log.read_recent': '读取近期餐食记录',
+  'meal_log.read_by_id': '读取餐食记录详情',
+  'meal_log.create_draft': '生成餐食记录草稿',
+  'recipe.search': '搜索菜谱',
+  'recipe.read_by_id': '读取菜谱详情',
+  'recipe.create_draft': '生成菜谱草稿',
+  'recipe.preview_cook': '检查做菜所需库存',
+  'recipe.batch_preview_cook': '批量检查做菜库存',
+  'recipe.create_cook_draft': '生成做菜扣减草稿',
+  'food.search': '搜索食物',
+  'food.read_by_id': '读取食物详情',
+  'food.batch_resolve': '匹配家庭食物',
+  'food_profile.create_draft': '生成食物资料草稿',
+  'ingredient.search': '搜索食材',
+  'ingredient.read_by_id': '读取食材详情',
+  'ingredient.resolve_candidates': '匹配候选食材',
+  'ingredient.batch_resolve': '批量匹配食材',
+  'ingredient_profile.create_draft': '生成食材资料草稿',
+  'purchasable.resolve_candidates': '匹配可购买项',
+  'changeset.update_item': '更新组合方案条目',
+  'changeset.remove_item': '移除组合方案条目',
+  'changeset.submit': '提交组合方案草稿',
+  'ui.propose_actions': '推荐页面操作',
+  'workspace.read_artifact': '读取处理结果',
+  'workspace.read_tape_entry': '读取会话记录',
+};
+
+function localizeSkillOrToolName(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  return TOOL_NAME_LABELS[trimmed] ?? SKILL_NAME_LABELS[trimmed] ?? trimmed;
+}
+
 const TOOL_SPAN_TYPES = new Set(['tool_call', 'script_call', 'skill_execution', 'skill_injection']);
 
 function formatDuration(durationMs: number) {
@@ -234,14 +318,15 @@ function roundLabel(span: AiRunTraceTreeNode) {
 
 function traceStepTitle(span: AiRunTraceTreeNode) {
   const round = roundLabel(span);
+  const friendlyName = localizeSkillOrToolName(span.name);
   if (span.spanType === 'run') return '整次处理';
-  if (span.spanType === 'graph_node') return `${round ? `${round} ` : ''}${span.name === 'orchestrator' ? '处理入口' : span.name}`;
+  if (span.spanType === 'graph_node') return `${round ? `${round} ` : ''}${span.name === 'orchestrator' ? '处理入口' : friendlyName}`;
   if (span.spanType === 'orchestrator_round') return `${round ? `${round} ` : ''}AI 决策`;
   if (span.spanType === 'approval_followup') return '确认后的回复';
   if (span.spanType === 'draft_publish') return '生成确认内容';
-  if (span.spanType === 'tool_call') return `工具处理：${span.name}`;
-  if (span.spanType === 'script_call') return `自动处理：${span.name}`;
-  return `${TRACE_SPAN_TYPE_LABELS[span.spanType] ?? '处理步骤'}：${span.name}`;
+  if (span.spanType === 'tool_call') return `工具处理：${friendlyName}`;
+  if (span.spanType === 'script_call') return `自动处理：${friendlyName}`;
+  return `${TRACE_SPAN_TYPE_LABELS[span.spanType] ?? '处理步骤'}：${friendlyName}`;
 }
 
 function spanMeta(span: AiRunTraceTreeNode) {
@@ -257,17 +342,37 @@ function spanDisplayName(span: AiRunTraceTreeNode | undefined) {
   return traceStepTitle(span);
 }
 
+const LOCALIZABLE_SUMMARY_KEYS = new Set([
+  'injectedSkills',
+  'initialInjectedSkills',
+  'readTools',
+  'availableTools',
+  'tool',
+  'requested',
+  'added',
+  'alreadyInjected',
+  'functionName',
+]);
+
 function formatSummaryValue(value: unknown, key?: string): string {
   if (key === 'status' || key === 'terminalStatus') return statusLabel(String(value));
   if (key && /(?:Id|ID|_id)$/.test(key)) return value ? '已关联' : '无';
   if (key && typeof value === 'string' && SUMMARY_VALUE_LABELS[key]?.[value]) return SUMMARY_VALUE_LABELS[key][value];
   if (typeof value === 'boolean') return value ? '是' : '否';
   if (typeof value === 'number') return String(value);
-  if (typeof value === 'string') return value.trim() || '空';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return '空';
+    return key && LOCALIZABLE_SUMMARY_KEYS.has(key) ? localizeSkillOrToolName(trimmed) : trimmed;
+  }
   if (Array.isArray(value)) {
     if (value.length === 0) return '无';
     const simpleItems = value.filter((item) => ['string', 'number', 'boolean'].includes(typeof item));
-    if (simpleItems.length === value.length && simpleItems.length <= 3) return simpleItems.map(String).join('、');
+    if (simpleItems.length === value.length && simpleItems.length <= 3) {
+      return simpleItems
+        .map((item) => (key && LOCALIZABLE_SUMMARY_KEYS.has(key) && typeof item === 'string' ? localizeSkillOrToolName(item) : String(item)))
+        .join('、');
+    }
     return `${value.length} 项`;
   }
   if (value && typeof value === 'object') return `${Object.keys(value).length} 项`;
@@ -376,12 +481,12 @@ function TraceSummary({ inputSummary, outputSummary }: { inputSummary: Record<st
 function ToolSpanSummary({ node }: { node: AiRunTraceTreeNode }) {
   const inputKeys = Array.isArray(node.inputSummary['inputKeys']) ? node.inputSummary['inputKeys'].map(String) : [];
   const outputKeys = Array.isArray(node.outputSummary['outputKeys']) ? node.outputSummary['outputKeys'].map(String) : [];
-  const sideEffect = formatSummaryValue(node.inputSummary['sideEffect']);
-  const permission = formatSummaryValue(node.inputSummary['permission']);
+  const sideEffect = formatSummaryValue(node.inputSummary['sideEffect'], 'sideEffect');
+  const permission = formatSummaryValue(node.inputSummary['permission'], 'permission');
   const status = formatSummaryValue(node.outputSummary['status'] ?? node.status, 'status');
   return (
     <div className="ai-debug-tool-run" aria-label={`${traceStepTitle(node)} 自动处理信息`}>
-      <span>{node.spanType === 'script_call' ? '自动处理' : node.spanType === 'skill_injection' ? '功能' : '工具处理'}：{node.name}</span>
+      <span>{node.spanType === 'script_call' ? '自动处理' : node.spanType === 'skill_injection' ? '功能' : '工具处理'}：{localizeSkillOrToolName(node.name)}</span>
       {inputKeys.length > 0 ? <span>涉及输入：{inputKeys.slice(0, 6).join('、')}{inputKeys.length > 6 ? ` +${inputKeys.length - 6}` : ''}</span> : null}
       {outputKeys.length > 0 ? <span>产生输出：{outputKeys.slice(0, 6).join('、')}{outputKeys.length > 6 ? ` +${outputKeys.length - 6}` : ''}</span> : null}
       <span>状态：{status}</span>
@@ -400,15 +505,21 @@ function TraceOverview({ spans, exchanges }: { spans: AiRunTraceTreeNode[]; exch
   const runDuration = spans.find((span) => span.spanType === 'run')?.durationMs ?? spans.reduce((total, span) => Math.max(total, span.durationMs), 0);
   return (
     <div className="ai-debug-overview-panel" aria-label="处理流程概览">
-      <div className="ai-debug-overview">
-        <span>处理步骤 {spans.length}</span>
-        <span>模型处理 {exchanges.length}</span>
-        <span>工具处理 {toolCount}</span>
-        <span>总耗时 {formatDuration(runDuration)}</span>
-        <span>等待 {waitingCount}</span>
-        <span className={failedCount > 0 ? 'is-danger' : undefined}>异常 {failedCount}</span>
+      <div className="ai-debug-overview-section">
+        <strong className="ai-debug-overview-label">执行概览</strong>
+        <div className="ai-debug-overview">
+          <span>总耗时 {formatDuration(runDuration)}</span>
+          <span>处理步骤 {spans.length}</span>
+          <span>模型处理 {exchanges.length}</span>
+          <span>工具处理 {toolCount}</span>
+          {waitingCount > 0 ? <span>等待 {waitingCount}</span> : null}
+          <span className={failedCount > 0 ? 'is-danger' : 'is-muted'}>异常 {failedCount}</span>
+        </div>
       </div>
-      <TokenUsageChips summary={tokenSummary} />
+      <div className="ai-debug-overview-section">
+        <strong className="ai-debug-overview-label">文本用量</strong>
+        <TokenUsageChips summary={tokenSummary} />
+      </div>
     </div>
   );
 }
@@ -516,7 +627,7 @@ function ToolSummaryList({ title, names, count, emptyLabel }: { title: string; n
       <strong>{title}</strong>
       {count > 0 ? (
         <div className="ai-debug-tool-pills">
-          {names.slice(0, 10).map((name) => <span key={name}>{name}</span>)}
+          {names.slice(0, 10).map((name) => <span key={name}>{localizeSkillOrToolName(name)}</span>)}
           {names.length === 0 ? <span>{count} 项</span> : null}
           {count > Math.max(names.length, 10) ? <em>还有 {count - Math.max(names.length, 10)} 个</em> : null}
         </div>
@@ -595,7 +706,7 @@ function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: A
       <div className="ai-debug-exchange-tool-summary">
         <span>可用处理方式 {requestToolCount}</span>
         <span>AI 生成的操作 {responseToolCallCount}</span>
-        {responseToolNames.length > 0 ? <strong>{responseToolNames.slice(0, 4).join('、')}{responseToolNames.length > 4 ? ` +${responseToolNames.length - 4}` : ''}</strong> : null}
+        {responseToolNames.length > 0 ? <strong>{responseToolNames.slice(0, 4).map(localizeSkillOrToolName).join('、')}{responseToolNames.length > 4 ? ` +${responseToolNames.length - 4}` : ''}</strong> : null}
       </div>
       <div className="ai-debug-tool-grid">
         <ToolSummaryList title="可用处理方式" names={requestToolNames} count={requestToolCount} emptyLabel="本轮没有可用处理方式。" />
@@ -752,7 +863,7 @@ export function AiRunDebugDrawer({ runId, open, onClose }: AiRunDebugDrawerProps
             ) : null}
             {failedSpans.map((span) => (
               <article key={span.id} className="ai-debug-error-card">
-                <strong>{span.name}</strong>
+                <strong>{localizeSkillOrToolName(span.name)}</strong>
                 <span>{TRACE_SPAN_TYPE_LABELS[span.spanType] ?? '处理步骤'} · {statusLabel(span.status)} · {span.durationMs}ms</span>
                 {span.errorCode ? <code>{span.errorCode}</code> : null}
                 {span.errorMessage ? <p>{span.errorMessage}</p> : null}

@@ -21,7 +21,12 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { approvalStatusText } from './AiApprovalPanel';
 import { AiMealIdeaProposal } from './AiMealIdeaProposal';
 import {
-  AI_RESULT_PLACEHOLDER,
+  AiDraftEntityPlaceholderIcon,
+  AiDraftEntityThumb,
+  inferEntityPlaceholderCategory,
+  inferEntityPlaceholderKind,
+} from './draft-ui/AiDraftVisualBadge';
+import {
   evidenceText,
   formatResultTimestamp,
   inventoryExpiryText,
@@ -49,10 +54,27 @@ function comparableOperationResultText(value: string) {
   return value.replace(/\s+/g, '').replace(/[，。！？；：,.!?;:]+$/g, '');
 }
 
-export function ResultImage({ asset, alt }: { asset?: MediaAsset | null; alt: string }) {
+export function ResultImage({
+  asset,
+  alt,
+  category,
+}: {
+  asset?: MediaAsset | null;
+  alt: string;
+  category?: string | null;
+}) {
   const imageSrc = resolveMediaUrl(asset, 'thumb');
+  const placeholderKind = inferEntityPlaceholderKind(category, alt);
   if (!imageSrc) {
-    return <img className="ai-query-card-image" src={AI_RESULT_PLACEHOLDER} alt={alt} />;
+    return (
+      <span
+        className={`ai-query-card-image ai-query-card-placeholder ai-draft-visual-badge is-placeholder cat-${placeholderKind}`}
+        role="img"
+        aria-label={alt}
+      >
+        <AiDraftEntityPlaceholderIcon kind={placeholderKind} size={22} />
+      </span>
+    );
   }
   return (
     <MediaWithPlaceholder
@@ -61,6 +83,7 @@ export function ResultImage({ asset, alt }: { asset?: MediaAsset | null; alt: st
       srcSet={buildMediaSrcSet(asset)}
       sizes={buildMediaSizes('thumb')}
       alt={alt}
+      category={inferEntityPlaceholderCategory(category, alt)}
       showLabel={false}
     />
   );
@@ -100,7 +123,11 @@ function InventoryCard({
         <div className="ai-query-item-grid ai-query-inventory-list">
           {items.slice(0, 6).map((item) => (
             <section className="ai-query-item" key={item.id}>
-              <ResultImage asset={item.image} alt={item.name} />
+              <ResultImage
+                asset={item.image}
+                alt={item.name}
+                category={item.sourceType === 'food' ? '家常菜' : undefined}
+              />
               <div className="ai-query-item-copy">
                 <div className="ai-query-item-title">
                   <strong>{item.name}</strong>
@@ -198,7 +225,11 @@ function RecommendationCard({
               : null;
             return (
               <section className="ai-query-item ai-query-recommendation" key={`${item.entityType}-${item.entityId}`}>
-                <ResultImage asset={item.image} alt={item.name} />
+                <ResultImage
+                  asset={item.image}
+                  alt={item.name}
+                  category={item.category ?? (item.entityType === 'recipe' ? '家常菜' : undefined)}
+                />
                 <div className="ai-query-item-copy">
                   <div className="ai-query-item-title">
                     {entityTarget && onNavigate ? (
@@ -297,13 +328,18 @@ function ClarificationCard({ card }: { card: AiResultCard }) {
       )}
       {candidates.length > 0 && (
         <div className="ai-clarification-options" aria-label="可选项">
-          {candidates.map((item, index) => (
-            <section key={item.id} className="ai-clarification-option">
-              <span className="ai-clarification-option-index">选项 {index + 1}</span>
-              <strong>{item.label}</strong>
-              <p>{[item.summary, item.updatedAt ? `更新于 ${formatResultTimestamp(item.updatedAt)}` : null].filter(Boolean).join(' · ')}</p>
-            </section>
-          ))}
+          {candidates.map((item, index) => {
+            const detail = [item.summary, item.updatedAt ? `更新于 ${formatResultTimestamp(item.updatedAt)}` : null].filter(Boolean).join(' · ');
+            return (
+              <section key={item.id} className="ai-clarification-option is-readonly">
+                <span className="ai-clarification-option-index">选项 {index + 1}</span>
+                <span className="ai-clarification-option-copy">
+                  <strong>{item.label}</strong>
+                  {detail ? <p>{detail}</p> : null}
+                </span>
+              </section>
+            );
+          })}
         </div>
       )}
       <p className="subtle">{candidates.length > 0 ? '直接回复选项编号、名称或补充信息即可。' : '直接回复你的选择或补充信息即可。'}</p>
@@ -629,16 +665,20 @@ function RecipeShortageCard({
           <span className="ai-query-context-badge">缺少 <strong>{shortages.length}</strong> 项</span>
         </div>
       </header>
-      <div className="ai-query-recommendation-list" aria-label="缺少的食材">
+      <div className="ai-query-recommendation-list ai-recipe-shortage-list" aria-label="缺少的食材">
         {shortages.map((item, index) => {
           const name = typeof item.ingredientName === 'string' ? item.ingredientName : '未命名食材';
+          const category = typeof item.category === 'string' ? item.category : null;
           const isPresence = item.shortageType === 'presence';
           const quantity = typeof item.quantity === 'string' || typeof item.quantity === 'number' ? String(item.quantity) : '';
           const unit = typeof item.unit === 'string' ? item.unit : '';
           return (
-            <section className="ai-recommendation-item" key={`${String(item.ingredientId ?? name)}-${index}`}>
-              <strong>{name}</strong>
-              <p>{isPresence ? '需要补充' : `缺少 ${quantity} ${unit}`}</p>
+            <section className="ai-recommendation-item ai-recipe-shortage-item" key={`${String(item.ingredientId ?? name)}-${index}`}>
+              <AiDraftEntityThumb name={name} category={category} size="md" />
+              <div className="ai-recipe-shortage-item-copy">
+                <strong>{name}</strong>
+                <p>{isPresence ? '需要补充' : `缺少 ${quantity} ${unit}`}</p>
+              </div>
             </section>
           );
         })}

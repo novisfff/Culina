@@ -9,6 +9,7 @@ import { AiDraftItemCard } from './AiDraftItemCard';
 import { AiDraftResolvedSummary } from './AiDraftResolvedSummary';
 import { AiDraftSection } from './AiDraftSection';
 import { AiDraftSummaryCard } from './AiDraftSummaryCard';
+import { inferEntityPlaceholderKind } from './AiDraftVisualBadge';
 
 describe('AI Draft structural primitives', () => {
   let container: HTMLDivElement | null = null;
@@ -105,5 +106,12 @@ describe('AI Draft structural primitives', () => {
       act(() => root?.unmount());
       container?.replaceChildren();
     }
+  });
+
+  it('infers dairy and meat placeholders without misclassifying milk as beef', () => {
+    expect(inferEntityPlaceholderKind(null, '鲜牛奶')).toBe('dairy');
+    expect(inferEntityPlaceholderKind(null, '牛油果')).toBe('fruit');
+    expect(inferEntityPlaceholderKind(null, '牛腩')).toBe('meat');
+    expect(inferEntityPlaceholderKind(null, '鸡蛋')).toBe('egg');
   });
 });
