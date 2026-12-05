@@ -832,6 +832,7 @@ export function ApprovalPanel({
   const [commitConflict, setCommitConflict] = useState<AiChangesetCommitConflict | null>(null);
   const [draftJson, setDraftJson] = useState(() => JSON.stringify(getApprovalDraft(approval), null, 2));
   const [comment, setComment] = useState('');
+  const [isCommentOpen, setIsCommentOpen] = useState(Boolean(approval.comment?.trim() || approval.require_reject_comment));
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadedResourceOptions, setLoadedResourceOptions] = useState<Record<AiResourceKind, AiResourceOption[]>>({
@@ -1399,12 +1400,46 @@ export function ApprovalPanel({
               </label>
             </div>
           )}
-          {(!readonly || comment.trim()) ? (
-            <label className="ai-approval-comment-field">
-              <span>确认备注</span>
-              <input className="text-input" value={comment} disabled={readonly} placeholder="可选，补充本次确认说明" onChange={(event) => setComment(event.target.value)} />
-            </label>
-          ) : null}
+          {readonly ? (
+            comment.trim() ? (
+              <label className="ai-approval-comment-field">
+                <span>确认备注</span>
+                <input className="text-input" value={comment} disabled placeholder="可选，补充本次确认说明" onChange={(event) => setComment(event.target.value)} />
+              </label>
+            ) : null
+          ) : isCommentOpen || comment.trim() ? (
+            <div className="ai-approval-comment-field">
+              <div className="ai-approval-comment-field-head">
+                <label htmlFor={`approval-comment-${currentApproval.id}`}>确认备注</label>
+                {!comment.trim() && !currentApproval.require_reject_comment ? (
+                  <button
+                    type="button"
+                    className="ai-approval-comment-collapse"
+                    onClick={() => setIsCommentOpen(false)}
+                  >
+                    收起
+                  </button>
+                ) : null}
+              </div>
+              <input
+                id={`approval-comment-${currentApproval.id}`}
+                className="text-input"
+                value={comment}
+                placeholder="可选，补充本次确认说明"
+                onChange={(event) => setComment(event.target.value)}
+              />
+            </div>
+          ) : (
+            <div className="ai-approval-comment-toggle-row">
+              <button
+                type="button"
+                className="ai-approval-comment-toggle"
+                onClick={() => setIsCommentOpen(true)}
+              >
+                <span>+ 添加确认备注（可选）</span>
+              </button>
+            </div>
+          )}
           {pendingButLocked && submitDisabledReason && <p className="ai-approval-submit-hint">{submitDisabledReason}</p>}
           {error && (
             <p className="form-error" role="alert">

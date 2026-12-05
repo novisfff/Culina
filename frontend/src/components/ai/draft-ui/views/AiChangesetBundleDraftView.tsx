@@ -15,7 +15,6 @@ import { asDraftArray, asText } from '../../aiDraftValueUtils';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
-import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftDomainIcon, draftTypeToIconKind } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AiFoodProfileDraftView } from './AiFoodProfileDraftView';
@@ -432,23 +431,26 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
 
   return (
     <div className="ai-changeset-bundle-view">
-      <AiDraftSummaryCard
-        title={bundle.bundleKind === 'generic_ref_dag' ? '跨模块联动方案概览' : '组合方案单概览'}
-        tone={summaryTone}
-        items={[
-          { label: '勾选执行', value: `${selectedCount} / ${bundle.items.length} 组` },
-          {
-            label: '保存方式',
-            value: bundle.bundleKind === 'generic_ref_dag' ? '按依赖顺序一并保存' : '整包一并保存',
-          },
-          {
-            label: '校验状态',
-            value: warningOrErrorCount > 0 ? `${warningOrErrorCount} 组需留意` : '全部就绪',
-          },
-        ]}
+      <div
+        className={`ai-changeset-compact-strip tone-${summaryTone}`}
+        aria-label={bundle.bundleKind === 'generic_ref_dag' ? '跨模块联动方案概览' : '组合方案单概览'}
       >
+        <div className="ai-changeset-compact-strip-main">
+          <strong className="ai-changeset-compact-strip-title">
+            {bundle.bundleKind === 'generic_ref_dag' ? '跨模块联动方案概览' : '组合方案单概览'}
+          </strong>
+          <span className="ai-changeset-compact-strip-meta">
+            已选 <b>{selectedCount}</b> / {bundle.items.length} 组 · {bundle.bundleKind === 'generic_ref_dag' ? '按依赖顺序一并保存' : '整包一并保存'}
+          </span>
+        </div>
+        <StatusBadge
+          tone={summaryTone === 'danger' ? 'danger' : summaryTone === 'warning' ? 'warning' : 'success'}
+          size="compact"
+        >
+          {warningOrErrorCount > 0 ? `${warningOrErrorCount} 组需留意` : '全部就绪'}
+        </StatusBadge>
         {bundle.summary ? <p className="ai-changeset-bundle-summary">{bundle.summary}</p> : null}
-      </AiDraftSummaryCard>
+      </div>
 
       {commitConflict ? (
         <AiDraftImpactNote tone="danger" title="检测到内容变化，未写入任何数据">
@@ -704,7 +706,19 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
 
                 {isExpanded ? (
                   <div id={panelId} className="ai-changeset-item-editor">
-                    {renderChildDraftEditor(item, props, (nextPayload) => updateItemPayload(item.draftId, nextPayload))}
+                    <div className="ai-changeset-guided-editor">
+                      <div className="ai-changeset-guided-editor-bar">
+                        <span>{`正在微调第 ${item.seq} 步 · ${typeLabel}`}</span>
+                        <button
+                          type="button"
+                          className="ai-changeset-guided-collapse-btn"
+                          onClick={() => toggleItemExpanded(item.draftId)}
+                        >
+                          收起
+                        </button>
+                      </div>
+                      {renderChildDraftEditor(item, props, (nextPayload) => updateItemPayload(item.draftId, nextPayload))}
+                    </div>
                   </div>
                 ) : null}
               </article>

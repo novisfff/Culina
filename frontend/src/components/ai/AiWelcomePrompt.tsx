@@ -1,7 +1,22 @@
-import { AI_WELCOME_SUGGESTIONS, type AiWelcomeSuggestionIcon } from './AiWorkspaceOptions';
+import {
+  AI_WELCOME_SECONDARY_CHIPS,
+  AI_WELCOME_SUGGESTIONS,
+  getWelcomeTimeGreeting,
+  type AiWelcomeSuggestionAction,
+  type AiWelcomeSuggestionIcon,
+} from './AiWorkspaceOptions';
 
 function WelcomeSuggestionIcon({ name }: { name: AiWelcomeSuggestionIcon }) {
   switch (name) {
+    case 'dish':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 14h18" />
+          <path d="M5 14a7 7 0 0 1 14 0" />
+          <path d="M12 4v3" />
+          <path d="M4 18h16" />
+        </svg>
+      );
     case 'leaf':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -9,12 +24,12 @@ function WelcomeSuggestionIcon({ name }: { name: AiWelcomeSuggestionIcon }) {
           <path d="M5 19c3-4 6-7 10-10" />
         </svg>
       );
-    case 'box':
+    case 'bag':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
-          <path d="m3.3 7 8.7 5 8.7-5" />
-          <path d="M12 22V12" />
+          <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+          <path d="M3 6h18" />
+          <path d="M16 10a4 4 0 0 1-8 0" />
         </svg>
       );
     case 'calendar':
@@ -32,18 +47,11 @@ function WelcomeSuggestionIcon({ name }: { name: AiWelcomeSuggestionIcon }) {
           <path d="M3 4h2l2.2 10.5a2 2 0 0 0 2 1.5h7.8a2 2 0 0 0 1.9-1.5L21 7H6" />
         </svg>
       );
-    case 'pot':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M4 11h16v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5v-4Z" />
-          <path d="M2 11h20M9 7V5M15 7V5" />
-        </svg>
-      );
     case 'meal':
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M4 13a8 8 0 0 0 16 0H4Z" />
-          <path d="M9 21h6M8 9c0-1.5 1-2.5 1-4M12 9c0-1.5 1-2.5 1-4M16 9c0-1.5 1-2.5 1-4" />
+          <path d="M9 21h6" />
         </svg>
       );
     case 'flame':
@@ -52,40 +60,71 @@ function WelcomeSuggestionIcon({ name }: { name: AiWelcomeSuggestionIcon }) {
           <path d="M12 3c2.5 3 5 5.6 5 9.5a5 5 0 0 1-10 0c0-1.8.8-3.5 2-4.8.2 1.3.9 2.3 1.8 2.8-.3-2.5.4-5.2 1.2-7.5Z" />
         </svg>
       );
+    case 'edit':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      );
   }
 }
 
-export function AiWelcomePrompt(props: { onPickSuggestion: (value: string) => void }) {
+export function AiWelcomePrompt(props: {
+  onPickSuggestion: (value: string, mode?: AiWelcomeSuggestionAction) => void;
+}) {
+  const greeting = getWelcomeTimeGreeting();
+
   return (
     <div className="ai-empty-prompt">
       <section className="ai-welcome-card">
         <div className="ai-welcome-visual" aria-hidden="true">
           <img
-            src="/assets/bot_area.webp"
+            src="/assets/chatbot.webp"
             alt=""
             className="ai-bot-visual-img"
           />
         </div>
         <div className="ai-welcome-copy">
-          <strong>你好，我是你的 AI 厨房助手</strong>
-          <span>我可以帮你根据现有食材推荐菜谱、安排晚餐、分析临期食材，生成采购清单草稿，确认后再保存。</span>
+          <strong>{greeting}</strong>
+          <span>结合家里现有食材、口味习惯与餐食计划，给你现成建议，确认后再保存。</span>
         </div>
       </section>
+
       <div className="ai-welcome-grid" aria-label="快捷问题">
         {AI_WELCOME_SUGGESTIONS.map((suggestion) => (
           <button
             key={suggestion.title}
             type="button"
             className="ai-suggestion-grid-card"
-            onClick={() => props.onPickSuggestion(suggestion.prompt)}
+            onClick={() => props.onPickSuggestion(suggestion.prompt, suggestion.action)}
           >
-            <div className="ai-suggestion-grid-card-head">
-              <span className="ai-suggestion-grid-card-icon" aria-hidden="true">
-                <WelcomeSuggestionIcon name={suggestion.icon} />
-              </span>
-              <strong>{suggestion.title}</strong>
+            <span className={`ai-suggestion-grid-card-icon tone-${suggestion.tone}`} aria-hidden="true">
+              <WelcomeSuggestionIcon name={suggestion.icon} />
+            </span>
+            <div className="ai-suggestion-grid-card-body">
+              <div className="ai-suggestion-grid-card-head">
+                <strong>{suggestion.title}</strong>
+                <span className="ai-suggestion-grid-card-mode">
+                  {suggestion.action === 'send' ? '直接问' : '填模板'}
+                </span>
+              </div>
+              <span>{suggestion.desc}</span>
             </div>
-            <span>{suggestion.desc}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="ai-welcome-chips" aria-label="更多常用操作">
+        {AI_WELCOME_SECONDARY_CHIPS.map((chip) => (
+          <button
+            key={chip.title}
+            type="button"
+            className="ai-welcome-chip"
+            onClick={() => props.onPickSuggestion(chip.prompt, chip.action)}
+          >
+            <WelcomeSuggestionIcon name={chip.icon} />
+            <span>{chip.title}</span>
           </button>
         ))}
       </div>

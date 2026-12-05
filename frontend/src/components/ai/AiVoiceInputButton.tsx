@@ -125,7 +125,7 @@ export function AiVoiceInputButton({
     await handleRecordingComplete(recording, recordingInteractionRef.current ?? 'tap');
   }, [beginRecording, disabled, handleRecordingComplete, interactionMode, isBusy, recorder]);
 
-  const title = isPreparing ? '准备听你说话' : recorder.isRecording ? '停止录音' : transcription.isTranscribing ? '正在识别' : '语音输入';
+  const title = isPreparing ? '准备听你说话' : recorder.isRecording ? '完成录音并转文字' : transcription.isTranscribing ? '正在识别' : '语音输入';
   const error = recorder.error || transcription.error;
 
   const stopRecording = useCallback(async () => {
@@ -133,6 +133,20 @@ export function AiVoiceInputButton({
     if (!recording) return;
     await handleRecordingComplete(recording, recordingInteractionRef.current ?? 'tap');
   }, [handleRecordingComplete, recorder]);
+
+  const cancelRecording = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pendingHoldStopRef.current = false;
+    longPressTriggeredRef.current = false;
+    recordingInteractionRef.current = null;
+    setRecordingInteraction(null);
+    setIsHoldArming(false);
+    setElapsedSeconds(0);
+    recorder.cancel();
+  }, [recorder]);
 
   const handlePointerDown = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     if (disabled || isBusy || recorder.isRecording) return;
@@ -220,53 +234,68 @@ export function AiVoiceInputButton({
   }, [recorder.isRecording]);
 
   return (
-    <>
+    <span className={`ai-voice-control-wrap${isActive ? ' is-recording' : ''}`}>
+      {isActive && recordingInteraction !== 'hold' ? (
+        <button
+          type="button"
+          className="ai-voice-cancel-button"
+          aria-label="取消录音"
+          title="取消录音（不发送）"
+          onClick={cancelRecording}
+        >
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+          <span>取消</span>
+        </button>
+      ) : null}
       <button
-      ref={buttonRef}
-      type="button"
-      className={`ai-voice-input-button ${isPreparing ? 'preparing' : ''} ${isActive ? 'recording' : ''} ${recordingInteraction === 'hold' ? 'hold-recording' : ''} ${isHoldArming ? 'hold-arming' : ''} ${isStarting ? 'starting' : ''} ${isRecognizing ? 'recognizing' : ''} ${isBusy ? 'busy' : ''} ${className}`.trim()}
-      disabled={disabled}
-      aria-busy={isBusy || isPreparing || undefined}
-      title={error || title}
-      aria-label={error || title}
-      onClick={handleClick}
-      onPointerDown={handlePointerDown}
-      onPointerUp={handlePointerEnd}
-      onPointerCancel={handlePointerEnd}
+        ref={buttonRef}
+        type="button"
+        className={`ai-voice-input-button ${isPreparing ? 'preparing' : ''} ${isActive ? 'recording' : ''} ${recordingInteraction === 'hold' ? 'hold-recording' : ''} ${isHoldArming ? 'hold-arming' : ''} ${isStarting ? 'starting' : ''} ${isRecognizing ? 'recognizing' : ''} ${isBusy ? 'busy' : ''} ${className}`.trim()}
+        disabled={disabled}
+        aria-busy={isBusy || isPreparing || undefined}
+        title={error || title}
+        aria-label={error || title}
+        onClick={handleClick}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
       >
-      <span className="ai-voice-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3Z" />
-          <path d="M5 11a7 7 0 0 0 14 0" />
-          <path d="M12 18v3" />
-        </svg>
-      </span>
-      <span className="ai-voice-recording-ui" aria-hidden="true">
-        <span className="ai-voice-stop-mark" />
-        <span className="ai-voice-waveform">
-          {displayLevels.map((level, index) => (
-            <i
-              key={index}
-              style={{
-                height: `${Math.round(5 + level * 27)}px`,
-                opacity: Math.min(0.96, 0.24 + level * 0.76),
-              } satisfies CSSProperties}
-            />
-          ))}
+        <span className="ai-voice-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 4a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3Z" />
+            <path d="M5 11a7 7 0 0 0 14 0" />
+            <path d="M12 18v3" />
+          </svg>
         </span>
-        <span className="ai-voice-timer">{formatElapsed(elapsedSeconds)}</span>
-      </span>
-      <span className="ai-voice-processing-ui" aria-hidden="true">
-        <span className="ai-voice-spinner" />
-        <span>正在识别</span>
-      </span>
-      <span className="ai-voice-preparing-ui" aria-hidden="true">
-        <span className="ai-voice-listening-dot" />
-        <span>准备听</span>
-      </span>
-      <span className="ai-voice-press-label">{transcription.isTranscribing ? '识别中' : '按住说话'}</span>
+        <span className="ai-voice-recording-ui" aria-hidden="true">
+          <span className="ai-voice-stop-mark" />
+          <span className="ai-voice-waveform">
+            {displayLevels.map((level, index) => (
+              <i
+                key={index}
+                style={{
+                  height: `${Math.round(5 + level * 27)}px`,
+                  opacity: Math.min(0.96, 0.24 + level * 0.76),
+                } satisfies CSSProperties}
+              />
+            ))}
+          </span>
+          <span className="ai-voice-timer">{formatElapsed(elapsedSeconds)}</span>
+          <span className="ai-voice-done-chip">完成</span>
+        </span>
+        <span className="ai-voice-processing-ui" aria-hidden="true">
+          <span className="ai-voice-spinner" />
+          <span>正在识别</span>
+        </span>
+        <span className="ai-voice-preparing-ui" aria-hidden="true">
+          <span className="ai-voice-listening-dot" />
+          <span>准备听</span>
+        </span>
+        <span className="ai-voice-press-label">{transcription.isTranscribing ? '识别中' : '按住说话'}</span>
       </button>
       <ModelUsageDegradationNotice capability="stt" code={transcription.errorCode} />
-    </>
+    </span>
   );
 }

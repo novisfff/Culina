@@ -202,4 +202,36 @@ describe('AiVoiceInputButton', () => {
     expect(button.getAttribute('aria-label')).toBe(message);
     expect(container.querySelector('[role="status"]')).toBeNull();
   });
+
+  it('shows an explicit cancel button while tap-recording and discards audio without transcribing', async () => {
+    const getUserMedia = vi.fn().mockResolvedValue(fakeStream());
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia },
+    });
+    const transcribeSpy = vi.spyOn(aiVoiceApi, 'transcribeAudio');
+    const onTranscript = vi.fn();
+    const button = renderButton({ onTranscript });
+
+    expect(container.querySelector('.ai-voice-cancel-button')).toBeNull();
+
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const cancelButton = container.querySelector<HTMLButtonElement>('.ai-voice-cancel-button');
+    expect(cancelButton).not.toBeNull();
+    expect(cancelButton?.getAttribute('aria-label')).toBe('取消录音');
+
+    await act(async () => {
+      cancelButton?.click();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('.ai-voice-cancel-button')).toBeNull();
+    expect(button.classList.contains('recording')).toBe(false);
+    expect(transcribeSpy).not.toHaveBeenCalled();
+    expect(onTranscript).not.toHaveBeenCalled();
+  });
 });

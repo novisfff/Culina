@@ -6,6 +6,11 @@ type AiQualityDiagnosticsModalProps = {
   metrics?: AiQualityMetrics | null;
   isLoading: boolean;
   isError: boolean;
+  aiStatusLabel?: string;
+  isAiUnavailable?: boolean;
+  supportsVision?: boolean;
+  supportsVoice?: boolean;
+  onOpenMemories?: () => void;
   onRetry: () => void;
   onClose: () => void;
 };
@@ -14,6 +19,11 @@ export function AiQualityDiagnosticsModal({
   metrics,
   isLoading,
   isError,
+  aiStatusLabel,
+  isAiUnavailable,
+  supportsVision,
+  supportsVoice,
+  onOpenMemories,
   onRetry,
   onClose,
 }: AiQualityDiagnosticsModalProps) {
@@ -21,8 +31,8 @@ export function AiQualityDiagnosticsModal({
     <WorkspaceOverlayFrame rootClassName="ai-quality-modal-root" onClose={onClose}>
       <WorkspaceModal
         title="AI 使用情况"
-        eyebrow="最近处理"
-        description="查看最近的处理结果、用量和安全限制。"
+        eyebrow="小灶厨房助手"
+        description="查看服务状态与近期协助家庭安排的概况。"
         closeLabel="关闭"
         closeAriaLabel="关闭 AI 使用情况"
         className="ai-quality-modal"
@@ -32,6 +42,14 @@ export function AiQualityDiagnosticsModal({
           metrics={metrics}
           isLoading={isLoading}
           isError={isError}
+          aiStatusLabel={aiStatusLabel}
+          isAiUnavailable={isAiUnavailable}
+          supportsVision={supportsVision}
+          supportsVoice={supportsVoice}
+          onOpenMemories={onOpenMemories ? () => {
+            onClose();
+            onOpenMemories();
+          } : undefined}
           onRetry={onRetry}
         />
       </WorkspaceModal>

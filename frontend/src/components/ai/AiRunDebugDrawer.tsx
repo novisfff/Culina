@@ -420,13 +420,6 @@ function flattenTraceTree(nodes: AiRunTraceTreeNode[]): AiRunTraceTreeNode[] {
   return items;
 }
 
-function collectNodeExchanges(node: AiRunTraceTreeNode, exchangesBySpanId: Map<string, AiRunLLMExchange[]>): AiRunLLMExchange[] {
-  return [
-    ...(exchangesBySpanId.get(node.spanId) ?? []),
-    ...node.children.flatMap((child) => collectNodeExchanges(child, exchangesBySpanId)),
-  ];
-}
-
 function downloadTraceJson(runId: string, payload: unknown) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -554,15 +547,10 @@ function TraceNode({
   depth?: number;
 }) {
   const linkedExchanges = exchangesBySpanId.get(node.spanId) ?? [];
-  const nodeExchanges = collectNodeExchanges(node, exchangesBySpanId);
-  const nodeUsage = summarizeUsage(nodeExchanges);
-  const tokenLabel = node.spanType === 'run'
-    ? '本次用量'
-    : linkedExchanges.length > 0
-      ? '本步骤用量'
-      : '下级用量';
+  const hasDetails = Object.keys(node.inputSummary ?? {}).length > 0 || Object.keys(node.outputSummary ?? {}).length > 0;
+  const isErrorNode = Boolean(node.status === 'failed' || node.errorCode || node.errorMessage);
   return (
-    <li className={`ai-debug-span is-${node.status}`} style={{ '--ai-debug-depth': depth } as CSSProperties}>
+    <li className={`ai-debug-span is-${node.status}${isErrorNode ? ' is-error-node' : ''}`} style={{ '--ai-debug-depth': depth } as CSSProperties}>
       <div className="ai-debug-span-main">
         <span className={`ai-debug-status-dot is-${node.status}`} aria-hidden="true" />
         <div>
@@ -571,27 +559,29 @@ function TraceNode({
         </div>
         <em>{statusLabel(node.status)}</em>
       </div>
-      {nodeExchanges.length > 0 ? (
-        <div className="ai-debug-node-token-row" aria-label={`${traceStepTitle(node)} 文本用量`}>
-          <strong>{tokenLabel}</strong>
-          <TokenUsageChips summary={nodeUsage} compact />
-        </div>
-      ) : null}
       {node.errorCode || node.errorMessage ? (
         <p className="ai-debug-error-line">
           {node.errorCode ? <code>{node.errorCode}</code> : null}
           {node.errorMessage ? <span>{node.errorMessage}</span> : null}
         </p>
       ) : null}
-      {(Object.keys(node.inputSummary ?? {}).length > 0 || Object.keys(node.outputSummary ?? {}).length > 0) ? (
-        <div className="ai-debug-span-details">
-          {isToolSpan(node) ? <ToolSpanSummary node={node} /> : null}
-          <TraceSummary inputSummary={node.inputSummary} outputSummary={node.outputSummary} />
-          <div className="ai-debug-span-json">
-            <JsonBlock title="触发信息" value={node.inputSummary} />
-            <JsonBlock title="结果信息" value={node.outputSummary} />
+      {hasDetails ? (
+        <details className="ai-debug-step-disclosure" open={isErrorNode}>
+          <summary className="ai-debug-step-disclosure-summary">
+            <span>{isToolSpan(node) ? '查看输入与结果明细' : '查看步骤明细'}</span>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </summary>
+          <div className="ai-debug-span-details">
+            {isToolSpan(node) ? <ToolSpanSummary node={node} /> : null}
+            <TraceSummary inputSummary={node.inputSummary} outputSummary={node.outputSummary} />
+            <div className="ai-debug-span-json">
+              <JsonBlock title="触发信息" value={node.inputSummary} />
+              <JsonBlock title="结果信息" value={node.outputSummary} />
+            </div>
           </div>
-        </div>
+        </details>
       ) : null}
       {linkedExchanges.length > 0 ? (
         <div className="ai-debug-inline-exchanges" aria-label="相关模型处理">
@@ -846,6 +836,21 @@ export function AiRunDebugDrawer({ runId, open, onClose }: AiRunDebugDrawerProps
           traceQuery.data?.tree.length ? (
             <div className="ai-debug-timeline">
               <TraceOverview spans={spans} exchanges={exchanges} />
+              {(failedSpans.length > 0 || failedExchanges.length > 0) ? (
+                <div className="ai-debug-error-pin" role="alert">
+                  <span>
+                    <strong>发现 {failedSpans.length + failedExchanges.length} 处异常：</strong>
+                    {failedSpans[0]?.errorMessage || failedExchanges[0]?.errorMessage || '部分步骤未能顺利完成'}
+                  </span>
+                  <button
+                    type="button"
+                    className="ghost-button ai-debug-error-pin-btn"
+                    onClick={() => setActiveTab('errors')}
+                  >
+                    查看异常
+                  </button>
+                </div>
+              ) : null}
               <ModelTraceSummaryState loading={exchangesQuery.isLoading} error={exchangeError} />
               <ol className="ai-debug-tree">
                 {traceQuery.data.tree.map((node) => (

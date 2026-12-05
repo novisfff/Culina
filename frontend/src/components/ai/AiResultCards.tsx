@@ -105,6 +105,7 @@ function InventoryCard({
   isInventoryActionPending?: boolean;
 }) {
   const items = inventoryItems(card);
+  const expiredCount = typeof card.data.expiredCount === 'number' ? card.data.expiredCount : 0;
   return (
     <article className="ai-result-card ai-query-result-card ai-inventory-result-card">
       <header className="ai-query-card-head">
@@ -116,61 +117,70 @@ function InventoryCard({
           <span className="metric-available"><strong>{card.data.availableCount ?? 0}</strong>可用</span>
           <span className="metric-expiring"><strong>{card.data.expiringCount ?? 0}</strong>临期</span>
           <span className="metric-low"><strong>{card.data.lowStockCount ?? 0}</strong>低库存</span>
+          {expiredCount > 0 ? (
+            <span className="metric-expired"><strong>{expiredCount}</strong>已过期</span>
+          ) : null}
         </div>
       </header>
       {items.length > 0 ? (
         <>
-        <div className="ai-query-item-grid ai-query-inventory-list">
-          {items.slice(0, 6).map((item) => (
-            <section className="ai-query-item" key={item.id}>
-              <ResultImage
-                asset={item.image}
-                alt={item.name}
-                category={item.sourceType === 'food' ? '家常菜' : undefined}
-              />
-              <div className="ai-query-item-copy">
-                <div className="ai-query-item-title">
-                  <strong>{item.name}</strong>
-                  <span className={`ai-query-status tone-${item.displayStatus}`}>
-                    {inventoryStatusText(item.displayStatus, item.daysUntilExpiry)}
-                  </span>
-                </div>
-                <p>{item.quantity} {item.unit} · {inventoryExpiryText(item)}</p>
-                {item.lastOperation && (
-                  <p className={`ai-query-inventory-result tone-${item.lastOperation.action}`}>
-                    已{INVENTORY_ACTION_LABELS[item.lastOperation.action]}
-                    {item.lastOperation.quantity ? ` ${item.lastOperation.quantity} ${item.lastOperation.unit ?? item.unit}` : ''}
-                  </p>
-                )}
-              </div>
-              {((item.sourceType === 'ingredient' && Boolean(item.suggestedAction))
+          <div className="ai-query-item-grid ai-query-inventory-list">
+            {items.slice(0, 6).map((item) => {
+              const canShowAction = (item.sourceType === 'ingredient' && Boolean(item.suggestedAction))
                 || (item.sourceType === 'food'
                   && Boolean(item.suggestedAction)
                   && (item.suggestedAction === 'restock'
                     ? Boolean(item.foodId)
-                    : Boolean(item.inventoryItemId)))) && (
-                <div className="ai-query-inventory-actions" aria-label={`${item.name}建议操作`}>
-                  <button
-                    className={`ghost-button action-${item.suggestedAction}`}
-                    type="button"
-                    disabled={(() => {
-                      if (isInventoryActionPending || !onInventoryAction) return true;
-                      if (item.suggestedAction === 'restock') return false;
-                      const numericQuantity = Number.parseFloat(String(item.quantity ?? ''));
-                      return Number.isFinite(numericQuantity) && numericQuantity <= 0;
-                    })()}
-                    onClick={() => onInventoryAction?.(item, item.suggestedAction!, card)}
-                  >
-                    {INVENTORY_ACTION_LABELS[item.suggestedAction!]}
-                  </button>
-                </div>
-              )}
-            </section>
-          ))}
-        </div>
-        {items.length > 6 ? (
-          <p className="ai-query-more-hint">还有 {items.length - 6} 项库存未展开，可前往食材库查看全部。</p>
-        ) : null}
+                    : Boolean(item.inventoryItemId)));
+              const isActionDisabled = (() => {
+                if (isInventoryActionPending || !onInventoryAction) return true;
+                if (item.suggestedAction === 'restock') return false;
+                const numericQuantity = Number.parseFloat(String(item.quantity ?? ''));
+                return Number.isFinite(numericQuantity) && numericQuantity <= 0;
+              })();
+              return (
+                <section className={`ai-query-item tone-${item.displayStatus}`} key={item.id}>
+                  <ResultImage
+                    asset={item.image}
+                    alt={item.name}
+                    category={item.sourceType === 'food' ? '家常菜' : undefined}
+                  />
+                  <div className="ai-query-item-copy">
+                    <div className="ai-query-item-title">
+                      <strong>{item.name}</strong>
+                      <span className={`ai-query-status tone-${item.displayStatus}`}>
+                        {inventoryStatusText(item.displayStatus, item.daysUntilExpiry)}
+                      </span>
+                    </div>
+                    <p>{item.quantity} {item.unit} · {inventoryExpiryText(item)}</p>
+                    {item.lastOperation && (
+                      <p className={`ai-query-inventory-result tone-${item.lastOperation.action}`}>
+                        已{INVENTORY_ACTION_LABELS[item.lastOperation.action]}
+                        {item.lastOperation.quantity ? ` ${item.lastOperation.quantity} ${item.lastOperation.unit ?? item.unit}` : ''}
+                      </p>
+                    )}
+                  </div>
+                  {canShowAction ? (
+                    <div className="ai-query-inventory-actions" aria-label={`${item.name}建议操作`}>
+                      <button
+                        className={`ghost-button action-${item.suggestedAction}`}
+                        type="button"
+                        disabled={isActionDisabled}
+                        onClick={() => onInventoryAction?.(item, item.suggestedAction!, card)}
+                      >
+                        {INVENTORY_ACTION_LABELS[item.suggestedAction!]}
+                      </button>
+                    </div>
+                  ) : item.displayStatus === 'available' ? (
+                    <span className="ai-query-inventory-idle">无需处理</span>
+                  ) : null}
+                </section>
+              );
+            })}
+          </div>
+          {items.length > 6 ? (
+            <p className="ai-query-more-hint">还有 {items.length - 6} 项库存未展开，可前往食材库查看全部。</p>
+          ) : null}
         </>
       ) : (
         <div className="ai-query-empty">
@@ -302,21 +312,73 @@ function RecommendationCard({
   );
 }
 
-function ClarificationCard({ card }: { card: AiResultCard }) {
+function ClarificationCard({
+  card,
+  onPromptAction,
+  isPromptActionPending = false,
+}: {
+  card: AiResultCard;
+  onPromptAction?: (prompt: string) => void;
+  isPromptActionPending?: boolean;
+}) {
   const question = typeof card.data.question === 'string' ? card.data.question : '请补充必要信息。';
   const missingFields = Array.isArray(card.data.missingFields) ? card.data.missingFields.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const allowFreeText = card.data.allowFreeText !== false;
   const candidates = Array.isArray(card.data.candidates)
     ? card.data.candidates.filter(
-      (item): item is { id: string; label: string; summary?: string | null; entityType?: string | null; updatedAt?: string | null } =>
+      (item): item is { id: string; label: string; summary?: string | null; entityType?: string | null; updatedAt?: string | null; image?: MediaAsset | null } =>
         Boolean(item) && typeof item === 'object' && typeof item.id === 'string' && typeof item.label === 'string',
     )
     : [];
+  const isInteractive = Boolean(onPromptAction);
+  const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
+  const [isManualOpen, setIsManualOpen] = useState(false);
+  const [manualText, setManualText] = useState('');
+  const [pendingCandidateLabel, setPendingCandidateLabel] = useState<string | null>(null);
+
+  const handleCandidateClick = (label: string) => {
+    if (!onPromptAction || isPromptActionPending) return;
+    if (isManualOpen && manualText.trim().length > 0) {
+      setPendingCandidateLabel(label);
+      return;
+    }
+    setSelectedLabel(label);
+    setPendingCandidateLabel(null);
+    onPromptAction(label);
+  };
+
+  const confirmPendingCandidate = () => {
+    if (!pendingCandidateLabel || !onPromptAction) return;
+    const chosen = pendingCandidateLabel;
+    setManualText('');
+    setIsManualOpen(false);
+    setPendingCandidateLabel(null);
+    setSelectedLabel(chosen);
+    onPromptAction(chosen);
+  };
+
+  const handleSubmitManual = () => {
+    const trimmed = manualText.trim();
+    if (!trimmed || !onPromptAction || isPromptActionPending) return;
+    setSelectedLabel(trimmed);
+    setIsManualOpen(false);
+    setManualText('');
+    setPendingCandidateLabel(null);
+    onPromptAction(trimmed);
+  };
 
   return (
     <article className="ai-result-card ai-query-result-card ai-clarification-card">
-      <header className="ai-query-card-head">
-        <div>
-          <span className="ai-query-card-eyebrow">需要确认</span>
+      <header className="ai-query-card-head ai-clarification-card-head">
+        <div className="ai-clarification-card-head-main">
+          <div className="ai-clarification-head-meta">
+            <span className="ai-query-card-eyebrow">{isInteractive ? '需要你选一下' : '需要确认'}</span>
+            {candidates.length > 0 ? (
+              <span className="ai-clarification-count">{candidates.length} 个候选</span>
+            ) : missingFields.length > 0 ? (
+              <span className="ai-clarification-missing-badge">缺 {missingFields.length} 项信息</span>
+            ) : null}
+          </div>
           <h3>{card.title}</h3>
         </div>
       </header>
@@ -330,6 +392,39 @@ function ClarificationCard({ card }: { card: AiResultCard }) {
         <div className="ai-clarification-options" aria-label="可选项">
           {candidates.map((item, index) => {
             const detail = [item.summary, item.updatedAt ? `更新于 ${formatResultTimestamp(item.updatedAt)}` : null].filter(Boolean).join(' · ');
+            const hasThumb = Boolean(item.image);
+            const isSelected = selectedLabel === item.label;
+            if (isInteractive) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`ai-clarification-option is-interactive${hasThumb ? ' has-thumb' : ''}${isSelected ? ' is-selected' : ''}`}
+                  disabled={isPromptActionPending}
+                  onClick={() => handleCandidateClick(item.label)}
+                >
+                  <span className="ai-clarification-option-index">{index + 1}</span>
+                  {hasThumb ? (
+                    <span className="ai-clarification-option-thumb">
+                      <ResultImage asset={item.image} alt={item.label} category={item.entityType === 'recipe' ? '家常菜' : undefined} />
+                    </span>
+                  ) : null}
+                  <span className="ai-clarification-option-copy">
+                    <strong>{item.label}</strong>
+                    {detail ? <p>{detail}</p> : null}
+                  </span>
+                  {isSelected ? (
+                    <svg className="ai-clarification-option-arrow is-selected" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  ) : (
+                    <svg className="ai-clarification-option-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 12h14m-6-6 6 6-6 6" />
+                    </svg>
+                  )}
+                </button>
+              );
+            }
             return (
               <section key={item.id} className="ai-clarification-option is-readonly">
                 <span className="ai-clarification-option-index">选项 {index + 1}</span>
@@ -340,9 +435,75 @@ function ClarificationCard({ card }: { card: AiResultCard }) {
               </section>
             );
           })}
+          {isInteractive && allowFreeText ? (
+            <button
+              type="button"
+              className={`ai-clarification-option ai-clarification-option-manual ai-clarification-manual-trigger${isManualOpen ? ' is-selected' : ''}`}
+              disabled={isPromptActionPending}
+              onClick={() => {
+                setPendingCandidateLabel(null);
+                setIsManualOpen((open) => !open);
+              }}
+            >
+              <span className="ai-clarification-manual-copy">自己补充其他做法或要求…</span>
+              <span className="ai-clarification-manual-action">{isManualOpen ? '收起输入' : '+ 展开输入'}</span>
+            </button>
+          ) : null}
         </div>
       )}
-      <p className="subtle">{candidates.length > 0 ? '直接回复选项编号、名称或补充信息即可。' : '直接回复你的选择或补充信息即可。'}</p>
+      {pendingCandidateLabel ? (
+        <div className="ai-human-input-switch-warning ai-clarification-switch-warning" role="alert">
+          <div>
+            <strong>手动输入还没提交</strong>
+            <span>改选会清空刚写的内容，确认改为「{pendingCandidateLabel}」吗？</span>
+          </div>
+          <div>
+            <button className="ghost-button" type="button" onClick={() => setPendingCandidateLabel(null)} disabled={isPromptActionPending}>继续手写</button>
+            <button className="solid-button" type="button" onClick={confirmPendingCandidate} disabled={isPromptActionPending}>改选此项</button>
+          </div>
+        </div>
+      ) : null}
+      {isInteractive && allowFreeText && isManualOpen ? (
+        <div className="ai-clarification-manual-panel">
+          <textarea
+            className="text-input"
+            rows={2}
+            value={manualText}
+            disabled={isPromptActionPending}
+            onChange={(event) => {
+              setManualText(event.target.value);
+              setPendingCandidateLabel(null);
+            }}
+            placeholder="例如：用少油清淡版，多加 1 个鸡蛋、不要放葱花…"
+          />
+          <div className="ai-clarification-manual-actions">
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={isPromptActionPending}
+              onClick={() => {
+                setIsManualOpen(false);
+                setPendingCandidateLabel(null);
+              }}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="solid-button"
+              disabled={isPromptActionPending || manualText.trim().length === 0}
+              onClick={handleSubmitManual}
+            >
+              提交回答
+            </button>
+          </div>
+        </div>
+      ) : null}
+      <p className="subtle">
+        {candidates.length > 0
+          ? (isInteractive ? '点击上方任意选项即可直接确认，也可以展开补充其他要求。' : '直接回复选项编号、名称或补充信息即可。')
+          : '直接回复你的选择或补充信息即可。'}
+      </p>
     </article>
   );
 }
@@ -476,8 +637,9 @@ function OperationResultCardContent({
     && normalizedExecutionExplanation !== normalizedTitle
     && normalizedExecutionExplanation !== normalizedDisplayedStatus;
 
+  const isCompactReceipt = entities.length <= 1 && childOperations.length === 0;
   return (
-    <article className="ai-result-card ai-query-result-card ai-operation-result-card">
+    <article className={`ai-result-card ai-query-result-card ai-operation-result-card${isCompactReceipt ? ' is-compact-receipt' : ''}${projection.result_status === 'reverted' ? ' is-reverted' : ''}`}>
       <header className="ai-query-card-head">
         <div className="ai-query-card-head-main">
           <h3>{displayTitle}</h3>
@@ -732,7 +894,15 @@ export function ResultCard({
   if (card.type === 'today_recommendation') {
     return <RecommendationCard card={card} onAddToPlan={onAddToPlan} onNavigate={onNavigate} />;
   }
-  if ((card.type as string) === 'clarification_request') return <ClarificationCard card={card} />;
+  if ((card.type as string) === 'clarification_request') {
+    return (
+      <ClarificationCard
+        card={card}
+        onPromptAction={onPromptAction}
+        isPromptActionPending={isPromptActionPending}
+      />
+    );
+  }
   if (card.type === 'operation_result') {
     return (
       <OperationResultCard

@@ -3,19 +3,22 @@ import type { AiThinkingTier } from '../../api/types';
 
 export const AI_THINKING_TIER_META: Record<
   AiThinkingTier,
-  { label: string; description: string }
+  { label: string; description: string; hintTag: string }
 > = {
   fast: {
     label: '快速',
-    description: '直出或轻量思考，适合随口查询与快记',
+    description: '查库存、随口问、记一笔，立刻回应',
+    hintTag: '秒回',
   },
   standard: {
     label: '标准',
-    description: '均衡速度与质量，适合日常家常安排',
+    description: '均衡实用，适合日常做饭与搭配安排',
+    hintTag: '常用',
   },
   deep: {
     label: '深度思考',
-    description: '多步深入推演，适合周计划与复杂搭配',
+    description: '一周晚餐计划、多步统筹与营养均衡',
+    hintTag: '多步',
   },
 };
 
@@ -150,8 +153,19 @@ export const AiThinkingTierSelector = memo(function AiThinkingTierSelector({
         <span className="ai-thinking-tier-trigger-chip">
           <TierIcon tier={effectiveValue} />
           <span className="ai-thinking-tier-trigger-label">{activeMeta.label}</span>
-          <svg className={`ai-thinking-tier-caret${menuOpen ? ' is-open' : ''}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m6 9 6 6 6-6" />
+          <svg
+            className={`ai-thinking-tier-caret${menuOpen ? ' is-open' : ''}`}
+            viewBox="0 0 24 24"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polyline points="6 9 12 15 18 9" />
           </svg>
         </span>
       </button>
@@ -175,12 +189,21 @@ export const AiThinkingTierSelector = memo(function AiThinkingTierSelector({
                   if (tier !== effectiveValue) onChange(tier);
                 }}
               >
-                <TierIcon tier={tier} />
+                <span className="ai-thinking-tier-option-icon" aria-hidden="true">
+                  <TierIcon tier={tier} />
+                </span>
                 <span className="ai-thinking-tier-option-copy">
                   <strong>{meta.label}</strong>
                   <small>{meta.description}</small>
                 </span>
-                {selected ? <span className="ai-thinking-tier-check" aria-hidden="true">✓</span> : null}
+                <span className={`ai-thinking-tier-tag${selected ? ' is-selected' : ''}`}>
+                  {selected ? (
+                    <>
+                      <span className="ai-thinking-tier-check" aria-hidden="true">✓</span>
+                      <span>{meta.hintTag}</span>
+                    </>
+                  ) : meta.hintTag}
+                </span>
               </button>
             );
           })}

@@ -66,13 +66,17 @@ describe('HumanInputRequestPanel', () => {
     });
 
     expect(container.querySelector('div[role="button"]')).toBeNull();
+    expect(container.querySelector('.ai-human-input-resolved-mark')).not.toBeNull();
     const toggleButton = container.querySelector<HTMLButtonElement>('button.ai-approval-head');
+    const expandPill = container.querySelector<HTMLButtonElement>('button.ai-human-input-expand-pill');
     expect(toggleButton).not.toBeNull();
+    expect(expandPill?.textContent).toContain('查看选项');
     expect(toggleButton?.getAttribute('aria-expanded')).toBe('false');
     expect(toggleButton?.textContent).toContain('今晚想吃清淡还是下饭？');
 
     act(() => toggleButton?.click());
     expect(toggleButton?.getAttribute('aria-expanded')).toBe('true');
+    expect(expandPill?.textContent).toContain('收起');
   });
 
   it('announces submission errors with role=alert', async () => {
