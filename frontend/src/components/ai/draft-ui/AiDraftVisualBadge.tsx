@@ -81,7 +81,7 @@ export function inferEntityPlaceholderKind(
   if (/汤|粥|羹|米线|拉面|汤面|拌面|乌冬|意面/.test(rawName) || /汤羹/.test(rawDesc)) {
     return 'soup';
   }
-  if (/牛|猪|羊|鸡(?!蛋)|鸭(?!蛋)|鹅|排骨|五花|里脊|肉|肥牛|牛腩|培根|火腿|香肠|禽/.test(combined)) {
+  if (/牛(?!奶|乳|油)|猪|羊|鸡(?!蛋)|鸭(?!蛋)|鹅|排骨|五花|里脊|肉|肥牛|牛腩|培根|火腿|香肠|禽/.test(combined)) {
     return 'meat';
   }
   if (/水产|海鲜|鱼|虾|蟹|贝|蛤|蛎|鱿|三文鱼|鳕鱼|带鱼/.test(combined)) {
@@ -304,7 +304,7 @@ export function AiDraftDomainIcon({
   }
 }
 
-function AiDraftEntityPlaceholderIcon({
+export function AiDraftEntityPlaceholderIcon({
   kind,
   size,
 }: {

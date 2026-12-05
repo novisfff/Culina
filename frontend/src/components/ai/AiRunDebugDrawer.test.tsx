@@ -186,9 +186,11 @@ describe('AiRunDebugDrawer', () => {
 
     const rendered = await renderDrawer();
 
+    expect(rendered.container.textContent).toContain('执行概览');
+    expect(rendered.container.textContent).toContain('文本用量');
     expect(rendered.container.textContent).toContain('触发条件');
     expect(rendered.container.textContent).toContain('执行结果');
-    expect(rendered.container.textContent).toContain('工具处理：ingredient.search');
+    expect(rendered.container.textContent).toContain('工具处理：搜索食材');
     expect(rendered.container.textContent).toContain('触发信息');
     expect(exchangesSpy).toHaveBeenCalledWith('run-debug-1', { includePayload: false });
     expect(detailSpy).not.toHaveBeenCalled();

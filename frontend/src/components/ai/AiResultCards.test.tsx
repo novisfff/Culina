@@ -405,9 +405,12 @@ describe('AI query result cards', () => {
     expect(view.textContent).toContain('3 个');
     expect(view.textContent).toContain('到期日 2026-06-16');
     expect(view.textContent).toContain('2 天后到期');
-    const fallbackImage = view.querySelector<HTMLImageElement>('img.ai-query-card-image');
-    expect(fallbackImage?.getAttribute('src')).toBe('/assets/ai-food-ingredient-placeholder.png');
-    expect(fallbackImage?.getAttribute('data-state')).toBeNull();
+    const fallbackPlaceholder = view.querySelector<HTMLElement>('.ai-query-card-image.ai-query-card-placeholder');
+    expect(fallbackPlaceholder).not.toBeNull();
+    expect(fallbackPlaceholder?.classList.contains('cat-veg')).toBe(true);
+    expect(fallbackPlaceholder?.getAttribute('aria-label')).toBe('番茄');
+    expect(fallbackPlaceholder?.querySelector('svg')).not.toBeNull();
+    expect(view.querySelector('img.ai-query-card-image')).toBeNull();
     expect(view.querySelector('.ai-query-card-image .media-placeholder')).toBeNull();
   });
 
@@ -652,6 +655,8 @@ describe('AI query result cards', () => {
     expect(view.textContent).toContain('2026-06-15 晚餐 · 番茄炒蛋');
     expect(view.textContent).toContain('创建人：妈妈');
     expect(view.querySelector('.ai-clarification-options')?.getAttribute('aria-label')).toBe('可选项');
+    expect(view.querySelector('.ai-clarification-option.is-readonly .ai-clarification-option-copy strong')?.textContent).toBe('2026-06-15 晚餐 · 番茄炒蛋');
+    expect(view.querySelector('.ai-clarification-option.is-readonly .ai-clarification-option-copy p')?.textContent).toContain('创建人：妈妈');
     expect(view.textContent).toContain('选项 1');
     expect(view.textContent).toContain('直接回复选项编号、名称或补充信息即可。');
   });
@@ -854,6 +859,7 @@ describe('AI query result cards', () => {
     expect(view.textContent).toContain('缺少 2 个');
     expect(view.textContent).toContain('香菜');
     expect(view.textContent).toContain('需要补充');
+    expect(view.querySelectorAll('.ai-recipe-shortage-item .ai-draft-visual-badge.is-placeholder')).toHaveLength(2);
     const button = view.querySelector<HTMLButtonElement>('button');
     expect(button?.textContent).toContain('加入采购清单');
     await act(async () => button?.click());

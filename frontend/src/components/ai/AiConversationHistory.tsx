@@ -101,13 +101,14 @@ export function AiDesktopConversationHistory(props: {
     <aside className="ai-side-panel">
       <div className="ai-side-head">
         <div>
-          <span>AI Workspace</span>
+          <span>小灶工作台</span>
           <h2>历史记录</h2>
         </div>
         <button
           className="ai-sidebar-toggle-btn"
           type="button"
           title="收起侧边栏"
+          aria-label="收起侧边栏"
           onClick={() => props.onToggleSidebar(true)}
         >
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>
