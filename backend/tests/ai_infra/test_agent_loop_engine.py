@@ -461,14 +461,9 @@ def test_worker_pool_bounded_and_runner_has_no_raw_daemon_thread() -> None:
     reg = build_workspace_tool_registry()
     assert reg.get("kitchen.read_planning_snapshot").concurrency_mode == "parallel_safe"
     assert reg.get("recipe.batch_preview_cook").concurrency_mode == "parallel_safe"
-    for inv_read in (
-        "inventory.read_summary",
-        "inventory.read_expiring_items",
-        "inventory.read_expired_items",
-        "inventory.read_low_stock_items",
-        "inventory.read_available_items",
-    ):
-        assert reg.get(inv_read).concurrency_mode == "parallel_safe", inv_read
+    assert reg.get("inventory.read").concurrency_mode == "parallel_safe"
+    assert reg.get("catalog.resolve").concurrency_mode == "parallel_safe"
+    assert reg.get("shopping.read").concurrency_mode == "parallel_safe"
     assert reg.get("skill.inject").concurrency_mode == "serial_stateful"
     assert reg.get("meal_plan.create_draft").concurrency_mode == "serial_stateful"
 

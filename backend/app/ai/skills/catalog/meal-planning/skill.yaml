@@ -12,29 +12,24 @@ context_policy:
 allowed_tools:
 - family.read_context
 - kitchen.read_planning_snapshot
-- inventory.read_expiring_items
-- inventory.read_available_items
+- inventory.read
 - human.request_input
 - workspace.read_artifact
 - meal_log.read_recent
 - food.search
 - food.read_by_id
-- food.batch_resolve
+- catalog.resolve
 - recipe.search
 - recipe.read_by_id
 - recipe.batch_preview_cook
 - meal_plan.read_existing
-- meal_plan.read_by_id
 - meal_plan.recommend_today
 - meal_plan.propose_from_inventory
 - meal_plan.create_draft
 - changeset.update_item
 - changeset.remove_item
 - changeset.submit
-script_files:
-- scripts/expand_meal_slots.py
-- scripts/validate_meal_plan.py
-- scripts/render_plan_preview.py
+script_files: []
 output_types:
 - today_recommendation
 - meal_idea_proposal
@@ -62,21 +57,16 @@ completion_policy:
   followup_required_tools:
     family.read_context: 读取家庭饮食偏好后必须继续结合当前任务生成推荐、请求补充信息或生成计划草稿。
     kitchen.read_planning_snapshot: 读取家庭规划快照后必须结合临期库存、近期避重与已有计划继续筛选候选、追问或生成推荐/计划草稿。
-    inventory.read_expiring_items: 临期库存读取后必须说明计划影响、请求补充信息，或生成 meal_plan 草稿。
-    inventory.read_available_items: 可用库存读取后必须说明可安排方向、请求补充信息，或生成推荐/计划草稿。
+    inventory.read: 库存读取（available/expiring 等视图）后必须说明计划影响或可安排方向、请求补充信息，或生成推荐/计划草稿。
     meal_log.read_recent: 近期用餐读取后必须说明避重/偏好依据、请求补充信息，或生成 meal_plan 草稿。
     food.search: 食物检索后必须说明候选、请求用户选择，或生成 meal_plan 草稿。
     food.read_by_id: 读取食物资料后必须说明如何用于计划、请求补充信息，或生成 meal_plan 草稿。
-    food.batch_resolve: 批量解析食物后仅 exact 可直接绑定，ambiguous 需请用户确认，missing 进入食物建档 handoff。
+    catalog.resolve: 批量解析食物（kind=food）后仅 exact 可直接绑定，ambiguous 需请用户确认，missing 进入食物建档 handoff。
     recipe.search: 菜谱检索后必须说明候选、请求用户选择，或生成 meal_plan 草稿。
     recipe.read_by_id: 读取菜谱后必须说明如何安排、请求补充信息，或生成 meal_plan 草稿。
     recipe.batch_preview_cook: 批量做菜预览后必须结合临期优先分与缺料情况完成筛选、说明缺料或生成计划草稿。
     meal_plan.read_existing: 读取已有计划后必须总结冲突/空档、请求补充信息，或生成 meal_plan 草稿。
-    meal_plan.read_by_id: 读取计划详情后必须说明可调整项、请求补充信息，或生成 meal_plan 草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或生成/调整 meal_plan 草稿。
-    script.expand_meal_slots: 日期餐别展开后必须继续说明展开结果、请求补充信息，或生成 meal_plan 草稿。
-    script.validate_meal_plan: 餐食计划校验后必须继续修正问题、请求补充信息，或调用 meal_plan.create_draft。
-    script.render_plan_preview: 计划预览生成后必须继续向用户说明预览内容、请求补充信息，或调用 meal_plan.create_draft。
 examples:
 - 今晚吃什么？
 - 今天用现有食材推荐一下。

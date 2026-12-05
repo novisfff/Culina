@@ -14,7 +14,7 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 
 - 按菜谱做菜并扣库存交给 `recipe_cook`；做菜页现场问答交给 `cooking_assistant`。
 - 不记录 MealLog、不安排餐食计划、不直接写正式 Recipe 或收藏关系。
-- `ingredient.search` 和 `ingredient.resolve_candidates` 都只是候选召回，不能把语义候选自动绑定成真实身份。
+- `ingredient.search` 和 `catalog.resolve(kind="ingredient")` 都只是候选召回，不能把语义候选自动绑定成真实身份。
 
 ## 工作模式
 
@@ -26,7 +26,7 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 
 ## 前置条件
 
-- 使用 `ingredient.resolve_candidates` 一次解析最多 30 个配料；`exact` 才可直接绑定，`candidate`/`ambiguous` 必须结合名称、分类、默认单位、备注、match reason 和上下文确认，`missing` 进入 handoff。
+- 使用 `catalog.resolve(kind="ingredient", names=[...])` 一次解析最多 30 个配料；`exact` 才可直接绑定，`candidate`/`ambiguous` 必须结合名称、分类、默认单位、备注、match reason 和上下文确认，`missing` 进入 handoff。
 - `track_quantity` 食材使用真实 `defaultUnit`、`supportedUnits`、`unitConversions`；无法换算时追问或进入食材档案，不保留 unsupported unit。
 - `not_track_quantity` 食材可以保留正式配料行但省略结构化 `quantity`/`unit`，把“少许/按口味”等写入 note 或步骤。
 - 主要调料、辅料和蘸料也要进入候选解析；不能为了避免缺档案而全部藏进步骤。只有点缀、极少量可选调味才可只写备注。
@@ -52,7 +52,7 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 
 ## 审批规则
 
-- 可先调用 `script.lint_recipe_draft` 做质量检查，但最终只能通过 `recipe.create_draft` 生成 `recipe` 草稿。
+- 最终只能通过 `recipe.create_draft` 生成 `recipe` 草稿，服务端会自动校验食材引用、单位换算与结构完整性。
 - 遵循 `draft -> approval -> commit`；新增、更新和删除都需要审批，确认前不写正式数据。
 - 删除审批必须展示同步 Food、计划项、烹饪记录和媒体影响；后端 schema/Pydantic 校验是字段真相源。
 

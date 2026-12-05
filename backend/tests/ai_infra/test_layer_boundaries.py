@@ -609,9 +609,8 @@ def test_meal_log_skill_exposes_meal_plan_read_tools_and_followup_contract() -> 
     manifest = registry.get("meal_log").manifest
     assert "meal_plan" in manifest.context_policy
     assert "meal_plan.read_existing" in manifest.tools
-    assert "meal_plan.read_by_id" in manifest.tools
+    assert "meal_plan.read_by_id" not in manifest.tools
     assert "meal_plan.read_existing" in manifest.completion_policy.followup_required_tools
-    assert "meal_plan.read_by_id" in manifest.completion_policy.followup_required_tools
 
     # When both meal_plan and meal_log are active (e.g. "安排并记录"), shared read tools
     # must not prematurely push the model to emit a meal_log draft before meal_plan settles.
@@ -623,10 +622,8 @@ def test_meal_log_skill_exposes_meal_plan_read_tools_and_followup_contract() -> 
         MAIN_WORKSPACE_PROFILE.capability_policy,
     )
     definitions = {definition.name: definition for definition in tool_defs}
-    assert "生成或更新 meal_log 草稿" not in definitions["meal_plan.read_by_id"].followup_hint
     assert "生成 meal_log 草稿" not in definitions["meal_plan.read_existing"].followup_hint
     assert "摘要" in definitions["meal_plan.read_existing"].followup_hint
-    assert "摘要" in definitions["meal_plan.read_by_id"].followup_hint
 
 
 def test_meal_plan_read_existing_supports_historical_plan_date_and_ids_for_meal_log() -> None:

@@ -11,13 +11,11 @@ allowed_tools:
 - family.read_context
 - food.search
 - food.read_by_id
-- food.batch_resolve
+- catalog.resolve
 - meal_plan.read_existing
-- meal_plan.read_by_id
 - human.request_input
 - workspace.read_artifact
 - meal_log.read_recent
-- meal_log.read_by_id
 - meal_log.create_draft
 script_files: []
 output_types: []
@@ -40,11 +38,9 @@ completion_policy:
     family.read_context: 读取家庭饮食偏好后必须继续结合当前任务生成用餐记录草稿或请求补充信息。
     food.search: 食物检索后必须说明候选、请求用户选择，或生成 meal_log 草稿。
     food.read_by_id: 读取食物详情后必须核对成品库存类型、当前数量和单位，再说明是否扣库存、请求补充信息，或生成 meal_log 草稿。
-    food.batch_resolve: 批量解析食物后仅 exact 可直接绑定，ambiguous 需请用户选择，missing 进入食物资料 handoff。
-    meal_plan.read_existing: 读取已有餐食计划后必须结合当前任务与审批阶段核对真实计划项，再摘要核对结果、请求补充信息，或继续生成/关联对应草稿。
-    meal_plan.read_by_id: 读取餐食计划详情后必须结合当前任务与审批阶段核对真实计划项与整数 rowVersion，再摘要详情、请求补充信息，或继续生成/更新对应草稿。
-    meal_log.read_recent: 近期用餐读取后必须说明可参考记录、请求补充信息，或生成 meal_log 草稿。
-    meal_log.read_by_id: 读取用餐记录后必须总结现有内容、请求补充信息，或生成更新草稿。
+    catalog.resolve: 批量解析食物（kind=food）后仅 exact 可直接绑定，ambiguous 需请用户选择，missing 进入食物资料 handoff。
+    meal_plan.read_existing: 读取已有餐食计划（含按 ids 精确查询）后必须结合当前任务与审批阶段核对真实计划项与整数 rowVersion，再摘要核对结果、请求补充信息，或继续生成/关联对应草稿。
+    meal_log.read_recent: 读取用餐记录（含按 ids 精确查询）后必须总结现有内容或可参考记录、请求补充信息，或生成 meal_log 草稿。
     workspace.read_artifact: 读取历史 artifact 后必须说明可复用内容、请求补充信息，或生成/调整 meal_log 草稿。
 examples:
 - 今晚吃了番茄小炒。

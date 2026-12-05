@@ -29,22 +29,29 @@ _READ_TOOL_NAMES = {
     "food.read_by_id",
     "ingredient.search",
     "ingredient.read_by_id",
+    "inventory.read",
     "inventory.read_available_items",
     "inventory.read_low_stock_items",
     "meal_log.read_recent",
     "meal_log.read_by_id",
     "meal_plan.read_existing",
     "meal_plan.read_by_id",
+    "shopping.read",
     "shopping.read_pending",
     "shopping.read_by_id",
 }
 _RESOLUTION_TOOL_NAMES = {
+    "catalog.resolve",
     "ingredient.resolve_candidates",
     "ingredient.batch_resolve",
     "food.batch_resolve",
     "purchasable.resolve_candidates",
 }
-_IDENTITY_ONLY_TOOL_NAMES = {"inventory.read_available_items", "inventory.read_low_stock_items"}
+_IDENTITY_ONLY_TOOL_NAMES = {
+    "inventory.read",
+    "inventory.read_available_items",
+    "inventory.read_low_stock_items",
+}
 _NEGATIVE_FAVORITE_PATTERNS = (
     r"(?:取消|不要|别|不再|不)\s*收藏",
     r"移出收藏",

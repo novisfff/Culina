@@ -729,7 +729,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                     "display_name: 简单 Skill\n"
                     "approval_policy: none\n"
                     "allowed_tools:\n"
-                    "  - inventory.read_summary\n"
+                    "  - inventory.read\n"
                     "output_types:\n"
                     "  - inventory_summary\n"
                     "draft_types: []\n",
@@ -738,7 +738,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
 
                 with self.assertRaisesRegex(
                     ValueError,
-                    "completion_policy must cover non-draft tools: inventory.read_summary",
+                    "completion_policy must cover non-draft tools: inventory.read",
                 ):
                     SkillDirectoryLoader(catalog_dir, tool_registry=build_workspace_tool_registry()).load()
 
@@ -1012,11 +1012,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
             self.assertEqual(
                 skill_registry.get("inventory_analysis").manifest.completion_policy.terminal_tools,
                 {
-                    "inventory.read_summary": "库存概览卡可作为库存查询的终态输出。",
-                    "inventory.read_expiring_items": "临期库存卡可作为临期查询的终态输出。",
-                    "inventory.read_expired_items": "过期库存卡可作为过期查询的终态输出。",
-                    "inventory.read_low_stock_items": "低库存卡可作为补货查询的终态输出。",
-                    "inventory.read_available_items": "可用库存卡可作为库存查询的终态输出。",
+                    "inventory.read": "库存结果卡（summary/available/expiring/expired/low_stock）可作为库存查询的终态输出。",
                 },
             )
             self.assertEqual(
@@ -1031,34 +1027,16 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 skill_registry.get("meal_plan").manifest.completion_policy.terminal_tools,
                 {
                     "meal_plan.recommend_today": "即时餐食推荐卡可作为今日推荐模式的终态输出。",
-                "meal_plan.propose_from_inventory": "当本轮 Food 和 Recipe 搜索都返回空结果时，库存餐食想法卡可作为当前轮终态输出。",
+                    "meal_plan.propose_from_inventory": "当本轮 Food 和 Recipe 搜索都返回空结果时，库存餐食想法卡可作为当前轮终态输出。",
                 },
             )
             self.assertIn(
                 "meal_plan.read_existing",
                 skill_registry.get("meal_plan").manifest.completion_policy.followup_required_tools,
             )
-            self.assertIn(
-                "script.expand_meal_slots",
-                skill_registry.get("meal_plan").manifest.completion_policy.followup_required_tools,
-            )
-            self.assertIn(
-                "script.validate_meal_plan",
-                skill_registry.get("meal_plan").manifest.completion_policy.followup_required_tools,
-            )
-            self.assertIn(
-                "script.render_plan_preview",
-                skill_registry.get("meal_plan").manifest.completion_policy.followup_required_tools,
-            )
             self.assertEqual(
                 skill_registry.get("recipe_draft").manifest.tool_budget,
                 {"max_tool_calls": 28, "max_same_read_calls": 2},
-            )
-            self.assertEqual(
-                skill_registry.get("recipe_draft").manifest.completion_policy.followup_required_tools[
-                    "script.lint_recipe_draft"
-                ],
-                "菜谱草稿 lint 后必须继续修正草稿、请求补充信息，或调用 recipe.create_draft。",
             )
             self.assertIn(
                 "ingredient.search",
@@ -1073,18 +1051,12 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 {"max_tool_calls": 24, "max_same_read_calls": 2},
             )
             self.assertIn(
-                "shopping.read_pending",
+                "shopping.read",
                 skill_registry.get("shopping_list").manifest.completion_policy.followup_required_tools,
             )
             inventory_completion = skill_registry.get("inventory_analysis").manifest.completion_policy
-            for tool_name in {
-                "inventory.read_available_items",
-                "inventory.read_expiring_items",
-                "inventory.read_expired_items",
-                "inventory.read_low_stock_items",
-            }:
-                self.assertIn(tool_name, inventory_completion.terminal_tools)
-                self.assertNotIn(tool_name, inventory_completion.followup_required_tools)
+            self.assertIn("inventory.read", inventory_completion.terminal_tools)
+            self.assertNotIn("inventory.read", inventory_completion.followup_required_tools)
             for manifest in skill_registry.list_manifests():
                 for draft_type in manifest.draft_types:
                     with self.subTest(skill=manifest.key, draft_type=draft_type):
@@ -1115,44 +1087,71 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                         self.assertIn(function.tool_name, declared_tools)
 
         def test_skill_loader_exposes_declared_scripts_as_model_tools(self) -> None:
-            skill = build_workspace_skill_registry().get("meal_plan")
-            definitions = {
-                definition.name: definition
-                for definition in SkillScriptExecutor(
-                    skill.script_catalog,
-                    SkillContext(
-                        db=MagicMock(),
-                        family_id="family-test",
-                        user_id="user-test",
-                        conversation_id="conversation-test",
-                        run_id="run-test",
-                        conversation=[],
-                        current_message="",
-                        tool_executor=MagicMock(),
-                    ),
-                ).tool_definitions()
-            }
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                catalog_dir = Path(tmp_dir)
+                skill_dir = catalog_dir / "fixture-script-skill"
+                scripts_dir = skill_dir / "scripts"
+                scripts_dir.mkdir(parents=True)
+                (skill_dir / "SKILL.md").write_text(
+                    "---\n"
+                    "name: fixture-script-skill\n"
+                    "description: Fixture skill for script sandbox verification.\n"
+                    "---\n",
+                    encoding="utf-8",
+                )
+                (skill_dir / "skill.yaml").write_text(
+                    "version: 3\n"
+                    "routing:\n"
+                    "  modes: [query]\n"
+                    "  include_examples: []\n"
+                    "  exclude_examples: []\n"
+                    "attachment_policy:\n"
+                    "  accepted_kinds: []\n"
+                    "  usages: []\n"
+                    "  bindable_fields: []\n"
+                    "key: fixture_script_skill\n"
+                    "display_name: 脚本沙箱夹具\n"
+                    "approval_policy: none\n"
+                    "allowed_tools: []\n"
+                    "draft_types: []\n"
+                    "script_files:\n"
+                    "  - scripts/fixture_helpers.py\n"
+                    "completion_policy:\n"
+                    "  followup_required_tools:\n"
+                    "    script.expand_slots: 展开后继续说明结果。\n"
+                    "    script.render_preview: 预览后继续说明结果。\n",
+                    encoding="utf-8",
+                )
+                (scripts_dir / "fixture_helpers.py").write_text(
+                    "def expand_slots(start_date: str, days: int) -> dict:\n"
+                    "    return {'start_date': start_date, 'days': days}\n\n"
+                    "def render_preview(title: str) -> str:\n"
+                    "    return f'preview:{title}'\n",
+                    encoding="utf-8",
+                )
+                loaded = SkillDirectoryLoader(catalog_dir, tool_registry=build_workspace_tool_registry()).load()
+                skill = loaded[0]
+                definitions = {
+                    definition.name: definition
+                    for definition in SkillScriptExecutor(
+                        skill.script_catalog,
+                        SkillContext(
+                            db=MagicMock(),
+                            family_id="family-test",
+                            user_id="user-test",
+                            conversation_id="conversation-test",
+                            run_id="run-test",
+                            conversation=[],
+                            current_message="",
+                            tool_executor=MagicMock(),
+                        ),
+                    ).tool_definitions()
+                }
 
-            self.assertEqual(
-                set(definitions),
-                {"script.expand_meal_slots", "script.validate_meal_plan", "script.render_plan_preview"},
-            )
-            self.assertEqual(
-                definitions["script.expand_meal_slots"].input_schema["required"],
-                ["start_date", "days", "meal_types"],
-            )
-            self.assertEqual(
-                definitions["script.validate_meal_plan"].input_schema["required"],
-                ["plan"],
-            )
-            self.assertEqual(
-                definitions["script.render_plan_preview"].output_schema["properties"]["result"]["type"],
-                "string",
-            )
-            self.assertEqual(
-                definitions["script.validate_meal_plan"].permission,
-                "skill:script",
-            )
+                self.assertEqual(set(definitions), {"script.expand_slots", "script.render_preview"})
+                self.assertEqual(definitions["script.expand_slots"].input_schema["required"], ["start_date", "days"])
+                self.assertEqual(definitions["script.render_preview"].output_schema["properties"]["result"]["type"], "string")
+                self.assertEqual(definitions["script.expand_slots"].permission, "skill:script")
 
         def test_skill_script_helpers_expand_slots_and_lint_recipe_draft(self) -> None:
             context = SkillContext(
@@ -1165,56 +1164,32 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 current_message="",
                 tool_executor=MagicMock(),
             )
-            meal_plan = build_workspace_skill_registry().get("meal_plan")
-            meal_executor = SkillScriptExecutor(meal_plan.script_catalog, context)
-            expanded = meal_executor.call(
-                "script.expand_meal_slots",
-                {"start_date": "2026-06-18", "days": 2, "meal_types": ["dinner", "lunch"]},
-            )["result"]
-            self.assertTrue(expanded["valid"])
-            self.assertEqual(
-                expanded["slots"],
-                [
-                    {"date": "2026-06-18", "mealType": "dinner"},
-                    {"date": "2026-06-18", "mealType": "lunch"},
-                    {"date": "2026-06-19", "mealType": "dinner"},
-                    {"date": "2026-06-19", "mealType": "lunch"},
-                ],
-            )
-            validation = meal_executor.call(
-                "script.validate_meal_plan",
-                {
-                    "plan": [
-                        {"date": "2026-06-18", "mealType": "dinner", "title": "番茄小炒", "foodId": "food-tomato"},
-                        {"date": "2026-06-18", "mealType": "dinner", "title": "番茄小炒", "foodId": "food-tomato"},
-                        {"date": "2026-06-19", "mealType": "lunch", "title": "番茄小炒", "foodId": "food-tomato"},
-                    ]
-                },
-            )["result"]
-            self.assertFalse(validation["valid"])
-            self.assertIn("同一天同餐别存在重复计划", validation["errors"][0]["message"])
-            self.assertEqual(validation["warnings"][0]["field"], "foodId")
-
-            recipe = build_workspace_skill_registry().get("recipe_draft")
-            recipe_executor = SkillScriptExecutor(recipe.script_catalog, context)
-            lint = recipe_executor.call(
-                "script.lint_recipe_draft",
-                {
-                    "draft": {
-                        "title": "番茄鸡蛋面",
-                        "servings": 2,
-                        "prep_minutes": 20,
-                        "difficulty": "easy",
-                        "ingredient_items": [
-                            {"ingredient_name": "番茄", "quantity": 2, "unit": "个"},
-                            {"ingredient_name": "鸡蛋", "quantity": 2, "unit": "个"},
-                        ],
-                        "steps": [{"description": "番茄切块，鸡蛋打散后炒熟，再和面条同煮。"}],
-                    }
-                },
-            )["result"]
-            self.assertTrue(lint["valid"])
-            self.assertEqual(lint["errors"], [])
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                skill_dir = Path(tmp_dir)
+                scripts_dir = skill_dir / "scripts"
+                scripts_dir.mkdir(parents=True)
+                (scripts_dir / "helpers.py").write_text(
+                    "def expand_slots(days: int, meal_types: list[str]) -> dict:\n"
+                    "    return {'valid': days > 0, 'count': days * len(meal_types)}\n\n"
+                    "def check_draft(draft: dict) -> dict:\n"
+                    "    ok = bool(draft.get('title'))\n"
+                    "    return {'valid': ok, 'errors': [] if ok else ['missing title']}\n",
+                    encoding="utf-8",
+                )
+                catalog = SkillScriptCatalog(skill_dir, ["scripts/helpers.py"])
+                executor = SkillScriptExecutor(catalog, context)
+                expanded = executor.call(
+                    "script.expand_slots",
+                    {"days": 2, "meal_types": ["dinner", "lunch"]},
+                )["result"]
+                self.assertTrue(expanded["valid"])
+                self.assertEqual(expanded["count"], 4)
+                checked = executor.call(
+                    "script.check_draft",
+                    {"draft": {"title": "番茄鸡蛋面"}},
+                )["result"]
+                self.assertTrue(checked["valid"])
+                self.assertEqual(checked["errors"], [])
 
         def test_skill_loader_rejects_unsafe_script_imports(self) -> None:
             with tempfile.TemporaryDirectory() as tmp_dir:

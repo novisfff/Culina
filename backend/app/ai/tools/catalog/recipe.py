@@ -369,11 +369,28 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
 
 
 def recipe_batch_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
-    raw_ids = payload.get("recipeIds") if isinstance(payload.get("recipeIds"), list) else []
-    recipe_ids = list(dict.fromkeys(str(item).strip() for item in raw_ids if str(item).strip()))
+    raw_items = payload.get("items") if isinstance(payload.get("items"), list) else None
+    servings_map: dict[str, Any] = {}
+    if raw_items is not None:
+        recipe_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            rid = str(entry.get("recipeId") or "").strip()
+            if not rid or rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            recipe_ids.append(rid)
+            if entry.get("servings") is not None:
+                servings_map[rid] = entry.get("servings")
+    else:
+        raw_ids = payload.get("recipeIds") if isinstance(payload.get("recipeIds"), list) else []
+        recipe_ids = list(dict.fromkeys(str(item).strip() for item in raw_ids if str(item).strip()))
+        if isinstance(payload.get("servingsMap"), dict):
+            servings_map = dict(payload["servingsMap"])
     if not recipe_ids:
-        raise ToolExecutionError("请至少提供一个菜谱 ID。", code="invalid_tool_payload")
-    servings_map = payload.get("servingsMap") if isinstance(payload.get("servingsMap"), dict) else {}
+        raise ToolExecutionError("请至少提供一个菜谱项。", code="invalid_tool_payload")
 
     recipes = list(
         context.db.scalars(
@@ -744,17 +761,26 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         input_schema={
             "type": "object",
             "additionalProperties": False,
-            "required": ["recipeIds"],
+            "required": ["items"],
             "properties": {
-                "recipeIds": {
+                "items": {
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 20,
-                    "items": {"type": "string", "minLength": 1},
-                },
-                "servingsMap": {
-                    "type": "object",
-                    "additionalProperties": {"type": "number", "exclusiveMinimum": 0},
+                    "description": "要批量预演库存匹配的菜谱项列表（1~20 项）。",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["recipeId"],
+                        "properties": {
+                            "recipeId": {"type": "string", "minLength": 1, "description": "菜谱 ID。"},
+                            "servings": {
+                                "type": ["number", "null"],
+                                "exclusiveMinimum": 0,
+                                "description": "可选：制作份数，不传则按菜谱默认份数计算。",
+                            },
+                        },
+                    },
                 },
             },
         },

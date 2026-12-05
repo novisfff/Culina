@@ -602,7 +602,7 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             policy = OrchestratorCapabilityPolicy.from_state(
                 {
                     "skill_injection": "dynamic",
-                    "base_tools": ["human.request_input", "inventory.read_summary"],
+                    "base_tools": ["human.request_input", "inventory.read"],
                 }
             )
             context = SkillContext(

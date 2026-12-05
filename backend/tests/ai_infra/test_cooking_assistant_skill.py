@@ -11,7 +11,7 @@ class CookingAssistantSkillTestCase(AIAgentInfraTestCase):
             self.assertEqual(skill.manifest.draft_types, [])
             self.assertEqual(skill.manifest.output_types, ["ui_actions"])
             self.assertIn("recipe.read_by_id", skill.manifest.tools)
-            self.assertIn("inventory.read_available_items", skill.manifest.tools)
+            self.assertIn("inventory.read", skill.manifest.tools)
             self.assertIn("ui.propose_actions", skill.manifest.tools)
             self.assertIn("小灶", skill.instructions)
             self.assertIn("个人小助手", skill.instructions)

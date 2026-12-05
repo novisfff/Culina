@@ -7,6 +7,8 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
+from app.ai.errors import ToolExecutionError
+from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext, ToolDefinition
 from app.ai.tools.catalog.common import decimal_text, entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_inventory_operation_draft
@@ -66,12 +68,42 @@ INVENTORY_ITEM_OUTPUT = {
     },
 }
 
-INVENTORY_SUMMARY_OUTPUT = {
+INVENTORY_READ_INPUT = {
     "type": "object",
-    "required": ["queryFocus", "availableCount", "expiringCount", "expiredCount", "lowStockCount", "foodStockCount", "items", "card"],
     "additionalProperties": False,
     "properties": {
-        "queryFocus": {"type": "string", "enum": ["overview"]},
+        "view": {
+            "type": ["string", "null"],
+            "enum": ["summary", "available", "expiring", "expired", "low_stock", None],
+            "default": "summary",
+            "description": (
+                "查询视图（默认 summary）：summary 返回库存概览计数与代表项；"
+                "available 返回可用库存清单；expiring 返回临期批次；"
+                "expired 返回已过期仍有余量批次；low_stock 返回低库存待补货项。"
+            ),
+        },
+        "days": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 30,
+            "description": "可选：临期天数窗口（1~30，默认 7；仅 view=summary 或 expiring 生效）。",
+        },
+        "limit": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 100,
+            "description": "可选：最多返回条数（1~100，默认 80）。",
+        },
+    },
+}
+
+INVENTORY_READ_OUTPUT = {
+    "type": "object",
+    "required": ["queryFocus", "count", "items", "card"],
+    "additionalProperties": False,
+    "properties": {
+        "queryFocus": {"type": "string", "enum": ["overview", "available", "expiring", "expired", "low_stock"]},
+        "count": {"type": "integer", "minimum": 0},
         "availableCount": {"type": "integer", "minimum": 0},
         "expiringCount": {"type": "integer", "minimum": 0},
         "expiredCount": {"type": "integer", "minimum": 0},
@@ -88,6 +120,23 @@ INVENTORY_SUMMARY_OUTPUT = {
                 "data": {"type": "object"},
             },
         },
+    },
+}
+
+INVENTORY_SUMMARY_OUTPUT = {
+    "type": "object",
+    "required": ["queryFocus", "count", "availableCount", "expiringCount", "expiredCount", "lowStockCount", "foodStockCount", "items", "card"],
+    "additionalProperties": False,
+    "properties": {
+        "queryFocus": {"type": "string", "enum": ["overview"]},
+        "count": {"type": "integer", "minimum": 0},
+        "availableCount": {"type": "integer", "minimum": 0},
+        "expiringCount": {"type": "integer", "minimum": 0},
+        "expiredCount": {"type": "integer", "minimum": 0},
+        "lowStockCount": {"type": "integer", "minimum": 0},
+        "foodStockCount": {"type": "integer", "minimum": 0},
+        "items": {"type": "array", "items": INVENTORY_ITEM_OUTPUT},
+        "card": INVENTORY_READ_OUTPUT["properties"]["card"],
     },
 }
 
@@ -953,6 +1002,7 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         seen.add(key)
     data = {
         "queryFocus": "overview",
+        "count": len(records),
         "availableCount": len(rows),
         "expiringCount": len(expiring),
         "expiredCount": sum(
@@ -966,6 +1016,24 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
     return {**data, "card": _inventory_summary_card(data, title="库存概览")}
 
 
+def inventory_read(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    view = str(payload.get("view") or "summary").strip() or "summary"
+    if view == "summary":
+        return inventory_read_summary(context, payload)
+    if view == "available":
+        return inventory_read_available_items(context, payload)
+    if view == "expiring":
+        return inventory_read_expiring_items(context, payload)
+    if view == "expired":
+        return inventory_read_expired_items(context, payload)
+    if view == "low_stock":
+        return inventory_read_low_stock_items(context, payload)
+    raise ToolExecutionError(
+        f"不支持的库存视图 view={view!r}，仅支持 summary/available/expiring/expired/low_stock。",
+        code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+    )
+
+
 def inventory_create_operation_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
     normalized = normalize_inventory_operation_draft(context.db, family_id=context.family_id, payload=draft)
@@ -975,65 +1043,21 @@ def inventory_create_operation_draft(context: ToolContext, payload: dict[str, An
 def register_inventory_tools(registry: ToolRegistry) -> None:
     registry.register(
         ToolDefinition(
-            name="inventory.read_summary",
-            display_name="库存概览",
-            description="读取当前家庭库存摘要。",
-            input_schema=DAYS_INPUT,
-            output_schema=INVENTORY_SUMMARY_OUTPUT,
+            name="inventory.read",
+            display_name="家庭库存",
+            description=(
+                "按视图读取当前家庭库存：view=summary 返回库存概览计数与代表项；"
+                "available 返回可用库存；expiring 返回临期食材；expired 返回已过期仍有余量批次；"
+                "low_stock 返回低库存待补货项。"
+            ),
+            input_schema=INVENTORY_READ_INPUT,
+            output_schema=INVENTORY_READ_OUTPUT,
             permission="family:read",
             side_effect="read",
             concurrency_mode="parallel_safe",
-            handler=inventory_read_summary,
+            handler=inventory_read,
             terminal_output=True,
-            followup_hint="库存概览卡可作为库存查询的终态输出。",
-            output_types=["inventory_summary"],
-        )
-    )
-    registry.register(
-        ToolDefinition(
-            name="inventory.read_expiring_items",
-            display_name="临期食材",
-            description="读取当前家庭临期食材。",
-            input_schema=DAYS_LIMIT_INPUT,
-            output_schema=inventory_items_output_schema("expiring"),
-            permission="family:read",
-            side_effect="read",
-            concurrency_mode="parallel_safe",
-            handler=inventory_read_expiring_items,
-            terminal_output=True,
-            followup_hint="临期库存卡可作为临期查询的终态输出。",
-            output_types=["inventory_summary"],
-        )
-    )
-    registry.register(
-        ToolDefinition(
-            name="inventory.read_expired_items",
-            display_name="过期食材",
-            description="读取当前家庭已经过期但仍有剩余量的库存批次。",
-            input_schema=LIMIT_INPUT,
-            output_schema=inventory_items_output_schema("expired"),
-            permission="family:read",
-            side_effect="read",
-            concurrency_mode="parallel_safe",
-            handler=inventory_read_expired_items,
-            terminal_output=True,
-            followup_hint="过期库存卡可作为过期查询的终态输出。",
-            output_types=["inventory_summary"],
-        )
-    )
-    registry.register(
-        ToolDefinition(
-            name="inventory.read_low_stock_items",
-            display_name="低库存食材",
-            description="读取当前家庭低于补货阈值的库存批次。",
-            input_schema=LIMIT_INPUT,
-            output_schema=inventory_items_output_schema("low_stock"),
-            permission="family:read",
-            side_effect="read",
-            concurrency_mode="parallel_safe",
-            handler=inventory_read_low_stock_items,
-            terminal_output=True,
-            followup_hint="低库存卡可作为补货查询的终态输出。",
+            followup_hint="库存结果卡可作为库存查询的终态输出。",
             output_types=["inventory_summary"],
         )
     )
@@ -1047,20 +1071,4 @@ def register_inventory_tools(registry: ToolRegistry) -> None:
         input_schema=draft_input_schema(INVENTORY_OPERATION_DRAFT_INPUT_SCHEMA),
         output_schema=draft_output_schema(INVENTORY_OPERATION_DRAFT_SCHEMA),
         draft_types=["inventory_operation"],
-    )
-    registry.register(
-        ToolDefinition(
-            name="inventory.read_available_items",
-            display_name="可用库存",
-            description="读取当前家庭可用库存。",
-            input_schema=LIMIT_INPUT,
-            output_schema=inventory_items_output_schema("available"),
-            permission="family:read",
-            side_effect="read",
-            concurrency_mode="parallel_safe",
-            handler=inventory_read_available_items,
-            terminal_output=True,
-            followup_hint="可用库存卡可作为库存查询的终态输出。",
-            output_types=["inventory_summary"],
-        )
     )

@@ -207,17 +207,31 @@ class OrchestratorResultAssembler:
 
     def program_context_summary(self, read_outputs: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
         summary: dict[str, Any] = {}
+        for output in read_outputs.get("inventory.read") or []:
+            if not isinstance(output, dict):
+                continue
+            focus = str(output.get("queryFocus") or "")
+            if focus == "overview":
+                summary["inventoryItemCount"] = output.get("availableCount", 0)
+                summary["expiringItemCount"] = output.get("expiringCount", 0)
+                summary["lowStockItemCount"] = output.get("lowStockCount", 0)
+            elif focus == "available" and "count" in output:
+                summary.setdefault("inventoryItemCount", output.get("count", 0))
+            elif focus == "expiring" and "count" in output:
+                summary["expiringItemCount"] = output.get("count", summary.get("expiringItemCount", 0))
+            elif focus == "low_stock" and "count" in output:
+                summary["lowStockItemCount"] = output.get("count", summary.get("lowStockItemCount", 0))
         inventory_summary = self.latest_tool_output(read_outputs, "inventory.read_summary")
         if inventory_summary:
-            summary["inventoryItemCount"] = inventory_summary.get("availableCount", 0)
-            summary["expiringItemCount"] = inventory_summary.get("expiringCount", 0)
-            summary["lowStockItemCount"] = inventory_summary.get("lowStockCount", 0)
+            summary.setdefault("inventoryItemCount", inventory_summary.get("availableCount", 0))
+            summary.setdefault("expiringItemCount", inventory_summary.get("expiringCount", 0))
+            summary.setdefault("lowStockItemCount", inventory_summary.get("lowStockCount", 0))
         available = self.latest_tool_output(read_outputs, "inventory.read_available_items")
         if available and "count" in available:
             summary.setdefault("inventoryItemCount", available.get("count", 0))
         expiring = self.latest_tool_output(read_outputs, "inventory.read_expiring_items")
         if expiring and "count" in expiring:
-            summary["expiringItemCount"] = expiring.get("count", summary.get("expiringItemCount", 0))
+            summary.setdefault("expiringItemCount", expiring.get("count", summary.get("expiringItemCount", 0)))
         return summary
 
     def validated_drafts(self, drafts: list[dict[str, Any]], active_skill_keys: list[str]) -> list[dict[str, Any]]:

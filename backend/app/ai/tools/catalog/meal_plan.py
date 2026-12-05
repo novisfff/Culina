@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.ai.errors import ToolExecutionError
+from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
@@ -51,6 +52,7 @@ MEAL_PLAN_LIST_OUTPUT = {
     "properties": {
         "count": {"type": "integer", "minimum": 0},
         "hasMore": {"type": "boolean"},
+        "missingIds": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": MEAL_PLAN_ITEM_OUTPUT},
     },
 }
@@ -128,14 +130,15 @@ TODAY_RECOMMENDATION_OUTPUT = {
 
 def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     today = today_for_family(context.family_id)
-    limit = int(payload.get("limit") or 20)
+    ids = list(dict.fromkeys(str(item).strip() for item in payload.get("ids") or [] if str(item).strip()))
+    raw_limit = payload.get("limit")
+    limit = int(raw_limit) if raw_limit is not None else (max(20, len(ids)) if ids else 20)
     offset = int(payload.get("offset") or 0)
     query = str(payload.get("query") or "").strip()
-    ids = [str(item).strip() for item in payload.get("ids") or [] if str(item).strip()]
     exact = bool(payload.get("exact"))
     meal_type = str(payload.get("mealType") or "").strip()
     recipe_id = str(payload.get("recipeId") or "").strip()
-    plan_date = str(payload.get("planDate") or payload.get("date") or "").strip()
+    plan_date = str(payload.get("date") or payload.get("planDate") or "").strip()
     statement = (
         select(FoodPlanItem)
         .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
@@ -153,7 +156,10 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
         try:
             parsed_plan_date = date.fromisoformat(plan_date)
         except ValueError as exc:
-            raise ValueError("计划日期格式不正确") from exc
+            raise ToolExecutionError(
+                "计划日期格式不正确，请使用 YYYY-MM-DD。",
+                code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            ) from exc
         statement = statement.where(FoodPlanItem.plan_date == parsed_plan_date)
     if query and exact:
         statement = statement.where(or_(FoodPlanItem.note == query, FoodPlanItem.food.has(Food.name == query)))
@@ -186,11 +192,15 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
         plans.sort(key=lambda item: (rank_by_id.get(item.id, len(rank_by_id)), item.plan_date, item.id))
         has_more = len(plans) > offset + limit
         plans = plans[offset : offset + limit]
-        return {
+        res: dict[str, Any] = {
             "items": [serialize_meal_plan_tool_item(item) for item in plans],
             "count": len(plans),
             "hasMore": has_more,
         }
+        if ids:
+            found_ids = {item.id for item in plans}
+            res["missingIds"] = [item_id for item_id in ids if item_id not in found_ids]
+        return res
     plans = list(
         context.db.scalars(
             statement.order_by(FoodPlanItem.plan_date.asc(), FoodPlanItem.id.asc()).offset(offset).limit(limit + 1)
@@ -198,11 +208,17 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
     )
     has_more = len(plans) > limit
     plans = plans[:limit]
-    return {
+    if ids and not plans and not query and not meal_type and not recipe_id and not plan_date and offset == 0:
+        raise ToolExecutionError("餐食计划不存在或不属于当前家庭", code="unknown_entity_id")
+    result: dict[str, Any] = {
         "items": [serialize_meal_plan_tool_item(item) for item in plans],
         "count": len(plans),
         "hasMore": has_more,
     }
+    if ids:
+        found_ids = {item.id for item in plans}
+        result["missingIds"] = [item_id for item_id in ids if item_id not in found_ids]
+    return result
 
 
 def serialize_meal_plan_tool_item(item: FoodPlanItem) -> dict[str, Any]:
@@ -507,39 +523,35 @@ def register_meal_plan_tools(registry: ToolRegistry) -> None:
         registry,
         name="meal_plan.read_existing",
         display_name="已有餐食计划",
-        description="读取已有餐食计划。",
+        description="读取当前家庭已有餐食计划（未传 date 和 ids 时默认返回今天及以后），也支持传 ids 精确读取指定计划项详情。",
         side_effect="read",
         handler=meal_plan_read_existing,
         input_schema={
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "query": {"type": "string", "maxLength": 100},
-                "ids": {"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1}},
-                "exact": {"type": "boolean"},
-                "mealType": {"type": "string", "enum": ["breakfast", "lunch", "dinner", "snack"]},
-                "recipeId": {"type": "string", "minLength": 1},
-                "planDate": {"type": "string", "format": "date"},
-                "date": {"type": "string", "format": "date"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                "offset": {"type": "integer", "minimum": 0, "maximum": 1000},
+                "query": {"type": ["string", "null"], "maxLength": 100, "description": "可选：按菜名或备注搜索。"},
+                "ids": {
+                    "type": ["array", "null"],
+                    "maxItems": 50,
+                    "items": {"type": "string", "minLength": 1},
+                    "description": "可选：按餐食计划项 ID 精确读取详情。",
+                },
+                "exact": {"type": ["boolean", "null"], "description": "可选：是否精确匹配 query。"},
+                "mealType": {
+                    "type": ["string", "null"],
+                    "enum": ["breakfast", "lunch", "dinner", "snack", None],
+                    "description": "可选：按餐别筛选。",
+                },
+                "recipeId": {"type": ["string", "null"], "minLength": 1, "description": "可选：按关联菜谱 ID 筛选。"},
+                "date": {"type": ["string", "null"], "format": "date", "description": "可选：按计划日期 YYYY-MM-DD 筛选。"},
+                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
+                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000},
             },
         },
         output_schema=MEAL_PLAN_LIST_OUTPUT,
         requires_followup=True,
         followup_hint="读取已有餐食计划后必须总结冲突/空档、请求补充信息，或继续生成推荐/计划草稿。",
-    )
-    register_tool(
-        registry,
-        name="meal_plan.read_by_id",
-        display_name="餐食计划详情",
-        description="读取当前家庭指定计划项的完整内容。",
-        side_effect="read",
-        handler=meal_plan_read_by_id,
-        input_schema=READ_BY_ID_INPUT,
-        output_schema=MEAL_PLAN_READ_OUTPUT,
-        requires_followup=True,
-        followup_hint="读取餐食计划详情后必须说明可调整项、请求补充信息，或继续生成计划草稿。",
     )
     register_tool(
         registry,

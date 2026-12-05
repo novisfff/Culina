@@ -77,6 +77,24 @@ def verifiable_tool_progress_message(
         if facts:
             return f"已读取家庭规划快照（{'、'.join(facts)}）"
 
+    if tool_name == "inventory.read":
+        focus = str(output.get("queryFocus") or "")
+        if focus == "overview":
+            avail = output.get("availableCount")
+            expiring = output.get("expiringCount")
+            if isinstance(avail, int) and not isinstance(avail, bool):
+                extra = f"（临期 {expiring} 项）" if isinstance(expiring, int) and not isinstance(expiring, bool) else ""
+                return f"已读取家庭库存概览（可用 {avail} 项{extra}）"
+        focus_labels = {
+            "available": "可用库存",
+            "expiring": "临期库存",
+            "expired": "过期库存",
+            "low_stock": "低库存",
+        }
+        count = _count_or_list_len(output, count_keys=("count",), list_keys=("items", "availableItems", "expiringItems"))
+        if count is not None:
+            return f"已读取{focus_labels.get(focus, '家庭库存')} {count} 项"
+
     if tool_name == "inventory.read_available_items":
         count = _list_len(output, "items", "availableItems")
         if count is not None:
@@ -109,7 +127,7 @@ def verifiable_tool_progress_message(
                 return f"已核对 {len(items)} 道菜谱，{shortage_recipes} 道存在缺料，{conversion_errors} 道换算受阻"
             return f"已核对 {len(items)} 道菜谱，{shortage_recipes} 道存在缺料"
 
-    if tool_name in {"ingredient.batch_resolve", "food.batch_resolve"}:
+    if tool_name in {"catalog.resolve", "ingredient.batch_resolve", "food.batch_resolve"}:
         results = output.get("results")
         if isinstance(results, list):
             if isinstance(output.get("exactCount"), int) and not isinstance(output.get("exactCount"), bool):
@@ -132,6 +150,11 @@ def verifiable_tool_progress_message(
         count = _list_len(output, "items", "plans", "mealPlans")
         if count is not None:
             return f"已读取现有餐食计划 {count} 条"
+
+    if tool_name == "shopping.read":
+        count = _count_or_list_len(output, count_keys=("count",), list_keys=("items", "openItems"))
+        if count is not None:
+            return f"已读取购物清单 {count} 项"
 
     if tool_name in {"shopping.read_pending", "shopping_list.read_open"}:
         count = _count_or_list_len(output, count_keys=("count",), list_keys=("items", "openItems"))

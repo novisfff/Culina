@@ -741,11 +741,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertEqual(
                 skills["inventory_analysis"]["completion_policy"]["terminalTools"],
                 {
-                    "inventory.read_summary": "库存概览卡可作为库存查询的终态输出。",
-                    "inventory.read_expiring_items": "临期库存卡可作为临期查询的终态输出。",
-                    "inventory.read_expired_items": "过期库存卡可作为过期查询的终态输出。",
-                    "inventory.read_low_stock_items": "低库存卡可作为补货查询的终态输出。",
-                    "inventory.read_available_items": "可用库存卡可作为库存查询的终态输出。",
+                    "inventory.read": "库存结果卡（summary/available/expiring/expired/low_stock）可作为库存查询的终态输出。",
                 },
             )
             self.assertEqual(
@@ -754,14 +750,10 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                     "kitchen.read_planning_snapshot": "读取规划快照后必须结合当前库存与待买缺口继续分析、请求补充信息或生成库存处理草稿。",
                     "ingredient.search": "食材检索后必须说明候选库存处理对象、请求用户选择，或继续读取食材/库存并生成库存处理草稿。",
                     "ingredient.read_by_id": "读取食材档案后必须说明当前库存处理依据、请求补充信息，或生成库存处理草稿。",
-                    "ingredient.resolve_candidates": "批量解析后必须把 exact 候选交给后续入库处理，把 missing 逐项进入食材档案 handoff，并对 ambiguous 请求用户选择。",
-                    "ingredient.batch_resolve": "按名称批量解析食材后仅 exact 可直接绑定，ambiguous/candidate 需请求用户选择，missing 进入食材档案 handoff。",
-                    "purchasable.resolve_candidates": "批量解析后必须逐项处理：exact 可继续；candidate 或 ambiguous 必须请求用户选择；missing 必须进入资料 handoff、明确非食品忽略或 skip。所有原始行解决后才可创建 inventory_intake 草稿；不得把 Tool 结果显示为候选卡或视为用户已经确认。",
+                    "catalog.resolve": "批量解析（kind=purchasable/ingredient/food）后必须逐项处理：仅 exact 可继续绑定；candidate 或 ambiguous 必须请求用户选择；missing 必须进入资料 handoff、明确非食品忽略或 skip。所有原始行解决后才可创建 inventory_intake 草稿；不得把 Tool 结果显示为候选卡或视为用户已经确认。",
                     "food.search": "食物检索后必须说明可入库的成品、速食或包装食品候选，请求用户选择，或继续生成入库草稿。",
                     "food.read_by_id": "读取食物资料后必须说明当前库存处理依据、请求补充信息，或生成库存处理草稿。",
-                    "food.batch_resolve": "按名称批量解析食物后仅 exact 可直接绑定，ambiguous/candidate 需请求用户选择，missing 进入食物资料 handoff。",
-                    "shopping.read_pending": "读取待采购清单后必须用于采购关联匹配，或继续请求补充信息/生成统一入库草稿；不得把读取结果当作已确认入库。",
-                    "shopping.read_by_id": "读取购物项详情后必须继续匹配、请求补充信息，或生成统一入库草稿。",
+                    "shopping.read": "读取购物清单后必须用于采购关联匹配，或继续请求补充信息/生成统一入库草稿；不得把读取结果当作已确认入库。",
                     "workspace.read_artifact": "读取历史 artifact 后必须说明可复用内容、请求补充信息，或继续生成/调整库存处理草稿。",
                 },
             )
@@ -801,12 +793,8 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertEqual(skills["shopping_list"]["tool_budget"], {"max_tool_calls": 24, "max_same_read_calls": 2})
             self.assertEqual(skills["shopping_list"]["draft_contract"]["shopping_list"]["approvalConfigKey"], "shopping_list")
             self.assertIn(
-                "shopping.read_pending",
+                "shopping.read",
                 skills["shopping_list"]["completion_policy"]["followupRequiredTools"],
-            )
-            self.assertEqual(
-                skills["recipe_draft"]["completion_policy"]["followupRequiredTools"]["script.lint_recipe_draft"],
-                "菜谱草稿 lint 后必须继续修正草稿、请求补充信息，或调用 recipe.create_draft。",
             )
             self.assertIn("ingredient.search", skills["recipe_draft"]["completion_policy"]["followupRequiredTools"])
             self.assertEqual(
@@ -819,21 +807,18 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertEqual(skills["meal_log"]["runner"], "toolcall")
             self.assertEqual(skills["meal_log"]["context_policy"], ["foods", "meal_logs", "meal_plan"])
             self.assertIn("meal_log.create_draft", skills["meal_log"]["tools"])
-            self.assertIn("meal_log.read_by_id", skills["meal_log"]["tools"])
+            self.assertIn("meal_log.read_recent", skills["meal_log"]["tools"])
             self.assertIn("meal_plan.read_existing", skills["meal_log"]["tools"])
-            self.assertIn("meal_plan.read_by_id", skills["meal_log"]["tools"])
             self.assertIn("ingredient.search", skills["inventory_analysis"]["tools"])
             self.assertIn("ingredient.read_by_id", skills["inventory_analysis"]["tools"])
             self.assertIn("inventory.create_intake_draft", skills["inventory_analysis"]["tools"])
             self.assertNotIn("inventory.create_unit_conversion_operation_draft", skills["inventory_analysis"]["tools"])
             self.assertIn("recipe.preview_cook", skills["recipe_cook"]["tools"])
+            self.assertNotIn("recipe.batch_preview_cook", skills["recipe_cook"]["tools"])
             self.assertIn("recipe.create_cook_draft", skills["recipe_cook"]["tools"])
-            self.assertEqual(
-                skills["meal_plan"]["scripts"],
-                ["script.expand_meal_slots", "script.validate_meal_plan", "script.render_plan_preview"],
-            )
+            self.assertEqual(skills["meal_plan"]["scripts"], [])
             self.assertEqual(skills["shopping_list"]["scripts"], [])
-            self.assertEqual(skills["recipe_draft"]["scripts"], ["script.lint_recipe_draft"])
+            self.assertEqual(skills["recipe_draft"]["scripts"], [])
             self.assertIn("ingredient.search", skills["recipe_draft"]["tools"])
             self.assertEqual(tools["ingredient.search"]["display_name"], "食材资料")
             self.assertEqual(tools["ingredient.search"]["side_effect"], "read")
@@ -842,10 +827,10 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertTrue(tools["ingredient.search"]["followup_hint"])
             self.assertEqual(tools["ingredient.search"]["output_types"], [])
             self.assertEqual(tools["ingredient.search"]["draft_types"], [])
-            summary_tool = tools["inventory.read_summary"]
-            self.assertTrue(summary_tool["terminal_output"])
-            self.assertFalse(summary_tool["requires_followup"])
-            self.assertTrue(summary_tool["followup_hint"])
+            inventory_tool = tools["inventory.read"]
+            self.assertTrue(inventory_tool["terminal_output"])
+            self.assertFalse(inventory_tool["requires_followup"])
+            self.assertTrue(inventory_tool["followup_hint"])
             recommend_today = tools["meal_plan.recommend_today"]
             self.assertTrue(recommend_today["terminal_output"])
             self.assertFalse(recommend_today["requires_followup"])
@@ -860,12 +845,10 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                 "recipe.search",
                 "recipe.read_by_id",
                 "recipe.preview_cook",
-                "shopping.read_pending",
-                "shopping.read_by_id",
+                "catalog.resolve",
+                "shopping.read",
                 "meal_log.read_recent",
-                "meal_log.read_by_id",
                 "meal_plan.read_existing",
-                "meal_plan.read_by_id",
             ):
                 with self.subTest(tool_name=tool_name):
                     tool_payload = tools[tool_name]
@@ -873,18 +856,10 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                     self.assertFalse(tool_payload["terminal_output"])
                     self.assertTrue(tool_payload["followup_hint"])
 
-            for tool_name in (
-                "inventory.read_expiring_items",
-                "inventory.read_expired_items",
-                "inventory.read_low_stock_items",
-                "inventory.read_available_items",
-            ):
-                with self.subTest(tool_name=tool_name):
-                    tool_payload = tools[tool_name]
-                    self.assertFalse(tool_payload["requires_followup"])
-                    self.assertTrue(tool_payload["terminal_output"])
-                    self.assertEqual(tool_payload["output_types"], ["inventory_summary"])
-                    self.assertTrue(tool_payload["followup_hint"])
+            self.assertFalse(inventory_tool["requires_followup"])
+            self.assertTrue(inventory_tool["terminal_output"])
+            self.assertEqual(inventory_tool["output_types"], ["inventory_summary"])
+            self.assertTrue(inventory_tool["followup_hint"])
             self.assertEqual(tools["skill.inject"]["side_effect"], "control")
             self.assertFalse(tools["skill.inject"]["requires_followup"])
             skill_inject_skills_schema = tools["skill.inject"]["input_schema"]["properties"]["skills"]
@@ -899,8 +874,8 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertEqual(tools["meal_log.create_draft"]["permission"], "family:draft")
             self.assertEqual(tools["meal_log.create_draft"]["side_effect"], "draft")
             self.assertEqual(tools["meal_log.create_draft"]["draft_types"], ["meal_log"])
-            self.assertEqual(tools["meal_log.read_by_id"]["display_name"], "餐食记录详情")
-            self.assertEqual(tools["meal_log.read_by_id"]["side_effect"], "read")
+            self.assertEqual(tools["meal_log.read_recent"]["display_name"], "最近餐食记录")
+            self.assertEqual(tools["meal_log.read_recent"]["side_effect"], "read")
             self.assertEqual(tools["inventory.create_intake_draft"]["side_effect"], "draft")
             self.assertEqual(
                 tools["inventory.create_intake_draft"]["draft_types"],
@@ -908,7 +883,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             )
             self.assertNotIn("inventory.create_unit_conversion_operation_draft", tools)
             self.assertNotIn("intent." + "request_clarification", tools)
-            self.assertEqual(tools["inventory.read_summary"]["output_types"], ["inventory_summary"])
+            self.assertEqual(tools["inventory.read"]["output_types"], ["inventory_summary"])
             self.assertEqual(tools["meal_plan.recommend_today"]["output_types"], ["today_recommendation"])
             self.assertEqual(tools["recipe.create_cook_draft"]["display_name"], "做菜确认表单")
             self.assertEqual(tools["recipe.create_cook_draft"]["side_effect"], "draft")

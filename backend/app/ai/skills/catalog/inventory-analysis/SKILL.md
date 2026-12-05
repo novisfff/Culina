@@ -23,7 +23,7 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 
 ## 工作模式
 
-- `query`：按问题选择最小读取工具。“有什么库存”读可用库存，“快过期”读临期，“已过期”读过期，“需要补货”读低库存，泛化概览才读 summary；通过工具返回 `inventory_summary` 卡片，不自造卡片。
+- `query`：按问题选择 `inventory.read` 的最小视图。“有什么库存”传 `view="available"`，“快过期”传 `view="expiring"`，“已过期”传 `view="expired"`，“需要补货”传 `view="low_stock"`，泛化概览才传 `view="summary"`；通过工具返回 `inventory_summary` 卡片，不自造卡片。
 - `restock` / 统一入库：按九步合同解析来源行，解决全部 blocker 后调用一次 `inventory.create_intake_draft`。
 - `consume`：可省略 `inventoryItemId`，由后端按到期日、采购日和创建时间扣减；用户指定批次时必须使用真实批次 ID。
 - `dispose`：必须绑定真实 `inventoryItemId` 并说明原因；未给数量时默认所选批次全部剩余量。
@@ -32,12 +32,12 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 统一入库九步合同（Skill 拥有编排，不依赖场景专用 resolver Tool）：
 
 1. 从文本/图片/小票提取 1–30 条来源行，形成稳定工作证据，键为 `sourceLineId`。超过 30 行时，先用 `human.request_input` 请用户缩小批次或选择最多 30 行；不要故意触发 Tool schema 失败来控制流程。
-2. 明确采购/小票语义时，先调用一次 `shopping.read_pending(status=pending)`；赠送/非采购语义时，不得自动使用同名 pending 行。
-3. 每一条提取行——包括模型怀疑是非库存对象的行——都进入同一次批量 `purchasable.resolve_candidates`，使用稳定 `clientKey=sourceLineId`。
+2. 明确采购/小票语义时，先调用一次 `shopping.read(status="pending")`；赠送/非采购语义时，不得自动使用同名 pending 行。
+3. 每一条提取行——包括模型怀疑是非库存对象的行——都进入同一次批量 `catalog.resolve(kind="purchasable", names=[...])`，结果按 `index` 与提取行 1:1 对齐。
 4. 用真实 `ingredientId`/`foodId` 把 exact 候选与 pending 购物项关联；名称只用于揭示歧义，不得覆盖冲突的目标 ID。
 5. 只有 `status=exact` 可自动绑定。`candidate`/`ambiguous` 必须 `human.request_input`；`missing` 必须资料 handoff、明确非食品忽略，或 skip。
 6. 唯一 exact 目标且没有适用 pending 时，默认 `sourceKind=direct, action=stock_only`。额外购买永不创建 ShoppingListItem。
-7. 仅当批量候选/pending 输出缺少决策所需细节时，才调用 `ingredient.read_by_id`、`food.read_by_id` 或 `shopping.read_by_id`。Draft 规范化仍是版本号与 before 快照的最终来源。
+7. 仅当批量候选/pending 输出缺少决策所需细节时，才调用 `ingredient.read_by_id`、`food.read_by_id` 或 `shopping.read(ids=[...])`。Draft 规范化仍是版本号与 before 快照的最终来源。
 8. 比较录入单位与候选 `defaultUnit/supportedUnits`（含食材和成品食物）。不支持单位走现有 `human.request_input`；选择一次性换算后必须再问一次正数目标数量。
 9. 全部行解决后，调用一次 `inventory.create_intake_draft`，提交可执行/skip 行和只读忽略行。绝不渲染候选卡，也不发明第二次确认步骤。
 
@@ -47,7 +47,7 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 - 用户明确写操作时先读取真实食材/食物或库存；统一入库必须有真实目标或已解决的 ignore/skip 决策，`dispose` 必须有真实批次，`consume` 必须有真实食材（`ingredientId`）或受库存管理的成品食物（`targetType: "food"` + `foodId`）。
 - `unit` 优先使用 `defaultUnit/supportedUnits`（食材和成品食物均已支持副单位换算）。不支持的单位先澄清一次性换算，不能调用普通库存草稿试错。
 - 单位换算追问使用 `resumeHint.questionType=inventory_intake_resolution` 或 `unit_conversion`，并在 `resumeHint.state` 中携带完整 `InventoryIntakeContinuationState`（见下方 typed continuation 规则）。
-- `itemKind=non_inventory` 只是模型证据，从不绕过 `purchasable.resolve_candidates`。出现 exact Ingredient/Food 候选时，不得静默忽略该行。
+- `itemKind=non_inventory` 只是模型证据，从不绕过 `catalog.resolve(kind="purchasable")`。出现 exact Ingredient/Food 候选时，不得静默忽略该行。
 - 明确赠送/非采购输入一律直接入库，即使存在同名 pending 项。
 - 来源未知且存在合理 pending 项时，请求用户选择“关联采购清单”还是“直接入库”。
 - exact Ingredient/Food 的入库动作若缺少可靠数量，必须在创建 Draft 前补齐。
@@ -65,9 +65,9 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 
 - Ingredient/Food 缺失时不自行创建；说明缺口并进入对应 profile handoff。
 - 目标不唯一、库存不足、指定批次无法对应或数量/单位/动作不明确时，调用 `human.request_input` 并提供真实候选摘要。
-- 用户给出“1 不支持单位 = N 主单位”后，在统一入库行上通过 `packageConversion` 表达一次性换算；不得把一次性换算自动保存为副单位，也不得为 intake 调用 `inventory.create_unit_conversion_operation_draft` 或 `inventory_operation.restock`。
+- 用户给出“1 不支持单位 = N 主单位”后，在统一入库行上通过 `packageConversion` 表达一次性换算；不得把一次性换算自动保存为副单位，也不得为 intake 调用 `inventory_operation.restock`。
 - 用户明显换话题时不强行恢复旧换算；按当前消息处理或交回 Orchestrator。
-- `purchasable.resolve_candidates` 结果不是候选卡，也不是用户确认；只有全部原始行解决后才可创建 `inventory_intake` 草稿。
+- `catalog.resolve` 结果不是候选卡，也不是用户确认；只有全部原始行解决后才可创建 `inventory_intake` 草稿。
 
 ## Handoff
 

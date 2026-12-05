@@ -505,7 +505,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 self.assertIsNotNone(run)
                 assert run is not None
                 tool_names = [item["name"] for item in run.tool_calls]
-                self.assertIn("inventory.read_expiring_items", tool_names)
+                self.assertIn("inventory.read", tool_names)
                 self.assertIn("meal_plan.create_draft", tool_names)
                 self.assertEqual(run.context_summary["routing"]["skills"], ["meal_plan"])
 

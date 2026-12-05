@@ -647,12 +647,12 @@ class RepeatedReadToolProvider(BaseChatProvider):
     ) -> ChatProviderResult:
         del system, user, max_rounds
         tool_handler("skill.inject", {"skills": ["meal_plan"], "reason": "需要读取库存"})
-        assert "inventory.read_available_items" in _tool_names(tools)
-        read_payload = {"limit": 5}
-        tool_handler("inventory.read_available_items", read_payload)
-        tool_handler("inventory.read_available_items", read_payload)
-        tool_handler("inventory.read_available_items", read_payload)
-        self.blocked_result = tool_handler("inventory.read_available_items", read_payload)
+        assert "inventory.read" in _tool_names(tools)
+        read_payload = {"view": "available", "limit": 5}
+        tool_handler("inventory.read", read_payload)
+        tool_handler("inventory.read", read_payload)
+        tool_handler("inventory.read", read_payload)
+        self.blocked_result = tool_handler("inventory.read", read_payload)
         text = "我已基于已有库存读取结果停止重复查询。"
         _emit_text(message_handler, text)
         return ChatProviderResult(
@@ -1380,17 +1380,17 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertIn("event: progress", body)
             self.assertIn("event: message_part", body)
             self.assertIn("调用「餐食安排」技能", body)
-            self.assertIn("调用「可用库存」", body)
+            self.assertIn("调用「家庭库存」", body)
             self.assertIn("agent_run-client-test", body)
             self.assertIn("event: message_delta", body)
             self.assertIn("我先看一下库存、菜谱和最近餐食。", body)
             self.assertIn("我按当前库存和最近餐食整理了今天的建议。", body)
             self.assertNotIn("<structured_result>", body)
-            self.assertNotIn("读取上下文：inventory.read_available_items", body)
+            self.assertNotIn("读取上下文：inventory.read", body)
             self.assertNotIn("餐食安排执行完成", body)
-            self.assertLess(body.index("我先看一下库存、菜谱和最近餐食。"), body.index("调用「可用库存」"))
-            self.assertLess(body.index("调用「可用库存」"), body.index("我按当前库存和最近餐食整理了今天的建议。"))
-            self.assertLess(body.index("调用「餐食安排」技能"), body.index("调用「可用库存」"))
+            self.assertLess(body.index("我先看一下库存、菜谱和最近餐食。"), body.index("调用「家庭库存」"))
+            self.assertLess(body.index("调用「家庭库存」"), body.index("我按当前库存和最近餐食整理了今天的建议。"))
+            self.assertLess(body.index("调用「餐食安排」技能"), body.index("调用「家庭库存」"))
             self.assertLess(body.index("调用「餐食安排」技能"), body.index("event: response"))
             self.assertIn("event: response", body)
             self.assertIn("workspace_orchestrator", body)
@@ -1423,7 +1423,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertIn("event: progress", body)
             self.assertIn("event: message_part", body)
             self.assertIn("调用「餐食安排」技能", body)
-            self.assertIn("调用「临期食材」", body)
+            self.assertIn("调用「家庭库存」", body)
             self.assertIn("生成「餐食计划确认表单」", body)
             self.assertIn("event: message_delta", body)
             self.assertIn("我先看一下临期食材和最近餐食。", body)
@@ -1432,9 +1432,9 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertNotIn("正在生成餐食计划结构化结果", body)
             self.assertNotIn("餐食计划：已准备草稿", body)
             self.assertNotIn("餐食安排执行完成", body)
-            self.assertLess(body.index("我先看一下临期食材和最近餐食。"), body.index("调用「临期食材」"))
-            self.assertLess(body.index("调用「餐食安排」技能"), body.index("调用「临期食材」"))
-            self.assertLess(body.index("调用「临期食材」"), body.index("生成「餐食计划确认表单」"))
+            self.assertLess(body.index("我先看一下临期食材和最近餐食。"), body.index("调用「家庭库存」"))
+            self.assertLess(body.index("调用「餐食安排」技能"), body.index("调用「家庭库存」"))
+            self.assertLess(body.index("调用「家庭库存」"), body.index("生成「餐食计划确认表单」"))
             self.assertLess(body.index("调用「餐食安排」技能"), body.index("event: response"))
             self.assertIn("waiting_approval", body)
             self.assertIn("meal_plan.create", body)
@@ -1910,7 +1910,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             with self.SessionLocal() as db:
                 run = db.get(AIAgentRun, "agent_run-repeated-read")
                 self.assertIsNotNone(run)
-                tool_calls = [record for record in (run.tool_calls or []) if record.get("name") == "inventory.read_available_items"]
+                tool_calls = [record for record in (run.tool_calls or []) if record.get("name") == "inventory.read"]
                 self.assertEqual(len(tool_calls), 2)
 
         def test_ai_workspace_non_stream_chat_returns_progressive_drafts_without_duplicates(self) -> None:

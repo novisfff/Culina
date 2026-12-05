@@ -22,11 +22,8 @@ def test_shopping_skill_authorizes_food_target_lookup() -> None:
 def test_shopping_skill_authorizes_complete_low_stock_lookup() -> None:
     manifest = build_workspace_skill_registry().get("shopping_list").manifest
 
-    assert "inventory.read_low_stock_items" in manifest.tools
-    assert (
-        "inventory.read_low_stock_items"
-        in manifest.completion_policy.followup_required_tools
-    )
+    assert "inventory.read" in manifest.tools
+    assert "inventory.read" in manifest.completion_policy.followup_required_tools
 
 
 def test_shopping_skill_routes_purchase_completion_to_inventory_analysis() -> None:
@@ -92,7 +89,7 @@ def test_shopping_intake_skill_uses_one_approval_and_keeps_legacy_compatibility_
     assert "任一行失败整批回滚" in workflows
     assert "shopping_to_stock.v1" not in workflows
     assert "inventory.create_intake_draft" in inventory
-    assert "purchasable.resolve_candidates" in inventory
+    assert 'catalog.resolve(kind="purchasable"' in inventory
     assert "inventory_intake_missing_target.v1" in inventory
     assert "packageConversion" in inventory
 

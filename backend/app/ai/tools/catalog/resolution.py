@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from sqlalchemy import select
 
+from app.ai.errors import ToolExecutionError
+from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool, row_version_int
 from app.ai.tools.registry import ToolRegistry
@@ -603,52 +605,172 @@ def food_batch_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[st
     )
 
 
+CATALOG_RESOLVE_INPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["kind", "names"],
+    "properties": {
+        "kind": {
+            "type": "string",
+            "enum": ["ingredient", "food", "purchasable"],
+            "description": (
+                "解析目标类型：ingredient 仅解析食材档案；food 解析家庭食物资料（可配 foodTypes 过滤）；"
+                "purchasable 同时解析食材档案与可采购成品食物（ready_made/instant/packaged，禁止传 foodTypes）。"
+            ),
+        },
+        "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 30,
+            "items": {"type": "string", "minLength": 1, "maxLength": 120},
+            "description": "待批量解析的名称列表（1~30 项）；严格按输入顺序 1:1 返回，不去重折叠。",
+        },
+        "foodTypes": {
+            "type": ["array", "null"],
+            "minItems": 1,
+            "maxItems": len(FOOD_TYPE_VALUES),
+            "items": {"type": "string", "enum": sorted(FOOD_TYPE_VALUES)},
+            "description": "可选：仅当 kind='food' 时允许传入，按食物类型过滤候选；kind='ingredient' 或 'purchasable' 禁止传入。",
+        },
+        "limitPerItem": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 10,
+            "description": "可选：每项最多返回候选数（1~10，默认 5）。",
+        },
+    },
+}
+
+CATALOG_RESOLVE_OUTPUT = {
+    "type": "object",
+    "required": ["kind", "results", "exactCount", "ambiguousCount", "missingCount", "missingNames", "ambiguousNames"],
+    "additionalProperties": False,
+    "properties": {
+        "kind": {"type": "string", "enum": ["ingredient", "food", "purchasable"]},
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["index", "name", "status", "candidates"],
+                "additionalProperties": False,
+                "properties": {
+                    "index": {"type": "integer", "minimum": 0},
+                    "name": {"type": "string"},
+                    "status": {
+                        "type": "string",
+                        "enum": ["exact", "candidate", "ambiguous", "missing"],
+                    },
+                    "candidates": {
+                        "type": "array",
+                        "items": RESOLUTION_CANDIDATE_OUTPUT,
+                    },
+                },
+            },
+        },
+        "exactCount": {"type": "integer", "minimum": 0},
+        "ambiguousCount": {"type": "integer", "minimum": 0},
+        "missingCount": {"type": "integer", "minimum": 0},
+        "missingNames": {"type": "array", "items": {"type": "string"}},
+        "ambiguousNames": {"type": "array", "items": {"type": "string"}},
+        "filteredByFoodTypes": {"type": "boolean"},
+    },
+}
+
+
+def catalog_resolve(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
+    kind = str(payload.get("kind") or "").strip()
+    if kind not in {"ingredient", "food", "purchasable"}:
+        raise ToolExecutionError(
+            f"不支持的解析类型 kind={kind!r}，仅支持 ingredient/food/purchasable。",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
+    raw_names = payload.get("names")
+    if not isinstance(raw_names, list) or not raw_names:
+        raise ToolExecutionError(
+            "names 必须为非空字符串数组（1~30 项）。",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
+    names: list[str] = []
+    for idx, raw in enumerate(raw_names):
+        cleaned = str(raw or "").strip()
+        if not cleaned:
+            raise ToolExecutionError(
+                f"names[{idx}] 不能为空白字符串。",
+                code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            )
+        names.append(cleaned)
+    raw_food_types = payload.get("foodTypes")
+    if raw_food_types is not None and kind != "food":
+        raise ToolExecutionError(
+            f"kind={kind!r} 不支持传入 foodTypes（仅 kind='food' 允许按食物类型过滤；kind='purchasable' 固定限定可采购类型）。",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+        )
+    limit = int(payload.get("limitPerItem") or 5)
+
+    filtered_by_food_types = False
+    if kind == "ingredient":
+        wrapped = {
+            "items": [{"clientKey": f"item-{idx}", "name": name} for idx, name in enumerate(names)],
+            "limitPerItem": limit,
+        }
+        raw_results = ingredient_resolve_candidates(context, wrapped)["results"]
+    elif kind == "purchasable":
+        wrapped = {
+            "items": [{"clientKey": f"item-{idx}", "name": name} for idx, name in enumerate(names)],
+            "limitPerItem": limit,
+        }
+        raw_results = purchasable_resolve_candidates(context, wrapped)["results"]
+    else:
+        food_res = food_batch_resolve(
+            context,
+            {
+                "names": names,
+                "limitPerItem": limit,
+                **({"foodTypes": raw_food_types} if raw_food_types is not None else {}),
+            },
+        )
+        raw_results = food_res["results"]
+        filtered_by_food_types = bool(food_res.get("filteredByFoodTypes"))
+
+    projected = [
+        {
+            "index": idx,
+            "name": row["name"],
+            "status": row["status"],
+            "candidates": row["candidates"],
+        }
+        for idx, row in enumerate(raw_results)
+    ]
+    missing_names = [row["name"] for row in projected if row["status"] == "missing"]
+    ambiguous_names = [row["name"] for row in projected if row["status"] == "ambiguous"]
+    output: dict[str, Any] = {
+        "kind": kind,
+        "results": projected,
+        "exactCount": sum(1 for row in projected if row["status"] == "exact"),
+        "ambiguousCount": len(ambiguous_names),
+        "missingCount": len(missing_names),
+        "missingNames": missing_names,
+        "ambiguousNames": ambiguous_names,
+    }
+    if filtered_by_food_types:
+        output["filteredByFoodTypes"] = True
+    return output
+
+
 def register_resolution_tools(registry: ToolRegistry) -> None:
     register_tool(
         registry,
-        name="ingredient.resolve_candidates",
-        display_name="批量解析食材候选",
-        description="批量解析当前家庭食材候选；仅名称完全匹配可直接绑定，其他结果需要用户确认。",
+        name="catalog.resolve",
+        display_name="批量解析食材/食物候选",
+        description=(
+            "按 kind(ingredient/food/purchasable) 单次批量解析最多 30 个名称，"
+            "严格按输入顺序 1:1 返回 exact/candidate/ambiguous/missing；"
+            "仅 exact 唯一精确匹配可直接绑定，其余需用户确认或建档。"
+        ),
         side_effect="read",
-        handler=ingredient_resolve_candidates,
-        input_schema=RESOLVE_CANDIDATES_INPUT,
-        output_schema=RESOLVE_CANDIDATES_OUTPUT,
+        handler=catalog_resolve,
+        input_schema=CATALOG_RESOLVE_INPUT,
+        output_schema=CATALOG_RESOLVE_OUTPUT,
         requires_followup=True,
-        followup_hint="遇到 ambiguous 必须请用户选择，遇到 missing 必须进入食材档案 handoff。",
-    )
-    register_tool(
-        registry,
-        name="ingredient.batch_resolve",
-        display_name="按名称批量解析食材",
-        description="单次按名称列表批量解析最多 30 个当前家庭食材，返回精确匹配、语义候选与缺失项。",
-        side_effect="read",
-        handler=ingredient_batch_resolve,
-        input_schema=BATCH_RESOLVE_INPUT,
-        output_schema=BATCH_RESOLVE_OUTPUT,
-        requires_followup=True,
-        followup_hint="批量解析后仅 exact 可直接绑定；ambiguous 或 candidate 需请用户确认，missing 需进入建档或明确处理。",
-    )
-    register_tool(
-        registry,
-        name="food.batch_resolve",
-        display_name="按名称批量解析食物",
-        description="单次按名称列表批量解析最多 30 个当前家庭食物资料（支持可选 foodTypes 过滤），返回精确匹配、语义候选与缺失项。",
-        side_effect="read",
-        handler=food_batch_resolve,
-        input_schema=FOOD_BATCH_RESOLVE_INPUT,
-        output_schema=BATCH_RESOLVE_OUTPUT,
-        requires_followup=True,
-        followup_hint="批量解析后仅 exact 可直接绑定；ambiguous 或 candidate 需请用户确认，missing 需进入食物资料 handoff 或明确处理。",
-    )
-    register_tool(
-        registry,
-        name="purchasable.resolve_candidates",
-        display_name="批量解析可购买候选",
-        description="批量解析当前家庭食材及可购买成品候选；语义候选不得自动绑定。",
-        side_effect="read",
-        handler=purchasable_resolve_candidates,
-        input_schema=RESOLVE_CANDIDATES_INPUT,
-        output_schema=RESOLVE_CANDIDATES_OUTPUT,
-        requires_followup=True,
-        followup_hint="遇到 ambiguous 必须请用户选择，遇到 missing 必须进入对应资料 handoff。",
+        followup_hint="批量解析后仅 exact 可直接绑定；ambiguous 或 candidate 需请用户选择，missing 需进入建档 handoff 或明确处理。",
     )

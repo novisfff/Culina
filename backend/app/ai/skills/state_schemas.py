@@ -67,7 +67,7 @@ class MealMissingFoodState(ContinuationStateModel):
 
 class InventoryOperationMissingIngredientState(ContinuationStateModel):
     targetName: ShortText
-    operation: Literal["restock", "consume", "dispose"]
+    operation: Literal["consume", "dispose"]
     instruction: Instruction
 
 
