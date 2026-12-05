@@ -155,8 +155,6 @@ type IngredientMobileViewProps = {
   renderIcon: (name: string) => ReactNode;
   isUpdatingShopping?: boolean;
   isCreatingInventory?: boolean;
-  showArchived?: boolean;
-  onToggleShowArchived?: () => void;
 };
 
 export function IngredientMobileView(props: IngredientMobileViewProps) {
@@ -633,18 +631,6 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             className="mobile-ingredient-chip-group mobile-ingredient-inventory-quick-filter"
             onChange={handleMobileQuickFilterChange}
           />
-          {props.onToggleShowArchived ? (
-            <ActionButton
-              tone="secondary"
-              size="compact"
-              type="button"
-              className="mobile-ingredient-archive-toggle"
-              aria-pressed={Boolean(props.showArchived)}
-              onClick={props.onToggleShowArchived}
-            >
-              {props.showArchived ? '隐藏已归档' : '查看已归档'}
-            </ActionButton>
-          ) : null}
         </div>
         {props.catalogSearchError ? (
           <div className="dashboard-inline-feedback" role="alert">

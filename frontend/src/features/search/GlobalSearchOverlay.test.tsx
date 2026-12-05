@@ -144,6 +144,7 @@ async function renderOverlay(response: SearchResponse, onSelect = vi.fn()) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.useFakeTimers();
   notifyManager.setNotifyFunction((callback) => {
     act(callback);
@@ -180,7 +181,158 @@ describe('GlobalSearchOverlay', () => {
     const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]');
     expect(document.activeElement).toBe(input);
     expect(document.querySelector('button[aria-label="关闭全局搜索"]')).not.toBeNull();
-    expect(document.querySelectorAll('.global-search-guide-card')).toHaveLength(4);
+    const scopeTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(scopeTabs.map((tab) => tab.textContent?.trim())).toEqual(['全部', '食材', '食物', '菜谱', '计划']);
+    expect(scopeTabs[0]?.getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('.global-search-idle-hint')?.textContent).toContain('支持按名称、主食材、存放位置或餐次备注检索');
+  });
+
+  it('filters by selected scope tab, updates placeholder, and recovers from scoped empty results', async () => {
+    const searchSpy = vi.spyOn(api, 'search').mockImplementation(async (params) => {
+      if (params.scopes?.length === 1 && params.scopes[0] === 'meal_plan') {
+        return {
+          items: [],
+          total: 0,
+          query: params.q,
+          search_mode: 'hybrid',
+          degraded: false,
+        };
+      }
+      return {
+        items: [
+          {
+            entity_type: 'ingredient',
+            entity_id: ingredient.id,
+            score: 2.9,
+            keyword_score: 1,
+            semantic_score: 0.8,
+            business_score: 0,
+            match_reason: ['名称匹配'],
+            entity: ingredient,
+          },
+        ],
+        total: 1,
+        query: params.q,
+        search_mode: 'hybrid',
+        degraded: false,
+      };
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient = client;
+
+    await act(async () => {
+      root?.render(
+        <QueryClientProvider client={client}>
+          <GlobalSearchOverlay open onClose={vi.fn()} onSelect={vi.fn()} />
+        </QueryClientProvider>,
+      );
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    const planTab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((tab) => tab.textContent?.trim() === '计划');
+    expect(planTab).toBeTruthy();
+
+    act(() => {
+      planTab?.click();
+    });
+
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!;
+    expect(planTab?.getAttribute('aria-selected')).toBe('true');
+    expect(input.placeholder).toContain('本周安排');
+    expect(document.activeElement).toBe(input);
+
+    changeInput(input, '番茄');
+    // Shows loading skeleton before debounce resolves (no panel collapse)
+    expect(document.querySelector('.global-search-skeleton')).not.toBeNull();
+
+    await waitForSearchRequest();
+    expect(searchSpy).toHaveBeenCalledWith({
+      q: '番茄',
+      scopes: ['meal_plan'],
+      limit: 20,
+      offset: 0,
+    });
+    await waitForBodyText('「餐食计划」中没找到匹配内容');
+
+    const expandAllBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button'))
+      .find((btn) => btn.textContent?.trim() === '在全部范围中搜索');
+    expect(expandAllBtn).toBeTruthy();
+
+    await act(async () => {
+      expandAllBtn?.click();
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(searchSpy).toHaveBeenLastCalledWith({
+      q: '番茄',
+      scopes: ['ingredient', 'food', 'recipe', 'meal_plan'],
+      limit: 20,
+      offset: 0,
+    });
+    await waitForBodyText('找到 1 条结果');
+    expect(document.querySelector('mark.global-search-highlight')?.textContent).toBe('番茄');
+  });
+
+  it('persists recent searches on selection, replays on click, and clears history', async () => {
+    const onSelect = vi.fn();
+    await renderOverlay({
+      items: [
+        {
+          entity_type: 'recipe',
+          entity_id: recipe.id,
+          score: 2.6,
+          keyword_score: 1,
+          semantic_score: 0.7,
+          business_score: 0,
+          match_reason: ['食材匹配'],
+          entity: recipe,
+        },
+      ],
+      total: 1,
+      query: '番茄',
+      search_mode: 'hybrid',
+      degraded: false,
+    }, onSelect);
+
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!;
+    changeInput(input, '番茄');
+    await waitForSearchRequest();
+    await waitForBodyText('番茄炒蛋');
+
+    const resultBtn = document.querySelector<HTMLButtonElement>('.global-search-result');
+    act(() => {
+      resultBtn?.click();
+    });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    // Clear input to reveal recent searches
+    act(() => {
+      document.querySelector<HTMLButtonElement>('.global-search-clear')?.click();
+    });
+    const recentChip = document.querySelector<HTMLButtonElement>('.global-search-recent-chip');
+    expect(recentChip?.textContent?.trim()).toBe('番茄');
+
+    // Click recent chip populates input
+    act(() => {
+      recentChip?.click();
+    });
+    expect(input.value).toBe('番茄');
+
+    // Clear input and clear recent history
+    act(() => {
+      document.querySelector<HTMLButtonElement>('.global-search-clear')?.click();
+    });
+    act(() => {
+      document.querySelector<HTMLButtonElement>('.global-search-recent-clear')?.click();
+    });
+    expect(document.querySelector('.global-search-recent-chip')).toBeNull();
+    expect(document.querySelector('.global-search-idle-hint')).not.toBeNull();
   });
 
   it('keeps local results and explains a rerank quota fallback without showing family budget data', async () => {

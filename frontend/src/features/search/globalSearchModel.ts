@@ -2,9 +2,145 @@ import type { Food, FoodPlanItem } from '../../api/types/food';
 import type { Ingredient } from '../../api/types/inventory';
 import type { Recipe } from '../../api/types/recipe';
 import type { SearchEntityType, SearchResultItem } from '../../api/types/search';
+import { readJsonStorage, removeStorage, writeJsonStorage } from '../../lib/storage';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS } from '../../lib/ui';
 
 export type GlobalSearchResultTone = 'ingredient' | 'food' | 'recipe' | 'meal_plan';
+export type GlobalSearchScopeKey = 'all' | SearchEntityType;
+
+export type GlobalSearchScopeOption = {
+  key: GlobalSearchScopeKey;
+  label: string;
+  fullLabel: string;
+  scopes: SearchEntityType[];
+  placeholder: string;
+  emptyHint: string;
+  icon?: 'leaf' | 'pot' | 'list' | 'calendar';
+  tone?: GlobalSearchResultTone;
+};
+
+export const GLOBAL_SEARCH_ALL_SCOPES: SearchEntityType[] = ['ingredient', 'food', 'recipe', 'meal_plan'];
+
+export const GLOBAL_SEARCH_SCOPE_OPTIONS: readonly GlobalSearchScopeOption[] = [
+  {
+    key: 'all',
+    label: '全部',
+    fullLabel: '全部内容',
+    scopes: GLOBAL_SEARCH_ALL_SCOPES,
+    placeholder: '搜索食材、食物、菜谱或计划',
+    emptyHint: '支持按名称、主食材、存放位置或餐次备注检索',
+  },
+  {
+    key: 'ingredient',
+    label: '食材',
+    fullLabel: '食材库存',
+    scopes: ['ingredient'],
+    placeholder: '搜食材名称、分类或存放位置…',
+    emptyHint: '在食材库存中按名称、分类或存放位置查找',
+    icon: 'leaf',
+    tone: 'ingredient',
+  },
+  {
+    key: 'food',
+    label: '食物',
+    fullLabel: '食物库',
+    scopes: ['food'],
+    placeholder: '搜常吃食物、外卖或成品速食…',
+    emptyHint: '在食物库中按菜品名、口味或来源查找',
+    icon: 'pot',
+    tone: 'food',
+  },
+  {
+    key: 'recipe',
+    label: '菜谱',
+    fullLabel: '家常菜谱',
+    scopes: ['recipe'],
+    placeholder: '搜菜名、主食材或做法小贴士…',
+    emptyHint: '在家常菜谱中按菜名、主食材或做法查找',
+    icon: 'list',
+    tone: 'recipe',
+  },
+  {
+    key: 'meal_plan',
+    label: '计划',
+    fullLabel: '餐食计划',
+    scopes: ['meal_plan'],
+    placeholder: '搜本周安排、日期或餐次备注…',
+    emptyHint: '在餐食计划中按日期、餐次或备注查找',
+    icon: 'calendar',
+    tone: 'meal_plan',
+  },
+];
+
+export function getGlobalSearchScopeOption(scope: GlobalSearchScopeKey): GlobalSearchScopeOption {
+  return GLOBAL_SEARCH_SCOPE_OPTIONS.find((item) => item.key === scope) ?? GLOBAL_SEARCH_SCOPE_OPTIONS[0];
+}
+
+export const GLOBAL_SEARCH_RECENT_LIMIT = 6;
+const GLOBAL_SEARCH_RECENT_PREFIX = 'culina-global-search-recent:';
+
+export function buildGlobalSearchRecentStorageKey(familyId: string | null | undefined): string {
+  const normalized = familyId?.trim();
+  return `${GLOBAL_SEARCH_RECENT_PREFIX}${normalized || 'default'}`;
+}
+
+function normalizeRecentTerms(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    const dedupeKey = trimmed.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    normalized.push(trimmed);
+    if (normalized.length >= GLOBAL_SEARCH_RECENT_LIMIT) break;
+  }
+  return normalized;
+}
+
+export function readRecentGlobalSearches(familyId: string | null | undefined): string[] {
+  const key = buildGlobalSearchRecentStorageKey(familyId);
+  return normalizeRecentTerms(readJsonStorage<unknown>(key, []));
+}
+
+export function pushRecentGlobalSearch(familyId: string | null | undefined, term: string): string[] {
+  const trimmed = term.trim();
+  const current = readRecentGlobalSearches(familyId);
+  if (!trimmed) return current;
+  const next = normalizeRecentTerms([trimmed, ...current]);
+  writeJsonStorage(buildGlobalSearchRecentStorageKey(familyId), next);
+  return next;
+}
+
+export function clearRecentGlobalSearches(familyId: string | null | undefined): string[] {
+  removeStorage(buildGlobalSearchRecentStorageKey(familyId));
+  return [];
+}
+
+export type HighlightSegment = {
+  text: string;
+  highlighted: boolean;
+};
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function splitHighlightedText(text: string, query: string): HighlightSegment[] {
+  if (!text) return [];
+  const trimmed = query.trim();
+  if (!trimmed) return [{ text, highlighted: false }];
+  const pattern = new RegExp(`(${escapeRegExp(trimmed)})`, 'gi');
+  const parts = text.split(pattern).filter((part) => part.length > 0);
+  const lowerQuery = trimmed.toLowerCase();
+  return parts.map((part) => ({
+    text: part,
+    highlighted: part.toLowerCase() === lowerQuery,
+  }));
+}
 
 export type GlobalSearchResultView = {
   id: string;

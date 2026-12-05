@@ -14,17 +14,20 @@ import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/
 import { resolveAssetUrl } from '../../lib/assets';
 import { useOverlayBackStack } from '../../lib/historyBackStack';
 import { ModelUsageDegradationNotice, onsiteModelUsageOption } from '../model-usage/ModelUsageDegradationNotice';
-import { buildGlobalSearchResultView, type GlobalSearchResultView } from './globalSearchModel';
+import {
+  buildGlobalSearchResultView,
+  clearRecentGlobalSearches,
+  getGlobalSearchScopeOption,
+  GLOBAL_SEARCH_SCOPE_OPTIONS,
+  pushRecentGlobalSearch,
+  readRecentGlobalSearches,
+  splitHighlightedText,
+  type GlobalSearchResultView,
+  type GlobalSearchScopeKey,
+} from './globalSearchModel';
 import './search-route.css';
 
-const GLOBAL_SEARCH_SCOPES: SearchEntityType[] = ['ingredient', 'food', 'recipe', 'meal_plan'];
 const GLOBAL_SEARCH_LIMIT = 20;
-const GLOBAL_SEARCH_GUIDE_ITEMS = [
-  { key: 'ingredient', label: '食材库存', hint: '名称、分类、存放位置', icon: 'leaf' as const, tone: 'ingredient' },
-  { key: 'food', label: '食物库', hint: '常吃、外卖、成品速食', icon: 'pot' as const, tone: 'food' },
-  { key: 'recipe', label: '家常菜谱', hint: '菜名、主食材、做法', icon: 'list' as const, tone: 'recipe' },
-  { key: 'meal_plan', label: '餐食计划', hint: '本周安排与餐次备注', icon: 'calendar' as const, tone: 'meal_plan' },
-] as const;
 
 export type GlobalSearchSelection = {
   entityType: SearchEntityType;
@@ -38,9 +41,44 @@ export type GlobalSearchOverlayProps = {
   onSelect: (selection: GlobalSearchSelection) => void;
 };
 
+function RecentClockIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 1.8" />
+    </svg>
+  );
+}
+
+function HighlightedText(props: { text: string; query: string }) {
+  const segments = useMemo(() => splitHighlightedText(props.text, props.query), [props.text, props.query]);
+  return (
+    <>
+      {segments.map((segment, index) =>
+        segment.highlighted ? (
+          <mark key={`${index}-${segment.text}`} className="global-search-highlight">
+            {segment.text}
+          </mark>
+        ) : (
+          <span key={`${index}-${segment.text}`}>{segment.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function GlobalSearchResultRow(props: {
   id: string;
   result: GlobalSearchResultView;
+  query: string;
   active: boolean;
   onHighlight: () => void;
   onSelect: (selection: GlobalSearchSelection) => void;
@@ -53,6 +91,11 @@ function GlobalSearchResultRow(props: {
       rowRef.current?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [props.active]);
+
+  const primaryReason = props.result.matchReasons[0];
+  const mobileSecondaryLine = props.result.meta
+    ? `${props.result.description} · ${props.result.meta}`
+    : props.result.description;
 
   return (
     <button
@@ -83,21 +126,34 @@ function GlobalSearchResultRow(props: {
       </span>
       <span className="global-search-result-main">
         <span className="global-search-result-head">
-          <strong>{props.result.title}</strong>
-          <span className="global-search-result-meta">{props.result.meta}</span>
-        </span>
-        <span className="global-search-result-description">{props.result.description}</span>
-        {props.result.matchReasons.length > 0 && (
-          <span className="global-search-reason-row">
-            {props.result.matchReasons.map((reason) => (
-              <span key={reason}>{reason}</span>
-            ))}
+          <span className="global-search-result-title-group">
+            <strong>
+              <HighlightedText text={props.result.title} query={props.query} />
+            </strong>
+            {props.result.meta && <span className="global-search-result-meta">{props.result.meta}</span>}
           </span>
-        )}
+          <span className="global-search-type-pill global-search-type-pill-inline" aria-hidden="true">
+            {props.result.typeLabel}
+          </span>
+        </span>
+        <span className="global-search-result-description">
+          <span className="global-search-result-description-desktop">
+            <HighlightedText text={props.result.description} query={props.query} />
+          </span>
+          <span className="global-search-result-description-mobile">
+            <HighlightedText text={mobileSecondaryLine} query={props.query} />
+          </span>
+        </span>
       </span>
-      <span className="global-search-type-pill">
-        <DashboardIcon name={props.result.icon} />
-        {props.result.typeLabel}
+      <span className="global-search-result-trailing">
+        {primaryReason && <span className="global-search-reason-pill">{primaryReason}</span>}
+        <span className="global-search-type-pill global-search-type-pill-desktop">
+          <DashboardIcon name={props.result.icon} />
+          {props.result.typeLabel}
+        </span>
+        <span className="global-search-result-chevron" aria-hidden="true">
+          <DashboardIcon name="chevron" />
+        </span>
       </span>
     </button>
   );
@@ -107,8 +163,11 @@ function GlobalSearchDialog(props: {
   onClose: () => void;
   onSelect: (selection: GlobalSearchSelection) => void;
 }) {
+  const familyScope = useFamilyIdScope();
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState<GlobalSearchScopeKey>('all');
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => readRecentGlobalSearches(familyScope));
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -116,6 +175,11 @@ function GlobalSearchDialog(props: {
   const searchComposition = useSearchCompositionState();
   const searchValue = useDebouncedSearchValue(query, { isComposing: searchComposition.isComposing });
   const trimmedQuery = query.trim();
+  const activeScopeOption = getGlobalSearchScopeOption(scope);
+
+  useEffect(() => {
+    setRecentSearches(readRecentGlobalSearches(familyScope));
+  }, [familyScope]);
 
   useOverlayFocusLifecycle({
     rootRef,
@@ -129,13 +193,15 @@ function GlobalSearchDialog(props: {
     onClose: props.onClose,
   });
 
-  const familyScope = useFamilyIdScope();
   const searchQuery = useQuery({
-    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.search(searchValue, GLOBAL_SEARCH_SCOPES, GLOBAL_SEARCH_LIMIT, 0)),
+    queryKey: scopeFamilyQueryKey(
+      familyScope,
+      queryKeys.search(searchValue, activeScopeOption.scopes, GLOBAL_SEARCH_LIMIT, 0),
+    ),
     queryFn: () =>
       api.search({
         q: searchValue,
-        scopes: GLOBAL_SEARCH_SCOPES,
+        scopes: activeScopeOption.scopes,
         limit: GLOBAL_SEARCH_LIMIT,
         offset: 0,
       }),
@@ -145,7 +211,7 @@ function GlobalSearchDialog(props: {
   const searchDataMatchesCurrentQuery = Boolean(searchValue) && searchQuery.data?.query === searchValue;
   const results = useMemo(
     () => (searchDataMatchesCurrentQuery ? searchQuery.data?.items ?? [] : []).map(buildGlobalSearchResultView),
-    [searchDataMatchesCurrentQuery, searchQuery.data?.items]
+    [searchDataMatchesCurrentQuery, searchQuery.data?.items],
   );
   const isWaitingForDebounce = Boolean(trimmedQuery) && !searchValue;
   const isLoading = isWaitingForDebounce || searchQuery.isFetching;
@@ -153,14 +219,47 @@ function GlobalSearchDialog(props: {
   const hasSearchError = Boolean(searchValue) && searchQuery.isError && !searchQuery.isFetching;
   const visibleResults = hasSearchError ? [] : results;
   const showContent = hasResolvedSearch || hasSearchError;
+  const showSkeleton = Boolean(trimmedQuery) && isLoading && !showContent;
+  const showIdle = !trimmedQuery;
+  const totalCount = Math.max(visibleResults.length, searchQuery.data?.total ?? 0);
   const degradedNotice = onsiteModelUsageOption(searchQuery.data?.degradation_code, 'rerank');
 
   useEffect(() => {
     setActiveIndex(-1);
-  }, [searchValue, visibleResults.length, hasSearchError]);
+  }, [searchValue, scope, visibleResults.length, hasSearchError]);
 
   const activeResult = activeIndex >= 0 && activeIndex < visibleResults.length ? visibleResults[activeIndex] : null;
   const activeOptionId = activeResult ? `${listboxId}-option-${activeIndex}` : undefined;
+
+  function handleSelectResult(selection: GlobalSearchSelection) {
+    if (trimmedQuery) {
+      setRecentSearches(pushRecentGlobalSearch(familyScope, trimmedQuery));
+    }
+    props.onSelect(selection);
+  }
+
+  function handleScopeChange(nextScope: GlobalSearchScopeKey) {
+    setScope(nextScope);
+    setActiveIndex(-1);
+    inputRef.current?.focus({ preventScroll: true });
+  }
+
+  function handleClearQuery() {
+    setQuery('');
+    setActiveIndex(-1);
+    inputRef.current?.focus({ preventScroll: true });
+  }
+
+  function handlePickRecent(term: string) {
+    setQuery(term);
+    setActiveIndex(-1);
+    inputRef.current?.focus({ preventScroll: true });
+  }
+
+  function handleClearRecent() {
+    setRecentSearches(clearRecentGlobalSearches(familyScope));
+    inputRef.current?.focus({ preventScroll: true });
+  }
 
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (searchComposition.isComposing) return;
@@ -187,7 +286,7 @@ function GlobalSearchDialog(props: {
     }
     if (event.key === 'Enter' && activeResult) {
       event.preventDefault();
-      props.onSelect({
+      handleSelectResult({
         entityType: activeResult.entityType,
         entityId: activeResult.entityId,
         item: activeResult.item,
@@ -198,70 +297,142 @@ function GlobalSearchDialog(props: {
   return createPortal(
     <div ref={rootRef} className="global-search-root" role="dialog" aria-modal="true" aria-label="全局搜索">
       <button className="global-search-backdrop" type="button" tabIndex={-1} aria-hidden="true" onClick={props.onClose} />
-      <section ref={panelRef} className={showContent ? 'global-search-panel has-content' : 'global-search-panel'} aria-label="全局搜索">
-        <div className="global-search-input-row">
-          <span className="global-search-input-icon" aria-hidden="true">
-            <DashboardIcon name="search" />
-          </span>
-          <input
-            ref={inputRef}
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={showContent && visibleResults.length > 0}
-            aria-controls={visibleResults.length > 0 ? listboxId : undefined}
-            aria-activedescendant={activeOptionId}
-            value={query}
-            placeholder="搜索食材、食物、菜谱、餐食计划"
-            aria-label="搜索食材、食物、菜谱、餐食计划"
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={handleInputKeyDown}
-            onCompositionStart={searchComposition.onCompositionStart}
-            onCompositionEnd={searchComposition.onCompositionEnd}
-          />
-          {isLoading && (
-            <span className="search-loading-indicator global-search-loading" aria-label="正在搜索" role="status" />
-          )}
-          {trimmedQuery && (
+      <section
+        ref={panelRef}
+        className={showContent || showSkeleton ? 'global-search-panel has-content' : 'global-search-panel'}
+        aria-label="全局搜索"
+      >
+        <div className="global-search-header">
+          <div className="global-search-input-row">
+            <div className="global-search-input-box">
+              <span className="global-search-input-icon" aria-hidden="true">
+                <DashboardIcon name="search" />
+              </span>
+              <input
+                ref={inputRef}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={showContent && visibleResults.length > 0}
+                aria-controls={visibleResults.length > 0 ? listboxId : undefined}
+                aria-activedescendant={activeOptionId}
+                value={query}
+                placeholder={activeScopeOption.placeholder}
+                aria-label="搜索食材、食物、菜谱、餐食计划"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={handleInputKeyDown}
+                onCompositionStart={searchComposition.onCompositionStart}
+                onCompositionEnd={searchComposition.onCompositionEnd}
+              />
+              {isLoading && (
+                <span className="search-loading-indicator global-search-loading" aria-label="正在搜索" role="status" />
+              )}
+              {trimmedQuery && (
+                <button
+                  className="global-search-clear"
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={handleClearQuery}
+                >
+                  <span className="global-search-clear-circle" aria-hidden="true">
+                    <DashboardIcon name="x" />
+                  </span>
+                </button>
+              )}
+            </div>
             <button
-              className="global-search-clear"
+              className="global-search-close"
               type="button"
-              aria-label="清空搜索"
-              onClick={() => {
-                setQuery('');
-                setActiveIndex(-1);
-                inputRef.current?.focus({ preventScroll: true });
-              }}
+              aria-label="关闭全局搜索"
+              onClick={props.onClose}
             >
-              清空
+              <span className="global-search-close-icon" aria-hidden="true">
+                <DashboardIcon name="x" />
+              </span>
+              <span className="global-search-close-label" aria-hidden="true">
+                取消
+              </span>
             </button>
-          )}
-          <button
-            className="global-search-close"
-            type="button"
-            aria-label="关闭全局搜索"
-            onClick={props.onClose}
-          >
-            <DashboardIcon name="x" />
-          </button>
+          </div>
+
+          <div className="global-search-scope-bar" role="tablist" aria-label="搜索范围">
+            {GLOBAL_SEARCH_SCOPE_OPTIONS.map((option) => {
+              const selected = option.key === scope;
+              return (
+                <button
+                  key={option.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  className={`global-search-scope-tab${option.tone ? ` global-search-result-${option.tone}` : ''}${selected ? ' is-active' : ''}`}
+                  onClick={() => handleScopeChange(option.key)}
+                >
+                  <span className="global-search-scope-pill">
+                    {option.icon && (
+                      <span className="global-search-scope-icon" aria-hidden="true">
+                        <DashboardIcon name={option.icon} />
+                      </span>
+                    )}
+                    <span>{option.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {!showContent && !isLoading && (
-          <div className="global-search-guide" aria-label="可搜索范围">
-            <p className="global-search-guide-title">支持跨厨房搜索以下内容</p>
-            <div className="global-search-guide-grid">
-              {GLOBAL_SEARCH_GUIDE_ITEMS.map((item) => (
-                <div key={item.key} className={`global-search-guide-card global-search-result-${item.tone}`}>
-                  <span className="global-search-guide-icon" aria-hidden="true">
-                    <DashboardIcon name={item.icon} />
+        {showIdle && (
+          <div className="global-search-idle">
+            {recentSearches.length > 0 ? (
+              <div className="global-search-recent" aria-label="最近搜索">
+                <div className="global-search-recent-head">
+                  <span className="global-search-recent-title">
+                    <RecentClockIcon />
+                    最近搜索
                   </span>
-                  <div className="global-search-guide-copy">
-                    <strong>{item.label}</strong>
-                    <small>{item.hint}</small>
-                  </div>
+                  <button
+                    type="button"
+                    className="global-search-recent-clear"
+                    onClick={handleClearRecent}
+                  >
+                    清空
+                  </button>
+                </div>
+                <div className="global-search-recent-list">
+                  {recentSearches.map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      className="global-search-recent-chip"
+                      onClick={() => handlePickRecent(term)}
+                    >
+                      {term}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="global-search-idle-hint">
+                <span>{activeScopeOption.emptyHint}</span>
+                <span className="global-search-idle-shortcut">Esc 关闭</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {showSkeleton && (
+          <div className="global-search-content global-search-skeleton" aria-busy="true" aria-label="正在搜索">
+            <p className="global-search-summary-text">正在检索“{trimmedQuery}”…</p>
+            <div className="global-search-skeleton-list" aria-hidden="true">
+              {[0, 1, 2].map((index) => (
+                <div key={index} className="global-search-skeleton-row">
+                  <span className="global-search-skeleton-thumb" />
+                  <span className="global-search-skeleton-lines">
+                    <span className="global-search-skeleton-line is-title" />
+                    <span className="global-search-skeleton-line is-desc" />
+                  </span>
                 </div>
               ))}
             </div>
-            <p className="global-search-guide-shortcut">输入关键词即时检索 · Esc 关闭</p>
           </div>
         )}
 
@@ -289,31 +460,94 @@ function GlobalSearchDialog(props: {
                   )
                 )}
                 {visibleResults.length > 0 && (
-                  <div id={listboxId} className="global-search-result-list" role="listbox" aria-label="搜索结果">
-                    {visibleResults.map((result, index) => (
-                      <GlobalSearchResultRow
-                        key={result.id}
-                        id={`${listboxId}-option-${index}`}
-                        result={result}
-                        active={index === activeIndex}
-                        onHighlight={() => setActiveIndex(index)}
-                        onSelect={props.onSelect}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="global-search-summary">
+                      <span className="global-search-summary-text">
+                        {scope === 'all'
+                          ? `找到 ${totalCount} 条结果`
+                          : `${activeScopeOption.fullLabel} · ${totalCount} 条`}
+                      </span>
+                      {scope !== 'all' && (
+                        <button
+                          type="button"
+                          className="global-search-summary-action"
+                          onClick={() => handleScopeChange('all')}
+                        >
+                          查看全部
+                        </button>
+                      )}
+                    </div>
+                    <div id={listboxId} className="global-search-result-list" role="listbox" aria-label="搜索结果">
+                      {visibleResults.map((result, index) => (
+                        <GlobalSearchResultRow
+                          key={result.id}
+                          id={`${listboxId}-option-${index}`}
+                          result={result}
+                          query={searchValue}
+                          active={index === activeIndex}
+                          onHighlight={() => setActiveIndex(index)}
+                          onSelect={handleSelectResult}
+                        />
+                      ))}
+                    </div>
+                  </>
                 )}
                 {hasResolvedSearch && visibleResults.length === 0 && (
-                  <p className="global-search-empty" role="status">
-                    没找到匹配内容
-                  </p>
+                  <div className="global-search-empty" role="status">
+                    <p className="global-search-empty-title">
+                      {scope === 'all'
+                        ? '没找到匹配内容'
+                        : `「${activeScopeOption.fullLabel}」中没找到匹配内容`}
+                    </p>
+                    <p className="global-search-empty-hint">
+                      {scope !== 'all'
+                        ? '可以切回全部范围检索，或换个更简短的关键词试试。'
+                        : '试试更简短的关键词，如食材名、菜名或存放位置。'}
+                    </p>
+                    <div className="global-search-empty-actions">
+                      {scope !== 'all' && (
+                        <button
+                          type="button"
+                          className="global-search-empty-primary"
+                          onClick={() => handleScopeChange('all')}
+                        >
+                          在全部范围中搜索
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="global-search-empty-secondary"
+                        onClick={handleClearQuery}
+                      >
+                        清空搜索
+                      </button>
+                    </div>
+                  </div>
                 )}
               </>
             )}
           </div>
         )}
+
+        {showContent && !hasSearchError && visibleResults.length > 0 && (
+          <div className="global-search-footer" aria-hidden="true">
+            <div className="global-search-footer-keys">
+              <span>
+                <kbd>↑↓</kbd> 选择
+              </span>
+              <span>
+                <kbd>Enter</kbd> 打开
+              </span>
+              <span>
+                <kbd>Esc</kbd> 关闭
+              </span>
+            </div>
+            <span>跨厨房混合检索</span>
+          </div>
+        )}
       </section>
     </div>,
-    document.body
+    document.body,
   );
 }
 

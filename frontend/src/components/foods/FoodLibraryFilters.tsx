@@ -31,8 +31,6 @@ export type FoodLibraryFiltersProps = {
   onClearFilters: () => void;
   onOpenNextGovernanceFood: () => void;
   onGovernanceIssueChange: (issue: 'all' | FoodGovernanceIssue) => void;
-  showArchived?: boolean;
-  onToggleShowArchived?: () => void;
 };
 
 export function FoodLibraryFilters({
@@ -58,8 +56,6 @@ export function FoodLibraryFilters({
   onClearFilters,
   onOpenNextGovernanceFood,
   onGovernanceIssueChange,
-  showArchived,
-  onToggleShowArchived,
 }: FoodLibraryFiltersProps) {
   return (
     <section className="food-filter-shell">
@@ -83,16 +79,6 @@ export function FoodLibraryFilters({
             />
             <div className="food-library-head-actions">
               <p className="workspace-toolbar-summary">显示 {filteredCount} / {totalCount} 项食物</p>
-              {onToggleShowArchived && (
-                <button
-                  className="food-clear-filters-button"
-                  type="button"
-                  aria-pressed={Boolean(showArchived)}
-                  onClick={onToggleShowArchived}
-                >
-                  <span>{showArchived ? '隐藏已归档' : '查看已归档'}</span>
-                </button>
-              )}
               {hasFoodFilters && (
                 <button className="food-clear-filters-button" type="button" onClick={onClearFilters}>
                   <FoodUiIcon name="refresh" />

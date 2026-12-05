@@ -85,8 +85,6 @@ export function FoodMobileView(props: {
   onOpenCreate: () => void;
   onOpenLogs?: () => void;
   onClearFoodFilters: () => void;
-  showArchived?: boolean;
-  onToggleShowArchived?: () => void;
   filterTabs: MobileFilterTab[];
 }) {
   const pager = usePagedList({
@@ -238,17 +236,6 @@ export function FoodMobileView(props: {
             className="mobile-food-chip-group"
             onChange={(nextValue) => props.filterTabs.find((item) => item.label === nextValue)?.onClick()}
           />
-          {props.onToggleShowArchived ? (
-            <ActionButton
-              tone="secondary"
-              size="compact"
-              type="button"
-              aria-pressed={Boolean(props.showArchived)}
-              onClick={props.onToggleShowArchived}
-            >
-              {props.showArchived ? '隐藏已归档' : '查看已归档'}
-            </ActionButton>
-          ) : null}
         </div>
         {props.searchError ? (
           <StateBlock

@@ -63,8 +63,6 @@ export type FoodWorkspaceDiscoverDesktopProps = {
   onOpenGovernanceIssue: () => void;
   onOpenSceneManager: () => void;
   onToggleScene: (name: string) => void;
-  showArchived?: boolean;
-  onToggleShowArchived?: () => void;
   isUpdatingFavorite: boolean;
   isQuickAdding: boolean;
 };
@@ -87,7 +85,6 @@ export function FoodWorkspaceDiscoverDesktop(props: FoodWorkspaceDiscoverDesktop
         onSearchChange={props.onSearchChange} onSearchClear={props.onSearchClear} onSearchCompositionStart={props.onSearchCompositionStart ?? (() => undefined)}
         onSearchCompositionEnd={props.onSearchCompositionEnd ?? (() => undefined)} onTypeFilterChange={props.onTypeFilterChange} onMealFilterChange={props.onMealFilterChange}
         onClearFilters={props.onClearFilters} onOpenNextGovernanceFood={props.onOpenNextGovernanceFood} onGovernanceIssueChange={props.onGovernanceIssueChange}
-        showArchived={props.showArchived} onToggleShowArchived={props.onToggleShowArchived}
       />}
       feedbackSection={(
         <>
