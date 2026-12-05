@@ -48,7 +48,7 @@ const sampleRequest: AiHumanInputRequest = {
 };
 
 describe('HumanInputRequestPanel', () => {
-  it('uses a native button toggle instead of div role=button when resolved', () => {
+  it('uses a single native disclosure button when resolved and reveals selected choice cleanly', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -67,16 +67,91 @@ describe('HumanInputRequestPanel', () => {
 
     expect(container.querySelector('div[role="button"]')).toBeNull();
     expect(container.querySelector('.ai-human-input-resolved-mark')).not.toBeNull();
-    const toggleButton = container.querySelector<HTMLButtonElement>('button.ai-approval-head');
-    const expandPill = container.querySelector<HTMLButtonElement>('button.ai-human-input-expand-pill');
+    expect(container.querySelector('.ai-approval-status.status-approved')?.textContent).toBe('已提交');
+    expect(container.querySelector('.ai-human-input-answer-summary')?.textContent).toContain('清淡一点');
+    const toggleButtons = container.querySelectorAll<HTMLButtonElement>('.ai-human-input-resolved-head button');
+    expect(toggleButtons).toHaveLength(1);
+    const toggleButton = container.querySelector<HTMLButtonElement>('button.ai-approval-head.ai-human-input-toggle-btn');
+    const expandCue = container.querySelector<HTMLElement>('.ai-human-input-expand-cue');
     expect(toggleButton).not.toBeNull();
-    expect(expandPill?.textContent).toContain('查看选项');
+    expect(expandCue?.textContent).toContain('查看选项');
     expect(toggleButton?.getAttribute('aria-expanded')).toBe('false');
     expect(toggleButton?.textContent).toContain('今晚想吃清淡还是下饭？');
 
     act(() => toggleButton?.click());
     expect(toggleButton?.getAttribute('aria-expanded')).toBe('true');
-    expect(expandPill?.textContent).toContain('收起');
+    expect(expandCue?.textContent).toContain('收起');
+    const selectedOption = container.querySelector<HTMLElement>('.ai-clarification-option.is-resolved-choice');
+    expect(selectedOption?.textContent).toContain('清淡一点');
+    expect(selectedOption?.textContent).toContain('已选');
+    expect(container.querySelector('.ai-clarification-manual-trigger')).toBeNull();
+  });
+
+  it('shows submitted custom manual text inside expanded options when no preset option was selected', () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <HumanInputRequestPanel
+          message={sampleMessage}
+          request={sampleRequest}
+          isLatest={false}
+          isPending={false}
+          isCancelled={false}
+          response={{ selectedOptionIds: [], text: '少放油，多加绿叶菜', summary: '少放油，多加绿叶菜' }}
+        />,
+      );
+    });
+
+    const toggleButton = container.querySelector<HTMLButtonElement>('button.ai-human-input-toggle-btn');
+    act(() => toggleButton?.click());
+    const manualNote = container.querySelector('.ai-human-input-resolved-manual-note');
+    expect(manualNote?.textContent).toContain('手动补充');
+    expect(manualNote?.textContent).toContain('少放油，多加绿叶菜');
+  });
+
+  it('uses text-only pending copy and detail toggle label when request has no preset options', () => {
+    const textOnlyRequest: AiHumanInputRequest = {
+      ...sampleRequest,
+      id: 'req-text-only',
+      inputMode: 'text',
+      options: [],
+      required: false,
+    };
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <HumanInputRequestPanel
+          message={sampleMessage}
+          request={textOnlyRequest}
+          isLatest
+          isPending
+          isCancelled={false}
+          onResponse={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+    });
+
+    expect(container.querySelector('.ai-human-input-eyebrow')?.textContent).toBe('需要你补充');
+    expect(container.querySelector('.ai-human-input-meta')?.textContent).toBe('选填');
+    expect(container.querySelector('.ai-human-input-manual-panel textarea.text-input')).not.toBeNull();
+
+    act(() => {
+      root?.render(
+        <HumanInputRequestPanel
+          message={sampleMessage}
+          request={textOnlyRequest}
+          isLatest={false}
+          isPending={false}
+          isCancelled={false}
+          response={{ selectedOptionIds: [], text: '不吃香菜', summary: '不吃香菜' }}
+        />,
+      );
+    });
+    expect(container.querySelector('.ai-human-input-expand-cue')?.textContent).toContain('查看详情');
   });
 
   it('announces submission errors with role=alert', async () => {
@@ -109,10 +184,12 @@ describe('HumanInputRequestPanel', () => {
     expect(alert?.textContent).toContain('提交回答超时');
   });
 
-  it('keeps 09-ai-workspace.css free of duplicate embedded :root declarations', () => {
+  it('keeps 09-ai-workspace.css free of duplicate embedded :root declarations and prevents collapsed button background leaks', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/09-ai-workspace.css'), 'utf8');
     expect(css).not.toMatch(/^\s*:root\s*\{/m);
     expect(css).not.toContain('--line-normal');
     expect(css).not.toContain('--ai-card-');
+    expect(css).toContain('button.ai-human-input-toggle-btn');
+    expect(css).not.toMatch(/\.ai-human-input-resolved-head\s+\.ai-approval-status\.status-approved\s*\{\s*display:\s*none;/);
   });
 });

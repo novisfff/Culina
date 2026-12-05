@@ -2363,19 +2363,35 @@ describe('AiWorkspace pending approval restore', () => {
     expect(desktopView.querySelector('.ai-run-progress-bar')).toBeNull();
     expect(desktopView.querySelector('.ai-run-tool-marquee')).toBeNull();
     let activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
-    expect(activityRows.map((row) => row.textContent)).toEqual(['正在处理：餐食计划', '已完成：调用「可用库存」', '已生成「餐食计划确认表单」']);
+    expect(activityRows.map((row) => row.textContent)).toEqual([
+      '正在处理：餐食计划',
+      '已完成：调用「可用库存」',
+      '阶段说明我会先整理计划。',
+      '已生成「餐食计划确认表单」',
+    ]);
     expect(activityRows[0]?.className).toContain('status-called');
     expect(activityRows[0]?.className).not.toContain('status-running');
     expect(activityRows[0]?.className).not.toContain('is-active');
     expect(activityRows[0]?.querySelector('.ai-process-step-icon.icon-skill')).not.toBeNull();
     await advanceTimers(1999);
     activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
-    expect(activityRows.map((row) => row.textContent)).toEqual(['正在处理：餐食计划', '已完成：调用「可用库存」', '已生成「餐食计划确认表单」']);
+    expect(activityRows.map((row) => row.textContent)).toEqual([
+      '正在处理：餐食计划',
+      '已完成：调用「可用库存」',
+      '阶段说明我会先整理计划。',
+      '已生成「餐食计划确认表单」',
+    ]);
     await advanceTimers(1);
     activityRows = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
-    expect(activityRows.map((row) => row.textContent)).toEqual(['正在处理：餐食计划', '已完成：调用「可用库存」', '已生成「餐食计划确认表单」']);
-    expect(activityRows[2]?.className).toContain('kind-draft');
-    expect(activityRows[2]?.querySelector('.ai-process-step-icon.icon-draft')).not.toBeNull();
+    expect(activityRows.map((row) => row.textContent)).toEqual([
+      '正在处理：餐食计划',
+      '已完成：调用「可用库存」',
+      '阶段说明我会先整理计划。',
+      '已生成「餐食计划确认表单」',
+    ]);
+    expect(activityRows[2]?.className).toContain('kind-narration');
+    expect(activityRows[3]?.className).toContain('kind-draft');
+    expect(activityRows[3]?.querySelector('.ai-process-step-icon.icon-draft')).not.toBeNull();
     expect(activityRows[1]?.className).toContain('kind-tool');
     expect(activityRows[1]?.querySelector('.ai-process-step-icon.icon-completed')).not.toBeNull();
     expect(desktopView.textContent).not.toContain('meal_plan.create_draft');
@@ -2419,18 +2435,17 @@ describe('AiWorkspace pending approval restore', () => {
     await advanceTimers(0);
     expect(rendered.container.textContent).toContain('已安排好晚餐。');
     const settledToggles = Array.from(desktopView.querySelectorAll<HTMLButtonElement>('.ai-process-toggle'));
-    expect(settledToggles).toHaveLength(2);
-    expect(settledToggles.every((button) => button.getAttribute('aria-expanded') === 'false')).toBe(true);
-    for (const button of settledToggles) {
-      await act(async () => {
-        button.click();
-      });
-    }
+    expect(settledToggles).toHaveLength(1);
+    expect(settledToggles[0]?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      settledToggles[0]?.click();
+    });
     const settledActivityText = Array.from(desktopView.querySelectorAll<HTMLElement>('.ai-process-block')).map((item) => item.textContent).join('\n');
     expect(settledActivityText).toContain('已完成：');
     expect(settledActivityText).not.toContain('已完成：餐食计划');
     expect(settledActivityText).toContain('餐食计划');
     expect(settledActivityText).toContain('已完成：调用「可用库存」');
+    expect(settledActivityText).toContain('我会先整理计划。');
     expect(settledActivityText).toContain('已生成「餐食计划确认表单」');
     expect(desktopView.textContent).not.toContain('正在准备待确认草稿');
     rendered.unmount();
