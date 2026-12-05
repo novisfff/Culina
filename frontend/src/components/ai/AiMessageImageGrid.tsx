@@ -1,5 +1,7 @@
+import { useId, useRef, useState } from 'react';
 import type { AiMessageImagePartData } from '../../api/types';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
+import { WorkspaceOverlayFrame } from '../ui-kit';
 import { resolveAssetUrl } from '../../lib/assets';
 
 type Props = {
@@ -19,33 +21,73 @@ function resolveMessageImageUrl(image: AiMessageImagePartData, variant: 'thumb' 
 }
 
 export function AiMessageImageGrid({ images }: Props) {
+  const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const captionId = useId();
+
   if (images.length === 0) return null;
 
   return (
-    <div className="ai-message-image-grid" data-count={images.length}>
-      {images.map((image) => {
-        const thumbnailUrl = resolveMessageImageUrl(image, 'thumb');
-        const fullUrl = resolveMessageImageUrl(image, 'large') ?? thumbnailUrl;
-        if (!thumbnailUrl) return null;
-        return (
-          <a
-            key={image.media_id}
-            className="ai-message-image-link"
-            href={fullUrl ?? thumbnailUrl}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={image.alt || '查看上传图片'}
-          >
-            <MediaWithPlaceholder
-              src={thumbnailUrl}
-              alt={image.alt || '上传图片'}
-              loading="lazy"
-              className="ai-message-image-media"
-              showLabel={false}
+    <>
+      <div className="ai-message-image-grid" data-count={images.length}>
+        {images.map((image) => {
+          const thumbnailUrl = resolveMessageImageUrl(image, 'thumb');
+          const fullUrl = resolveMessageImageUrl(image, 'large') ?? thumbnailUrl;
+          if (!thumbnailUrl) return null;
+          const label = image.alt || '查看上传图片';
+          return (
+            <button
+              key={image.media_id}
+              type="button"
+              className="ai-message-image-link"
+              aria-label={label}
+              onClick={(event) => {
+                triggerRef.current = event.currentTarget;
+                setPreviewImage({ src: fullUrl ?? thumbnailUrl, alt: image.alt || '上传图片' });
+              }}
+            >
+              <MediaWithPlaceholder
+                src={thumbnailUrl}
+                alt={image.alt || '上传图片'}
+                loading="lazy"
+                className="ai-message-image-media"
+                showLabel={false}
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      {previewImage ? (
+        <WorkspaceOverlayFrame
+          onClose={() => setPreviewImage(null)}
+          labelledBy={captionId}
+          initialFocusRef={closeButtonRef}
+          restoreFocusTo={triggerRef.current}
+          rootClassName="ai-image-lightbox-root"
+          backdropClassName="ai-image-lightbox-backdrop"
+        >
+          <div className="ai-image-lightbox-card" data-workspace-overlay-panel="true">
+            <img
+              className="ai-image-lightbox-img"
+              src={previewImage.src}
+              alt={previewImage.alt}
             />
-          </a>
-        );
-      })}
-    </div>
+            <div className="ai-image-lightbox-caption">
+              <span id={captionId}>{previewImage.alt}</span>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                className="ai-image-lightbox-close"
+                onClick={() => setPreviewImage(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        </WorkspaceOverlayFrame>
+      ) : null}
+    </>
   );
 }

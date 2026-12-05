@@ -75,6 +75,9 @@ describe('AiWorkspace quality diagnostics', () => {
     expect(rendered.container.querySelectorAll('.ai-quality-signal')).toHaveLength(4);
     expect(rendered.container.querySelectorAll('.ai-quality-mini')).toHaveLength(9);
     expect(rendered.container.querySelector('.ai-quality-health.is-attention')?.textContent).toBe('有待处理提醒');
+    const techDetails = rendered.container.querySelector<HTMLDetailsElement>('details.ai-quality-tech-accordion');
+    expect(techDetails).not.toBeNull();
+    expect(techDetails?.open).toBe(false);
     expect(qualitySpy).toHaveBeenCalledTimes(1);
     rendered.unmount();
   });

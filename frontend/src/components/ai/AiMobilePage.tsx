@@ -14,12 +14,15 @@ import type {
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
 import { MessageBubble, type AiApprovalDecisionSubmit, type AiHumanInputResponseSubmit, type AiResourceOptionLoader } from './AiConversationThread';
 import { AiComposerAttachments } from './AiComposerAttachments';
+import { AiComposerQueueTray, type AiQueueUndoNotice } from './AiComposerQueueTray';
 import { AiMobileChrome } from './AiMobileChrome';
 import { AiThinkingTierSelector } from './AiThinkingTierSelector';
 import { AiVoiceInputButton } from './AiVoiceInputButton';
 import { AiWelcomePrompt } from './AiWelcomePrompt';
+import type { AiWelcomeSuggestionAction } from './AiWorkspaceOptions';
 import { resolveMessageBubbleState } from './aiWorkspaceHelpers';
 import type { AiComposerAttachment } from './useAiAttachmentState';
+import type { AiQueuedMessage } from './useAiQueuedMessages';
 import { aiThreadAutoScrollKey, latestUserMessageScrollKey, useAiThreadAutoScroll } from './useAiThreadAutoScroll';
 
 type Props = {
@@ -53,6 +56,16 @@ type Props = {
   isSteering?: boolean;
   steerFeedback?: string;
   steerError?: string;
+  queuedMessages?: readonly AiQueuedMessage[];
+  steeringQueueItemId?: string | null;
+  queueUndoNotice?: AiQueueUndoNotice | null;
+  isQueuePausedWaiting?: boolean;
+  queuePauseHint?: string;
+  onSteerQueuedMessage?: (item: AiQueuedMessage) => void;
+  onDispatchQueuedMessage?: (item: AiQueuedMessage) => void;
+  onEditQueuedMessage?: (id: string, nextContent: string) => void;
+  onDeleteQueuedMessage?: (id: string) => void;
+  onQueueEditingChange?: (isEditing: boolean) => void;
   liveSyncNotice?: string;
   onRetryLiveSync?: () => void;
   isCancellationInFlight: boolean;
@@ -84,7 +97,7 @@ type Props = {
   onVoiceStateChange?: (state: { status: 'idle' | 'recording' | 'recognizing'; interaction: 'tap' | 'hold' | null }) => void;
   onPasteFiles: ClipboardEventHandler<HTMLTextAreaElement>;
   onDropFiles: DragEventHandler<HTMLFormElement>;
-  onPickSuggestion: (value: string) => void;
+  onPickSuggestion: (value: string, mode?: AiWelcomeSuggestionAction) => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   onApprovalDecision: AiApprovalDecisionSubmit;
   onHumanInputResponse?: AiHumanInputResponseSubmit;
@@ -240,6 +253,26 @@ export function AiMobilePage(props: Props) {
   });
   const pageRef = useAiMobileViewport(composerDockRef, threadAutoScroll.scrollToBottomIfPinned);
   const latestAssistantMessageId = [...props.messages].reverse().find((message) => message.role === 'assistant')?.id ?? null;
+  const queuedMessages = props.queuedMessages ?? [];
+  const hasQueueTrayContent = queuedMessages.length > 0 || Boolean(props.queueUndoNotice);
+  const hasAttachments = props.attachments.length > 0;
+  const hasComposerShelf = hasAttachments || hasQueueTrayContent;
+  const hasDraftText = Boolean(props.draft.trim());
+  const isEnqueueSubmitMode = props.isSending && !props.isComposerPaused && hasDraftText;
+  const isStopButtonMode = props.isSending && !isEnqueueSubmitMode;
+
+  const handlePickSuggestion = (value: string, mode?: AiWelcomeSuggestionAction) => {
+    props.onPickSuggestion(value, mode);
+    if (mode !== 'send') {
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el || el.disabled) return;
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      });
+    }
+  };
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -319,17 +352,28 @@ export function AiMobilePage(props: Props) {
             })}
           </>
         ) : (
-          <AiWelcomePrompt onPickSuggestion={props.onPickSuggestion} />
+          <AiWelcomePrompt onPickSuggestion={handlePickSuggestion} />
         )}
       </div>
 
       {threadAutoScroll.showScrollToBottom ? (
-        <button className="ai-thread-follow-button" type="button" onClick={threadAutoScroll.resumeAutoScroll}>
+        <button
+          className={`ai-thread-follow-button${threadAutoScroll.isAutoScrollPaused ? ' has-new-reply' : ' is-circle'}`}
+          type="button"
+          aria-label={threadAutoScroll.isAutoScrollPaused ? '回到底部查看有新回复' : '回到底部'}
+          title={threadAutoScroll.isAutoScrollPaused ? '有新回复，点击回到底部' : '回到底部'}
+          onClick={threadAutoScroll.resumeAutoScroll}
+        >
+          {threadAutoScroll.isAutoScrollPaused ? (
+            <span className="ai-thread-follow-pulse" aria-hidden="true" />
+          ) : null}
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 5v14" />
             <path d="m6 13 6 6 6-6" />
           </svg>
-          <span>{threadAutoScroll.isAutoScrollPaused ? '最新回复' : '回到底部'}</span>
+          <span className={threadAutoScroll.isAutoScrollPaused ? 'ai-thread-follow-label' : 'ai-thread-follow-label is-sr-only'}>
+            {threadAutoScroll.isAutoScrollPaused ? '有新回复' : '回到底部'}
+          </span>
         </button>
       ) : null}
 
@@ -357,114 +401,152 @@ export function AiMobilePage(props: Props) {
         {props.isVisionUnavailableForAttachments ? (
           <p className="ai-composer-pause-note" role="alert">当前 AI 模型暂不支持图片识别，请移除图片或切换支持视觉输入的模型。</p>
         ) : null}
-        <AiComposerAttachments
-          attachments={props.attachments}
-          disabled={props.isComposerPaused || props.isSending}
-          onRemove={props.onRemoveAttachment}
-          onRetry={props.onRetryAttachment}
-        />
-        <form className="ai-composer" onSubmit={props.onSubmit} onDrop={props.onDropFiles} onDragOver={(event) => event.preventDefault()}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/bmp"
-            multiple
-            hidden
-            onChange={(event) => {
-              props.onAttachmentFiles(Array.from(event.target.files ?? []));
-              event.currentTarget.value = '';
-            }}
+        <div className={`ai-composer-shell${hasQueueTrayContent ? ' has-queue' : ''}${hasComposerShelf ? ' has-shelf' : ''}`}>
+          <AiComposerAttachments
+            attachments={props.attachments}
+            disabled={props.isComposerPaused || props.isSending}
+            onRemove={props.onRemoveAttachment}
+            onRetry={props.onRetryAttachment}
           />
-          <textarea
-            ref={textareaRef}
-            className="text-input"
-            aria-label="输入消息"
-            rows={1}
-            value={props.draft}
-            placeholder={
-              props.isComposerPaused
-                ? props.composerPauseMessage ?? '等待你确认草稿…'
-                : props.canSteerActiveRun
-                  ? 'AI 正在处理，可输入补充指令…'
-                  : '问问 AI 厨房助手…'
-            }
-            disabled={props.isComposerPaused}
-            onChange={(event) => props.onDraftChange(event.target.value)}
-            onPaste={props.onPasteFiles}
+          <AiComposerQueueTray
+            items={queuedMessages}
+            variant="mobile"
+            isRunActive={props.isSending}
+            canSteer={Boolean(props.canSteerActiveRun)}
+            isPausedWaiting={Boolean(props.isQueuePausedWaiting)}
+            pauseHint={props.queuePauseHint}
+            steeringItemId={props.steeringQueueItemId ?? null}
+            undoNotice={props.queueUndoNotice ?? null}
+            onSteer={(item) => props.onSteerQueuedMessage?.(item)}
+            onDispatchNow={props.onDispatchQueuedMessage}
+            onEdit={(id, nextContent) => props.onEditQueuedMessage?.(id, nextContent)}
+            onDelete={(id) => props.onDeleteQueuedMessage?.(id)}
+            onEditingChange={props.onQueueEditingChange}
           />
-          <div className="ai-composer-toolbar">
-            <div className="ai-composer-toolbar-start">
-              <button
-                type="button"
-                className="ai-attachment-button"
-                title="添加图片"
-                aria-label="添加图片"
-                disabled={props.isComposerPaused || props.isSending || !props.canAddAttachment}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-              </button>
-              {(props.availableThinkingTiers?.length ?? 0) > 1 && props.onThinkingTierChange ? (
-                <AiThinkingTierSelector
-                  compact
-                  tiers={props.availableThinkingTiers ?? []}
-                  value={props.thinkingTier ?? 'standard'}
-                  disabled={Boolean(props.thinkingTierDisabled)}
-                  onChange={props.onThinkingTierChange}
-                />
-              ) : null}
-            </div>
-            <div className="ai-composer-actions">
-              <AiVoiceInputButton
-                surface="main_ai"
-                className="ai-composer-voice-button ai-mobile-voice-button"
-                disabled={props.isComposerPaused || props.isSending}
-                buttonRef={props.voiceButtonRef}
-                enableHoldToSend
-                onStateChange={props.onVoiceStateChange}
-                onTranscript={(text, context) => {
-                  props.onVoiceTranscript?.(text, context);
-                  if (context?.interaction !== 'hold') {
-                    window.requestAnimationFrame(() => textareaRef.current?.focus());
-                  }
-                }}
-              />
-              {props.canSteerActiveRun && props.draft.trim() ? (
+          <form className="ai-composer" onSubmit={props.onSubmit} onDrop={props.onDropFiles} onDragOver={(event) => event.preventDefault()}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/bmp"
+              multiple
+              hidden
+              onChange={(event) => {
+                props.onAttachmentFiles(Array.from(event.target.files ?? []));
+                event.currentTarget.value = '';
+              }}
+            />
+            <textarea
+              ref={textareaRef}
+              className="text-input"
+              aria-label="输入消息"
+              rows={1}
+              value={props.draft}
+              placeholder={
+                props.isComposerPaused
+                  ? props.composerPauseMessage ?? '等待你确认草稿…'
+                  : props.isSending
+                    ? (queuedMessages.length > 0 ? '继续输入下一条待发送消息…' : 'AI 正在回复，输入内容可加入排队…')
+                    : '问问 AI 厨房助手…'
+              }
+              disabled={props.isComposerPaused}
+              onChange={(event) => props.onDraftChange(event.target.value)}
+              onPaste={props.onPasteFiles}
+            />
+            <div className="ai-composer-toolbar">
+              <div className="ai-composer-toolbar-start">
                 <button
-                  className="ai-steer-submit-button"
-                  type="submit"
-                  disabled={props.isSteering}
-                  aria-label={props.isSteering ? '正在发送补充指令' : '发送补充指令'}
-                  aria-busy={props.isSteering}
+                  type="button"
+                  className="ai-attachment-button"
+                  title="添加图片"
+                  aria-label="添加图片"
+                  disabled={props.isComposerPaused || props.isSending || !props.canAddAttachment}
+                  onClick={() => fileInputRef.current?.click()}
                 >
-                  {props.isSteering ? '发送中…' : '补充'}
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                 </button>
-              ) : null}
-              <button
-                className={`ai-send-button ${props.isSending ? 'is-sending' : ''}`}
-                type={props.isSending ? 'button' : 'submit'}
-                disabled={
-                  props.isCancellationInFlight
-                  || (!props.isSending && (
-                    props.isComposerPaused
-                    || props.hasUploadingAttachment
-                    || props.hasFailedAttachment
-                    || (props.voiceInputStatus !== 'recording' && props.voiceInputStatus !== 'recognizing' && !props.draft.trim() && props.attachments.every((item) => item.status !== 'ready'))
-                  ))
-                }
-                aria-label={props.isCancellationInFlight ? '正在停止生成' : props.isSending ? '中止生成' : '发送消息'}
-                aria-busy={props.isCancellationInFlight}
-                onClick={props.isSending ? props.onCancelSending : undefined}
-              >
-                {props.isSending ? (
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"></rect></svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
-                )}
-              </button>
+                {(props.availableThinkingTiers?.length ?? 0) > 1 && props.onThinkingTierChange ? (
+                  <AiThinkingTierSelector
+                    compact
+                    tiers={props.availableThinkingTiers ?? []}
+                    value={props.thinkingTier ?? 'standard'}
+                    disabled={Boolean(props.thinkingTierDisabled)}
+                    onChange={props.onThinkingTierChange}
+                  />
+                ) : null}
+                {isEnqueueSubmitMode ? (
+                  <button
+                    type="button"
+                    className="ai-composer-quiet-stop"
+                    disabled={props.isCancellationInFlight}
+                    aria-label={props.isCancellationInFlight ? '正在停止生成' : '中止生成'}
+                    aria-busy={props.isCancellationInFlight || undefined}
+                    title="保留输入并停止当前生成"
+                    onClick={props.onCancelSending}
+                  >
+                    <span className="ai-composer-quiet-stop-mark" aria-hidden="true" />
+                    <span>{props.isCancellationInFlight ? '停止中…' : '停止'}</span>
+                  </button>
+                ) : null}
+              </div>
+              <div className="ai-composer-actions">
+                {!isEnqueueSubmitMode || props.voiceInputStatus !== 'idle' ? (
+                  <AiVoiceInputButton
+                    surface="main_ai"
+                    className="ai-composer-voice-button ai-mobile-voice-button"
+                    disabled={props.isComposerPaused || props.isSending}
+                    buttonRef={props.voiceButtonRef}
+                    enableHoldToSend
+                    onStateChange={props.onVoiceStateChange}
+                    onTranscript={(text, context) => {
+                      props.onVoiceTranscript?.(text, context);
+                      if (context?.interaction !== 'hold') {
+                        window.requestAnimationFrame(() => textareaRef.current?.focus());
+                      }
+                    }}
+                  />
+                ) : null}
+                <button
+                  className={`ai-send-button ${isStopButtonMode ? 'is-sending' : ''}`}
+                  type={isStopButtonMode ? 'button' : 'submit'}
+                  disabled={
+                    isStopButtonMode
+                      ? props.isCancellationInFlight
+                      : isEnqueueSubmitMode
+                        ? false
+                        : (
+                          props.isComposerPaused
+                          || props.hasUploadingAttachment
+                          || props.hasFailedAttachment
+                          || (props.voiceInputStatus !== 'recording' && props.voiceInputStatus !== 'recognizing' && !hasDraftText && props.attachments.every((item) => item.status !== 'ready'))
+                        )
+                  }
+                  aria-label={
+                    isStopButtonMode
+                      ? (props.isCancellationInFlight ? '正在停止生成' : '中止生成')
+                      : isEnqueueSubmitMode
+                        ? '加入待发送队列'
+                        : '发送消息'
+                  }
+                  title={
+                    isStopButtonMode
+                      ? (props.isCancellationInFlight ? '正在停止生成' : '停止生成')
+                      : isEnqueueSubmitMode
+                        ? '加入待发送队列'
+                        : '发送消息'
+                  }
+                  aria-busy={isStopButtonMode && props.isCancellationInFlight ? true : undefined}
+                  onClick={isStopButtonMode ? props.onCancelSending : undefined}
+                >
+                  {isStopButtonMode ? (
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"></rect></svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        </div>
       </div>
     </section>
   );

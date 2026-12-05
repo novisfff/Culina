@@ -216,7 +216,32 @@ describe('AiRunDebugDrawer', () => {
 
     expect(detailSpy).toHaveBeenCalledWith('run-debug-1', 'exchange-1');
     expect(rendered.container.textContent).toContain('番茄还有吗');
+    expect(rendered.container.querySelector('.ai-debug-node-token-row')).toBeNull();
 
+    rendered.unmount();
+  });
+
+  it('pins an alert summary above the timeline when a run step fails', async () => {
+    const failedTree: AiRunTraceTreeResponse = {
+      ...traceTree,
+      status: 'failed',
+      tree: [
+        {
+          ...traceTree.tree[0],
+          status: 'failed',
+          errorCode: 'tool_timeout',
+          errorMessage: '读取采购清单超时',
+        },
+      ],
+    };
+    vi.spyOn(api, 'getAiRunTraceTree').mockResolvedValue(failedTree);
+    vi.spyOn(api, 'getAiRunLlmExchanges').mockResolvedValue({ ...llmExchanges, exchanges: [] });
+
+    const rendered = await renderDrawer();
+    const errorPin = rendered.container.querySelector('.ai-debug-error-pin[role="alert"]');
+    expect(errorPin).not.toBeNull();
+    expect(errorPin?.textContent).toContain('发现 1 处异常');
+    expect(errorPin?.textContent).toContain('读取采购清单超时');
     rendered.unmount();
   });
 

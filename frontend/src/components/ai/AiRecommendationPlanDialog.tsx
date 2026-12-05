@@ -106,7 +106,6 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
               category={activeRequest.recommendation.category ?? (activeRequest.recommendation.entityType === 'recipe' ? '家常菜' : undefined)}
             />
             <div>
-              <span>即将加入</span>
               <strong>{activeRequest.recommendation.name}</strong>
               <p>{activeRequest.recommendation.reason}</p>
             </div>

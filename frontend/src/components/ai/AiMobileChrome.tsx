@@ -1,8 +1,14 @@
-import { useId, useMemo, useRef } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { AiConversation, AiConversationVisibility } from '../../api/types';
 import { EmptyState, WorkspaceOverlayFrame } from '../ui-kit';
 import { AiConversationActions, AiConversationSharingMeta } from './AiConversationActions';
-import { AiHistoryStatusIcon, groupConversationsByDate } from './AiConversationHistory';
+import {
+  AiHistoryFilterPills,
+  AiHistoryStatusIcon,
+  filterConversations,
+  groupConversationsByDate,
+  type AiHistoryFilter,
+} from './AiConversationHistory';
 
 export function AiMobileChrome(props: {
   conversations: AiConversation[];
@@ -24,7 +30,31 @@ export function AiMobileChrome(props: {
   onChangeVisibility: (conversation: AiConversation, visibility: AiConversationVisibility) => void;
   onDeleteConversation: (conversation: AiConversation) => void;
 }) {
-  const groupedConversations = useMemo(() => groupConversationsByDate(props.conversations), [props.conversations]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<AiHistoryFilter>('all');
+  const waitingCount = useMemo(
+    () => props.conversations.filter((conversation) => props.waitingConversationKeys.has(conversation.id)).length,
+    [props.conversations, props.waitingConversationKeys],
+  );
+  const badgeWaitingCount = Math.max(waitingCount, props.waitingConversationKeys.size);
+  const familyCount = useMemo(
+    () => props.conversations.filter((conversation) => conversation.visibility === 'family').length,
+    [props.conversations],
+  );
+  const filteredConversations = useMemo(
+    () => filterConversations(props.conversations, {
+      query: searchQuery,
+      filter: activeFilter,
+      waitingConversationKeys: props.waitingConversationKeys,
+    }),
+    [activeFilter, props.conversations, props.waitingConversationKeys, searchQuery],
+  );
+  const groupedConversations = useMemo(
+    () => groupConversationsByDate(filteredConversations),
+    [filteredConversations],
+  );
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  const hasActiveFilter = hasSearchQuery || activeFilter !== 'all';
   const historyTitleId = useId();
   const historyCloseButtonRef = useRef<HTMLButtonElement | null>(null);
   const historyTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -48,41 +78,42 @@ export function AiMobileChrome(props: {
           >
             <span className="ai-mobile-history-handle" aria-hidden="true" />
             <div className="ai-mobile-history-head">
-              <div>
-                <span id={historyTitleId}>历史记录</span>
-                <strong>AI 厨房助手</strong>
-              </div>
+              <h2 id={historyTitleId} className="ai-mobile-history-title">历史会话</h2>
               <button
                 ref={historyCloseButtonRef}
-                className="ai-mobile-icon-button"
+                className="ai-mobile-icon-button is-outlined"
                 type="button"
                 aria-label="关闭历史记录"
                 onClick={props.onCloseMobileHistory}
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M18 6 6 18M6 6l12 12" />
                 </svg>
               </button>
             </div>
-            <div className="ai-mobile-history-actions">
-              <button className="ai-mobile-new-chat" type="button" onClick={props.onStartNewConversation}>
-                新会话
-              </button>
-              {props.onOpenMemories ? (
-                <button
-                  className="ai-mobile-memory-trigger"
-                  type="button"
-                  onClick={props.onOpenMemories}
-                >
-                  <span>小灶记住的事</span>
-                  <small>厨具、习惯与临时约束</small>
-                </button>
-              ) : null}
+            <div className="ai-history-search">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              <input
+                type="search"
+                value={searchQuery}
+                placeholder="搜索历史会话…"
+                aria-label="搜索历史会话"
+                onChange={(event) => setSearchQuery(event.target.value)}
+              />
             </div>
+            <AiHistoryFilterPills
+              value={activeFilter}
+              waitingCount={waitingCount}
+              familyCount={familyCount}
+              onChange={setActiveFilter}
+            />
             <div className="ai-mobile-conversation-list">
               {props.isLoading ? (
                 <p className="subtle">正在加载会话…</p>
-              ) : props.conversations.length > 0 ? (
+              ) : groupedConversations.length > 0 ? (
                 groupedConversations.map((group) => (
                   <div key={group.title} className="ai-mobile-history-group">
                     <h3 className="ai-mobile-history-group-title">{group.title}</h3>
@@ -90,6 +121,7 @@ export function AiMobileChrome(props: {
                       {group.items.map((conversation) => {
                         const isWaiting = props.waitingConversationKeys.has(conversation.id);
                         const isRunning = !isWaiting && props.runningConversationKeys.has(conversation.id);
+                        const hasMetaRow = isWaiting || isRunning || conversation.visibility === 'family';
                         return (
                           <div
                             key={conversation.id}
@@ -107,11 +139,15 @@ export function AiMobileChrome(props: {
                               onClick={() => props.onSelectConversation(conversation.id)}
                             >
                               <strong>
-                                {isWaiting ? <AiHistoryStatusIcon status="waiting" /> : isRunning ? <AiHistoryStatusIcon status="running" /> : null}
                                 <span className="ai-history-title-text">{conversation.title || conversation.prompt || 'AI 会话'}</span>
                               </strong>
-                              <AiConversationSharingMeta conversation={conversation} />
-                              <span>{conversation.summary || conversation.response || '等待继续对话'}</span>
+                              {hasMetaRow ? (
+                                <span className="ai-history-item-meta">
+                                  {isWaiting ? <AiHistoryStatusIcon status="waiting" /> : isRunning ? <AiHistoryStatusIcon status="running" /> : null}
+                                  <AiConversationSharingMeta conversation={conversation} />
+                                </span>
+                              ) : null}
+                              <span className="ai-mobile-conversation-summary">{conversation.summary || conversation.response || '等待继续对话'}</span>
                             </button>
                             <AiConversationActions
                               conversation={conversation}
@@ -126,17 +162,53 @@ export function AiMobileChrome(props: {
                     </div>
                   </div>
                 ))
+              ) : hasActiveFilter ? (
+                <EmptyState
+                  title="没有匹配的会话"
+                  description={hasSearchQuery ? '试试换一个关键词，或清空搜索与筛选。' : '当前状态下没有符合条件的会话。'}
+                  action={
+                    <button
+                      type="button"
+                      className="ghost-button ai-history-reset-btn"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setActiveFilter('all');
+                      }}
+                    >
+                      查看全部会话
+                    </button>
+                  }
+                />
               ) : (
                 <EmptyState title="还没有会话" description="先发起一个问题。" />
               )}
             </div>
+            {props.onOpenMemories ? (
+              <div className="ai-mobile-history-foot">
+                <button
+                  className="ai-side-memory-btn is-mobile-foot"
+                  type="button"
+                  onClick={props.onOpenMemories}
+                >
+                  <span className="ai-side-memory-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                    </svg>
+                  </span>
+                  <span className="ai-side-memory-copy">
+                    <strong>小灶记住的事</strong>
+                    <span>厨具、忌口补充与习惯</span>
+                  </span>
+                </button>
+              </div>
+            ) : null}
           </aside>
         </WorkspaceOverlayFrame>
       )}
 
       <div className="ai-mobile-topbar">
         <button className="ai-mobile-icon-button" type="button" aria-label="返回首页" onClick={props.onBackHome}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6" />
           </svg>
         </button>
@@ -165,20 +237,43 @@ export function AiMobileChrome(props: {
           )}
         </div>
         <div className="ai-mobile-actions">
+          {props.onOpenMemories ? (
+            <button
+              className="ai-mobile-icon-button is-outlined"
+              type="button"
+              aria-label="管理小灶记住的事"
+              title="小灶记住的事"
+              onClick={props.onOpenMemories}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+              </svg>
+            </button>
+          ) : null}
           <button
             ref={historyTriggerRef}
             className="ai-mobile-history-trigger"
             type="button"
             aria-label="打开历史记录"
+            title={badgeWaitingCount > 0 ? `历史会话（${badgeWaitingCount} 条待确认）` : '历史会话'}
+            data-waiting-count={badgeWaitingCount > 0 ? badgeWaitingCount : undefined}
             onClick={props.onOpenMobileHistory}
           >
             <span className="ai-mobile-menu-mark" aria-hidden="true" />
+            {badgeWaitingCount > 0 ? (
+              <span className="ai-mobile-history-badge-dot" aria-hidden="true" />
+            ) : null}
           </button>
-          <button className="ai-mobile-new-session" type="button" aria-label="新会话" onClick={props.onStartNewConversation}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <button
+            className="ai-mobile-new-session"
+            type="button"
+            aria-label="新会话"
+            title="新会话"
+            onClick={props.onStartNewConversation}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
-            新会话
           </button>
         </div>
       </div>

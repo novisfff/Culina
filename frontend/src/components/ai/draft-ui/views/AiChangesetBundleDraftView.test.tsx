@@ -222,11 +222,14 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     );
 
     // Multi-item changesets default to collapsed rows; expand the shopping item before editing quantity 4 -> 5.
+    expect(el.querySelector('.ai-approval-comment-toggle')?.textContent).toContain('添加确认备注');
+    expect(el.querySelector('.ai-approval-comment-field')).toBeNull();
     const expandShoppingBtn = el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 采购清单"]');
     expect(expandShoppingBtn).toBeTruthy();
     act(() => {
       expandShoppingBtn?.click();
     });
+    expect(el.querySelector('.ai-changeset-guided-editor-bar')?.textContent).toContain('正在微调第 2 步');
 
     // Edit shopping quantity from 4 -> 5 before submitting.
     const numberInputs = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="number"]'));
@@ -480,9 +483,9 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
 
     const textarea = rendered.container.querySelector<HTMLTextAreaElement>('textarea');
     expect(textarea?.disabled).toBe(false);
-    const steerBtn = rendered.container.querySelector<HTMLButtonElement>('button[aria-label="发送补充指令"]');
+    const enqueueBtn = rendered.container.querySelector<HTMLButtonElement>('button[aria-label="加入待发送队列"]');
     const stopBtn = rendered.container.querySelector<HTMLButtonElement>('button[aria-label="中止生成"]');
-    expect(steerBtn).toBeTruthy();
+    expect(enqueueBtn).toBeTruthy();
     expect(stopBtn).toBeTruthy();
     expect(rendered.container.textContent).toContain('补充指令已加入队列，将在下一步生效');
     rendered.unmount();
@@ -627,17 +630,28 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     });
     expect(capturedRunId).toBeTruthy();
 
-    // While running, type mid-run steer text -> steer submit button appears alongside stop button!
+    // While running, type follow-up text -> primary button morphs to enqueue alongside quiet stop button
     act(() => {
       setTextareaValue('把周三改成两人份');
     });
-    const steerBtn = desktopForm.querySelector<HTMLButtonElement>('button[aria-label="发送补充指令"]');
+    const enqueueBtn = desktopForm.querySelector<HTMLButtonElement>('button[aria-label="加入待发送队列"]');
     const stopBtn = desktopForm.querySelector<HTMLButtonElement>('button[aria-label="中止生成"]');
-    expect(steerBtn).toBeTruthy();
+    expect(enqueueBtn).toBeTruthy();
     expect(stopBtn).toBeTruthy();
 
     await act(async () => {
       desktopForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await waitForAsync(30);
+    });
+
+    expect(steerSpy).not.toHaveBeenCalled();
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(desktopTextarea.value).toBe('');
+    const queueSteerBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-queue-steer-btn');
+    expect(queueSteerBtn?.textContent?.trim()).toBe('补充');
+
+    await act(async () => {
+      queueSteerBtn?.click();
       await waitForAsync(30);
     });
 
@@ -649,8 +663,7 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       }),
     );
     expect(cancelSpy).not.toHaveBeenCalled();
-    expect(desktopTextarea.value).toBe('');
-    expect(rendered.container.textContent).toContain('补充指令已加入队列，将在下一步生效');
+    expect(rendered.container.textContent).toContain('补充指令已发送，将在本轮下一步生效');
     rendered.unmount();
   });
 

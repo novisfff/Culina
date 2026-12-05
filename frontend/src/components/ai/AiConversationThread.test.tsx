@@ -1658,6 +1658,15 @@ describe('MessageBubble error recovery rendering', () => {
 
     expect(rendered.container.querySelectorAll('.ai-message-image-grid')).toHaveLength(1);
     expect(rendered.container.querySelectorAll('.ai-message-image-grid img')).toHaveLength(2);
+    const firstThumb = rendered.container.querySelector<HTMLButtonElement>('.ai-message-image-link');
+    expect(firstThumb).not.toBeNull();
+    firstThumb?.click();
+    await flushAsync();
+    const lightbox = document.querySelector<HTMLElement>('.ai-image-lightbox-card');
+    expect(lightbox).not.toBeNull();
+    lightbox?.querySelector<HTMLButtonElement>('.ai-image-lightbox-close')?.click();
+    await flushAsync();
+    expect(document.querySelector('.ai-image-lightbox-card')).toBeNull();
     rendered.unmount();
   });
 

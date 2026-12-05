@@ -516,7 +516,7 @@
     line-height: 1.5;
   }
 
-  .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-close {
+  .workspace-overlay-root .workspace-modal:not(.ai-recommendation-plan-modal) > .workspace-overlay-head > .workspace-overlay-close {
     width: auto;
     min-width: var(--tap-min);
     max-width: none;
@@ -554,12 +554,12 @@
     box-shadow: var(--shadow-sm);
   }
 
-  .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon,
+  .workspace-overlay-root .workspace-modal:not(.ai-recommendation-plan-modal) > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon {
     display: none;
   }
 
-  .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label,
+  .workspace-overlay-root .workspace-modal:not(.ai-recommendation-plan-modal) > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label,
   .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label {
     display: inline;
   }
