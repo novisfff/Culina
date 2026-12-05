@@ -31,15 +31,10 @@ from app.models.domain import (
     RecipeIngredient,
     ShoppingListItem,
 )
-from app.services.ai_auto_execution.intent_evidence import (
-    trusted_sources_from_tool_output,
-    validate_intent_evidence,
-)
+from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
+from app.services.ai_auto_execution.intent_evidence import trusted_sources_from_tool_output
 from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
-from app.services.ai_auto_execution.policy_types import (
-    CriticalEvidenceRequirement,
-    EffectiveAuthorization,
-)
+from app.services.ai_auto_execution.policy_types import EffectiveAuthorization
 
 from ._support import AIAgentInfraTestCase
 
@@ -537,6 +532,7 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 flavor_tags=[],
                 scene="早餐",
                 notes="",
+                default_unit="盒",
             )
             db.add_all([yogurt_self, yogurt_pkg])
             db.commit()
@@ -561,11 +557,26 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 frozenset({"shopping_list"}),
             )
 
+            # Build a real normalized food_profile set_favorite draft so every other
+            # policy check passes and ONLY the resolution-source trust gate decides.
+            food_draft_payload = normalize_food_profile_draft_for_tools(
+                db,
+                family_id=self.family.id,
+                payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "set_favorite",
+                    "targetId": "food-yogurt-pkg",
+                    "expectedRowVersion": yogurt_pkg.row_version,
+                    "payload": {"favorite": True},
+                },
+            )
+
             # Attempting to auto-execute food_profile (food.set_favorite) using
             # kind="purchasable" resolution must fail closed to manual_confirmation.
             evidence_input = {
                 "intentClarity": "explicit_context_resolved",
-                "sourceQuotes": [{"fields": ["action", "payload.isFavorite"], "text": "收藏酸奶"}],
+                "sourceQuotes": [{"fields": ["action", "payload.favorite"], "text": "收藏酸奶"}],
                 "resolutionSources": [
                     {
                         "fields": ["targetId"],
@@ -582,13 +593,7 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 actor_user_id=self.user.id,
                 draft_type="food_profile",
-                payload={
-                    "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
-                    "action": "set_favorite",
-                    "targetId": "food-yogurt-pkg",
-                    "payload": {"isFavorite": True},
-                },
+                payload=food_draft_payload,
                 evidence_input=evidence_input,
                 current_message="收藏酸奶",
                 trusted_resolution_sources=trusted,
@@ -602,19 +607,100 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 has_continuation=False,
                 is_composite=False,
                 has_external_side_effect=False,
-                registered_revert_adapters=frozenset({"food_favorite"}),
+                registered_revert_adapters=frozenset({"food.favorite.v1"}),
             )
             self.assertEqual(decision.route, "manual_confirmation")
+            self.assertEqual(
+                decision.reason_codes,
+                ("resolution_source_untrusted", "intent_evidence_missing"),
+            )
             self.assertIn("resolution_source_untrusted", evidence.reason_codes)
 
-            # The same purchasable source remains trusted for shopping_list drafts.
-            shopping_evidence = validate_intent_evidence(
-                evidence={
+            # Control group: the exact same food_profile draft with a trusted
+            # food.read_by_id source auto-executes cleanly with zero reason codes,
+            # proving the rejection above comes strictly from purchasable scoping.
+            food_read_out = executor.call("food.read_by_id", {"id": "food-yogurt-pkg"})
+            food_read_trusted = trusted_sources_from_tool_output(
+                tool_name="food.read_by_id",
+                tool_call_id="call-food-read-yogurt",
+                output=food_read_out,
+                family_id=self.family.id,
+            )
+            control_evidence, control_decision = auto_execution_policy_registry.evaluate_draft(
+                db=db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                draft_type="food_profile",
+                payload=food_draft_payload,
+                evidence_input={
                     "intentClarity": "explicit_context_resolved",
-                    "sourceQuotes": [],
+                    "sourceQuotes": [{"fields": ["action", "payload.favorite"], "text": "收藏酸奶"}],
                     "resolutionSources": [
                         {
-                            "fields": ["items[0].foodId"],
+                            "fields": ["targetId"],
+                            "kind": "tool_result",
+                            "referenceId": "call-food-read-yogurt",
+                            "entityId": "food-yogurt-pkg",
+                        }
+                    ],
+                    "defaultedFields": [],
+                    "ambiguityCodes": [],
+                },
+                current_message="收藏酸奶",
+                trusted_resolution_sources=food_read_trusted,
+                authorization=EffectiveAuthorization(
+                    enabled=True,
+                    source="member_and_family_policy",
+                    snapshot={},
+                    reason_codes=(),
+                ),
+                auto_execution_attempted=False,
+                has_continuation=False,
+                is_composite=False,
+                has_external_side_effect=False,
+                registered_revert_adapters=frozenset({"food.favorite.v1"}),
+            )
+            self.assertEqual(control_decision.route, "auto_execute")
+            self.assertEqual(control_decision.reason_codes, ())
+            self.assertEqual(control_evidence.reason_codes, ())
+
+            # End-to-end positive case: the same catalog.resolve(kind="purchasable")
+            # source remains trusted for shopping_list auto-execution through
+            # auto_execution_policy_registry.evaluate_draft.
+            shopping_draft_out = executor.call(
+                "shopping.create_draft",
+                {
+                    "draft": {
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list.v1",
+                        "items": [
+                            {
+                                "foodId": "food-yogurt-pkg",
+                                "title": "酸奶",
+                                "quantity": 2,
+                                "unit": "盒",
+                            }
+                        ],
+                    }
+                },
+            )
+            shopping_evidence, shopping_decision = auto_execution_policy_registry.evaluate_draft(
+                db=db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                draft_type="shopping_list",
+                payload=shopping_draft_out["draft"],
+                evidence_input={
+                    "intentClarity": "explicit_context_resolved",
+                    "sourceQuotes": [
+                        {
+                            "fields": ["action", "items[0].quantity", "items[0].unit"],
+                            "text": "买2盒酸奶加入购物清单",
+                        }
+                    ],
+                    "resolutionSources": [
+                        {
+                            "fields": ["items[0].food_id", "items[0].title"],
                             "kind": "tool_result",
                             "referenceId": "call-purchasable-yogurt",
                             "entityId": "food-yogurt-pkg",
@@ -623,20 +709,23 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                     "defaultedFields": [],
                     "ambiguityCodes": [],
                 },
-                current_message="把酸奶加入购物清单",
-                family_id=self.family.id,
-                requirements=(
-                    CriticalEvidenceRequirement(
-                        field="items[0].foodId",
-                        expected_value="food-yogurt-pkg",
-                        matcher_key="entity_id",
-                    ),
+                current_message="买2盒酸奶加入购物清单",
+                trusted_resolution_sources=trusted,
+                authorization=EffectiveAuthorization(
+                    enabled=True,
+                    source="member_and_family_policy",
+                    snapshot={},
+                    reason_codes=(),
                 ),
-                trusted_sources=trusted,
-                draft_type="shopping_list",
+                auto_execution_attempted=False,
+                has_continuation=False,
+                is_composite=False,
+                has_external_side_effect=False,
+                registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
             )
-            self.assertIn("items[0].foodId", shopping_evidence.verified_fields)
-            self.assertNotIn("resolution_source_untrusted", shopping_evidence.reason_codes)
+            self.assertEqual(shopping_decision.route, "auto_execute")
+            self.assertEqual(shopping_decision.reason_codes, ())
+            self.assertEqual(shopping_evidence.reason_codes, ())
 
             # Missing/unknown kind on catalog.resolve fails closed.
             missing_kind = trusted_sources_from_tool_output(

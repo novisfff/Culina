@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from app.ai.errors import AIConflictError
+from app.ai.errors import AIConflictError, ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.meal_plan import meal_plan_create_draft, meal_plan_read_by_id, meal_plan_read_existing
 from app.ai.tools.catalog.recipe import recipe_preview_cook
@@ -214,7 +214,9 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
         }]}
         with self.SessionLocal() as db:
             context = ToolContext(db=db, family_id="family-other", user_id=actor_id, conversation_id="test", run_id="test")
-            self.assertEqual(meal_plan_read_existing(context, {"ids": [plan["id"]]})["count"], 0)
+            with self.assertRaises(ToolExecutionError) as ctx:
+                meal_plan_read_existing(context, {"ids": [plan["id"]]})
+            self.assertEqual(ctx.exception.code, "unknown_entity_id")
             with self.assertRaisesRegex(ValueError, "当前家庭"):
                 meal_plan_read_by_id(context, {"id": plan["id"]})
             with self.assertRaisesRegex(ValueError, "当前家庭"):

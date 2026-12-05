@@ -1037,6 +1037,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         family_id="family-06a",
         trusted_sources=trusted,
         requirements=(requirement,),
+        draft_type="shopping_list",
     )
     assert "targetId" in echoed_validation.verified_fields
     assert echoed_validation.clarity == "explicit_context_resolved"
@@ -1061,6 +1062,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         family_id="family-06a",
         trusted_sources=trusted,
         requirements=(requirement,),
+        draft_type="shopping_list",
     )
     assert "targetId" in omitted_validation.verified_fields
     assert omitted_validation.normalized_evidence["resolutionSources"][0]["rowVersion"] == 2
@@ -1085,6 +1087,7 @@ def test_resolution_tool_row_version_is_trusted_by_intent_evidence(db: Session) 
         family_id="family-06a",
         trusted_sources=trusted,
         requirements=(requirement,),
+        draft_type="shopping_list",
     )
     assert "targetId" not in forged_validation.verified_fields
     assert "resolution_source_untrusted" in forged_validation.reason_codes
