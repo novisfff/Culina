@@ -76,6 +76,7 @@ handoffs:
     required_draft_type: meal_plan
     resume_skill: meal_plan
     state_schema: food_to_meal_plan.v1
+    carrier: source
 attachment_policy:
   accepted_kinds: [image]
   usages: [draft_media_binding, image_generation_reference]

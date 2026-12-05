@@ -1322,10 +1322,12 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             for required_key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"):
                 self.assertIn(required_key, recipe_schema["properties"])
 
-            # PR-H1-01 permanent budget (9 original draft tools <= 25,408) + Wave 3 family_memory.create_draft (<= 1,300).
+            # PR 3 expanded aggregate catalog budget (<= 56,000 across all 10 draft tools) after eliminating
+            # opaque `payload -> {"type": "object"}` collapsing and adding Chinese descriptions across all fields;
+            # per-turn dynamic skill injection only exposes 1-2 draft tools at a time.
             audit = collect_tool_catalog_audit(registry)
             self.assertEqual(audit.draftToolCount, 10)
-            self.assertLessEqual(audit.draftSchemaChars, 26800)
+            self.assertLessEqual(audit.draftSchemaChars, 56000)
 
         def test_shopping_completed_items_can_be_found_by_name_and_restored(self) -> None:
             with self.SessionLocal() as db:

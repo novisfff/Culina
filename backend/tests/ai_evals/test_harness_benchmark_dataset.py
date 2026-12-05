@@ -105,7 +105,9 @@ def test_tool_catalog_audit_reports_live_tool_and_draft_schema_sizes() -> None:
     assert audit.totalToolCount >= 30
     assert audit.draftToolCount == 10
     assert audit.totalSchemaChars > audit.draftSchemaChars > 0
-    assert audit.draftSchemaChars <= 26800
+    # PR 3 expanded aggregate catalog budget (<= 56,000 across all 10 draft tools) after eliminating
+    # opaque `payload -> {"type": "object"}` collapsing and adding Chinese descriptions across all fields.
+    assert audit.draftSchemaChars <= 56000
     assert audit.estimatedTotalSchemaTokens >= audit.estimatedDraftSchemaTokens > 0
     assert len(audit.largestTools) >= 5
     assert all(item.schemaChars > 0 for item in audit.largestTools)

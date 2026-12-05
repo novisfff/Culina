@@ -11,7 +11,11 @@ from app.ai.runtime.prompt_cache import canonical_json
 from app.ai.runtime.types import ToolCallHandler
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.validation import ToolInputValidationError, json_type_name
-from app.services.ai_contracts.drafts import try_compile_strict_json_schema
+from app.services.ai_contracts.drafts import (
+    MAX_STRICT_SCHEMA_DEPTH,
+    schema_object_nesting_depth,
+    try_compile_strict_json_schema,
+)
 from app.services.ai_operations.changeset_dag import (
     ALLOWED_DAG_BUNDLE_DRAFT_TYPES,
     ELIGIBLE_REF_PRODUCER_DRAFT_TYPES,
@@ -186,8 +190,20 @@ _OPENAI_STRICT_UNSUPPORTED_KEYWORDS = frozenset(
 )
 
 
-def is_strict_tool_schema_compatible(schema: Any) -> bool:
+def is_strict_tool_schema_compatible(
+    schema: Any,
+    *,
+    max_depth: int = MAX_STRICT_SCHEMA_DEPTH,
+) -> bool:
     """Return True iff `schema` satisfies OpenAI Strict Tool Calling JSON Schema rules recursively."""
+    if not _is_strict_tool_schema_node_compatible(schema):
+        return False
+    if max_depth > 0 and schema_object_nesting_depth(schema) > max_depth:
+        return False
+    return True
+
+
+def _is_strict_tool_schema_node_compatible(schema: Any) -> bool:
     if not isinstance(schema, dict):
         return False
     if any(keyword in schema for keyword in _OPENAI_STRICT_UNSUPPORTED_KEYWORDS):
@@ -204,29 +220,44 @@ def is_strict_tool_schema_compatible(schema: Any) -> bool:
         if not isinstance(required, list) or set(required) != set(properties.keys()):
             return False
         for prop_schema in properties.values():
-            if not is_strict_tool_schema_compatible(prop_schema):
+            if not _is_strict_tool_schema_node_compatible(prop_schema):
                 return False
     is_array = schema_type == "array" or (isinstance(schema_type, list) and "array" in schema_type)
     if is_array:
         items = schema.get("items")
-        if not isinstance(items, dict) or not is_strict_tool_schema_compatible(items):
+        if not isinstance(items, dict) or not _is_strict_tool_schema_node_compatible(items):
             return False
     elif "items" in schema:
         items = schema.get("items")
-        if not isinstance(items, dict) or not is_strict_tool_schema_compatible(items):
+        if not isinstance(items, dict) or not _is_strict_tool_schema_node_compatible(items):
             return False
     for combinator in ("anyOf", "allOf"):
         branches = schema.get(combinator)
         if isinstance(branches, list):
             for branch in branches:
-                if not is_strict_tool_schema_compatible(branch):
+                if not _is_strict_tool_schema_node_compatible(branch):
                     return False
     defs = schema.get("$defs") or schema.get("definitions")
     if isinstance(defs, dict):
         for def_schema in defs.values():
-            if not is_strict_tool_schema_compatible(def_schema):
+            if not _is_strict_tool_schema_node_compatible(def_schema):
                 return False
     return True
+
+
+def _scoped_continuation_input_schema(state_schemas: tuple[str, ...]) -> dict[str, Any]:
+    import copy
+    from app.ai.workflows.orchestrator.continuation import CONTINUATION_INPUT_SCHEMA
+
+    schema = copy.deepcopy(CONTINUATION_INPUT_SCHEMA)
+    if state_schemas:
+        props = schema.get("properties")
+        if isinstance(props, dict) and isinstance(props.get("stateSchema"), dict):
+            props["stateSchema"]["enum"] = list(state_schemas)
+            props["stateSchema"]["description"] = (
+                f"审批后续跑状态 schema，仅允许：{', '.join(state_schemas)}。"
+            )
+    return schema
 
 
 def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[str, Any]]:
@@ -234,8 +265,6 @@ def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[s
     description = f"{definition.display_name}: {definition.description} original_name={definition.name} side_effect={definition.side_effect}"
     parameters = definition.input_schema
     if definition.side_effect == "draft":
-        from app.ai.workflows.orchestrator.continuation import CONTINUATION_INPUT_SCHEMA
-
         root_properties = definition.input_schema.get("properties") if isinstance(definition.input_schema, dict) else None
         draft_schema = definition.input_schema
         if isinstance(root_properties, dict) and isinstance(root_properties.get("draft"), dict):
@@ -243,8 +272,11 @@ def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[s
         description = f"{description}. Use arguments.draft for the draft object."
         model_properties: dict[str, Any] = {
             "draft": draft_schema,
-            "continuation": CONTINUATION_INPUT_SCHEMA,
         }
+        if definition.expose_continuation:
+            model_properties["continuation"] = _scoped_continuation_input_schema(
+                definition.continuation_state_schemas
+            )
         if isinstance(root_properties, dict) and isinstance(root_properties.get("intentEvidence"), dict):
             model_properties["intentEvidence"] = root_properties["intentEvidence"]
             description += (
@@ -284,7 +316,8 @@ def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[s
                     " 组合暂存时可传 arguments.stageInChangeset=true（可配 dependsOnRefs 与 `$ref:<key>` 引用上游新建草稿），"
                     "全部暂存后再调用 changeset.submit。"
                 )
-        description += " Use arguments.continuation only for a declared typed Skill handoff after user approval."
+        if definition.expose_continuation:
+            description += " Use arguments.continuation only for a declared typed Skill handoff after user approval."
         parameters = {
             "type": "object",
             "additionalProperties": False,
@@ -301,7 +334,7 @@ def chat_tool_definition_to_model_tool(
 ) -> dict[str, Any]:
     description, parameters = build_model_tool_parameters(definition)
     effective_strict = False
-    if strict:
+    if strict and definition.allow_strict_mode:
         compiled = try_compile_strict_json_schema(parameters)
         if compiled is not None and is_strict_tool_schema_compatible(compiled):
             parameters = compiled

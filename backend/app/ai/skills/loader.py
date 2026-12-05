@@ -218,12 +218,18 @@ class SkillDirectoryLoader:
                 raise ValueError(
                     f"skill.yaml handoffs.{reason} missing required fields: {', '.join(missing)}"
                 )
+            raw_carrier = self._text(raw_policy.get("carrier")) or "target"
+            if raw_carrier not in {"target", "source"}:
+                raise ValueError(
+                    f"skill.yaml handoffs.{reason}.carrier must be 'target' or 'source', got {raw_carrier!r}"
+                )
             policies[reason] = SkillHandoffPolicy(
                 reason_code=reason,
                 target_skill=values["target_skill"],
                 required_draft_type=values["required_draft_type"],
                 resume_skill=values["resume_skill"],
                 state_schema=values["state_schema"],
+                carrier=raw_carrier,  # type: ignore[arg-type]
             )
         return policies
 

@@ -899,7 +899,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             )
             self.assertEqual(
                 tools["inventory.create_operation_draft"]["input_schema"]["properties"]["draft"]["required"],
-                ["draftType", "schemaVersion", "operations"],
+                ["operations"],
             )
 
         def test_ai_quality_metrics_endpoint_aggregates_family_scoped_run_diagnostics(self) -> None:

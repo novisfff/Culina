@@ -51,6 +51,9 @@ class ToolDefinition:
     output_types: list[str] = field(default_factory=list)
     draft_types: list[str] = field(default_factory=list)
     concurrency_mode: ToolConcurrencyMode = "serial_stateful"
+    expose_continuation: bool = False
+    continuation_state_schemas: tuple[str, ...] = ()
+    allow_strict_mode: bool = True
 
 
 @dataclass(slots=True)

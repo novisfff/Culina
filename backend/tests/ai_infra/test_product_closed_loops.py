@@ -302,8 +302,6 @@ class RecipeShortageShoppingProvider(BaseChatProvider):
                     "ingredientId": ingredient["id"],
                     "title": ingredient["name"],
                     "reason": "菜谱缺料",
-                    "sourceMeals": [],
-                    "alreadyPending": False,
                 }
                 if shortage["shortageType"] == "presence":
                     item.update(
@@ -1242,25 +1240,29 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             db.flush()
             executor = self._inventory_intake_executor(db)
 
-            with self.assertRaisesRegex(ValueError, "inventory_analysis"):
-                executor.call(
-                    "shopping.create_draft",
-                    {
-                        "draft": {
-                            "draftType": "shopping_list",
-                            "schemaVersion": "shopping_list_operation.v1",
-                            "operations": [
-                                {
-                                    "action": "set_done",
-                                    "targetId": item.id,
-                                    "expectedRowVersion": int(item.row_version),
-                                    "payload": {"done": True},
-                                }
-                                for item in (first, second)
-                            ],
+            bad_payload = {
+                "draft": {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "action": "set_done",
+                            "targetId": item.id,
+                            "expectedRowVersion": int(item.row_version),
+                            "payload": {"done": True},
                         }
-                    },
-                )
+                        for item in (first, second)
+                    ],
+                }
+            }
+            # PR 3 schema gate rejects done=True early before handler execution...
+            with self.assertRaisesRegex(ValueError, "must be one of: False, None"):
+                executor.call("shopping.create_draft", bad_payload)
+            # ...and the handler itself keeps defense-in-depth rejection pointing to inventory_analysis.
+            from app.ai.tools.catalog.shopping import shopping_list_create_draft
+
+            with self.assertRaisesRegex(ValueError, "inventory_analysis"):
+                shopping_list_create_draft(executor.context, bad_payload)
 
     def test_new_shopping_completion_rejects_legacy_two_approval_provider(self) -> None:
         with self.SessionLocal() as db:

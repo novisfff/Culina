@@ -303,7 +303,7 @@ class FakeChatProvider(BaseChatProvider):
             if operation == "modify":
                 source_items = artifacts[-1].get("payload", {}).get("items", [])
                 if source_items:
-                    items = [dict(item) for item in source_items]
+                    items = [{k: v for k, v in item.items() if k != "source"} for item in source_items]
                     if len(items) > 1:
                         items[1].update(
                             {
@@ -617,7 +617,7 @@ class FakeChatProvider(BaseChatProvider):
             if operation == "modify" and artifacts:
                 source_items = read_artifact_payload(source_id).get("items") or artifacts[-1].get("payload", {}).get("items", [])
                 if source_items:
-                    items = [dict(item) for item in source_items]
+                    items = [{k: v for k, v in item.items() if k != "source"} for item in source_items]
                     if len(items) > 1:
                         items[1].update({"title": "清淡蔬菜豆腐", "reason": "根据要求换成更适合孩子的清淡餐食", "missingIngredients": ["豆腐", "青菜"]})
             validation = {
@@ -650,7 +650,6 @@ class FakeChatProvider(BaseChatProvider):
                 "draftType": "meal_plan",
                 "schemaVersion": "meal_plan.v1",
                 "items": items,
-                "source": {"days": days, "mealTypes": ["dinner"], "expiringInventoryIds": [item.get("id") for item in inventory.get("items", [])], "modifiedFromDraftId": source_id},
             }
             draft_args = {"draft": draft}
             state_patch = {"activeTask": "meal_plan", "activeDraftType": "meal_plan"}
@@ -1028,8 +1027,6 @@ class FakeChatProvider(BaseChatProvider):
                 "quantity": 2,
                 "unit": "个",
                 "reason": "用于番茄鸡蛋面",
-                "sourceMeals": ["番茄鸡蛋面"],
-                "alreadyPending": False,
             }
         ]
         draft = {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1", "items": items, "sourceDraftId": source_id}
@@ -1295,7 +1292,7 @@ class SequenceChatProvider(BaseChatProvider):
                     },
                     tool_names,
                 )
-            draft = {"draftType": "meal_plan", "schemaVersion": "meal_plan.v1", "items": items, "source": {"days": decision.get("days") or 1, "mealTypes": decision.get("mealTypes") or ["dinner"]}}
+            draft = {"draftType": "meal_plan", "schemaVersion": "meal_plan.v1", "items": items}
             call("meal_plan.create_draft", {"draft": draft})
             return self._result(
                 {
@@ -2709,7 +2706,6 @@ class AIEvalContext:
                     "draftType": "meal_plan",
                     "schemaVersion": "meal_plan.v1",
                     "items": [planned_item],
-                    "source": {"days": 1, "mealTypes": ["dinner"]},
                 }
             }
         elif name == "meal_log.create_draft":

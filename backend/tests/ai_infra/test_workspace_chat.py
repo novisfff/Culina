@@ -277,7 +277,6 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                                             "missingIngredients": ["鸡蛋"],
                                         }
                                     ],
-                                    "source": {"days": 1, "mealTypes": ["dinner"]},
                                 }
                             },
                         )

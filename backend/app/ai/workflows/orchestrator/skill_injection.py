@@ -305,10 +305,19 @@ class SkillInjectionManager:
             raise ValueError("continuation must match exactly one active Skill handoff")
         return matches[0]
 
-    def draft_type_from_tool_output(self, tool_name: str, draft: dict[str, Any], active_skill_keys: list[str]) -> str:
+    def draft_type_from_tool_output(
+        self,
+        tool_name: str,
+        draft: dict[str, Any],
+        active_skill_keys: list[str],
+        *,
+        tool_draft_types: list[str] | tuple[str, ...] | None = None,
+    ) -> str:
         draft_type = str(draft.get("draftType") or draft.get("draft_type") or "").strip()
         if draft_type:
             return draft_type
+        if tool_draft_types and len(tool_draft_types) == 1:
+            return str(tool_draft_types[0])
         candidate_types: set[str] = set()
         for key in self.skill_keys_for_tool(tool_name, active_skill_keys):
             manifest = self.skill_registry.get(key).manifest

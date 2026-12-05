@@ -32,15 +32,30 @@ MEAL_IDEA_INPUT: dict[str, Any] = {
     "additionalProperties": False,
     "required": ["title", "ingredientIds", "reason"],
     "properties": {
-        "title": {"type": "string", "minLength": 1, "maxLength": 120},
+        "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "建议菜名或餐食创意标题。",
+        },
         "ingredientIds": {
             "type": "array",
             "minItems": 1,
             "maxItems": 30,
+            "description": "该创意用到的当前家庭真实食材 ID 列表（1~30 项，必须传 Ingredient.id，不要传库存批次 ID 或 foodId）。",
             "items": {"type": "string", "minLength": 1, "maxLength": 64},
         },
-        "reason": {"type": "string", "minLength": 1, "maxLength": 500},
-        "preparationSummary": {"type": ["string", "null"], "maxLength": 500},
+        "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "推荐该餐食想法的理由（如消耗哪些现有/临期食材、贴合家庭偏好）。",
+        },
+        "preparationSummary": {
+            "type": ["string", "null"],
+            "maxLength": 500,
+            "description": "可选：简要做法步骤概述，帮助用户判断是否想做。",
+        },
     },
 }
 

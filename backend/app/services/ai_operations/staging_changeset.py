@@ -14,6 +14,7 @@ import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
@@ -37,7 +38,7 @@ from app.models.domain import (
     ShoppingListItem,
 )
 from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1
-from app.services.ai_contracts.drafts import validate_draft_envelope
+from app.services.ai_contracts.drafts import validate_draft_envelope, validate_draft_input_envelope
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.ai_operations.changeset_dag import (
     ALLOWED_DAG_BUNDLE_DRAFT_TYPES,
@@ -592,9 +593,29 @@ def _check_shopping_create_item(
             )
 
 
+def _default_deferred_schema_version(draft_type: str, payload: dict[str, Any]) -> str:
+    if draft_type == "inventory_intake":
+        return "inventory_intake.v1"
+    if draft_type == "inventory_operation":
+        return "inventory_operation.v1"
+    if draft_type == "recipe_cook":
+        return "recipe_cook_operation.v2"
+    if draft_type == "family_memory":
+        return "family_memory.v1"
+    if draft_type in {"shopping_list", "meal_plan"}:
+        return f"{draft_type}_operation.v1" if payload.get("operations") else f"{draft_type}.v1"
+    if draft_type in {"meal_log", "food_profile", "recipe", "ingredient_profile"}:
+        return f"{draft_type}_operation.v1" if payload.get("action") else f"{draft_type}.v1"
+    return f"{draft_type}.v1"
+
+
 def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Canonicalize legacy snake_case FK aliases before strict Pydantic envelope validation."""
+    """Canonicalize legacy snake_case FK aliases and input-only fields before strict Pydantic envelope validation."""
     cloned = copy.deepcopy(payload)
+    if not str(cloned.get("draftType") or "").strip():
+        cloned["draftType"] = draft_type
+    if not str(cloned.get("schemaVersion") or "").strip():
+        cloned["schemaVersion"] = _default_deferred_schema_version(draft_type, cloned)
     if draft_type == "meal_plan":
         def _norm_mp_entry(entry: Any) -> None:
             if not isinstance(entry, dict):
@@ -615,10 +636,38 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
             for op in cloned["operations"]:
                 if isinstance(op, dict) and isinstance(op.get("payload"), dict):
                     _norm_mp_entry(op["payload"])
+    elif draft_type == "shopping_list":
+        _SHOP_ALIAS_MAP = (
+            ("ingredient_id", "ingredientId"),
+            ("food_id", "foodId"),
+            ("quantity_mode", "quantityMode"),
+            ("display_label", "displayLabel"),
+        )
+
+        def _norm_shop_entry(entry: Any) -> None:
+            if not isinstance(entry, dict):
+                return
+            for snake, camel in _SHOP_ALIAS_MAP:
+                if snake in entry:
+                    if camel not in entry or entry[camel] is None:
+                        entry[camel] = entry[snake]
+                    entry.pop(snake, None)
+
+        if isinstance(cloned.get("items"), list):
+            for item in cloned["items"]:
+                _norm_shop_entry(item)
+        if isinstance(cloned.get("operations"), list):
+            for op in cloned["operations"]:
+                if isinstance(op, dict) and isinstance(op.get("payload"), dict):
+                    _norm_shop_entry(op["payload"])
     elif draft_type == "inventory_intake":
         if not str(cloned.get("clientRequestId") or "").strip():
             cloned["clientRequestId"] = create_id("ai-inventory-intake")
         if not str(cloned.get("intakeDateSource") or "").strip():
+            cloned["intakeDateSource"] = "family_today"
+        elif cloned["intakeDateSource"] == "user":
+            cloned["intakeDateSource"] = "user_explicit"
+        elif cloned["intakeDateSource"] == "family_business_date":
             cloned["intakeDateSource"] = "family_today"
         if not isinstance(cloned.get("ignoredItems"), list):
             cloned["ignoredItems"] = []
@@ -632,8 +681,31 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
                     item["sourceLineId"] = item["lineId"]
                 if not str(item.get("sourceText") or "").strip():
                     item["sourceText"] = str(item.get("title") or item["lineId"])
-                if not isinstance(item.get("before"), dict):
-                    item["before"] = {}
+                if isinstance(item.get("packageConversion"), dict):
+                    conv = item["packageConversion"]
+                    conv.pop("sourceUnit", None)
+                    raw_ratio = conv.get("ratio")
+                    if raw_ratio is None or str(raw_ratio).strip() == "":
+                        raw_source = conv.get("sourceQuantity")
+                        raw_target = conv.get("targetQuantity")
+                        if (
+                            raw_source is not None
+                            and str(raw_source).strip() != ""
+                            and raw_target is not None
+                            and str(raw_target).strip() != ""
+                        ):
+                            try:
+                                source_qty = Decimal(str(raw_source))
+                                target_qty = Decimal(str(raw_target))
+                                if (
+                                    source_qty.is_finite()
+                                    and target_qty.is_finite()
+                                    and source_qty > 0
+                                    and target_qty > 0
+                                ):
+                                    conv["ratio"] = format((target_qty / source_qty).normalize(), "f")
+                            except (InvalidOperation, TypeError, ValueError):
+                                pass
     return cloned
 
 
@@ -655,20 +727,25 @@ def run_draft_dry_run(
         diagnostics: list[dict[str, Any]] = []
         canonical_payload = _canonicalize_deferred_payload_aliases(draft_type, payload)
         try:
-            validate_draft_envelope(draft_type, canonical_payload)
-        except ValueError as exc:
-            return DryRunResult(
-                status="error",
-                normalized_payload=copy.deepcopy(canonical_payload),
-                diagnostics=[
-                    _diagnostic(
-                        severity="error",
-                        code="validation_error",
-                        message=str(exc) or "草稿结构校验未通过",
-                        recovery_hint="请修正该项字段结构或取消勾选后再试。",
-                    )
-                ],
-            )
+            validate_draft_input_envelope(draft_type, canonical_payload)
+        except ValueError as input_exc:
+            # Persisted/frontend-edited approval payloads carry output-envelope fields
+            # (e.g. expectedIngredientRowVersion / before) that are valid under the output SSOT.
+            try:
+                validate_draft_envelope(draft_type, canonical_payload)
+            except ValueError:
+                return DryRunResult(
+                    status="error",
+                    normalized_payload=copy.deepcopy(canonical_payload),
+                    diagnostics=[
+                        _diagnostic(
+                            severity="error",
+                            code="validation_error",
+                            message=str(input_exc) or "草稿结构校验未通过",
+                            recovery_hint="请修正该项字段结构或取消勾选后再试。",
+                        )
+                    ],
+                )
         occurrences = extract_payload_refs(draft_type, canonical_payload)
         producers = dict(deferred_producers or {})
         producer_payloads = dict(deferred_producer_payloads or {})

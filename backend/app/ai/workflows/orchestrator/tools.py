@@ -207,15 +207,52 @@ class OrchestratorToolGateway:
         raw_continuation = runtime_payload.get("continuation")
         source_skill_key = None
         try:
-            if isinstance(raw_continuation, dict):
+            if raw_continuation is not None:
+                if not isinstance(raw_continuation, dict):
+                    raise ToolExecutionError(
+                        "continuation 必须是对象",
+                        code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                    )
+                if not runtime_definition.expose_continuation:
+                    raise ToolExecutionError(
+                        f"当前工具 {name} 未声明可用的 continuation handoff，请移除 arguments.continuation 后重试。",
+                        code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                    )
                 source_skill_key = self.injection_manager.continuation_source_skill_key(
                     raw_continuation,
                     self.state.active_skill_keys,
                 )
                 owner_keys = self.injection_manager.skill_keys_for_tool(name, self.state.active_skill_keys)
                 target_skill_key = str(raw_continuation.get("nextSkillKey") or "").strip()
-                if source_skill_key not in owner_keys and target_skill_key not in owner_keys:
-                    raise ValueError("continuation source or target Skill does not own the draft tool")
+                reason_code = str(raw_continuation.get("reasonCode") or "").strip()
+                state_schema = str(raw_continuation.get("stateSchema") or "").strip()
+                source_manifest = self.injection_manager.skill_registry.get(source_skill_key).manifest
+                handoff = source_manifest.handoffs.get(reason_code)
+                if handoff is None:
+                    raise ValueError("continuation does not match an active Skill handoff")
+                if (
+                    runtime_definition.continuation_state_schemas
+                    and state_schema not in runtime_definition.continuation_state_schemas
+                ):
+                    raise ToolExecutionError(
+                        f"当前工具 {name} 仅允许以下 continuation stateSchema：{', '.join(runtime_definition.continuation_state_schemas)}",
+                        code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                    )
+                if handoff.carrier == "source":
+                    if source_skill_key not in owner_keys:
+                        raise ToolExecutionError(
+                            f"continuation handoff ({reason_code}) 必须挂载在源 Skill ({source_skill_key}) 的草稿工具上。",
+                            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                        )
+                else:
+                    tool_draft_types = tuple(execution_definition.draft_types or ())
+                    if target_skill_key not in owner_keys or (
+                        tool_draft_types and handoff.required_draft_type not in tool_draft_types
+                    ):
+                        raise ToolExecutionError(
+                            f"continuation handoff ({reason_code}) 必须挂载在目标 Skill ({target_skill_key}) 对应 {handoff.required_draft_type} 草稿工具上。",
+                            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                        )
             prepared_payload = prepare_tool_payload(
                 payload=runtime_payload,
                 execution_definition=execution_definition,
@@ -294,6 +331,7 @@ class OrchestratorToolGateway:
                 stage_in_changeset=prepared_payload.stage_in_changeset,
                 temp_ref_key=prepared_payload.temp_ref_key,
                 depends_on_refs=prepared_payload.depends_on_refs,
+                tool_draft_types=execution_definition.draft_types,
             )
         if name == "human.request_input" and self.state.human_input_requested_this_call:
             output = repeated_human_input_output()
@@ -332,11 +370,19 @@ class OrchestratorToolGateway:
 
             if has_payload_refs(raw_draft_for_staging):
                 try:
-                    candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
-                        name,
-                        raw_draft_for_staging,
-                        self.state.active_skill_keys,
-                    )
+                    try:
+                        candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                            name,
+                            raw_draft_for_staging,
+                            self.state.active_skill_keys,
+                            tool_draft_types=execution_definition.draft_types,
+                        )
+                    except TypeError:
+                        candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
+                            name,
+                            raw_draft_for_staging,
+                            self.state.active_skill_keys,
+                        )
                 except ValueError:
                     candidate_draft_type = ""
                 tool_allows_type = (
@@ -362,7 +408,7 @@ class OrchestratorToolGateway:
             if deferred_ref_staging and raw_draft_for_staging is not None and deferred_candidate_draft_type:
                 import copy
                 from app.ai.workflows.runner_support.attachments import validate_draft_media_attachments
-                from app.services.ai_contracts.drafts import validate_draft_envelope
+                from app.services.ai_contracts.drafts import validate_draft_input_envelope
                 from app.services.ai_operations.staging_changeset import _canonicalize_deferred_payload_aliases
 
                 expected_draft_type = deferred_candidate_draft_type
@@ -376,7 +422,7 @@ class OrchestratorToolGateway:
                     if not isinstance(inner, dict):
                         raise ValueError("草稿载荷格式不正确")
                     canonical_inner = _canonicalize_deferred_payload_aliases(expected_draft_type, inner)
-                    validate_draft_envelope(expected_draft_type, canonical_inner)
+                    validate_draft_input_envelope(expected_draft_type, canonical_inner)
                     staged_copy = copy.deepcopy(canonical_inner)
                     validate_draft_media_attachments(
                         tool_ctx.db,
@@ -702,6 +748,7 @@ class OrchestratorToolGateway:
             stage_in_changeset=stage_in_changeset,
             temp_ref_key=temp_ref_key,
             depends_on_refs=depends_on_refs,
+            tool_draft_types=definition.draft_types if definition is not None else None,
         )
         if routed_result:
             merged = {**output, **routed_result}

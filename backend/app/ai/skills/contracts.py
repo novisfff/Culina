@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +27,7 @@ class SkillHandoffPolicy:
     required_draft_type: str
     resume_skill: str
     state_schema: str
+    carrier: Literal["target", "source"] = "target"
 
     def to_record(self) -> dict[str, str]:
         return {
@@ -35,6 +36,7 @@ class SkillHandoffPolicy:
             "requiredDraftType": self.required_draft_type,
             "resumeSkill": self.resume_skill,
             "stateSchema": self.state_schema,
+            "carrier": self.carrier,
         }
 
 

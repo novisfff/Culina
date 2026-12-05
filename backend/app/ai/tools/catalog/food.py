@@ -11,7 +11,14 @@ from app.ai.tools.catalog.common import entity_media_map, first_entity_media, re
 from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
-from app.ai.tools.schemas import FOOD_PROFILE_DRAFT_SCHEMA, READ_BY_ID_INPUT, SEARCH_INPUT, draft_input_schema, draft_output_schema
+from app.ai.tools.schemas import (
+    FOOD_PROFILE_DRAFT_INPUT_SCHEMA,
+    FOOD_PROFILE_DRAFT_SCHEMA,
+    READ_BY_ID_INPUT,
+    SEARCH_INPUT,
+    draft_input_schema,
+    draft_output_schema,
+)
 from app.models.domain import Food
 from app.repos.media import get_food_media_map
 from app.services.search.hybrid import hybrid_search
@@ -195,14 +202,19 @@ def food_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, 
 def food_profile_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
     normalized = normalize_food_profile_draft_for_tools(context.db, family_id=context.family_id, payload=raw_draft)
-    food_payload = normalized.get("payload") if normalized.get("action") in {"create", "update"} else normalized
+    action = str(normalized.get("action") or "")
+    food_payload = (
+        normalized.get("payload")
+        if action in {"create", "update"}
+        else (normalized if not action else None)
+    )
     if isinstance(food_payload, dict):
         food_payload["media_ids"] = validate_current_attachment_ids(
             context.db,
             family_id=context.family_id,
             requested_media_ids=food_payload.get("media_ids") or [],
             current_attachments=context.current_message_attachments,
-            existing_entity_type="food" if normalized.get("action") == "update" else None,
+            existing_entity_type="food" if action == "update" else None,
             existing_entity_id=str(normalized.get("targetId") or "") or None,
         )
     return {"draft": normalized, "itemCount": 1}
@@ -238,13 +250,15 @@ def register_food_tools(registry: ToolRegistry) -> None:
         name="food_profile.create_draft",
         display_name="食物资料确认表单",
         description=(
-            "生成食物资料草稿，不写入业务表。创建食物资料时必须提供 name、type、category；"
+            "生成食物资料可编辑草稿，不直接写入业务表。创建食物资料时必须提供 name、type、category（可平铺在顶层或放在 action='create' 的 payload 内）；"
             "用户原话可推断时必须填入，例如“盒装牛奶，类型是即食，适合早餐”应填 name=盒装牛奶、type=readyMade、category=饮品、suitable_meal_types=[breakfast]。"
-            "确实缺少名称或类型时不要调用本工具，改用 human.request_input。"
+            "更新资料填 action='update'+targetId+expectedRowVersion+payload；切换收藏填 action='set_favorite'+targetId+payload={favorite}。"
+            "确实缺少名称或类型时不要调用本工具，改用 human.request_input；draftType/schemaVersion 可省略。"
         ),
         side_effect="draft",
         handler=food_profile_create_draft,
-        input_schema=draft_input_schema(FOOD_PROFILE_DRAFT_SCHEMA, include_intent_evidence=True),
+        input_schema=draft_input_schema(FOOD_PROFILE_DRAFT_INPUT_SCHEMA, include_intent_evidence=True),
         output_schema=draft_output_schema(FOOD_PROFILE_DRAFT_SCHEMA),
         draft_types=["food_profile"],
+        allow_strict_mode=False,
     )

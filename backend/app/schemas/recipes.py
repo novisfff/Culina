@@ -17,6 +17,11 @@ class RecipeIngredientIn(BaseModel):
     unit: str = ""
     note: str = ""
 
+    @field_validator("unit", mode="before")
+    @classmethod
+    def _coerce_null_unit(cls, value: object) -> object:
+        return "" if value is None else value
+
 
 class RecipeIngredientOut(RecipeIngredientIn):
     id: str

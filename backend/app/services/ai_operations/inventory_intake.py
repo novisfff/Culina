@@ -54,6 +54,10 @@ INTAKE_DATE_SOURCES = {
     "family_today",
     "historical",
 }
+_INTAKE_DATE_SOURCE_ALIASES = {
+    "user": "user_explicit",
+    "family_business_date": "family_today",
+}
 
 VALID_ACTIONS_BY_SOURCE = {
     "shopping_item": {"stock_and_fulfill", "fulfill_without_stock", "skip"},
@@ -105,6 +109,8 @@ def _decimal(value: Any, *, label: str, required: bool = False) -> Decimal | Non
         parsed = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError(f"{label}格式不正确") from exc
+    if not parsed.is_finite():
+        raise ValueError(f"{label}格式不正确")
     if parsed <= 0:
         raise ValueError(f"{label}必须大于 0")
     return parsed
@@ -148,19 +154,39 @@ def _canonical_actual(
     if conversion is not None:
         if not isinstance(conversion, dict):
             raise ValueError("包装换算格式不正确")
-        ratio = _decimal(conversion.get("ratio"), label="包装换算倍率", required=require_complete)
+        raw_ratio = conversion.get("ratio")
+        source_qty = _decimal(conversion.get("sourceQuantity"), label="包装换算源数量")
+        target_qty = _decimal(conversion.get("targetQuantity"), label="包装换算目标数量")
+        has_rational_pair = source_qty is not None and target_qty is not None
+        derived_ratio = (target_qty / source_qty) if has_rational_pair else None
+        raw_ratio_missing = raw_ratio is None or str(raw_ratio).strip() == ""
+        if raw_ratio_missing and derived_ratio is not None:
+            raw_ratio = derived_ratio
+        ratio = _decimal(raw_ratio, label="包装换算倍率", required=require_complete)
+        use_rational_pair = (
+            has_rational_pair
+            and derived_ratio is not None
+            and (raw_ratio_missing or (ratio is not None and ratio == derived_ratio))
+        )
         target_unit = str(conversion.get("targetUnit") or "").strip() or None
         evidence = str(conversion.get("evidence") or "").strip() or None
         if require_complete and (not target_unit or not evidence):
             raise ValueError("包装换算必须提供目标单位和小票或用户证据")
-        if entered_quantity is not None and ratio is not None:
-            actual_quantity = entered_quantity * ratio
+        if entered_quantity is not None:
+            if use_rational_pair and source_qty is not None and target_qty is not None:
+                # Multiply before dividing so rational pairs (e.g. 3 * 10 / 3) stay exact.
+                actual_quantity = (entered_quantity * target_qty) / source_qty
+            elif ratio is not None:
+                actual_quantity = entered_quantity * ratio
         actual_unit = target_unit
         normalized_conversion = {
             "ratio": _decimal_text(ratio),
             "targetUnit": target_unit,
             "evidence": evidence,
         }
+        if use_rational_pair:
+            normalized_conversion["sourceQuantity"] = _decimal_text(source_qty)
+            normalized_conversion["targetQuantity"] = _decimal_text(target_qty)
     if require_complete and not actual_unit:
         raise ValueError("实际入库单位不能为空")
     return _decimal_text(actual_quantity), actual_unit, normalized_conversion
@@ -371,15 +397,23 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
     payload = context.payload
     if not isinstance(payload, dict):
         raise ValueError("入库草稿格式不正确")
-    if str(payload.get("draftType") or "") != "inventory_intake":
+    raw_draft_type = str(payload.get("draftType") or "").strip()
+    if raw_draft_type and raw_draft_type != "inventory_intake":
         raise ValueError("入库草稿类型不正确")
-    if str(payload.get("schemaVersion") or "") != "inventory_intake.v1":
+    raw_schema_version = str(payload.get("schemaVersion") or "").strip()
+    if raw_schema_version and raw_schema_version != "inventory_intake.v1":
         raise ValueError("入库草稿版本不正确")
+    if context.phase == "approval":
+        if raw_draft_type != "inventory_intake":
+            raise ValueError("入库草稿类型不正确")
+        if raw_schema_version != "inventory_intake.v1":
+            raise ValueError("入库草稿版本不正确")
 
     source_type = str(payload.get("sourceType") or "").strip()
     if source_type not in SOURCE_TYPES:
         raise ValueError("入库来源类型不正确")
-    intake_date_source = str(payload.get("intakeDateSource") or "").strip()
+    raw_intake_date_source = str(payload.get("intakeDateSource") or "").strip()
+    intake_date_source = _INTAKE_DATE_SOURCE_ALIASES.get(raw_intake_date_source, raw_intake_date_source)
     if intake_date_source not in INTAKE_DATE_SOURCES:
         raise ValueError("入库日期来源不正确")
     try:
@@ -391,8 +425,12 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
     if source_reference is not None and not isinstance(source_reference, dict):
         raise ValueError("入库来源引用格式不正确")
 
-    items = payload.get("items")
-    if not isinstance(items, list):
+    raw_items = payload.get("items")
+    if raw_items is None:
+        items: list[Any] = []
+    elif isinstance(raw_items, list):
+        items = raw_items
+    else:
         raise ValueError("入库草稿项目格式不正确")
     ignored_items = _normalize_ignored_items(payload.get("ignoredItems"))
     if not items and not ignored_items:

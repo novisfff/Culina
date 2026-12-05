@@ -13,7 +13,14 @@ from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.draft_validation import normalize_meal_log_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
-from app.ai.tools.schemas import MEAL_LOG_DRAFT_SCHEMA, READ_BY_ID_INPUT, SEARCH_INPUT, draft_input_schema, draft_output_schema
+from app.ai.tools.schemas import (
+    MEAL_LOG_DRAFT_INPUT_SCHEMA,
+    MEAL_LOG_DRAFT_SCHEMA,
+    READ_BY_ID_INPUT,
+    SEARCH_INPUT,
+    draft_input_schema,
+    draft_output_schema,
+)
 from app.models.domain import Food, MealLog, MealLogFood
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.serializers import serialize_meal_log
@@ -220,10 +227,11 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
         user_id=context.user_id,
         payload=raw_draft,
     )
+    action = str(normalized.get("action") or "")
     meal_payload = (
         normalized.get("payload")
-        if normalized.get("action") in {"create", "update_details"}
-        else normalized
+        if action in {"create", "update_details"}
+        else (normalized if not action else None)
     )
     if isinstance(meal_payload, dict):
         meal_payload["mediaIds"] = validate_current_attachment_ids(
@@ -231,7 +239,7 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
             family_id=context.family_id,
             requested_media_ids=meal_payload.get("mediaIds") or [],
             current_attachments=context.current_message_attachments,
-            existing_entity_type="meal_log" if normalized.get("action") == "update_details" else None,
+            existing_entity_type="meal_log" if action == "update_details" else None,
             existing_entity_id=str(normalized.get("targetId") or "") or None,
         )
     item_count = len(normalized.get("foods") or [])
@@ -271,8 +279,8 @@ def register_meal_log_tools(registry: ToolRegistry) -> None:
                 },
                 "dateFrom": {"type": ["string", "null"], "minLength": 10, "maxLength": 10, "description": "可选：起始日期 YYYY-MM-DD。"},
                 "dateTo": {"type": ["string", "null"], "minLength": 10, "maxLength": 10, "description": "可选：结束日期 YYYY-MM-DD。"},
-                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
-                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000},
+                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100, "description": "可选：最多返回条数（1~100，默认 8）。"},
+                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000, "description": "可选：分页偏移量（默认 0）。"},
             },
         },
         output_schema=MEAL_LOG_LIST_OUTPUT,
@@ -283,10 +291,17 @@ def register_meal_log_tools(registry: ToolRegistry) -> None:
         registry,
         name="meal_log.create_draft",
         display_name="餐食记录确认表单",
-        description="生成餐食记录草稿，不写入业务表。",
+        description=(
+            "生成餐食记录可编辑草稿，不直接写入业务表。"
+            "记录新的一餐填 date、mealType 与 foods（每项仅 foodId 必填，可放顶层或 action='create' 的 payload 内）；"
+            "修改备注/评分/菜品组成填 action（update_details/rate_food/update_composition）、targetId、expectedRowVersion 与 payload。"
+            "若要按菜谱做菜并扣减食材库存，请改用 recipe.create_cook_draft。"
+            "foodId 必须来自当前家庭真实检索结果或 `$ref:`，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=meal_log_create_draft,
-        input_schema=draft_input_schema(MEAL_LOG_DRAFT_SCHEMA, include_intent_evidence=True),
+        input_schema=draft_input_schema(MEAL_LOG_DRAFT_INPUT_SCHEMA, include_intent_evidence=True),
         output_schema=draft_output_schema(MEAL_LOG_DRAFT_SCHEMA),
         draft_types=["meal_log"],
+        allow_strict_mode=False,
     )

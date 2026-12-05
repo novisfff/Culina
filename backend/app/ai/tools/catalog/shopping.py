@@ -11,6 +11,7 @@ from app.ai.tools.draft_validation import normalize_shopping_list_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
     READ_BY_ID_INPUT,
+    SHOPPING_LIST_DRAFT_INPUT_SCHEMA,
     SHOPPING_LIST_DRAFT_SCHEMA,
     draft_input_schema,
     draft_output_schema,
@@ -190,8 +191,8 @@ def register_shopping_tools(registry: ToolRegistry) -> None:
                     "enum": ["pending", "completed", "all", None],
                     "description": "可选：pending=待采购（默认），completed=已完成，all=全部（传 ids 时默认 all）。",
                 },
-                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
-                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000},
+                "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 100, "description": "可选：最多返回条数（1~100，默认 50）。"},
+                "offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 1000, "description": "可选：分页偏移量（默认 0）。"},
             },
         },
         output_schema=SHOPPING_LIST_OUTPUT,
@@ -202,10 +203,16 @@ def register_shopping_tools(registry: ToolRegistry) -> None:
         registry,
         name="shopping.create_draft",
         display_name="购物清单确认表单",
-        description="生成购物清单草稿，不写入业务表。",
+        description=(
+            "生成购物清单可编辑草稿，不直接写入业务表。"
+            "纯新增填 draft.items；修改、删除或恢复未完成（action='set_done' 且 done=false）填 draft.operations（必填 targetId 与 expectedRowVersion）。"
+            "严禁用于标记「已买到/采购入库」（请改用 inventory.create_intake_draft）。"
+            "已有食材或成品食物先通过 catalog.resolve(kind='purchasable') 获取真实 ingredientId/foodId，draftType/schemaVersion 可省略。"
+        ),
         side_effect="draft",
         handler=shopping_list_create_draft,
-        input_schema=draft_input_schema(SHOPPING_LIST_DRAFT_SCHEMA, include_intent_evidence=True),
+        input_schema=draft_input_schema(SHOPPING_LIST_DRAFT_INPUT_SCHEMA, include_intent_evidence=True),
         output_schema=draft_output_schema(SHOPPING_LIST_DRAFT_SCHEMA),
         draft_types=["shopping_list"],
+        allow_strict_mode=False,
     )
