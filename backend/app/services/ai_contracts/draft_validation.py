@@ -1380,6 +1380,9 @@ def normalize_food_profile_draft_for_tools(
         "notes",
         "routine_note",
         "favorite",
+        "default_unit",
+        "default_storage",
+        "unit_conversions",
         "media_ids",
         "mediaIds",
     ):

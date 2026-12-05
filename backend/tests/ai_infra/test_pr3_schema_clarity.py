@@ -1290,3 +1290,230 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                 (state.quality_summary.get("runMetrics") or {}).get("continuationRejectedCount", 0),
                 1,
             )
+
+    def test_round2_audit_fixes_intake_ratio_edit_deferred_conversion_and_food_nulls(self) -> None:
+        from app.services.ai_operations.inventory_intake import normalize_inventory_intake_draft
+        from app.services.ai_operations.registry_types import DraftNormalizeContext
+        from app.services.ai_operations.staging_changeset import run_draft_dry_run
+
+        with self.SessionLocal() as db:
+            egg = self._add_egg_ingredient(db)
+            milk = Food(
+                id="food-milk-r2",
+                family_id=self.family.id,
+                name="盒装牛奶",
+                type=FoodType.PACKAGED.value,
+                category="饮品",
+                default_unit="盒",
+                default_storage="冷藏",
+                unit_conversions=[{"unit": "箱", "to_base": 6}],
+            )
+            db.add(milk)
+            db.commit()
+
+            # 1) inventory_intake: user editing packageConversion.ratio in approval overrides stale rational pair
+            intake_proposal = normalize_inventory_intake_draft(
+                DraftNormalizeContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-r2-intake",
+                    draft_type="inventory_intake",
+                    payload={
+                        "sourceType": "manual_text",
+                        "intakeDate": "2026-12-05",
+                        "intakeDateSource": "family_today",
+                        "items": [
+                            {
+                                "lineId": "line-1",
+                                "sourceLineId": "src-1",
+                                "sourceText": "3袋鸡蛋（3袋共10个）",
+                                "sourceKind": "direct",
+                                "action": "stock_only",
+                                "title": "鸡蛋",
+                                "targetKind": "exact_ingredient",
+                                "targetId": egg.id,
+                                "enteredQuantity": 3,
+                                "enteredUnit": "袋",
+                                "storageLocation": "冷藏",
+                                "packageConversion": {
+                                    "sourceQuantity": 3,
+                                    "sourceUnit": "袋",
+                                    "targetQuantity": 10,
+                                    "targetUnit": "个",
+                                    "evidence": "3袋共10个",
+                                },
+                            }
+                        ],
+                    },
+                    phase="proposal",
+                )
+            )
+            item0 = intake_proposal["items"][0]
+            self.assertEqual(item0["actualQuantity"], "10")
+            self.assertEqual(item0["packageConversion"]["sourceQuantity"], "3")
+            self.assertEqual(item0["packageConversion"]["targetQuantity"], "10")
+
+            # Untouched approval replay preserves exact rational result ("10")
+            untouched_approval = normalize_inventory_intake_draft(
+                DraftNormalizeContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-r2-intake",
+                    draft_type="inventory_intake",
+                    payload=intake_proposal,
+                    phase="approval",
+                )
+            )
+            self.assertEqual(untouched_approval["items"][0]["actualQuantity"], "10")
+
+            # User edits ratio to "4" while frontend spreads ...current (keeping stale sourceQuantity/targetQuantity)
+            edited_payload = {
+                **intake_proposal,
+                "items": [
+                    {
+                        **item0,
+                        "packageConversion": {
+                            **item0["packageConversion"],
+                            "ratio": "4",
+                        },
+                    }
+                ],
+            }
+            edited_approval = normalize_inventory_intake_draft(
+                DraftNormalizeContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-r2-intake",
+                    draft_type="inventory_intake",
+                    payload=edited_payload,
+                    phase="approval",
+                )
+            )
+            edited_item = edited_approval["items"][0]
+            self.assertEqual(edited_item["actualQuantity"], "12")
+            self.assertEqual(edited_item["packageConversion"]["ratio"], "4")
+            self.assertNotIn("sourceQuantity", edited_item["packageConversion"])
+            self.assertNotIn("targetQuantity", edited_item["packageConversion"])
+
+            # 2) Deferred $ref: inventory_intake with sourceQuantity/sourceUnit/targetQuantity & omitted envelope
+            deferred_intake_input = {
+                "sourceType": "manual_text",
+                "intakeDate": "2026-12-05",
+                "intakeDateSource": "family_today",
+                "items": [
+                    {
+                        "lineId": "line-1",
+                        "sourceLineId": "src-1",
+                        "sourceText": "3袋鸡蛋",
+                        "sourceKind": "direct",
+                        "action": "stock_only",
+                        "title": "新鸡蛋",
+                        "targetKind": "exact_ingredient",
+                        "targetId": "$ref:new_ing",
+                        "enteredQuantity": 3,
+                        "enteredUnit": "袋",
+                        "storageLocation": "冷藏",
+                        "packageConversion": {
+                            "sourceQuantity": 3,
+                            "sourceUnit": "袋",
+                            "targetQuantity": 10,
+                            "targetUnit": "个",
+                            "evidence": "3袋共10个",
+                        },
+                    }
+                ],
+            }
+            staged_dry_run = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-r2-deferred",
+                draft_type="inventory_intake",
+                payload=deferred_intake_input,
+                allow_deferred_refs=True,
+                deferred_producers={"new_ing": "ingredient_profile"},
+            )
+            self.assertEqual(staged_dry_run.status, "valid", staged_dry_run.diagnostics)
+            norm_staged = staged_dry_run.normalized_payload
+            self.assertEqual(norm_staged["draftType"], "inventory_intake")
+            self.assertEqual(norm_staged["schemaVersion"], "inventory_intake.v1")
+            staged_conv = norm_staged["items"][0]["packageConversion"]
+            self.assertNotIn("sourceUnit", staged_conv)
+            self.assertTrue(staged_conv["ratio"].startswith("3.333"))
+
+            # Frontend approval submission materializes output SSOT fields (before / expectedIngredientRowVersion / summary)
+            frontend_approval_payload = {
+                **norm_staged,
+                "summary": {},
+                "items": [
+                    {
+                        **norm_staged["items"][0],
+                        "before": {},
+                        "expectedIngredientRowVersion": None,
+                    }
+                ],
+            }
+            approval_dry_run = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-r2-deferred",
+                draft_type="inventory_intake",
+                payload=frontend_approval_payload,
+                phase="approval",
+                allow_deferred_refs=True,
+                deferred_producers={"new_ing": "ingredient_profile"},
+            )
+            self.assertEqual(approval_dry_run.status, "valid", approval_dry_run.diagnostics)
+
+            # After $ref resolution, approval normalization succeeds cleanly with exact actualQuantity="10"
+            resolved_payload = {
+                **approval_dry_run.normalized_payload,
+                "items": [
+                    {
+                        **approval_dry_run.normalized_payload["items"][0],
+                        "targetId": egg.id,
+                    }
+                ],
+            }
+            resolved_approval = normalize_inventory_intake_draft(
+                DraftNormalizeContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-r2-deferred",
+                    draft_type="inventory_intake",
+                    payload=resolved_payload,
+                    phase="approval",
+                )
+            )
+            self.assertEqual(resolved_approval["items"][0]["actualQuantity"], "10")
+
+            # 3) food_profile update passing null for default_unit/default_storage/unit_conversions preserves existing values
+            executor = self._executor(db)
+            food_update_res = executor.call(
+                "food_profile.create_draft",
+                {
+                    "draft": {
+                        "action": "update",
+                        "targetId": milk.id,
+                        "expectedRowVersion": int(milk.row_version),
+                        "payload": {
+                            "name": "鲜盒装牛奶",
+                            "type": FoodType.PACKAGED.value,
+                            "category": "饮品",
+                            "default_unit": None,
+                            "default_storage": None,
+                            "unit_conversions": None,
+                        },
+                    }
+                },
+            )
+            food_patch = food_update_res["draft"]["payload"]
+            self.assertEqual(food_patch["name"], "鲜盒装牛奶")
+            self.assertNotIn("default_unit", food_patch)
+            self.assertNotIn("default_storage", food_patch)
+            self.assertNotIn("unit_conversions", food_patch)

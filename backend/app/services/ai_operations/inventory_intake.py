@@ -158,15 +158,22 @@ def _canonical_actual(
         source_qty = _decimal(conversion.get("sourceQuantity"), label="包装换算源数量")
         target_qty = _decimal(conversion.get("targetQuantity"), label="包装换算目标数量")
         has_rational_pair = source_qty is not None and target_qty is not None
-        if (raw_ratio is None or str(raw_ratio).strip() == "") and has_rational_pair:
-            raw_ratio = target_qty / source_qty
+        derived_ratio = (target_qty / source_qty) if has_rational_pair else None
+        raw_ratio_missing = raw_ratio is None or str(raw_ratio).strip() == ""
+        if raw_ratio_missing and derived_ratio is not None:
+            raw_ratio = derived_ratio
         ratio = _decimal(raw_ratio, label="包装换算倍率", required=require_complete)
+        use_rational_pair = (
+            has_rational_pair
+            and derived_ratio is not None
+            and (raw_ratio_missing or (ratio is not None and ratio == derived_ratio))
+        )
         target_unit = str(conversion.get("targetUnit") or "").strip() or None
         evidence = str(conversion.get("evidence") or "").strip() or None
         if require_complete and (not target_unit or not evidence):
             raise ValueError("包装换算必须提供目标单位和小票或用户证据")
         if entered_quantity is not None:
-            if has_rational_pair:
+            if use_rational_pair and source_qty is not None and target_qty is not None:
                 # Multiply before dividing so rational pairs (e.g. 3 * 10 / 3) stay exact.
                 actual_quantity = (entered_quantity * target_qty) / source_qty
             elif ratio is not None:
@@ -177,7 +184,7 @@ def _canonical_actual(
             "targetUnit": target_unit,
             "evidence": evidence,
         }
-        if has_rational_pair:
+        if use_rational_pair:
             normalized_conversion["sourceQuantity"] = _decimal_text(source_qty)
             normalized_conversion["targetQuantity"] = _decimal_text(target_qty)
     if require_complete and not actual_unit:
