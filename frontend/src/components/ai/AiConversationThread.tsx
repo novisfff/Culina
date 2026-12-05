@@ -132,15 +132,74 @@ function hasDraftOutcome(message: AiMessage) {
   ));
 }
 
-type MessageTimelineItem =
+export type MessageTimelineItem =
   | { key: string; type: 'process_group'; steps: AiProcessStep[]; plan?: AiPlanProgress }
   | { key: string; type: 'steer_notice'; event: AiRunEvent }
   | { key: string; type: 'cancelled_notice'; event: AiRunEvent }
   | { key: string; type: 'image_group'; images: AiMessageImagePartData[] }
-  | { key: string; type: 'text'; text: string }
+  | { key: string; type: 'text'; partId: string; text: string }
   | { key: string; type: 'part'; part: AiMessage['parts'][number] };
 
-function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineItem[] {
+function isTimelineBoundaryPart(part: AiMessage['parts'][number]): boolean {
+  if (part.type === 'run_activity' && part.activity) {
+    return isSteerRunActivityEvent(part.activity) || isCancelledRunActivityEvent(part.activity);
+  }
+  return (
+    part.type !== 'run_activity'
+    && part.type !== 'reasoning'
+    && part.type !== 'plan_progress'
+    && part.type !== 'text'
+    && part.type !== 'draft'
+  );
+}
+
+function hasFollowingProcessGroupBeforeBoundary(items: MessageTimelineItem[], fromIndex: number): boolean {
+  for (let index = fromIndex + 1; index < items.length; index += 1) {
+    const candidate = items[index];
+    if (candidate.type === 'text') continue;
+    return candidate.type === 'process_group';
+  }
+  return false;
+}
+
+function foldIntermediateNarrationItems(items: MessageTimelineItem[]): MessageTimelineItem[] {
+  const folded: MessageTimelineItem[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    const previous = folded[folded.length - 1];
+    if (
+      item.type === 'text'
+      && previous?.type === 'process_group'
+      && hasFollowingProcessGroupBeforeBoundary(items, index)
+    ) {
+      previous.steps.push({
+        kind: 'narration',
+        key: `narration:${item.partId}`,
+        partId: item.partId,
+        text: item.text,
+      });
+      continue;
+    }
+    if (item.type === 'process_group') {
+      if (previous?.type === 'process_group') {
+        previous.steps.push(...item.steps);
+        if (item.plan) {
+          previous.plan = item.plan;
+        }
+        continue;
+      }
+      folded.push({
+        ...item,
+        steps: [...item.steps],
+      });
+      continue;
+    }
+    folded.push(item);
+  }
+  return folded;
+}
+
+export function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineItem[] {
   // Message parts are already the materialized canonical timeline. Render
   // them in exactly that order. In particular, never infer an anchor for
   // approval/result cards from status or timestamps, and never inject run
@@ -160,8 +219,38 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
     });
   });
 
+  // Track whether a failed activity had the same internal_code succeed later
+  // within the same phase (before the next approval/human-input/card/steer boundary),
+  // even when redundant completed `plan.update` rows are filtered from display.
+  const retriedFailurePartIndices = new Set<number>();
+  const completedCodesInPhase = new Set<string>();
+  for (let partIndex = parts.length - 1; partIndex >= 0; partIndex -= 1) {
+    const part = parts[partIndex];
+    if (isTimelineBoundaryPart(part)) {
+      completedCodesInPhase.clear();
+      continue;
+    }
+    if (part.type !== 'run_activity' || !part.activity) continue;
+    const collapseKey = runActivityCollapseKey(part.activity);
+    const activityState = collapseKey ? activityStateByCollapseKey.get(collapseKey) : undefined;
+    if (activityState && activityState.firstPartIndex !== partIndex) continue;
+    const activity = activityState?.event ?? part.activity;
+    const code = activity.internal_code?.trim() || '';
+    if (!code) continue;
+    if (activity.status === 'completed') {
+      completedCodesInPhase.add(code);
+    } else if (activity.status === 'failed' && completedCodesInPhase.has(code)) {
+      retriedFailurePartIndices.add(partIndex);
+    }
+  }
+
   const durableItems: MessageTimelineItem[] = [];
   parts.forEach((part, partIndex) => {
+    if (part.type === 'draft') {
+      // Draft persistence parts render null; skipping them prevents invisible
+      // parts from splitting adjacent process groups.
+      return;
+    }
     if (part.type === 'run_activity' && part.activity) {
       const collapseKey = runActivityCollapseKey(part.activity);
       const activityState = collapseKey ? activityStateByCollapseKey.get(collapseKey) : undefined;
@@ -192,6 +281,7 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
         event: activity,
         activityKind: runActivityKind(activity),
         label: runActivityEventLabel(activity),
+        ...(retriedFailurePartIndices.has(partIndex) ? { retriedSucceeded: true } : {}),
       };
       const previous = durableItems[durableItems.length - 1];
       if (previous?.type === 'process_group') {
@@ -246,9 +336,11 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
     if (part.type === 'text') {
       const trimmed = (part.text ?? '').trim();
       if (!trimmed) return;
+      const partId = part.id || `text-${partIndex}`;
       durableItems.push({
-        key: `text:${part.id || partIndex}`,
+        key: `text:${partId}`,
         type: 'text',
+        partId,
         text: trimmed,
       });
       return;
@@ -269,7 +361,7 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
     }
     durableItems.push({ key: `part:${part.id || partIndex}`, type: 'part', part });
   });
-  return durableItems;
+  return foldIntermediateNarrationItems(durableItems);
 }
 
 function PlanProgressCard({ plan, isRunActive = false }: { plan: AiPlanProgress; isRunActive?: boolean }) {
@@ -464,10 +556,18 @@ export const MessageBubble = memo(function MessageBubble({
   }, []);
 
   const copyMessageText = async () => {
-    const textContent = displayParts
-      .filter((part) => part.type === 'text')
-      .map((part) => part.text ?? '')
-      .join('\n\n') || message.content || '';
+    const visibleMainTexts = timelineItems
+      .filter((item): item is Extract<MessageTimelineItem, { type: 'text' }> => item.type === 'text')
+      .map((item) => item.text)
+      .filter(Boolean);
+    const textContent = (
+      visibleMainTexts.length > 0
+        ? visibleMainTexts.join('\n\n')
+        : displayParts
+          .filter((part) => part.type === 'text')
+          .map((part) => part.text ?? '')
+          .join('\n\n')
+    ) || message.content || '';
     try {
       await navigator.clipboard.writeText(textContent);
       setMessageCopied(true);
