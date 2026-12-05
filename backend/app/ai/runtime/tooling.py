@@ -12,7 +12,11 @@ from app.ai.runtime.types import ToolCallHandler
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.validation import ToolInputValidationError, json_type_name
 from app.services.ai_contracts.drafts import try_compile_strict_json_schema
-from app.services.ai_operations.changeset_dag import ALLOWED_DAG_BUNDLE_DRAFT_TYPES
+from app.services.ai_operations.changeset_dag import (
+    ALLOWED_DAG_BUNDLE_DRAFT_TYPES,
+    ELIGIBLE_REF_PRODUCER_DRAFT_TYPES,
+    TEMP_REF_KEY_RE,
+)
 
 _CODE_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*\n?(.*?)\n?```$", re.S)
 
@@ -248,23 +252,38 @@ def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[s
                 "arguments.draft; never nest it inside arguments.draft or arguments.draft.payload."
             )
         if any(dt in ALLOWED_DAG_BUNDLE_DRAFT_TYPES for dt in (definition.draft_types or ())):
+            is_ref_producer = any(dt in ELIGIBLE_REF_PRODUCER_DRAFT_TYPES for dt in (definition.draft_types or ()))
             model_properties["stageInChangeset"] = {
                 "type": "boolean",
-                "description": "Set true to stage this draft into the active composite Changeset instead of requesting standalone approval.",
+                "description": "设为 true 将本草稿暂存进当前组合变更篮（Staging Changeset），而不是立即发起独立审批。",
             }
-            model_properties["tempRefKey"] = {
-                "type": ["string", "null"],
-                "description": "Optional temporary output reference key (e.g. 'ing_1', 'recipe_1') for downstream `$ref:<key>` DAG dependencies.",
-            }
+            if is_ref_producer:
+                model_properties["tempRefKey"] = {
+                    "type": ["string", "null"],
+                    "pattern": TEMP_REF_KEY_RE.pattern,
+                    "description": (
+                        "可选：仅用于 action='create' 的新建食材/食物/菜谱草稿，声明临时产出引用键"
+                        "（英文开头，仅字母/数字/_/-，如 'ing_1'、'recipe_1'），供下游草稿用 `$ref:<key>` 引用。"
+                    ),
+                }
             model_properties["dependsOnRefs"] = {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional list of upstream tempRefKey values this draft depends on inside the composite Changeset.",
+                "description": (
+                    "可选：声明本草稿依赖的上游 tempRefKey 列表；配合草稿外键里的 `$ref:<key>`"
+                    "（批量新建食材用 `$ref:<key>.0`，菜谱转食物用 `$ref:<key>.food_id`）使用。"
+                ),
             }
-            description += (
-                " Set arguments.stageInChangeset=true (with optional tempRefKey / dependsOnRefs and `$ref:<key>` foreign keys) "
-                "when assembling a multi-draft composite Changeset before calling changeset.submit."
-            )
+            if is_ref_producer:
+                description += (
+                    " 组合暂存时可传 arguments.stageInChangeset=true（新建草稿可配 tempRefKey / dependsOnRefs 与 `$ref:<key>`），"
+                    "全部暂存后再调用 changeset.submit。"
+                )
+            else:
+                description += (
+                    " 组合暂存时可传 arguments.stageInChangeset=true（可配 dependsOnRefs 与 `$ref:<key>` 引用上游新建草稿），"
+                    "全部暂存后再调用 changeset.submit。"
+                )
         description += " Use arguments.continuation only for a declared typed Skill handoff after user approval."
         parameters = {
             "type": "object",

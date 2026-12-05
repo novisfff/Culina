@@ -161,7 +161,7 @@ def register_changeset_tools(registry: ToolRegistry) -> None:
                     },
                     "payload": {
                         "type": "object",
-                        "description": "更新后的完整草稿 payload（与对应 create_draft 结构一致）",
+                        "description": "更新后的内部草稿对象（即对应 create_draft 的 arguments.draft 内容，不要再包一层 draft 键）",
                     },
                     "selected": {"type": "boolean", "description": "是否默认勾选提交"},
                     "tempRefKey": {"type": ["string", "null"], "description": "可选：更新该项的临时产出引用键"},

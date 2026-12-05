@@ -49,7 +49,10 @@ class OrchestratorRunState:
     preview_event_ids_by_key: dict[str, str] = field(default_factory=dict)
     plan_state: dict[str, Any] | None = None
     active_changeset_id: str | None = None
+    ever_had_active_changeset: bool = False
     active_changeset_summary: dict[str, Any] | None = None
+    has_readable_artifacts: bool = False
+    has_offloaded_tape_entries: bool = False
     staged_draft_ids: list[str] = field(default_factory=list)
     changeset_submitted_this_call: bool = False
     submitted_changeset_approval_id: str | None = None

@@ -116,6 +116,9 @@ class ProgressiveDraftPublisher:
                         if isinstance(draft_payload.get("continuation"), dict)
                         else {}
                     ),
+                    source_tool_call_id=(
+                        str(draft_payload.get("source_tool_call_id") or "").strip() or None
+                    ),
                 ),
                 registered_revert_adapters=self.registered_revert_adapters,
             )

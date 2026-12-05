@@ -4,8 +4,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai.errors import ApprovalRequired
+from app.ai.errors import ApprovalRequired, ToolExecutionError
+from app.ai.observability import error_codes
 from app.ai.tools.base import ToolDefinition
+from app.ai.tools.validation import suggest_property_name
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
 from app.ai.workflows.orchestrator.continuation import normalize_continuation
 from app.ai.workflows.orchestrator.profiles import OrchestratorCapabilityPolicy
@@ -17,6 +19,7 @@ from app.services.ai_auto_execution.intent_evidence import (
 from app.services.ai_auto_execution.policy_types import TrustedResolutionSource
 from app.services.ai_operations.changeset_dag import (
     ALLOWED_DAG_BUNDLE_DRAFT_TYPES,
+    ELIGIBLE_REF_PRODUCER_DRAFT_TYPES,
     has_payload_refs,
     normalize_depends_on_refs,
     validate_temp_ref_key,
@@ -76,6 +79,65 @@ def _reject_nested_intent_evidence(draft: dict[str, Any]) -> None:
                 )
 
 
+def _validate_draft_wrapper_keys(
+    *,
+    payload: dict[str, Any],
+    execution_definition: ToolDefinition,
+    input_properties: dict[str, Any],
+) -> None:
+    draft_types = tuple(execution_definition.draft_types or ())
+    allows_dag = any(dt in ALLOWED_DAG_BUNDLE_DRAFT_TYPES for dt in draft_types)
+    allows_producer_ref = any(dt in ELIGIBLE_REF_PRODUCER_DRAFT_TYPES for dt in draft_types)
+    allowed_wrapper_keys: set[str] = {"draft", "continuation"}
+    if "intentEvidence" in input_properties:
+        allowed_wrapper_keys.add("intentEvidence")
+    if allows_dag:
+        allowed_wrapper_keys.update({"stageInChangeset", "dependsOnRefs"})
+    if allows_producer_ref:
+        allowed_wrapper_keys.add("tempRefKey")
+
+    if not allows_dag:
+        for dag_key in ("stageInChangeset", "tempRefKey", "dependsOnRefs"):
+            if payload.get(dag_key) not in (None, False, []):
+                raise ToolExecutionError(
+                    f"工具 {execution_definition.name} 不支持组合变更篮参数 {dag_key}，请直接发起独立草稿。",
+                    code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                    details={"hint": f"移除顶层参数 {dag_key} 后直接调用 {execution_definition.name}。"},
+                )
+    elif not allows_producer_ref and payload.get("tempRefKey") not in (None, ""):
+        raise ToolExecutionError(
+            f"工具 {execution_definition.name} 不支持 tempRefKey；tempRefKey 只能绑定在新建食材、食物或菜谱草稿上。",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            details={"hint": "移除顶层参数 tempRefKey；如需引用上游新建草稿请使用 dependsOnRefs 和 `$ref:<key>`。"},
+        )
+
+    unknown_keys = [
+        str(key)
+        for key in payload.keys()
+        if str(key) not in allowed_wrapper_keys
+        # Ignore explicitly null/false DAG keys already allowed to be omitted.
+        and not (str(key) in {"stageInChangeset", "tempRefKey", "dependsOnRefs"} and payload.get(key) in (None, False, []))
+        # Ignore explicitly null intentEvidence on draft_then_confirm tools.
+        and not (str(key) == "intentEvidence" and payload.get(key) is None)
+    ]
+    if unknown_keys:
+        issues: list[dict[str, Any]] = []
+        hints: list[str] = []
+        for bad_key in unknown_keys[:5]:
+            if bad_key == "intentEvidence" and "intentEvidence" not in input_properties:
+                hint = f"{execution_definition.name} 是人工确认草稿工具，不需要传 intentEvidence，请移除该字段。"
+            else:
+                suggestion = suggest_property_name(bad_key, sorted(allowed_wrapper_keys), exclude=payload.keys())
+                hint = f"请改用 '{suggestion}'" if suggestion else f"仅允许顶层包装键: {', '.join(sorted(allowed_wrapper_keys))}"
+            issues.append({"path": bad_key, "code": "unknown_field", "hint": hint})
+            hints.append(f"{bad_key}: {hint}")
+        raise ToolExecutionError(
+            f"{execution_definition.name} input contains unsupported top-level keys: {', '.join(unknown_keys)}",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            details={"issues": issues, "hint": "；".join(hints)},
+        )
+
+
 def prepare_tool_payload(
     *,
     payload: dict[str, Any],
@@ -90,17 +152,23 @@ def prepare_tool_payload(
     input_properties = (
         execution_definition.input_schema.get("properties")
         if isinstance(execution_definition.input_schema, dict)
+        and isinstance(execution_definition.input_schema.get("properties"), dict)
         else {}
+    )
+    _validate_draft_wrapper_keys(
+        payload=payload,
+        execution_definition=execution_definition,
+        input_properties=input_properties,
     )
     tool_payload: dict[str, Any] = (
         {"draft": payload["draft"]}
-        if isinstance(input_properties, dict) and "draft" in input_properties
+        if "draft" in input_properties
         else payload["draft"]
     )
     if "intentEvidence" in payload and payload["intentEvidence"] is not None:
         if not isinstance(payload["intentEvidence"], dict):
             raise ValueError("intentEvidence must be an object")
-        if isinstance(tool_payload, dict) and isinstance(input_properties, dict) and "draft" in input_properties:
+        if isinstance(tool_payload, dict) and "draft" in input_properties and "intentEvidence" in input_properties:
             tool_payload["intentEvidence"] = payload["intentEvidence"]
     stage_in_changeset = bool(payload.get("stageInChangeset"))
     temp_ref_key = validate_temp_ref_key(payload.get("tempRefKey"))
@@ -108,6 +176,17 @@ def prepare_tool_payload(
     if temp_ref_key or depends_on_refs:
         stage_in_changeset = True
     raw_continuation = payload.get("continuation")
+    if raw_continuation is not None and (
+        stage_in_changeset
+        or temp_ref_key is not None
+        or bool(depends_on_refs)
+        or has_payload_refs(payload["draft"])
+    ):
+        raise ToolExecutionError(
+            "continuation 不能与组合变更篮参数（stageInChangeset / tempRefKey / dependsOnRefs / $ref:）同时使用。",
+            code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            details={"hint": "组合暂存多个草稿时请去掉 continuation；单草稿审批后续跑时请去掉暂存参数与 $ref:。"},
+        )
     if raw_continuation is None:
         return PreparedToolPayload(
             payload=tool_payload,
@@ -232,6 +311,8 @@ def capture_draft_output(
                 depends_on_refs=depends_on_refs,
             )
             state.active_changeset_id = str(staged_receipt["changesetId"])
+            state.ever_had_active_changeset = True
+            state.has_readable_artifacts = True
             item_draft_id = str(staged_receipt["itemDraftId"])
             if item_draft_id not in state.staged_draft_ids:
                 state.staged_draft_ids.append(item_draft_id)
@@ -293,6 +374,7 @@ def capture_draft_output(
             state.published_drafts_by_key[draft_key] = published
         if published:
             draft_record.update(published)
+            state.has_readable_artifacts = True
         state.draft_outputs.append(draft_record)
         route_status = str(draft_record.get("route_status") or "")
         route_outcome = draft_record.get("route_outcome")

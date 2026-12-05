@@ -2199,7 +2199,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     "kitchen.read_planning_snapshot",
                     "plan.update",
                     "skill.inject",
-                    "workspace.read_tape_entry",
                 ],
             )
             self.assertEqual(provider.skill_inject_enums_by_call[0], sorted(MAIN_WORKSPACE_ALLOWED_SKILL_KEYS))
@@ -4343,7 +4342,14 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     user_id=self.user.id,
                     conversation_id="conversation-catalog-policy",
                     run_id="run-catalog-policy",
-                    conversation=[{"id": "message-1", "role": "user", "content": "库存怎么样", "artifacts": []}],
+                    conversation=[
+                        {
+                            "id": "message-1",
+                            "role": "user",
+                            "content": "库存怎么样",
+                            "artifacts": [{"sourceDraftId": "ai_draft-prev"}],
+                        }
+                    ],
                     current_message="库存怎么样",
                     tool_executor=ToolExecutor(
                         build_workspace_tool_registry(),

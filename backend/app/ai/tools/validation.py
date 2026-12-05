@@ -344,19 +344,86 @@ def describe_schema_shape(schema: Any, *, depth: int = 2) -> str:
     return text if len(text) <= _MAX_SHAPE_CHARS else f"{text[: _MAX_SHAPE_CHARS - 1]}…"
 
 
+_PATH_TOKEN_RE = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+
+
+def _resolve_schema_path(
+    schema: dict[str, Any],
+    path: str,
+) -> tuple[str, dict[str, Any] | None, str, dict[str, Any] | None]:
+    """Walk `schema` along a dotted/indexed `path`, returning `(canonical, node, parent_canonical, parent_node)`."""
+    if not path:
+        return "(root)", schema, "", None
+    tokens = list(_PATH_TOKEN_RE.finditer(path))
+    if not tokens:
+        return "(root)", schema, "", None
+    current: dict[str, Any] | None = schema
+    parent: dict[str, Any] | None = None
+    canonical_parts: list[str] = []
+    parent_canonical = "(root)"
+    for match in tokens:
+        prop_name = match.group(1)
+        is_index = match.group(2) is not None
+        parent = current
+        parent_canonical = "".join(canonical_parts) or "(root)"
+        if not isinstance(current, dict):
+            current = None
+            if prop_name is not None:
+                canonical_parts.append(f".{prop_name}" if canonical_parts else prop_name)
+            elif is_index:
+                canonical_parts.append("[]")
+            break
+        if prop_name is not None:
+            canonical_parts.append(f".{prop_name}" if canonical_parts else prop_name)
+            props = current.get("properties")
+            if isinstance(props, dict) and isinstance(props.get(prop_name), dict):
+                current = props[prop_name]
+            else:
+                current = None
+        elif is_index:
+            canonical_parts.append("[]")
+            items = current.get("items")
+            current = items if isinstance(items, dict) else None
+    canonical = "".join(canonical_parts) or "(root)"
+    return canonical, current, parent_canonical, parent
+
+
 def expected_shape_for_issues(schema: Any, issues: list[ValidationIssue]) -> dict[str, str]:
-    """Compact expected shapes for the top-level fields touched by `issues`."""
+    """Compact expected shapes targeted at the schema nodes touched by `issues`."""
     if not isinstance(schema, dict):
         return {}
     properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
     shapes: dict[str, str] = {}
     for issue in issues:
-        top = re.split(r"[.\[]", issue.path, maxsplit=1)[0] if issue.path else ""
-        if top and isinstance(properties.get(top), dict):
-            shapes.setdefault(top, describe_schema_shape(properties[top], depth=2))
-        elif "(root)" not in shapes:
-            shapes["(root)"] = describe_schema_shape(schema, depth=1)
-        if len(shapes) >= 3:
+        if not issue.path:
+            shapes.setdefault("(root)", describe_schema_shape(schema, depth=1))
+        elif "." not in issue.path and "[" not in issue.path:
+            if isinstance(properties.get(issue.path), dict):
+                shapes.setdefault(issue.path, describe_schema_shape(properties[issue.path], depth=2))
+            else:
+                shapes.setdefault("(root)", describe_schema_shape(schema, depth=1))
+        else:
+            canonical, target_node, parent_canonical, parent_node = _resolve_schema_path(schema, issue.path)
+            if isinstance(target_node, dict):
+                shapes.setdefault(canonical, describe_schema_shape(target_node, depth=2))
+                if (
+                    len(shapes) < 4
+                    and isinstance(parent_node, dict)
+                    and parent_canonical
+                    and parent_canonical != "(root)"
+                    and parent_canonical != canonical
+                    and not isinstance(target_node.get("properties"), dict)
+                ):
+                    shapes.setdefault(parent_canonical, describe_schema_shape(parent_node, depth=1))
+            elif isinstance(parent_node, dict):
+                shapes.setdefault(parent_canonical, describe_schema_shape(parent_node, depth=2))
+            else:
+                top = re.split(r"[.\[]", issue.path, maxsplit=1)[0]
+                if top and isinstance(properties.get(top), dict):
+                    shapes.setdefault(top, describe_schema_shape(properties[top], depth=2))
+                else:
+                    shapes.setdefault("(root)", describe_schema_shape(schema, depth=1))
+        if len(shapes) >= 4:
             break
     return shapes
 

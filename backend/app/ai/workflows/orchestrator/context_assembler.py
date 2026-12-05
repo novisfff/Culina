@@ -116,6 +116,9 @@ def _with_compact_ui_action_schema(definition: ToolDefinition) -> ToolDefinition
     )
 
 
+_CHANGESET_TOOL_NAMES = frozenset({"changeset.update_item", "changeset.remove_item", "changeset.submit"})
+
+
 def visible_tools(
     definitions: list[ToolDefinition],
     *,
@@ -126,7 +129,8 @@ def visible_tools(
 
     Unlike the deleted `tool_schemas.py`, `skill.inject` never mutates `maxItems`
     or disappears mid-run, preserving KV prefix cache stability across steps.
-    Skill budget caps are enforced at call time in `execute_skill_injection`.
+    Conditional tools (`workspace.read_tape_entry`, `workspace.read_artifact`,
+    `changeset.*`) use monotonic flags so they transition at most once per run.
     """
     allowed_skill_keys = sorted(
         key
@@ -134,8 +138,15 @@ def visible_tools(
         if state.capability_policy.allows_skill(key)
     )
     static_max_skills = max(1, int(state.base_budget_config.max_business_skills_per_run or 1))
+    allow_changeset_tools = state.active_changeset_id is not None or state.ever_had_active_changeset
     resolved: list[ToolDefinition] = []
     for definition in definitions:
+        if definition.name == "workspace.read_tape_entry" and not state.has_offloaded_tape_entries:
+            continue
+        if definition.name in _CHANGESET_TOOL_NAMES and not allow_changeset_tools:
+            continue
+        if definition.name == "workspace.read_artifact" and not state.has_readable_artifacts:
+            continue
         if definition.name == "ui.propose_actions" and state.profile_key == "recipe_cook_page":
             resolved.append(_with_compact_ui_action_schema(definition))
         elif definition.name == "skill.inject":

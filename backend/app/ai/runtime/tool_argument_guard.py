@@ -31,6 +31,17 @@ ARGUMENT_FAILURE_CODES = frozenset(
         error_codes.TOOL_INPUT_VALIDATION_FAILED,
         error_codes.TOOL_ARGUMENTS_INVALID_JSON,
         error_codes.SCRIPT_INPUT_VALIDATION_FAILED,
+        "invalid_tool_payload",
+        "recipe_unresolved_ingredients",
+        "invalid_continuation",
+        "invalid_continuation_state",
+        "unknown_continuation_source_skill",
+        "unknown_continuation_reason",
+        "continuation_target_mismatch",
+        "continuation_resume_skill_mismatch",
+        "continuation_draft_type_mismatch",
+        "continuation_state_schema_mismatch",
+        "continuation_skill_not_allowed",
         "cross_family_reference",
         "family_scope_violation",
         "invalid_entity_id",
@@ -129,15 +140,39 @@ class ToolArgumentCircuitBreaker:
         }
 
 
+def _looks_like_eof_truncation(parse_error: str) -> bool:
+    lowered = parse_error.lower()
+    if "unterminated" in lowered or "expecting value" in lowered:
+        return True
+    marker = " of "
+    if "(char " in lowered and marker in lowered:
+        try:
+            tail = lowered.split("(char ", 1)[1].split(")", 1)[0]
+            pos_str, total_str = tail.split(marker, 1)
+            pos = int(pos_str.strip())
+            total = int(total_str.strip())
+            if total > 0 and pos >= total - 2:
+                return True
+        except ValueError:
+            return False
+    return False
+
+
 def invalid_arguments_output(tool_name: str, parse_error: str) -> dict[str, Any]:
+    hint = (
+        "Send the tool arguments as one complete JSON object, e.g. {\"field\": [...]}. "
+        "Do not wrap it in quotes or markdown, and do not append extra objects after it."
+    )
+    if _looks_like_eof_truncation(parse_error):
+        hint = (
+            "The JSON arguments appear truncated before closing (likely hit output token limit). "
+            "Keep descriptions/notes concise, omit optional empty fields, or split large batches into fewer items."
+        )
     return {
         "status": "failed",
         "code": error_codes.TOOL_ARGUMENTS_INVALID_JSON,
         "tool": tool_name,
         "error": f"{tool_name} arguments are not a valid JSON object: {parse_error}",
-        "hint": (
-            "Send the tool arguments as one complete JSON object, e.g. {\"field\": [...]}. "
-            "Do not wrap it in quotes or markdown, and do not append extra objects after it."
-        ),
+        "hint": hint,
         "recoverable": True,
     }

@@ -1285,10 +1285,78 @@ class StagingChangesetService:
             seq=seq,
             draft_type=None,
         )
+        removed_ref_key = target.temp_ref_key
         target.status = DRAFT_CANCELLED
         target.selected_for_commit = False
         target.updated_by = user_id
         remaining = [d for d in drafts if d.id != target.id]
+        if remaining and (
+            removed_ref_key
+            or any(
+                bool(d.depends_on_refs)
+                or (isinstance(d.payload, dict) and has_payload_refs(d.payload))
+                for d in remaining
+            )
+        ):
+            remaining_producers = {
+                d.temp_ref_key: d.draft_type
+                for d in remaining
+                if d.temp_ref_key and is_create_producer_draft(d.draft_type, d.payload)
+            }
+            remaining_producer_payloads = {
+                d.temp_ref_key: d.payload
+                for d in remaining
+                if d.temp_ref_key
+                and isinstance(d.payload, dict)
+                and is_create_producer_draft(d.draft_type, d.payload)
+            }
+            for item in remaining:
+                item_depends = list(item.depends_on_refs or [])
+                has_refs = isinstance(item.payload, dict) and has_payload_refs(item.payload)
+                if not item_depends and not has_refs:
+                    continue
+                if removed_ref_key and removed_ref_key not in item_depends and not has_refs:
+                    continue
+                other_producers = {
+                    k: v for k, v in remaining_producers.items() if k != item.temp_ref_key
+                }
+                other_producer_payloads = {
+                    k: v for k, v in remaining_producer_payloads.items() if k != item.temp_ref_key
+                }
+                dry_run = run_draft_dry_run(
+                    db,
+                    family_id=family_id,
+                    user_id=user_id,
+                    conversation_id=item.conversation_id,
+                    draft_type=item.draft_type,
+                    payload=dict(item.payload) if isinstance(item.payload, dict) else {},
+                    phase="proposal",
+                    locked=False,
+                    allow_deferred_refs=True,
+                    deferred_producers=other_producers,
+                    deferred_producer_payloads=other_producer_payloads,
+                )
+                extra_diagnostics: list[dict[str, Any]] = []
+                for dep_key in item_depends:
+                    if dep_key not in other_producers:
+                        extra_diagnostics.append(
+                            _diagnostic(
+                                severity="error",
+                                code="missing_ref",
+                                message=f"前置依赖 tempRefKey「{dep_key}」已被移除，请更新或移除当前草稿项。",
+                                recovery_hint=f"重新暂存 tempRefKey=\"{dep_key}\" 或调用 changeset.update_item 更新当前项。",
+                            )
+                        )
+                all_diagnostics = [*dry_run.diagnostics, *extra_diagnostics]
+                next_status = (
+                    "error"
+                    if any(d.get("severity") == "error" for d in all_diagnostics)
+                    else ("warning" if any(d.get("severity") == "warning" for d in all_diagnostics) else "valid")
+                )
+                item.dry_run_status = next_status
+                item.dry_run_diagnostics = jsonable_encoder(all_diagnostics)
+                item.validation_errors = [d for d in all_diagnostics if d.get("severity") == "error"]
+                item.updated_by = user_id
         changeset.version = int(changeset.version or 1) + 1
         changeset.title, changeset.summary = _changeset_summary(remaining, bundle_kind=changeset.bundle_kind)
         changeset.updated_by = user_id

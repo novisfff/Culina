@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
@@ -50,7 +51,10 @@ def workspace_read_artifact(context: ToolContext, payload: dict[str, Any]) -> di
         if draft is not None:
             return {"artifact": _serialize_draft_artifact(draft)}
         if kind == "draft":
-            raise ValueError("草稿不存在或不属于当前会话")
+            raise ToolExecutionError(
+                "草稿不存在或不属于当前会话（请传持久化的 sourceDraftId，不要传 in_run:* 或业务实体 ID）",
+                code="unknown_entity_id",
+            )
 
     approval = context.db.scalar(
         select(AIApprovalRequest).where(
@@ -61,7 +65,10 @@ def workspace_read_artifact(context: ToolContext, payload: dict[str, Any]) -> di
     )
     if approval is not None:
         return {"artifact": _serialize_approval_artifact(approval)}
-    raise ValueError("artifact 不存在或不属于当前会话")
+    raise ToolExecutionError(
+        "artifact 不存在或不属于当前会话（请传持久化的 sourceDraftId 或 sourceApprovalId，不要传 in_run:* 或业务实体 ID）",
+        code="unknown_entity_id",
+    )
 
 
 def _serialize_draft_artifact(draft: AITaskDraft) -> dict[str, Any]:
@@ -113,11 +120,28 @@ def _serialize_approval_artifact(approval: AIApprovalRequest) -> dict[str, Any]:
 WORKSPACE_READ_TAPE_ENTRY_INPUT = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["seq"],
     "properties": {
-        "seq": {"type": "integer", "minimum": 1},
-        "offset": {"type": ["integer", "null"], "minimum": 0},
-        "maxChars": {"type": ["integer", "null"], "minimum": 200, "maximum": 32000},
+        "seq": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "要回读的已卸载工具记录序号（对应指针中的 tapeSeq，必填 seq 或 tapeSeq 之一）。",
+        },
+        "tapeSeq": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "description": "seq 的兼容别名（对应 `_offloaded: true` 指针中的 tapeSeq）。",
+        },
+        "offset": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "description": "可选：字符分页起始偏移量，默认 0。",
+        },
+        "maxChars": {
+            "type": ["integer", "null"],
+            "minimum": 200,
+            "maximum": 32000,
+            "description": "可选：单次最大返回字符数，默认 16000。",
+        },
     },
 }
 WORKSPACE_READ_TAPE_ENTRY_OUTPUT = {
@@ -140,9 +164,9 @@ WORKSPACE_READ_TAPE_ENTRY_OUTPUT = {
 
 
 def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
-    raw_seq = payload.get("seq")
+    raw_seq = payload.get("seq") if payload.get("seq") is not None else payload.get("tapeSeq")
     if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq < 1:
-        raise ValueError("tape seq 必须是大于 0 的整数")
+        raise ValueError("tape seq 必须是大于 0 的整数（请传 `_offloaded: true` 指针中的 tapeSeq）")
     raw_offset = payload.get("offset")
     offset = 0
     if raw_offset is not None:
@@ -166,11 +190,14 @@ def workspace_read_tape_entry(context: ToolContext, payload: dict[str, Any]) -> 
         )
     )
     if entry is None:
-        raise ValueError(f"当前运行任务中不存在序号为 {raw_seq} 的执行记录")
+        raise ToolExecutionError(
+            f"当前运行任务中不存在序号为 {raw_seq} 的执行记录；仅当上下文出现 `_offloaded: true` 指针时才调用本工具。",
+            code="unknown_entity_id",
+        )
     if context.conversation_id and entry.conversation_id and entry.conversation_id != context.conversation_id:
-        raise ValueError("执行记录不属于当前会话")
+        raise ToolExecutionError("执行记录不属于当前会话", code="family_scope_violation")
     if entry.entry_type != "tool_result" or not bool(entry.is_offloadable):
-        raise ValueError("仅允许回读可卸载的只读工具结果记录")
+        raise ValueError("仅允许回读可卸载的只读工具结果记录；无 `_offloaded: true` 指针时不要调用本工具。")
 
     content = entry.content_json if isinstance(entry.content_json, dict) else {}
     output = content.get("output")

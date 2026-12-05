@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import or_, select
 
+from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_shopping_list_draft
@@ -114,7 +115,7 @@ def shopping_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[s
         )
     )
     if item is None:
-        raise ValueError("购物项不存在或不属于当前家庭")
+        raise ToolExecutionError("购物项不存在或不属于当前家庭", code="unknown_entity_id")
     return {"item": serialize_shopping_tool_item(item)}
 
 

@@ -5,9 +5,11 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Literal
 
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIExecutionCancelled, ApprovalRequired, HumanInputRequired
+from app.ai.errors import AIExecutionCancelled, ApprovalRequired, HumanInputRequired, ToolExecutionError
+from app.ai.observability import error_codes
 
 
 ToolSideEffect = Literal["read", "draft", "write", "control"]
@@ -62,6 +64,7 @@ class ToolResult:
     duration_ms: int = 0
     error: str | None = None
     error_code: str | None = None
+    error_details: dict[str, Any] | None = None
 
     def to_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
@@ -91,6 +94,49 @@ class ToolResult:
         return summary
 
 
+def _format_handler_exception(exc: Exception) -> tuple[str, str | None, dict[str, Any] | None]:
+    if isinstance(exc, ToolExecutionError):
+        details = exc.details if isinstance(exc.details, dict) else None
+        return str(exc), (str(exc.code or "") or None), details
+    if isinstance(exc, PydanticValidationError):
+        issues: list[dict[str, Any]] = []
+        summary_parts: list[str] = []
+        for err in exc.errors(include_url=False)[:5]:
+            loc = ".".join(str(part) for part in err.get("loc", ())) or "(root)"
+            err_type = str(err.get("type") or "validation_error")
+            msg = str(err.get("msg") or "invalid value")
+            issues.append({"path": loc, "code": err_type, "message": msg})
+            summary_parts.append(f"{loc}: {msg}")
+        message = (
+            f"输入参数校验失败：{'；'.join(summary_parts)}"
+            if summary_parts
+            else "输入参数校验失败"
+        )
+        return (
+            message,
+            error_codes.TOOL_INPUT_VALIDATION_FAILED,
+            {
+                "issues": issues,
+                "hint": "请根据 issues 中的字段路径和说明修正输入参数后重试。",
+            },
+        )
+    error_code = str(getattr(exc, "code", "") or "") or None
+    details: dict[str, Any] | None = None
+    raw_details = getattr(exc, "details", None)
+    if isinstance(raw_details, dict):
+        details = raw_details
+    elif isinstance(raw_details, list) and raw_details:
+        details = {"issues": raw_details[:10]}
+    elif hasattr(exc, "items") and isinstance(getattr(exc, "items"), list):
+        items = getattr(exc, "items")
+        if items:
+            details = {
+                "issues": items[:10],
+                "hint": "请对照 issues 中每项的 reason 补齐真实 ingredient_id、合法单位或有效数量后重试。",
+            }
+    return str(exc), error_code, details
+
+
 def timed_call(definition: ToolDefinition, context: ToolContext, payload: dict[str, Any]) -> ToolResult:
     started_at = perf_counter()
     try:
@@ -107,6 +153,7 @@ def timed_call(definition: ToolDefinition, context: ToolContext, payload: dict[s
     except (AIExecutionCancelled, ApprovalRequired, HumanInputRequired):
         raise
     except Exception as exc:
+        error_message, error_code, error_details = _format_handler_exception(exc)
         return ToolResult(
             name=definition.name,
             input=payload,
@@ -114,6 +161,7 @@ def timed_call(definition: ToolDefinition, context: ToolContext, payload: dict[s
             side_effect=definition.side_effect,
             status="failed",
             duration_ms=int((perf_counter() - started_at) * 1000),
-            error=str(exc),
-            error_code=str(getattr(exc, "code", "") or "") or None,
+            error=error_message,
+            error_code=error_code,
+            error_details=error_details,
         )

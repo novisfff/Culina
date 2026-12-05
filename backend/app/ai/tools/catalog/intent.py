@@ -123,14 +123,13 @@ def skill_inject_placeholder(context: ToolContext, payload: dict[str, Any]) -> d
 PLAN_PROGRESS_STEP_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["id", "label", "status"],
+    "required": ["id", "status"],
     "properties": {
         "id": {"type": "string", "minLength": 1, "maxLength": 64},
         "label": {
-            "type": "string",
-            "minLength": 1,
+            "type": ["string", "null"],
             "maxLength": 160,
-            "description": "步骤标题。涉及写入任务时按核查、起草暂存、提交待确认等可核实阶段命名，不要把未获批准的正式入库写成已完成结果。",
+            "description": "步骤标题。新建步骤时必填；更新已有 id 的步骤状态时可省略，自动沿用原标题。涉及写入任务时按核查、起草暂存、提交待确认等可核实阶段命名。",
         },
         "status": {
             "type": "string",
@@ -144,12 +143,32 @@ PLAN_PROGRESS_STEP_SCHEMA = {
         },
     },
 }
+PLAN_PROGRESS_STEP_OUTPUT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["id", "label", "status"],
+    "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "label": {"type": "string", "minLength": 1, "maxLength": 160},
+        "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "skipped"]},
+        "detail": {"type": ["string", "null"], "maxLength": 240},
+    },
+}
 PLAN_UPDATE_REQUEST_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["steps"],
     "properties": {
-        "title": {"type": ["string", "null"], "maxLength": 120},
+        "title": {
+            "type": ["string", "null"],
+            "maxLength": 120,
+            "description": "可选：进度清单标题；更新进度时省略将自动保留原标题。",
+        },
+        "mode": {
+            "type": ["string", "null"],
+            "enum": ["replace", "patch", None],
+            "description": "可选：更新模式。replace（默认）以本次 steps 作为完整步骤列表（已有 id 省略 label 自动沿用）；patch 仅按 id 原位更新传入步骤并保留其余步骤。",
+        },
         "steps": {
             "type": "array",
             "minItems": 1,
@@ -170,7 +189,7 @@ PLAN_UPDATE_RESULT_SCHEMA = {
             "required": ["title", "steps", "completedCount", "totalCount", "updatedAt"],
             "properties": {
                 "title": {"type": "string"},
-                "steps": {"type": "array", "items": PLAN_PROGRESS_STEP_SCHEMA},
+                "steps": {"type": "array", "items": PLAN_PROGRESS_STEP_OUTPUT_SCHEMA},
                 "completedCount": {"type": "integer"},
                 "totalCount": {"type": "integer"},
                 "updatedAt": {"type": "string"},

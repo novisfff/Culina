@@ -43,6 +43,7 @@ LOSSLESS_ONLY_ROOT_KEYS = DECODE_ONLY_ROOT_KEYS
 _MAX_JSON_DECODE_DEPTH = 2
 _MAX_NUMBER_STR_LEN = 32
 _INTEGER_RE = re.compile(r"-?(?:0|[1-9]\d{0,17})")
+_WHOLE_FLOAT_STR_RE = re.compile(r"-?(?:0|[1-9]\d{0,17})\.0+")
 _NUMBER_RE = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][-+]?\d+)?")
 _CONTAINER_TYPES = frozenset({"array", "object"})
 
@@ -156,12 +157,19 @@ def _coerce_scalar_shape(
     if mode == "decode_only":
         return value
 
-    # 2. Strict numeric / boolean strings (lossless & conservative).
+    # 2. Strict numeric / boolean scalars (lossless & conservative).
+    if isinstance(value, float) and "integer" in types and math.isfinite(value) and value.is_integer():
+        repairs.append(ArgumentRepair(path, "number_coerced"))
+        return int(value)
     if isinstance(value, str) and "string" not in types:
         text = value.strip()
-        if "integer" in types and _INTEGER_RE.fullmatch(text):
-            repairs.append(ArgumentRepair(path, "number_coerced"))
-            return int(text)
+        if "integer" in types:
+            if _INTEGER_RE.fullmatch(text):
+                repairs.append(ArgumentRepair(path, "number_coerced"))
+                return int(text)
+            if _WHOLE_FLOAT_STR_RE.fullmatch(text):
+                repairs.append(ArgumentRepair(path, "number_coerced"))
+                return int(text.split(".", 1)[0])
         if "number" in types and len(text) <= _MAX_NUMBER_STR_LEN:
             if "." not in text and "e" not in text.lower():
                 if _INTEGER_RE.fullmatch(text):
@@ -172,9 +180,9 @@ def _coerce_scalar_shape(
                 if math.isfinite(number):
                     repairs.append(ArgumentRepair(path, "number_coerced"))
                     return number
-        if "boolean" in types and text in {"true", "false"}:
+        if "boolean" in types and text.lower() in {"true", "false"}:
             repairs.append(ArgumentRepair(path, "boolean_coerced"))
-            return text == "true"
+            return text.lower() == "true"
 
     # 3. Single value where an array is required (conservative only). Strings that
     #    look like (broken/over-nested) JSON containers or quoted JSON strings are
@@ -254,8 +262,14 @@ def _repair_object(
         return value
     required = set(schema.get("required") or []) if isinstance(schema.get("required"), list) else set()
 
-    if mode == "conservative" and schema.get("additionalProperties") is False:
-        value = _normalize_keys(value, properties, path=path, repairs=repairs)
+    if mode != "decode_only" and schema.get("additionalProperties") is False:
+        value = _normalize_keys(
+            value,
+            properties,
+            path=path,
+            repairs=repairs,
+            excluded_targets=DECODE_ONLY_ROOT_KEYS if is_root else frozenset(),
+        )
 
     result: dict[str, Any] = {}
     for key, item in value.items():
@@ -266,7 +280,7 @@ def _repair_object(
             continue
         child_mode: _InternalRepairMode = "decode_only" if is_root and key in DECODE_ONLY_ROOT_KEYS else mode
         if (
-            child_mode == "conservative"
+            child_mode != "decode_only"
             and item is None
             and key not in required
             and not _allows_null(child_schema)
@@ -283,12 +297,15 @@ def _normalize_keys(
     *,
     path: str,
     repairs: list[ArgumentRepair],
+    excluded_targets: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     unknown = [key for key in value if key not in properties]
     if not unknown:
         return value
     normalized_index: dict[str, list[str]] = {}
     for declared in properties:
+        if str(declared) in excluded_targets:
+            continue
         normalized_index.setdefault(normalize_property_name(declared), []).append(str(declared))
     renamed = dict(value)
     for key in unknown:

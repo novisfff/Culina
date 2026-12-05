@@ -270,6 +270,7 @@ class ToolExecutor:
             raise ToolExecutionError(
                 result.error or f"工具 {name} 执行失败",
                 code=result.error_code,
+                details=result.error_details,
             )
         if not skip_output_validation:
             try:

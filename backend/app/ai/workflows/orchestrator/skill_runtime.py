@@ -63,6 +63,7 @@ def execute_skill_injection(
             "error": "请求注入的 Skill 不存在。请使用 catalog records 里的 skill.yaml:key。",
             "code": "unknown_skill",
             "unknownSkills": unknown_keys,
+            "allowedSkills": sorted(available_skill_keys),
             "injectedSkills": [],
             "alreadyInjected": [key for key in requested if key in state.active_skill_keys],
             "availableTools": sorted(state.current_tool_names),

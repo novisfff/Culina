@@ -4,12 +4,14 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
 from app.core.utils import create_id
-from app.models.domain import Ingredient
+from app.models.domain import AIRunTapeEntry, AITaskDraft, Ingredient
 from app.services.clock import today_for_family
 from app.services.dietary_avoidances import (
     collect_effective_family_avoidances,
@@ -92,21 +94,65 @@ def _decimal_text(value: Decimal) -> str:
 
 
 def _require_empty_library_searches(context: ToolContext) -> None:
-    latest_results = {}
+    latest_counts: dict[str, tuple[str, int | None]] = {}
     for result in reversed(context.tool_results):
-        if result.name in {"food.search", "recipe.search"} and result.name not in latest_results:
-            latest_results[result.name] = result
-    if set(latest_results) != {"food.search", "recipe.search"}:
-        raise ValueError("library_search_required")
-    if any(
-        result.status != "completed"
-        or type(result.output.get("count")) is not int
-        or result.output["count"] < 0
-        for result in latest_results.values()
-    ):
-        raise ValueError("library_search_required")
-    if any(result.output["count"] > 0 for result in latest_results.values()):
-        raise ValueError("library_candidates_available")
+        if result.name in {"food.search", "recipe.search"} and result.name not in latest_counts:
+            raw_count = result.output.get("count") if isinstance(result.output, dict) else None
+            count = raw_count if type(raw_count) is int and raw_count >= 0 else None
+            latest_counts[result.name] = (result.status, count)
+
+    if set(latest_counts) != {"food.search", "recipe.search"} and context.run_id and isinstance(context.db, Session):
+        # Cross-resume fallback: inspect same-run tape entries in reverse, stopping if
+        # a food_profile or recipe draft was executed (invalidating prior empty proof).
+        executed_library_draft = context.db.scalar(
+            select(AITaskDraft.id).where(
+                AITaskDraft.family_id == context.family_id,
+                AITaskDraft.source_run_id == context.run_id,
+                AITaskDraft.draft_type.in_(("food_profile", "recipe")),
+                AITaskDraft.status == "executed",
+            )
+        )
+        if executed_library_draft is None:
+            tape_entries = list(
+                context.db.scalars(
+                    select(AIRunTapeEntry)
+                    .where(
+                        AIRunTapeEntry.family_id == context.family_id,
+                        AIRunTapeEntry.run_id == context.run_id,
+                        AIRunTapeEntry.entry_type == "tool_result",
+                    )
+                    .order_by(AIRunTapeEntry.seq.desc())
+                )
+            )
+            for entry in tape_entries:
+                if entry.tool_name in {"food_profile.create_draft", "recipe.create_draft"}:
+                    break
+                if entry.tool_name in {"food.search", "recipe.search"} and entry.tool_name not in latest_counts:
+                    content = entry.content_json if isinstance(entry.content_json, dict) else {}
+                    output = content.get("output") if isinstance(content.get("output"), dict) else {}
+                    status = str(content.get("status") or ("failed" if output.get("status") == "failed" else "completed"))
+                    raw_count = output.get("count")
+                    count = raw_count if type(raw_count) is int and raw_count >= 0 else None
+                    latest_counts[str(entry.tool_name)] = (status, count)
+
+    missing_searches = [name for name in ("food.search", "recipe.search") if name not in latest_counts]
+    if missing_searches:
+        raise ToolExecutionError(
+            f"library_search_required: 调用前必须先完成 {' 和 '.join(missing_searches)} 检索以确认家庭库为空。",
+            code="library_search_required",
+            details={"hint": f"请先调用 {', '.join(missing_searches)} 查询家庭现有食物/菜谱。"},
+        )
+    if any(status != "completed" or count is None for status, count in latest_counts.values()):
+        raise ToolExecutionError(
+            "library_search_required: 需要先成功完成 food.search 和 recipe.search。",
+            code="library_search_required",
+        )
+    non_empty = [name for name, (_status, count) in latest_counts.items() if count and count > 0]
+    if non_empty:
+        raise ToolExecutionError(
+            f"library_candidates_available: {'、'.join(non_empty)} 已命中家庭库候选，请优先推荐库内已有食物或菜谱（meal_plan.recommend_today）。",
+            code="library_candidates_available",
+        )
 
 
 def execute_propose_meal_idea(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -124,7 +170,11 @@ def execute_propose_meal_idea(context: ToolContext, payload: dict[str, Any]) -> 
     )
     ingredients_by_id = {ingredient.id: ingredient for ingredient in ingredients}
     if set(ingredients_by_id) != set(ingredient_ids):
-        raise ValueError("ingredient_not_found")
+        missing_ids = [item_id for item_id in ingredient_ids if item_id not in ingredients_by_id]
+        raise ToolExecutionError(
+            f"ingredient_not_found: 未找到有效的食材 ID（{', '.join(missing_ids[:5])}），请传真实 Ingredient.id，不要传库存批次 id 或 foodId。",
+            code="unknown_entity_id",
+        )
     title = str(payload.get("title") or "").strip()
     effective_avoidances = collect_effective_family_avoidances(
         context.db,

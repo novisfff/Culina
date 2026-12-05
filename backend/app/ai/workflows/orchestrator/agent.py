@@ -112,6 +112,45 @@ class _CancellableSingleTurnProxy:
             _dispatch_guard.reset(guard_token)
 
 
+def _artifact_is_readable_draft_or_approval(artifact: Any) -> bool:
+    if not isinstance(artifact, dict):
+        return False
+    if any(
+        str(artifact.get(key) or "").strip()
+        for key in ("sourceDraftId", "draftId", "sourceApprovalId", "approvalId")
+    ):
+        return True
+    artifact_type = str(artifact.get("type") or "").strip()
+    if artifact_type in {"draft", "approval_request", "approval_decision", "changeset_approval"}:
+        return True
+    payload = artifact.get("payload")
+    if isinstance(payload, dict) and any(
+        str(payload.get(key) or "").strip()
+        for key in ("draftId", "sourceDraftId", "approvalId", "sourceApprovalId")
+    ):
+        return True
+    return False
+
+
+def _context_has_readable_artifacts(context: SkillContext) -> bool:
+    if any(_artifact_is_readable_draft_or_approval(item) for item in (context.current_run_artifacts or [])):
+        return True
+    for result in context.previous_results or []:
+        if getattr(result, "drafts", None):
+            return True
+        if any(_artifact_is_readable_draft_or_approval(item) for item in (getattr(result, "artifacts", None) or [])):
+            return True
+    for message in context.conversation or []:
+        if not isinstance(message, dict):
+            continue
+        if any(_artifact_is_readable_draft_or_approval(item) for item in (message.get("artifacts") or [])):
+            return True
+        for part in message.get("parts") or []:
+            if isinstance(part, dict) and str(part.get("type") or "") in {"draft", "approval_request"}:
+                return True
+    return False
+
+
 class WorkspaceOrchestratorAgent:
     def __init__(
         self,
@@ -200,11 +239,16 @@ class WorkspaceOrchestratorAgent:
                 if isinstance(context.active_changeset, dict)
                 else None
             ),
+            ever_had_active_changeset=bool(
+                isinstance(context.active_changeset, dict)
+                and str(context.active_changeset.get("changesetId") or "").strip()
+            ),
             active_changeset_summary=(
                 dict(context.active_changeset)
                 if isinstance(context.active_changeset, dict)
                 else None
             ),
+            has_readable_artifacts=_context_has_readable_artifacts(context),
         )
         if active_skill_keys:
             record_route_selection(
@@ -665,7 +709,7 @@ class WorkspaceOrchestratorAgent:
                     conversation_id=context.conversation_id,
                     system_prompt_builder=lambda _s: self.context_assembler.system_prompt(context, state.active_skill_keys),
                     user_input_builder=lambda _s: provider_user_input,
-                    tools_provider=lambda _s: gateway.refresh_tools(),
+                    tools_provider=lambda exec_state: gateway.refresh_tools(execution_state=exec_state),
                     tool_handler=_serial_tool_handler,
                     parallel_read_handler=None if static_sqlite else _parallel_read_handler,
                     message_handler=handle_message_delta,
