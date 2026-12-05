@@ -57,7 +57,10 @@ class ExactTransitionResolutionDraftModel(DraftContractModel):
         default=None,
         description="confirm_absent=false 时必填的初始批次状态：fresh/opened/frozen/expiring。",
     )
-    purchase_date: str | None = Field(default=None, description="可选：初始批次采购日期 YYYY-MM-DD。")
+    purchase_date: str | None = Field(
+        default=None,
+        description="初始批次采购日期 YYYY-MM-DD（confirm_absent=false 时必填；confirm_absent=true 时必须为 null）。",
+    )
     expiry_date: str | None = Field(default=None, description="可选：初始批次到期日期 YYYY-MM-DD。")
     storage_location: str | None = Field(default=None, max_length=120, description="confirm_absent=false 时必填的存放位置。")
     notes: str = Field(default="", max_length=500, description="可选：切换说明。")

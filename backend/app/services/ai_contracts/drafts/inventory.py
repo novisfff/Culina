@@ -26,6 +26,8 @@ class InventoryIntakeSourceReferenceDraftModel(DraftContractModel):
 
 class InventoryIntakePackageConversionDraftModel(DraftContractModel):
     ratio: str | float | None = Field(default=None, description="单位换算倍率（1 个录入单位折合多少目标单位）。")
+    sourceQuantity: str | float | None = Field(default=None, description="可选：来源包装数量（保留原始精确分子/分母供确认阶段重算）。")
+    targetQuantity: str | float | None = Field(default=None, description="可选：对应目标库存数量（保留原始精确分子/分母供确认阶段重算）。")
     targetUnit: str | None = Field(default=None, max_length=32, description="换算后的目标库存单位。")
     evidence: str | None = Field(default=None, max_length=255, description="换算依据（如小票标注或 user_confirmed_once）。")
 

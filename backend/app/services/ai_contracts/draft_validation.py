@@ -678,7 +678,7 @@ def normalize_meal_log_draft(
         if item.get("deductStock") is True:
             if food_type not in READY_LIKE_FOOD_TYPES:
                 raise ValueError("只有成品、速食或包装食品支持随餐食记录扣减库存")
-            stock_unit = normalize_unit_label(str(item.get("stockUnit") or ""))
+            stock_unit = normalize_unit_label(str(item.get("stockUnit") or "")) or effective_stock_unit
             if not effective_stock_unit:
                 raise ValueError(f"{food.name}尚未设置库存单位")
             try:
@@ -889,7 +889,7 @@ def _normalize_meal_log_operation_draft(
                     {
                         "id": item.get("entryId") or item.get("entry_id"),
                         "food_id": item.get("foodId") or item.get("food_id"),
-                        "servings": item.get("servings"),
+                        "servings": item.get("servings") if item.get("servings") is not None else 1.0,
                         "note": item.get("note") or "",
                     }
                     for item in incoming_foods
@@ -1022,7 +1022,12 @@ def normalize_recipe_draft_for_tools(
         _reject_legacy_timestamp_occ(payload, phase=phase)
         if payload.get("action"):
             return _normalize_recipe_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
-    recipe = _strip_transport_fields(CreateRecipeRequest.model_validate(payload).model_dump(mode="json"))
+    recipe_input = dict(payload) if isinstance(payload, dict) else payload
+    if isinstance(recipe_input, dict):
+        for optional_key in ("tips", "scene_tags", "media_ids", "mediaIds"):
+            if recipe_input.get(optional_key) is None:
+                recipe_input.pop(optional_key, None)
+    recipe = _strip_transport_fields(CreateRecipeRequest.model_validate(recipe_input).model_dump(mode="json"))
     try:
         normalized_items = normalize_recipe_ingredient_items(
             db,
@@ -1065,9 +1070,12 @@ def normalize_recipe_cook_draft(
         raise ValueError("做菜草稿必须引用真实菜谱")
     recipe = _load_recipe_target(db, family_id=family_id, recipe_id=recipe_id)
 
+    raw_servings = payload.get("servings")
+    if phase == "proposal" and raw_servings is None:
+        raw_servings = float(recipe.servings)
     request = CookRecipeDraftFields.model_validate(
         {
-            "servings": payload.get("servings"),
+            "servings": raw_servings,
             "date": payload.get("date"),
             "meal_type": payload.get("mealType") or payload.get("meal_type"),
             "participant_user_ids": payload.get("participantUserIds") or payload.get("participant_user_ids") or [],
@@ -1208,10 +1216,9 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     if not isinstance(incoming_payload, dict):
         raise ValueError("更新菜谱操作必须提供 payload 对象")
     recipe_input = dict(incoming_payload)
-    if recipe_input.get("media_ids") is None:
-        recipe_input.pop("media_ids", None)
-    if recipe_input.get("mediaIds") is None:
-        recipe_input.pop("mediaIds", None)
+    for optional_key in ("tips", "scene_tags", "media_ids", "mediaIds"):
+        if recipe_input.get(optional_key) is None:
+            recipe_input.pop(optional_key, None)
     normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(recipe_input).model_dump(mode="json"))
     existing_ingredient_ids = {
         item.ingredient_id
@@ -1363,10 +1370,21 @@ def normalize_food_profile_draft_for_tools(
     ):
         raw_payload["recipe_id"] = existing_food.recipe_id
 
-    if raw_payload.get("media_ids") is None:
-        raw_payload.pop("media_ids", None)
-    if raw_payload.get("mediaIds") is None:
-        raw_payload.pop("mediaIds", None)
+    for optional_key in (
+        "flavor_tags",
+        "scene_tags",
+        "suitable_meal_types",
+        "source_name",
+        "purchase_source",
+        "scene",
+        "notes",
+        "routine_note",
+        "favorite",
+        "media_ids",
+        "mediaIds",
+    ):
+        if raw_payload.get(optional_key) is None:
+            raw_payload.pop(optional_key, None)
     validated_food = CreateFoodRequest.model_validate(raw_payload)
     dumped_food = {
         key: value
@@ -1619,8 +1637,19 @@ def normalize_ingredient_profile_draft(
             op_payload = operation.get("payload")
             if not isinstance(op_payload, dict):
                 raise ValueError("食材档案批量操作项必须提供 payload 对象")
+            op_input = dict(op_payload)
+            for optional_key in (
+                "unit_conversions",
+                "quantity_tracking_mode",
+                "default_expiry_mode",
+                "notes",
+                "media_ids",
+                "mediaIds",
+            ):
+                if op_input.get(optional_key) is None:
+                    op_input.pop(optional_key, None)
             ingredient_payload = _strip_transport_fields(
-                CreateIngredientRequest.model_validate(op_payload).model_dump(mode="json")
+                CreateIngredientRequest.model_validate(op_input).model_dump(mode="json")
             )
             _validate_ingredient_profile_fields(ingredient_payload)
             normalized_name = str(ingredient_payload.get("name") or "").strip().casefold()
@@ -1738,10 +1767,16 @@ def normalize_ingredient_profile_draft(
     request_model = CreateIngredientRequest if action == "create" else IngredientPayloadRequest
     incoming_payload = incoming_op_payload
     ingredient_input = dict(incoming_payload)
-    if ingredient_input.get("media_ids") is None:
-        ingredient_input.pop("media_ids", None)
-    if ingredient_input.get("mediaIds") is None:
-        ingredient_input.pop("mediaIds", None)
+    for optional_key in (
+        "unit_conversions",
+        "quantity_tracking_mode",
+        "default_expiry_mode",
+        "notes",
+        "media_ids",
+        "mediaIds",
+    ):
+        if ingredient_input.get(optional_key) is None:
+            ingredient_input.pop(optional_key, None)
     ingredient_payload = _strip_transport_fields(request_model.model_validate(ingredient_input).model_dump(mode="json"))
     _validate_ingredient_profile_fields(ingredient_payload)
     if action == "create":
@@ -1762,7 +1797,7 @@ def normalize_ingredient_profile_draft(
     )
     if (
         isinstance(incoming_payload, dict)
-        and "quantity_tracking_mode" in incoming_payload
+        and incoming_payload.get("quantity_tracking_mode") is not None
         and ingredient_payload["quantity_tracking_mode"] != current_tracking_mode
     ):
         raise ValueError(TRACKING_TRANSITION_REQUIRED_MESSAGE)

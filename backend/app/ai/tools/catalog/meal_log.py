@@ -227,10 +227,11 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
         user_id=context.user_id,
         payload=raw_draft,
     )
+    action = str(normalized.get("action") or "")
     meal_payload = (
         normalized.get("payload")
-        if normalized.get("action") in {"create", "update_details"}
-        else normalized
+        if action in {"create", "update_details"}
+        else (normalized if not action else None)
     )
     if isinstance(meal_payload, dict):
         meal_payload["mediaIds"] = validate_current_attachment_ids(
@@ -238,7 +239,7 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
             family_id=context.family_id,
             requested_media_ids=meal_payload.get("mediaIds") or [],
             current_attachments=context.current_message_attachments,
-            existing_entity_type="meal_log" if normalized.get("action") == "update_details" else None,
+            existing_entity_type="meal_log" if action == "update_details" else None,
             existing_entity_id=str(normalized.get("targetId") or "") or None,
         )
     item_count = len(normalized.get("foods") or [])

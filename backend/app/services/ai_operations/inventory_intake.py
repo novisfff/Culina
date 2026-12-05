@@ -109,6 +109,8 @@ def _decimal(value: Any, *, label: str, required: bool = False) -> Decimal | Non
         parsed = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError(f"{label}格式不正确") from exc
+    if not parsed.is_finite():
+        raise ValueError(f"{label}格式不正确")
     if parsed <= 0:
         raise ValueError(f"{label}必须大于 0")
     return parsed
@@ -153,24 +155,31 @@ def _canonical_actual(
         if not isinstance(conversion, dict):
             raise ValueError("包装换算格式不正确")
         raw_ratio = conversion.get("ratio")
-        if raw_ratio is None or str(raw_ratio).strip() == "":
-            source_qty = _decimal(conversion.get("sourceQuantity"), label="包装换算源数量")
-            target_qty = _decimal(conversion.get("targetQuantity"), label="包装换算目标数量")
-            if source_qty is not None and target_qty is not None:
-                raw_ratio = target_qty / source_qty
+        source_qty = _decimal(conversion.get("sourceQuantity"), label="包装换算源数量")
+        target_qty = _decimal(conversion.get("targetQuantity"), label="包装换算目标数量")
+        has_rational_pair = source_qty is not None and target_qty is not None
+        if (raw_ratio is None or str(raw_ratio).strip() == "") and has_rational_pair:
+            raw_ratio = target_qty / source_qty
         ratio = _decimal(raw_ratio, label="包装换算倍率", required=require_complete)
         target_unit = str(conversion.get("targetUnit") or "").strip() or None
         evidence = str(conversion.get("evidence") or "").strip() or None
         if require_complete and (not target_unit or not evidence):
             raise ValueError("包装换算必须提供目标单位和小票或用户证据")
-        if entered_quantity is not None and ratio is not None:
-            actual_quantity = entered_quantity * ratio
+        if entered_quantity is not None:
+            if has_rational_pair:
+                # Multiply before dividing so rational pairs (e.g. 3 * 10 / 3) stay exact.
+                actual_quantity = (entered_quantity * target_qty) / source_qty
+            elif ratio is not None:
+                actual_quantity = entered_quantity * ratio
         actual_unit = target_unit
         normalized_conversion = {
             "ratio": _decimal_text(ratio),
             "targetUnit": target_unit,
             "evidence": evidence,
         }
+        if has_rational_pair:
+            normalized_conversion["sourceQuantity"] = _decimal_text(source_qty)
+            normalized_conversion["targetQuantity"] = _decimal_text(target_qty)
     if require_complete and not actual_unit:
         raise ValueError("实际入库单位不能为空")
     return _decimal_text(actual_quantity), actual_unit, normalized_conversion

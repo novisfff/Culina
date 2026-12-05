@@ -226,10 +226,10 @@ class MealPlanCreateItemInputDraftModel(DraftContractModel):
 
 
 class MealPlanOperationInputPayloadDraftModel(DraftContractModel):
-    date: str | None = Field(default=None, min_length=10, max_length=10, description="计划日期 YYYY-MM-DD（create 必填，update 可选）。")
-    mealType: MealTypeLiteral | None = Field(default=None, description="餐别：breakfast/lunch/dinner/snack。")
-    title: str | None = Field(default=None, max_length=80, description="可选：餐食展示标题。")
-    foodId: str | None = Field(default=None, min_length=1, description="食物 ID（create 必填，update 换菜时必填）。")
+    date: str | None = Field(default=None, min_length=10, max_length=10, description="计划日期 YYYY-MM-DD（create 与 update 均必填）。")
+    mealType: MealTypeLiteral | None = Field(default=None, description="餐别：breakfast/lunch/dinner/snack（create 与 update 均必填）。")
+    title: str | None = Field(default=None, max_length=80, description="可选：餐食展示标题（可省略由服务端按 foodId 填充）。")
+    foodId: str | None = Field(default=None, min_length=1, description="食物 ID（create 与 update 均必填）。")
     recipeId: str | None = Field(default=None, description="可选：关联菜谱 ID。")
     reason: str | None = Field(default=None, max_length=255, description="可选：安排理由、状态变更或删除说明。")
     usedInventory: list[str] | None = Field(default=None, max_length=20, description="可选：使用到的现有库存名称列表。")

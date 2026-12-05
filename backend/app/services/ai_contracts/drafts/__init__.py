@@ -69,6 +69,19 @@ DRAFT_CONTRACT_REGISTRY: dict[str, type[BaseModel]] = {
     "family_memory": FamilyMemoryDraftModel,
 }
 
+DRAFT_INPUT_CONTRACT_REGISTRY: dict[str, type[BaseModel]] = {
+    "shopping_list": ShoppingListInputDraftModel,
+    "meal_plan": MealPlanInputDraftModel,
+    "meal_log": MealLogInputDraftModel,
+    "ingredient_profile": IngredientProfileInputDraftModel,
+    "food_profile": FoodProfileInputDraftModel,
+    "inventory_intake": InventoryIntakeInputDraftModel,
+    "inventory_operation": InventoryOperationInputDraftModel,
+    "recipe": RecipeInputDraftModel,
+    "recipe_cook": RecipeCookInputDraftModel,
+    "family_memory": FamilyMemoryDraftModel,
+}
+
 # Explicit field allowlists shared between schema definitions and auto-execution policy checks.
 AUTO_EXECUTE_ALLOWLIST_FIELDS: dict[str, frozenset[str]] = {
     "food_profile.set_favorite": frozenset(
@@ -96,13 +109,12 @@ AUTO_EXECUTE_ALLOWLIST_FIELDS: dict[str, frozenset[str]] = {
 }
 
 
-def validate_draft_envelope(draft_type: str, payload: Any) -> dict[str, Any]:
-    """Validate structural conformance of a draft payload against its SSOT Pydantic v2 model.
-
-    Raises `ValueError` with a concise message when unknown fields, invalid enums,
-    or type violations are present.
-    """
-    model_cls = DRAFT_CONTRACT_REGISTRY.get(draft_type)
+def _validate_with_registry(
+    registry: dict[str, type[BaseModel]],
+    draft_type: str,
+    payload: Any,
+) -> dict[str, Any]:
+    model_cls = registry.get(draft_type)
     if model_cls is None:
         raise ValueError(f"未知的草稿类型：{draft_type}")
     if not isinstance(payload, dict):
@@ -120,9 +132,20 @@ def validate_draft_envelope(draft_type: str, payload: Any) -> dict[str, Any]:
     return validated.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
+def validate_draft_envelope(draft_type: str, payload: Any) -> dict[str, Any]:
+    """Validate structural conformance of a persisted/normalized draft payload against its SSOT model."""
+    return _validate_with_registry(DRAFT_CONTRACT_REGISTRY, draft_type, payload)
+
+
+def validate_draft_input_envelope(draft_type: str, payload: Any) -> dict[str, Any]:
+    """Validate structural conformance of a model-facing draft input (including deferred `$ref:` payloads)."""
+    return _validate_with_registry(DRAFT_INPUT_CONTRACT_REGISTRY, draft_type, payload)
+
+
 __all__ = [
     "AUTO_EXECUTE_ALLOWLIST_FIELDS",
     "DRAFT_CONTRACT_REGISTRY",
+    "DRAFT_INPUT_CONTRACT_REGISTRY",
     "MAX_STRICT_SCHEMA_DEPTH",
     "OPENAI_STRICT_UNSUPPORTED_KEYWORDS",
     "DraftContractModel",
@@ -160,4 +183,5 @@ __all__ = [
     "to_strict_json_schema",
     "try_compile_strict_json_schema",
     "validate_draft_envelope",
+    "validate_draft_input_envelope",
 ]
