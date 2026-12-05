@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
+from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.draft_validation import normalize_meal_log_draft
@@ -159,7 +160,7 @@ def meal_log_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[s
         .where(MealLog.family_id == context.family_id, MealLog.id == str(payload["id"]))
     )
     if meal_log is None:
-        raise ValueError("餐食记录不存在或不属于当前家庭")
+        raise ToolExecutionError("餐食记录不存在或不属于当前家庭", code="unknown_entity_id")
     media_map = build_media_map(
         get_media_assets_for_entities(
             context.db,

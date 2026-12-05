@@ -90,8 +90,14 @@ class OrchestratorToolGateway:
                     )
                 )
 
-    def refresh_tools(self) -> list[ToolDefinition]:
+    def refresh_tools(self, execution_state: dict[str, Any] | None = None) -> list[ToolDefinition]:
         self.context.ensure_active()
+        if isinstance(execution_state, dict):
+            try:
+                if int(execution_state.get("offloadedThroughStep") or 0) > 0:
+                    self.state.has_offloaded_tape_entries = True
+            except (TypeError, ValueError):
+                pass
         scoped_executor = self.injection_manager.scoped_tool_executor(
             self.context,
             self.state.active_skill_keys,
@@ -112,6 +118,26 @@ class OrchestratorToolGateway:
         self.state.current_tool_names = {definition.name for definition in tools}
         self.state.current_tool_definitions = {definition.name: definition for definition in tools}
         return tools
+
+    def _unavailable_tool_error(self, name: str) -> dict[str, Any]:
+        available = sorted(self.state.current_tool_names)
+        if name == "workspace.read_tape_entry":
+            message = "当前运行没有已卸载的工具输出记录（无 `_offloaded: true` 指针），无需调用 workspace.read_tape_entry。"
+        elif name in {"changeset.update_item", "changeset.remove_item", "changeset.submit"}:
+            message = f"当前运行没有活跃的暂存变更篮，暂不可调用 {name}。如需组装多草稿方案，请先传 stageInChangeset=true 暂存草稿。"
+        elif name == "workspace.read_artifact":
+            message = "当前上下文没有可回读的历史草稿或审批记录，无需调用 workspace.read_artifact。"
+        elif self.state.capability_policy.allows_dynamic_skill_injection():
+            message = f"当前 round 未暴露工具 {name}。如需业务能力，请先调用 skill.inject，或改用当前可用工具。"
+        else:
+            message = f"当前入口未开放工具 {name}，请使用 availableTools 中列出的可用工具或直接回答用户。"
+        return {
+            "error": message,
+            "code": "unavailable_tool",
+            "status": "unavailable_tool",
+            "tool": name,
+            "availableTools": available,
+        }
 
     def preview_tool_call(self, name: str, preview_key: str, status: str) -> str | None:
         return preview_tool_call_progress(
@@ -161,11 +187,7 @@ class OrchestratorToolGateway:
             self._capture_tool_contract_metadata(name, "control", output)
             return output
         if name not in self.state.current_tool_names:
-            output = {
-                "error": f"当前 round 未暴露工具 {name}。如需业务能力，请先调用 skill.inject。",
-                "code": "unavailable_tool",
-                "status": "unavailable_tool",
-            }
+            output = self._unavailable_tool_error(name)
             self._capture_tool_contract_metadata(name, "control", output)
             return output
         if name in self.state.current_script_executors:
@@ -222,9 +244,19 @@ class OrchestratorToolGateway:
             # continuation codes and classify ordinary malformed payloads so
             # the provider can give the model an actionable correction signal.
             error_code = str(getattr(exc, "code", "") or "") or error_codes.TOOL_INPUT_VALIDATION_FAILED
+            raw_details = getattr(exc, "details", None)
+            details: dict[str, Any] | None = None
+            if isinstance(raw_details, dict):
+                details = raw_details
+            elif isinstance(raw_details, list) and raw_details:
+                details = {
+                    "issues": raw_details[:10],
+                    "hint": "请对照 issues 中的字段路径检查 continuation 参数及 state schema 是否与已声明 handoff 一致。",
+                }
             raise ToolExecutionError(
                 str(exc) or f"{name} 输入参数校验失败",
                 code=error_code,
+                details=details,
             ) from exc
         budget_decision = evaluate_tool_budget(
             state=self.state,
@@ -331,6 +363,7 @@ class OrchestratorToolGateway:
                 import copy
                 from app.ai.workflows.runner_support.attachments import validate_draft_media_attachments
                 from app.services.ai_contracts.drafts import validate_draft_envelope
+                from app.services.ai_operations.staging_changeset import _canonicalize_deferred_payload_aliases
 
                 expected_draft_type = deferred_candidate_draft_type
 
@@ -342,8 +375,9 @@ class OrchestratorToolGateway:
                     )
                     if not isinstance(inner, dict):
                         raise ValueError("草稿载荷格式不正确")
-                    validate_draft_envelope(expected_draft_type, inner)
-                    staged_copy = copy.deepcopy(inner)
+                    canonical_inner = _canonicalize_deferred_payload_aliases(expected_draft_type, inner)
+                    validate_draft_envelope(expected_draft_type, canonical_inner)
+                    staged_copy = copy.deepcopy(canonical_inner)
                     validate_draft_media_attachments(
                         tool_ctx.db,
                         family_id=tool_ctx.family_id,
@@ -457,6 +491,8 @@ class OrchestratorToolGateway:
         }
 
     def _with_contextual_tool_payload(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if name == "plan.update":
+            return self._merge_plan_update_payload(payload)
         if name != "ui.propose_actions":
             return payload
         subject = self.context.subject if isinstance(self.context.subject, dict) else {}
@@ -485,6 +521,59 @@ class OrchestratorToolGateway:
             "sessionRevision",
             extra.get("sessionRevision") if "sessionRevision" in extra else extra.get("session_revision"),
         )
+        return next_payload
+
+    def _merge_plan_update_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        existing = self.state.plan_state if isinstance(self.state.plan_state, dict) else None
+        if not existing:
+            return payload
+        existing_steps_raw = existing.get("steps") if isinstance(existing.get("steps"), list) else []
+        existing_steps = [dict(item) for item in existing_steps_raw if isinstance(item, dict) and item.get("id")]
+        existing_by_id = {str(item["id"]): item for item in existing_steps}
+        next_payload = dict(payload)
+        raw_title = next_payload.get("title")
+        if (raw_title is None or not str(raw_title).strip()) and str(existing.get("title") or "").strip():
+            next_payload["title"] = str(existing["title"]).strip()
+        raw_steps = next_payload.get("steps")
+        if not isinstance(raw_steps, list):
+            return next_payload
+        mode = str(next_payload.get("mode") or "replace").strip().lower()
+        if mode == "patch" and existing_steps:
+            merged_by_id = {str(item["id"]): dict(item) for item in existing_steps}
+            ordered_ids = [str(item["id"]) for item in existing_steps]
+            for raw_step in raw_steps:
+                if not isinstance(raw_step, dict):
+                    continue
+                step_id = str(raw_step.get("id") or "").strip()
+                if not step_id:
+                    continue
+                if step_id in merged_by_id:
+                    updated = dict(merged_by_id[step_id])
+                    if str(raw_step.get("label") or "").strip():
+                        updated["label"] = raw_step["label"]
+                    if str(raw_step.get("status") or "").strip():
+                        updated["status"] = raw_step["status"]
+                    if "detail" in raw_step:
+                        updated["detail"] = raw_step["detail"]
+                    merged_by_id[step_id] = updated
+                else:
+                    merged_by_id[step_id] = dict(raw_step)
+                    ordered_ids.append(step_id)
+            next_payload["steps"] = [merged_by_id[step_id] for step_id in ordered_ids[:12]]
+            return next_payload
+
+        backfilled_steps: list[Any] = []
+        for raw_step in raw_steps:
+            if not isinstance(raw_step, dict):
+                backfilled_steps.append(raw_step)
+                continue
+            step_copy = dict(raw_step)
+            step_id = str(step_copy.get("id") or "").strip()
+            prior = existing_by_id.get(step_id)
+            if prior is not None and not str(step_copy.get("label") or "").strip():
+                step_copy["label"] = prior.get("label", "")
+            backfilled_steps.append(step_copy)
+        next_payload["steps"] = backfilled_steps
         return next_payload
 
     @staticmethod
@@ -617,6 +706,9 @@ class OrchestratorToolGateway:
         if routed_result:
             merged = {**output, **routed_result}
             if routed_result.get("staged") is True:
+                # Immediately unlock changeset.* tools in current_tool_names so same-batch
+                # [stage_draft, changeset.submit] calls succeed without waiting a full round.
+                self.refresh_tools()
                 reminder = self._active_plan_progress_reminder()
                 if reminder is not None:
                     merged["planReminder"] = reminder
@@ -732,9 +824,7 @@ class OrchestratorToolGateway:
         allowed_tools = self.state.current_scoped_executor.allowed_tools
         if runtime_definition is None or (allowed_tools is not None and name not in allowed_tools):
             output = {
-                "error": f"工具 {name} 当前未对已加载的技能开放，请先通过 skill.inject 注入所需技能或直接回答用户。",
-                "code": "unavailable_tool",
-                "tool": name,
+                **self._unavailable_tool_error(name),
                 "injectedSkills": list(self.state.active_skill_keys),
             }
             self._capture_tool_contract_metadata(name, "read", output, definition=runtime_definition)
@@ -750,9 +840,19 @@ class OrchestratorToolGateway:
             if isinstance(exc, ToolExecutionError):
                 raise
             error_code = str(getattr(exc, "code", "") or "") or error_codes.TOOL_INPUT_VALIDATION_FAILED
+            raw_details = getattr(exc, "details", None)
+            details: dict[str, Any] | None = None
+            if isinstance(raw_details, dict):
+                details = raw_details
+            elif isinstance(raw_details, list) and raw_details:
+                details = {
+                    "issues": raw_details[:10],
+                    "hint": "请对照 issues 中的字段路径检查 continuation 参数及 state schema 是否与已声明 handoff 一致。",
+                }
             raise ToolExecutionError(
                 str(exc) or f"{name} 输入参数校验失败",
                 code=error_code,
+                details=details,
             ) from exc
 
         budget_decision = evaluate_tool_budget(

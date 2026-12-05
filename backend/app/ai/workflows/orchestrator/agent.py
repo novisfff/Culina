@@ -26,11 +26,12 @@ from app.ai.skills.base import SkillContext, SkillResult
 from app.ai.skills.registry import SkillRegistry
 from app.ai.skills.shared import model_name
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
+from app.ai.workflows.compact_context import is_draft_context_artifact
 from app.ai.workflows.orchestrator.completion import OrchestratorCompletionGuard
 from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.profiles import profile_state_value
 from app.ai.workflows.orchestrator.results import OrchestratorResultAssembler
-from app.ai.workflows.orchestrator.signatures import historical_tool_signatures
+from app.ai.workflows.orchestrator.signatures import historical_tool_call_count, historical_tool_signatures
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.streaming import (
     emit_reasoning_delta,
@@ -110,6 +111,84 @@ class _CancellableSingleTurnProxy:
         finally:
             _stream_cancel_check.reset(cancel_token)
             _dispatch_guard.reset(guard_token)
+
+
+def _artifact_is_readable_draft_or_approval(artifact: Any) -> bool:
+    if not isinstance(artifact, dict):
+        return False
+    if any(
+        str(artifact.get(key) or "").strip()
+        for key in ("sourceDraftId", "draftId", "sourceApprovalId", "approvalId")
+    ):
+        return True
+    artifact_type = str(artifact.get("type") or "").strip()
+    if artifact_type in {"draft", "approval_request", "approval_decision", "changeset_approval"}:
+        return True
+    payload = artifact.get("payload")
+    if isinstance(payload, dict) and any(
+        str(payload.get(key) or "").strip()
+        for key in ("draftId", "sourceDraftId", "approvalId", "sourceApprovalId")
+    ):
+        return True
+    # `build_planner_conversation` serializes persisted `AITaskDraft` rows as
+    # `{"id": draft.id, "type": draft.draft_type, "version": ..., "status": ..., "payload": ...}`.
+    artifact_id = str(artifact.get("id") or "").strip()
+    if artifact_id and not artifact_id.startswith("in_run:") and is_draft_context_artifact(artifact):
+        return True
+    return False
+
+
+def _context_has_readable_artifacts(context: SkillContext) -> bool:
+    if any(_artifact_is_readable_draft_or_approval(item) for item in (context.current_run_artifacts or [])):
+        return True
+    for result in context.previous_results or []:
+        if getattr(result, "drafts", None):
+            return True
+        if any(_artifact_is_readable_draft_or_approval(item) for item in (getattr(result, "artifacts", None) or [])):
+            return True
+    for message in context.conversation or []:
+        if not isinstance(message, dict):
+            continue
+        if any(_artifact_is_readable_draft_or_approval(item) for item in (message.get("artifacts") or [])):
+            return True
+        metadata = message.get("metadata")
+        if isinstance(metadata, dict):
+            for meta_key in ("draftIds", "approvalIds"):
+                values = metadata.get(meta_key)
+                if isinstance(values, list) and any(str(v or "").strip() for v in values):
+                    return True
+        for part in message.get("parts") or []:
+            if isinstance(part, dict) and str(part.get("type") or "") in {"draft", "approval_request"}:
+                return True
+    return False
+
+
+def _context_ever_had_changeset(context: SkillContext) -> bool:
+    if isinstance(context.active_changeset, dict) and str(context.active_changeset.get("changesetId") or "").strip():
+        return True
+    for artifact in context.current_run_artifacts or []:
+        if not isinstance(artifact, dict):
+            continue
+        if str(artifact.get("changesetId") or "").strip():
+            return True
+        artifact_type = str(artifact.get("type") or "").strip()
+        if artifact_type == "changeset_approval":
+            return True
+        if artifact_type == "tool_call":
+            sig = str(artifact.get("signature") or "").strip()
+            if sig.startswith("changeset."):
+                return True
+        payload = artifact.get("payload")
+        if isinstance(payload, dict) and str(payload.get("changesetId") or "").strip():
+            return True
+    if isinstance(context.db, Session) and context.family_id and context.run_id:
+        if StagingChangesetService.has_any_changeset_for_run(
+            context.db,
+            family_id=context.family_id,
+            run_id=context.run_id,
+        ):
+            return True
+    return False
 
 
 class WorkspaceOrchestratorAgent:
@@ -192,6 +271,7 @@ class WorkspaceOrchestratorAgent:
             message_id=message_id,
             part_id=part_id,
             historical_tool_signatures=historical_tool_signatures(context.current_run_artifacts),
+            historical_tool_call_count=historical_tool_call_count(context.current_run_artifacts),
             requires_terminal_output=requires_terminal_output,
             terminal_text_allowed=terminal_text_allowed,
             plan_state=dict(context.plan_state) if isinstance(context.plan_state, dict) else None,
@@ -200,11 +280,13 @@ class WorkspaceOrchestratorAgent:
                 if isinstance(context.active_changeset, dict)
                 else None
             ),
+            ever_had_active_changeset=_context_ever_had_changeset(context),
             active_changeset_summary=(
                 dict(context.active_changeset)
                 if isinstance(context.active_changeset, dict)
                 else None
             ),
+            has_readable_artifacts=_context_has_readable_artifacts(context),
         )
         if active_skill_keys:
             record_route_selection(
@@ -665,7 +747,7 @@ class WorkspaceOrchestratorAgent:
                     conversation_id=context.conversation_id,
                     system_prompt_builder=lambda _s: self.context_assembler.system_prompt(context, state.active_skill_keys),
                     user_input_builder=lambda _s: provider_user_input,
-                    tools_provider=lambda _s: gateway.refresh_tools(),
+                    tools_provider=lambda exec_state: gateway.refresh_tools(execution_state=exec_state),
                     tool_handler=_serial_tool_handler,
                     parallel_read_handler=None if static_sqlite else _parallel_read_handler,
                     message_handler=handle_message_delta,

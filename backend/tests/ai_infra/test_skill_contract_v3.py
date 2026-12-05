@@ -947,6 +947,9 @@ def test_draft_model_tool_schema_exposes_continuation_not_after_approval() -> No
 
 
 def test_new_draft_payload_does_not_capture_legacy_after_approval() -> None:
+    from app.ai.errors import ToolExecutionError
+    from app.ai.observability import error_codes
+
     definition = build_workspace_tool_registry().get("recipe.create_draft")
     draft = {
         "draftType": "recipe",
@@ -954,19 +957,20 @@ def test_new_draft_payload_does_not_capture_legacy_after_approval() -> None:
         "title": "番茄炒蛋",
     }
 
-    prepared = prepare_tool_payload(
-        payload={
-            "draft": draft,
-            "afterApproval": {
-                "nextDraftType": "shopping_list",
-                "instruction": "legacy model input",
+    with pytest.raises(ToolExecutionError) as exc_info:
+        prepare_tool_payload(
+            payload={
+                "draft": draft,
+                "afterApproval": {
+                    "nextDraftType": "shopping_list",
+                    "instruction": "legacy model input",
+                },
             },
-        },
-        execution_definition=definition,
-    )
+            execution_definition=definition,
+        )
 
-    assert prepared.payload == {"draft": draft}
-    assert not hasattr(prepared, "after_approval")
+    assert exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
+    assert "afterApproval" in str(exc_info.value)
 
 
 def test_prepare_tool_payload_passes_top_level_intent_evidence_separately() -> None:

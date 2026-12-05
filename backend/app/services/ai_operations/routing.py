@@ -43,6 +43,7 @@ from app.services.ai_operations.result_projection import (
 from app.services.ai_operations.status import (
     DRAFT_NO_CHANGE,
     DRAFT_PENDING_CONFIRMATION,
+    is_draft_terminal,
     is_operation_completed,
 )
 from app.services.ai_operations.registry import draft_operation_registry
@@ -72,6 +73,7 @@ class DraftRouteRequest:
     current_message: str
     trusted_resolution_sources: dict[str, TrustedResolutionSource]
     continuation: dict[str, Any]
+    source_tool_call_id: str | None = None
 
 
 def route_draft(
@@ -94,7 +96,7 @@ def route_draft(
     _validate_message(db, request=request)
     _raise_if_cancelled(db, run=run)
 
-    draft = _load_existing_draft(db, request=request)
+    draft, idempotency_key = _resolve_existing_draft_and_key(db, request=request)
     if draft is not None:
         replay = _replay_existing_route(db, draft=draft, coordinator=coordinator)
         if replay is not None:
@@ -149,6 +151,7 @@ def route_draft(
             db,
             request=request,
             evidence_record=evidence_record,
+            idempotency_key=idempotency_key,
         )
     else:
         draft.intent_clarity = str(evidence_record.get("clarity") or "inferred")
@@ -379,11 +382,79 @@ def _recheck_no_change_under_target_lock(
     return evidence, locked_decision
 
 
-def _draft_idempotency_key(request: DraftRouteRequest) -> str:
-    digest = hashlib.sha256(
-        f"{request.run_id}\0{request.tool_name}\0{request.draft_type}".encode("utf-8")
-    ).hexdigest()
+_MAX_FALLBACK_IDEMPOTENCY_ATTEMPTS = 100
+
+
+def _draft_idempotency_key(request: DraftRouteRequest, *, attempt: int = 0) -> str:
+    call_id = str(request.source_tool_call_id or "").strip()
+    if call_id:
+        raw = f"{request.run_id}\0{request.tool_name}\0{request.draft_type}\0{call_id}"
+    elif attempt <= 0:
+        raw = f"{request.run_id}\0{request.tool_name}\0{request.draft_type}"
+    else:
+        raw = f"{request.run_id}\0{request.message_id}\0{request.tool_name}\0{request.draft_type}\0attempt:{attempt}"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return f"draft-route:{digest}"
+
+
+def _draft_matches_request(
+    draft: AITaskDraft,
+    *,
+    request: DraftRouteRequest,
+    payload_hash: str,
+) -> bool:
+    return (
+        draft.family_id == request.family_id
+        and draft.conversation_id == request.conversation_id
+        and draft.source_run_id == request.run_id
+        and draft.message_id == request.message_id
+        and draft.draft_type == request.draft_type
+        and draft.schema_version == request.schema_version
+        and draft.payload_hash == payload_hash
+        and derive_draft_payload_hash(draft.payload) == payload_hash
+    )
+
+
+def _resolve_existing_draft_and_key(
+    db: Session,
+    *,
+    request: DraftRouteRequest,
+) -> tuple[AITaskDraft | None, str]:
+    payload_hash = derive_draft_payload_hash(request.payload)
+    call_id = str(request.source_tool_call_id or "").strip()
+    if call_id:
+        key = _draft_idempotency_key(request)
+        draft = db.scalar(
+            select(AITaskDraft)
+            .where(AITaskDraft.idempotency_key == key)
+            .with_for_update()
+        )
+        if draft is None:
+            return None, key
+        if not _draft_matches_request(draft, request=request, payload_hash=payload_hash):
+            raise AIConflictError("同一草稿版本的载荷或归属已变化")
+        return draft, key
+
+    for attempt in range(_MAX_FALLBACK_IDEMPOTENCY_ATTEMPTS):
+        key = _draft_idempotency_key(request, attempt=attempt)
+        draft = db.scalar(
+            select(AITaskDraft)
+            .where(AITaskDraft.idempotency_key == key)
+            .with_for_update()
+        )
+        if draft is None:
+            return None, key
+        if _draft_matches_request(draft, request=request, payload_hash=payload_hash):
+            return draft, key
+        if (
+            is_draft_terminal(draft.status)
+            and draft.family_id == request.family_id
+            and draft.conversation_id == request.conversation_id
+            and draft.source_run_id == request.run_id
+        ):
+            continue
+        raise AIConflictError("同一草稿版本的载荷或归属已变化")
+    raise AIConflictError("同一运行内同类草稿重试次数过多")
 
 
 def _load_existing_draft(
@@ -391,26 +462,7 @@ def _load_existing_draft(
     *,
     request: DraftRouteRequest,
 ) -> AITaskDraft | None:
-    key = _draft_idempotency_key(request)
-    payload_hash = derive_draft_payload_hash(request.payload)
-    draft = db.scalar(
-        select(AITaskDraft)
-        .where(AITaskDraft.idempotency_key == key)
-        .with_for_update()
-    )
-    if draft is None:
-        return None
-    if (
-        draft.family_id != request.family_id
-        or draft.conversation_id != request.conversation_id
-        or draft.source_run_id != request.run_id
-        or draft.message_id != request.message_id
-        or draft.draft_type != request.draft_type
-        or draft.schema_version != request.schema_version
-        or draft.payload_hash != payload_hash
-        or derive_draft_payload_hash(draft.payload) != payload_hash
-    ):
-        raise AIConflictError("同一草稿版本的载荷或归属已变化")
+    draft, _ = _resolve_existing_draft_and_key(db, request=request)
     return draft
 
 
@@ -419,14 +471,17 @@ def _create_draft(
     *,
     request: DraftRouteRequest,
     evidence_record: dict[str, Any],
+    idempotency_key: str | None = None,
 ) -> AITaskDraft:
-    key = _draft_idempotency_key(request)
+    key = idempotency_key or _draft_idempotency_key(request)
     payload_hash = derive_draft_payload_hash(request.payload)
+    source_tool_call_id = str(request.source_tool_call_id or "").strip() or None
     draft = AITaskDraft(
         id=create_id("ai_draft"),
         family_id=request.family_id,
         conversation_id=request.conversation_id,
         source_run_id=request.run_id,
+        source_tool_call_id=source_tool_call_id,
         message_id=request.message_id,
         draft_type=request.draft_type,
         payload=dict(request.payload),
@@ -437,6 +492,7 @@ def _create_draft(
         validation_errors=[],
         ai_metadata={
             "toolName": request.tool_name,
+            **({"sourceToolCallId": source_tool_call_id} if source_tool_call_id else {}),
             **({"continuation": dict(request.continuation)} if request.continuation else {}),
         },
         intent_clarity=str(evidence_record.get("clarity") or "inferred"),

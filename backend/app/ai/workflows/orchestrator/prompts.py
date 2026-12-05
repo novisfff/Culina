@@ -130,7 +130,12 @@ def build_orchestrator_system_prompt(
     ]
     if include_dynamic_injection_contract:
         contract_lines.extend(config.dynamic_injection_contract)
-    contract_lines.extend(config.tool_contract)
+    base_tools_in_profile = set(capability_policy_state.get("baseTools") or [])
+    for line in config.tool_contract:
+        if "kitchen.read_planning_snapshot" in line and "kitchen.read_planning_snapshot" not in base_tools_in_profile:
+            contract_lines.append("你只能调用当前入口已暴露的工具。")
+        else:
+            contract_lines.append(line)
     if include_plan_progress_contract:
         contract_lines.extend(config.plan_progress_contract)
     if include_draft_contract:

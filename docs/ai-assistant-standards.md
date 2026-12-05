@@ -310,9 +310,9 @@ Script 约束：
 
 - **顶层 arguments 解析**（`runtime/tooling.py::parse_tool_arguments`）：可以去掉 Markdown 代码块、解开一次双重编码；仍无法解析时**不得静默当作 `{}` 执行**，直接返回 `tool_arguments_invalid_json`，附解码器报错和字符位置（不回显原文）。
 - **按 schema 修正**（`tools/argument_repair.py`，在 `OrchestratorToolGateway` 的串行和并行读两个入口，按模型可见的 schema 执行）：
-  - 无损修正，适用所有工具：嵌套 JSON 字符串解码（最多 2 层，解码后的类型须和 schema 一致）；严格格式的数字/布尔字符串转换。
-  - 保守归一，**只用于 read / control 工具**：非必填字段的 `null` 去掉；单个值包成数组（这个值须能通过数组元素的校验；看起来像 JSON 的字符串不包）；枚举大小写唯一匹配；字段名唯一精确对应（snake/camel/大小写），目标字段不存在时才改名。
-  - draft 工具只做无损修正；`intentEvidence`、`continuation` 子树在任何模式下都只做 JSON 字符串解码；任何字段都不得跨层级挪动。
+  - 无损修正，适用所有工具（含草稿工具，`intentEvidence`、`continuation` 子树除外）：嵌套 JSON 字符串解码（最多 2 层，解码后的类型须和 schema 一致）；严格格式的数字/布尔字符串与整值浮点转换（如 `2.0` / `"2.0"` 转整数、大小写无关 `"True"`/`"False"`）；对明确非 nullable 的可选字段丢弃 `null`；在 `additionalProperties: false` 且目标字段不存在时做唯一精确字段名归一（snake/camel/大小写，根层不触碰 `intentEvidence`/`continuation`）。
+  - 保守归一，**只用于 read / control 工具**：单个值包成数组（这个值须能通过数组元素的校验；看起来像 JSON 的字符串不包）；枚举大小写唯一匹配。
+  - draft 工具只做无损修正，不做枚举猜词或跨层级挪动字段；`intentEvidence`、`continuation` 子树在任何模式下都只做 JSON 字符串解码。
   - 修正记录为 trace 事件 `tool_argument_repair`，只记 `path` 和 `kind`，不记参数值；工具输出契约保持不变。
 - **结构化报错**（`tools/validation.py`）：一次最多收集 5 个问题。每个问题含 `path`、`code`、`expected`、`received`（只给类型名）和 `hint`，并对出错的顶层字段附上 `expectedShape` 精简签名。错误信息保持 `<tool> input.<path> must be ...` 前缀。
 - **连续 3 次熔断**（`runtime/tool_argument_guard.py`）：

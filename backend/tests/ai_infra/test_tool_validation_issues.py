@@ -107,7 +107,7 @@ def test_expected_shape_is_compact_for_touched_top_level_fields() -> None:
 
     assert list(shapes) == ["recommendations"]
     assert shapes["recommendations"] == (
-        "array(1-3) of {foodId?: string|null, recipeId?: string|null, reason?: string, evidence?: array(<=3)}"
+        "array(1-3) of {foodId?: string|null, recipeId?: string|null, reason?: string, evidence?: array(<=10)}"
     )
 
 

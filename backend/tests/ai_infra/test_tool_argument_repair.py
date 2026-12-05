@@ -119,7 +119,7 @@ def test_double_encoded_nested_string_is_decoded() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["007", "1.5", "1e3", " twenty ", "True", "TRUE", "", "12345678901234567890"],
+    ["007", "1.5", "1e3", " twenty ", "yes", "on", "", "12345678901234567890"],
 )
 def test_ambiguous_scalar_strings_are_left_for_validation(value: str) -> None:
     schema = {"type": "object", "properties": {"limit": {"type": "integer"}, "exact": {"type": "boolean"}}}
@@ -217,8 +217,14 @@ def test_lossless_mode_skips_conservative_normalizations() -> None:
     args = {"query": "番茄", "recipeId": None, "ids": "food-1", "mealType": "Dinner", "food_id": "food-9"}
     result = repair_tool_arguments(args, READ_SCHEMA, mode="lossless")
 
-    assert result.args == args
-    assert result.repairs == []
+    # Lossless drops optional non-nullable null and applies unambiguous key rename,
+    # while skipping conservative-only single->array wrap and enum case folding.
+    assert result.args == {"query": "番茄", "ids": "food-1", "mealType": "Dinner", "foodId": "food-9"}
+    kinds = {(r.path, r.kind) for r in result.repairs}
+    assert ("recipeId", "null_dropped") in kinds
+    assert ("foodId", "key_renamed") in kinds
+    assert ("ids", "wrapped_in_array") not in kinds
+    assert ("mealType", "enum_case_normalized") not in kinds
 
 
 def test_required_null_and_ambiguous_keys_are_not_normalized() -> None:
@@ -300,7 +306,8 @@ def test_draft_tools_only_get_lossless_repairs() -> None:
     }
     result = repair_tool_arguments(args, DRAFT_MODEL_SCHEMA, mode=repair_mode_for_side_effect("draft"))
 
-    assert result.args["draft"] == {"items": [{"a": 1}], "note": None, "servings": 2}
+    # Optional non-nullable null is dropped losslessly; servings coerced to int.
+    assert result.args["draft"] == {"items": [{"a": 1}], "servings": 2}
     # intentEvidence: decoded only; no wrap / enum normalization.
     assert result.args["intentEvidence"] == {"quotes": "就要这个", "level": "Explicit"}
 
@@ -437,7 +444,7 @@ def test_gateway_uses_draft_wrapper_schema_with_lossless_mode() -> None:
         {"draft": '{"servings": "2", "note": null}'},
     )
 
-    assert repaired == {"draft": {"servings": 2, "note": None}}
+    assert repaired == {"draft": {"servings": 2}}
 
 
 def _real_gateway(active_skills: list[str], *, message: str = "今晚吃什么") -> OrchestratorToolGateway:

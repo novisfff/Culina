@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
+from app.ai.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
 from app.ai.tools.draft_validation import normalize_meal_plan_draft
@@ -68,6 +69,7 @@ RECOMMENDATION_EVIDENCE_INPUT = {
         "type": {"type": ["string", "null"]},
         "label": {"type": ["string", "null"], "maxLength": 120},
         "name": {"type": ["string", "null"], "maxLength": 120},
+        "detail": {"type": ["string", "null"], "maxLength": 200},
         "status": {"type": ["string", "null"], "maxLength": 40},
         "displayStatus": {"type": ["string", "null"], "maxLength": 40},
         "quantity": {"type": ["string", "number", "null"]},
@@ -89,10 +91,15 @@ TODAY_RECOMMENDATION_INPUT = {
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "foodId": {"type": ["string", "null"], "minLength": 1},
-                    "recipeId": {"type": ["string", "null"], "minLength": 1},
+                    "foodId": {"type": ["string", "null"]},
+                    "recipeId": {"type": ["string", "null"]},
                     "reason": {"type": "string", "minLength": 1, "maxLength": 300},
-                    "evidence": {"type": "array", "maxItems": 3, "items": RECOMMENDATION_EVIDENCE_INPUT},
+                    "evidence": {
+                        "type": "array",
+                        "maxItems": 10,
+                        "description": "推荐依据（卡片最多展示前 3 条，超出部分自动截断）",
+                        "items": RECOMMENDATION_EVIDENCE_INPUT,
+                    },
                 },
             },
         },
@@ -227,7 +234,7 @@ def meal_plan_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[
         )
     )
     if item is None:
-        raise ValueError("餐食计划不存在或不属于当前家庭")
+        raise ToolExecutionError("餐食计划不存在或不属于当前家庭", code="unknown_entity_id")
     return {"item": serialize_meal_plan_tool_item(item)}
 
 
@@ -405,7 +412,7 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
     )
     recommendations: list[dict[str, Any]] = []
     seen_entities: set[tuple[str, str]] = set()
-    avoidance_rejected = False
+    avoidance_rejected_names: list[str] = []
     for raw in raw_recommendations[:3]:
         if not isinstance(raw, dict):
             continue
@@ -436,7 +443,8 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
                 or (recipe is not None and recipe_matches_avoidances(recipe, effective_avoidances, ingredient_lookup=ingredient_lookup))
                 or match_avoidance_terms([reason_text, *evidence_texts], effective_avoidances, respect_negation=True)
             ):
-                avoidance_rejected = True
+                label = food.name if food is not None else recipe.title if recipe is not None else entity_id
+                avoidance_rejected_names.append(label)
                 continue
         seen_entities.add((entity_type, entity_id))
         recipe_difficulty = None
@@ -460,10 +468,24 @@ def meal_plan_recommend_today(context: ToolContext, payload: dict[str, Any]) -> 
             }
         )
     if not recommendations:
-        if avoidance_rejected:
-            raise ValueError("dietary_avoidance_conflict")
-        raise ValueError("即时推荐必须引用当前家庭真实存在的 foodId 或 recipeId")
-    target_date = str(payload.get("targetDate") or "") or today_for_family(context.family_id).isoformat()
+        if avoidance_rejected_names:
+            avoidance_summary = "、".join(effective_avoidances[:5])
+            rejected_summary = "、".join(dict.fromkeys(avoidance_rejected_names))
+            raise ValueError(
+                f"dietary_avoidance_conflict: 推荐候选「{rejected_summary}」命中家庭忌口（{avoidance_summary}），请更换不含忌口食材的候选。"
+            )
+        raise ToolExecutionError(
+            "即时推荐必须引用当前家庭真实存在的 foodId 或 recipeId",
+            code="unknown_entity_id",
+        )
+    raw_target_date = str(payload.get("targetDate") or "").strip()
+    if raw_target_date:
+        try:
+            target_date = date.fromisoformat(raw_target_date).isoformat()
+        except ValueError as exc:
+            raise ValueError("targetDate 必须是合法的 YYYY-MM-DD 日期") from exc
+    else:
+        target_date = today_for_family(context.family_id).isoformat()
     meal_type = str(payload.get("mealType") or "") or None
     return {
         "card": {

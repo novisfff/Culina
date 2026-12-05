@@ -647,6 +647,8 @@ class FakeChatProvider(BaseChatProvider):
             state_patch = {"activeTask": "meal_plan", "activeDraftType": "meal_plan"}
             meal_result = call("meal_plan.create_draft", draft_args)
             if isinstance(meal_result, dict) and meal_result.get("staged") and "shopping.create_draft" in available_tool_names:
+                if callable(tools):
+                    available_tool_names = {tool.name for tool in tools()}
                 shop_res = self._shopping_tool_result(payload, message, call, emit_visible, tool_names)
                 if "changeset.submit" in available_tool_names:
                     call("changeset.submit", {})
