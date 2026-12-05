@@ -552,8 +552,10 @@
   color: var(--text-soft);
 }
 
-.ai-draft-disclosure-trigger:hover {
-  background: var(--surface-warm);
+@media (hover: hover) and (pointer: fine) {
+  .ai-draft-disclosure-trigger:hover {
+    background: var(--surface-warm);
+  }
 }
 
 .ai-draft-disclosure-trigger:focus-visible {
@@ -1037,6 +1039,52 @@
 .ai-draft-item-card.ai-shopping-list-item-card.is-danger {
   border-color: var(--danger-line);
   background: var(--surface);
+}
+
+.ai-draft-disclosure-row.ai-recipe-ingredient-card,
+.ai-draft-disclosure-row.ai-recipe-step-card,
+.ai-draft-disclosure-row.ai-meal-plan-item-card,
+.ai-draft-disclosure-row.ai-shopping-list-item-card,
+.ai-draft-disclosure-row.ai-meal-log-food-item,
+.ai-draft-disclosure-row.ai-ingredient-profile-batch-item {
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.ai-draft-disclosure-row.ai-meal-plan-item-card + .ai-draft-disclosure-row.ai-meal-plan-item-card,
+.ai-draft-disclosure-row.ai-shopping-list-item-card + .ai-draft-disclosure-row.ai-shopping-list-item-card {
+  margin-top: 0;
+}
+
+.ai-draft-disclosure-row.ai-recipe-ingredient-card.is-unbound,
+.ai-draft-disclosure-row.tone-warning.ai-meal-plan-item-card,
+.ai-draft-disclosure-row.tone-warning.ai-shopping-list-item-card,
+.ai-draft-disclosure-row.tone-warning.ai-meal-log-food-item,
+.ai-draft-disclosure-row.tone-warning.ai-ingredient-profile-batch-item {
+  border-color: var(--warning-line);
+  background: var(--surface);
+}
+
+.ai-draft-disclosure-row.ai-meal-plan-item-card.is-danger,
+.ai-draft-disclosure-row.ai-shopping-list-item-card.is-danger,
+.ai-draft-disclosure-row.tone-danger.ai-meal-plan-item-card,
+.ai-draft-disclosure-row.tone-danger.ai-shopping-list-item-card {
+  border-color: var(--danger-line);
+  background: var(--surface);
+}
+
+.ai-draft-disclosure-row.is-expanded.ai-recipe-ingredient-card,
+.ai-draft-disclosure-row.is-expanded.ai-recipe-step-card,
+.ai-draft-disclosure-row.is-expanded.ai-meal-plan-item-card,
+.ai-draft-disclosure-row.is-expanded.ai-shopping-list-item-card,
+.ai-draft-disclosure-row.is-expanded.ai-meal-log-food-item,
+.ai-draft-disclosure-row.is-expanded.ai-ingredient-profile-batch-item {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
 }
 
 .ai-draft-impact-note.ai-recipe-danger-impact {

@@ -358,4 +358,23 @@ describe('AI legacy style cleanup', () => {
 
     expect(foodStyles).not.toMatch(/(^|\s)\.ai-[A-Za-z0-9_-]+/);
   });
+
+  it('keeps mobile/tablet approval actions grounded at card bottom and prevents double padding on compact draft disclosure rows', () => {
+    const aiStyles = readFileSync(resolve(repoRoot, 'src/styles/09-ai-workspace.css'), 'utf8');
+    const draftStyles = readFileSync(resolve(repoRoot, 'src/styles/09-ai-draft-ui.css'), 'utf8');
+
+    expect(aiStyles).toMatch(
+      /@media \(max-width: 1023px\)[\s\S]*?\.ai-approval-actions\s*\{[^}]*position: static;[^}]*box-shadow: none;/,
+    );
+    expect(aiStyles).not.toContain('--ai-approval-sticky-bottom');
+    expect(draftStyles).toMatch(
+      /\.ai-draft-disclosure-row\.ai-meal-plan-item-card[\s\S]*?gap: 0;[\s\S]*?padding: 0;/,
+    );
+    expect(draftStyles).toContain(
+      '.ai-draft-disclosure-row.ai-meal-plan-item-card + .ai-draft-disclosure-row.ai-meal-plan-item-card',
+    );
+    expect(draftStyles).toContain(
+      '.ai-draft-disclosure-row.ai-shopping-list-item-card + .ai-draft-disclosure-row.ai-shopping-list-item-card',
+    );
+  });
 });

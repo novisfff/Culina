@@ -10683,10 +10683,10 @@ button.ai-clarification-option:focus-visible {
   }
 
   .ai-approval-actions {
-    position: sticky;
-    bottom: var(--ai-approval-sticky-bottom, 88px);
-    z-index: 4;
-    box-shadow: var(--shadow-sm);
+    position: static;
+    bottom: auto;
+    z-index: auto;
+    box-shadow: none;
   }
 
   .ai-result-card {
@@ -12180,12 +12180,12 @@ button.ai-clarification-option:focus-visible {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
-    padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-4);
   }
 
   .ai-approval-actions .ghost-button,
   .ai-approval-actions .solid-button {
-    min-height: 36px;
+    min-height: var(--tap-min);
     width: auto;
     padding: 0 var(--space-4);
   }
@@ -12468,10 +12468,6 @@ button.ai-clarification-option:focus-visible {
 
   .ai-approval-queue-bar {
     padding: var(--space-2) var(--space-3);
-  }
-
-  .ai-mobile-page .ai-approval-actions {
-    --ai-approval-sticky-bottom: calc(var(--ai-mobile-composer-height, 88px) + var(--space-2));
   }
 
   .ai-plan-feedback {
