@@ -34,8 +34,10 @@ def verifiable_tool_progress_message(
     output: Any = None,
 ) -> str:
     """Build a concrete, tool-output-verified progress string for visible timeline activities."""
-    if tool_name == "human.request_input" and status != "failed":
+    if tool_name == "human.request_input" and status not in {"failed", "circuit_open"}:
         return "等待用户补充信息"
+    if status == "circuit_open":
+        return f"「{display_name}」参数多次异常，已停止调用"
     if status == "failed":
         return f"「{display_name}」调用失败"
     if status != "completed" or not isinstance(output, dict) or output.get("error"):

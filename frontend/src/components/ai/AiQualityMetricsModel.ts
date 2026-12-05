@@ -32,6 +32,8 @@ export const AI_TRACE_ERROR_LABELS: Record<string, string> = {
   provider_empty_response: '模型没有返回内容',
   provider_unavailable: '模型服务暂时不可用',
   tool_input_validation_failed: '自动处理信息不完整',
+  tool_arguments_invalid_json: '工具参数格式错误',
+  tool_circuit_open: '工具参数多次异常已停用',
   skill_failed: '处理步骤失败',
   model_usage_settlement_failed: '用量记录暂时失败',
 };

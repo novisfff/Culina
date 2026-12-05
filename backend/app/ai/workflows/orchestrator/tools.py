@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from typing import Any
 
 from app.ai.errors import ApprovalRequired, ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
+from app.ai.runtime.tooling import build_model_tool_parameters
 from app.ai.skills.base import SkillContext
+from app.ai.tools.argument_repair import repair_mode_for_side_effect, repair_tool_arguments
 from app.ai.tools.base import ToolDefinition, ToolResult
 from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.workflows.orchestrator.context_assembler import visible_tools
@@ -42,6 +45,9 @@ from app.services.ai_auto_execution.intent_evidence import (
     trusted_sources_from_human_input_result,
     trusted_sources_from_tool_output,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 _IDENTITY_REJECTION_CODES = {
@@ -124,6 +130,7 @@ class OrchestratorToolGateway:
         tool_call_id: str | None = None,
     ) -> dict[str, Any]:
         self.context.ensure_active()
+        payload = self._repair_tool_arguments(name, payload)
         if name == "skill.inject":
             if not self.state.capability_policy.allows_dynamic_skill_injection():
                 output = {
@@ -653,6 +660,58 @@ class OrchestratorToolGateway:
             definition=definition,
         )
 
+    def _repair_tool_arguments(
+        self,
+        name: str,
+        payload: dict[str, Any],
+        *,
+        definition: ToolDefinition | None = None,
+    ) -> dict[str, Any]:
+        """Apply schema-directed argument repair against the model-facing schema.
+
+        Repairs only reshape values (never invent them); the repaired payload
+        still goes through full schema validation and handler-level checks.
+        Draft tools only receive lossless repairs.
+        """
+        if not isinstance(payload, dict) or not payload:
+            return payload if isinstance(payload, dict) else {}
+        resolved = definition or self.state.current_tool_definitions.get(name)
+        if resolved is None:
+            return payload
+        try:
+            _description, model_schema = build_model_tool_parameters(resolved)
+            result = repair_tool_arguments(
+                payload,
+                model_schema,
+                mode=repair_mode_for_side_effect(resolved.side_effect),
+            )
+        except Exception:  # pragma: no cover - repair must never break a tool call
+            logger.warning("AI tool argument repair skipped tool=%s", name, exc_info=True)
+            return payload
+        if not result.repairs:
+            return payload
+        repair_payloads = [repair.to_payload() for repair in result.repairs[:20]]
+        logger.info(
+            "AI tool arguments repaired tool=%s run_id=%s repairs=%s",
+            name,
+            self.context.run_id,
+            ",".join(f"{item['path']}:{item['kind']}" for item in repair_payloads),
+        )
+        tracer = getattr(self.context, "tracer", None)
+        if tracer is not None:
+            try:
+                tracer.record_event(
+                    "tool_argument_repair",
+                    name,
+                    status="completed",
+                    parent_span_id=self.context.trace_parent_span_id,
+                    round_index=self.state.trace_round_index,
+                    payload={"repairs": repair_payloads, "repairCount": len(result.repairs)},
+                )
+            except Exception:  # pragma: no cover - observability is best effort
+                logger.debug("AI tool argument repair trace failed tool=%s", name, exc_info=True)
+        return result.args
+
     def prepare_parallel_read(
         self,
         name: str,
@@ -681,6 +740,7 @@ class OrchestratorToolGateway:
             self._capture_tool_contract_metadata(name, "read", output, definition=runtime_definition)
             return output, None, runtime_definition, ""
         execution_definition = self.state.current_scoped_executor.registry.get(name)
+        payload = self._repair_tool_arguments(name, payload, definition=runtime_definition)
         try:
             prepared_payload = prepare_tool_payload(
                 payload=payload,

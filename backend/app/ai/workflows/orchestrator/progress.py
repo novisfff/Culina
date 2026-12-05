@@ -39,6 +39,16 @@ def tool_progress_message(
     definition = state.current_tool_definitions.get(tool_name)
     display_name = definition.display_name if definition else tool_name
     side_effect = definition.side_effect if definition else "read"
+    if status == "circuit_open":
+        # Intercepted by the per-run argument circuit breaker: surface as a failed
+        # activity with an explicit "stopped retrying" message.
+        return "failed", verifiable_tool_progress_message(
+            tool_name=tool_name,
+            display_name=display_name,
+            side_effect=side_effect,
+            status="circuit_open",
+            output=output,
+        )
     visible_status = "waiting" if tool_name == "human.request_input" and status != "failed" else status
     return visible_status, verifiable_tool_progress_message(
         tool_name=tool_name,

@@ -304,6 +304,23 @@ Script 约束：
 - Script 不接收数据库 Session、家庭上下文、Token 或 ToolExecutor。
 - Script 只能做纯计算，不访问数据库、网络、文件系统或正式业务写入能力。
 
+### 7.1 工具参数修正、报错与熔断
+
+模型给出的工具参数可能结构有误、语义却正确（例如把数组 JSON 编码成字符串）。Runtime 按以下规则处理，所有规则都**只改形状、不生成值**，修正后的参数仍要通过完整的 JSON Schema 校验，以及 handler 层的家庭隔离、ID 归属和版本校验：
+
+- **顶层 arguments 解析**（`runtime/tooling.py::parse_tool_arguments`）：可以去掉 Markdown 代码块、解开一次双重编码；仍无法解析时**不得静默当作 `{}` 执行**，直接返回 `tool_arguments_invalid_json`，附解码器报错和字符位置（不回显原文）。
+- **按 schema 修正**（`tools/argument_repair.py`，在 `OrchestratorToolGateway` 的串行和并行读两个入口，按模型可见的 schema 执行）：
+  - 无损修正，适用所有工具：嵌套 JSON 字符串解码（最多 2 层，解码后的类型须和 schema 一致）；严格格式的数字/布尔字符串转换。
+  - 保守归一，**只用于 read / control 工具**：非必填字段的 `null` 去掉；单个值包成数组（这个值须能通过数组元素的校验；看起来像 JSON 的字符串不包）；枚举大小写唯一匹配；字段名唯一精确对应（snake/camel/大小写），目标字段不存在时才改名。
+  - draft 工具只做无损修正；`intentEvidence`、`continuation` 子树在任何模式下都只做 JSON 字符串解码；任何字段都不得跨层级挪动。
+  - 修正记录为 trace 事件 `tool_argument_repair`，只记 `path` 和 `kind`，不记参数值；工具输出契约保持不变。
+- **结构化报错**（`tools/validation.py`）：一次最多收集 5 个问题。每个问题含 `path`、`code`、`expected`、`received`（只给类型名）和 `hint`，并对出错的顶层字段附上 `expectedShape` 精简签名。错误信息保持 `<tool> input.<path> must be ...` 前缀。
+- **连续 3 次熔断**（`runtime/tool_argument_guard.py`）：
+  - 按「同一次 run + 同一个工具」统计连续的参数类失败：schema 校验失败、arguments 无法解析、引用类拒绝（`invalid_entity_id`、`unknown_entity_id`、`resource_not_found`、`cross_family_reference`、`family_scope_violation`、`unknown_media`）。网络、模型服务和 handler 内部异常不计入。
+  - 按调用次数计数；该工具成功一次即清零；收到用户插话（steer）后所有计数清零。
+  - 第 3 次失败时，结果里带 `circuitOpen=true` 并指示模型停止调用、改用文字回复。之后同一次 run 内对该工具的调用一律拦截、不执行，返回 `tool_circuit_open`。工具仍保留在模型的工具列表里，不做隐藏。
+  - `AgentLoopEngine` 把熔断状态存在 `execution_state.toolArgumentGuard`，随 Tx C 一起提交，崩溃恢复和审批后续跑都会沿用；旧版 tool loop 使用内存实例，规则相同。
+
 ## 8. 草稿、服务端 commit gate 与撤销
 
 ### 8.1 两种草稿提交策略

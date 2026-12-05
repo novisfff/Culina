@@ -10,7 +10,7 @@ from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext, ToolDefinition, ToolResult, ToolSideEffect, timed_call
 from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.tools.registry import ToolRegistry
-from app.ai.tools.validation import validate_json_value
+from app.ai.tools.validation import ToolInputValidationError, expected_shape_for_issues, validate_json_value
 from app.core.utils import create_id, utcnow
 
 logger = logging.getLogger(__name__)
@@ -158,11 +158,16 @@ class ToolExecutor:
         try:
             validate_json_value(tool_input, definition.input_schema, location=f"{name} input")
         except Exception as exc:
+            issue_summary = exc.issue_summary() if isinstance(exc, ToolInputValidationError) else ""
             if span is not None:
                 span.finish(
                     status="failed",
                     error_code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
-                    error_message=f"{name} input validation failed",
+                    error_message=(
+                        f"{name} input validation failed: {issue_summary}"
+                        if issue_summary
+                        else f"{name} input validation failed"
+                    ),
                 )
             if progress_event_id:
                 self._emit_tool_progress(
@@ -172,17 +177,25 @@ class ToolExecutor:
                     event_id=progress_event_id,
                 )
             logger.warning(
-                "AI tool input validation failed tool=%s run_id=%s conversation_id=%s family_id=%s input_keys=%s",
+                "AI tool input validation failed tool=%s run_id=%s conversation_id=%s family_id=%s input_keys=%s issues=%s",
                 name,
                 self.context.run_id,
                 self.context.conversation_id,
                 self.context.family_id,
                 sorted(tool_input.keys()),
-                exc_info=True,
+                issue_summary or "-",
+                exc_info=not isinstance(exc, ToolInputValidationError),
             )
+            details: dict[str, Any] | None = None
+            if isinstance(exc, ToolInputValidationError):
+                details = {
+                    "issues": exc.issue_payloads(),
+                    "expectedShape": expected_shape_for_issues(definition.input_schema, exc.issues),
+                }
             raise ToolExecutionError(
                 str(exc) or f"工具 {name} 输入参数校验失败",
                 code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
+                details=details,
             ) from exc
         logger.info(
             "AI tool call started tool=%s side_effect=%s run_id=%s conversation_id=%s family_id=%s input_keys=%s",

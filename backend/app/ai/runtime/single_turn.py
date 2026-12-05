@@ -32,8 +32,8 @@ from app.ai.runtime.tooling import (
     build_model_tool_parameters,
     chat_tool_definition_to_model_tool,
     dedupe_responses_tool_calls,
-    json_object,
     model_tool_name,
+    parse_tool_arguments,
     responses_tool_definition_to_model_tool,
 )
 from app.ai.runtime.types import ProviderUserContent
@@ -114,6 +114,10 @@ class SingleTurnToolCall:
     args: dict[str, Any]
     raw: dict[str, Any] | None = None
     synthetic_id: bool = False
+    # Value-free parse failure of the top-level arguments (args is then {}).
+    args_error: str | None = None
+    # Lossless top-level repairs applied while parsing (e.g. code fence, double encoding).
+    args_repairs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -831,7 +835,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             start=1,
         ):
             item = tool_chunks[index]
-            parsed_args = json_object(item["args"])
+            parsed = parse_tool_arguments(item["args"])
             wire_name = item["name"]
             raw_id = item["id"].strip()
             calls.append(
@@ -839,8 +843,10 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                     id=raw_id or f"tool_call_{idx_pos}",
                     name=name_map.get(wire_name, wire_name),
                     model_name=wire_name,
-                    args=parsed_args if isinstance(parsed_args, dict) else {},
+                    args=parsed.args,
                     synthetic_id=not bool(raw_id),
+                    args_error=parsed.error,
+                    args_repairs=parsed.repairs,
                 )
             )
         return calls
@@ -1058,16 +1064,17 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                     continue
                 fn = item_dict.get("function") if isinstance(item_dict.get("function"), Mapping) else {}
                 wire_name = str(fn.get("name") or "")
-                raw_args = fn.get("arguments")
-                args = json_object(raw_args) if isinstance(raw_args, str) else raw_args
+                parsed = parse_tool_arguments(fn.get("arguments"))
                 raw_id = str(item_dict.get("id") or "").strip()
                 parsed_calls.append(
                     SingleTurnToolCall(
                         id=raw_id or f"tool_call_{idx}",
                         name=name_map.get(wire_name, wire_name),
                         model_name=wire_name,
-                        args=args if isinstance(args, dict) else {},
+                        args=parsed.args,
                         synthetic_id=not bool(raw_id),
+                        args_error=parsed.error,
+                        args_repairs=parsed.repairs,
                     )
                 )
         reasoning_items = (
@@ -1358,13 +1365,18 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         if not isinstance(payload, dict) or payload.get("type") != "function_call":
             return None
         args = payload.get("arguments")
-        parsed_args = json_object(args) if isinstance(args, str) else args
-        return {
+        parsed = parse_tool_arguments(args)
+        call: dict[str, Any] = {
             "id": payload.get("call_id") or payload.get("id") or payload.get("item_id"),
             "name": payload.get("name"),
-            "args": parsed_args if isinstance(parsed_args, dict) else {},
+            "args": parsed.args,
             "_raw": payload,
         }
+        if parsed.error:
+            call["argsError"] = parsed.error
+        if parsed.repairs:
+            call["argsRepairs"] = list(parsed.repairs)
+        return call
 
     def _responses_reasoning_item(self, item: Any) -> dict[str, Any] | None:
         payload = dump_value(item)
@@ -1782,6 +1794,8 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                 ),
                 raw=call.get("_raw") if isinstance(call.get("_raw"), dict) else None,
                 synthetic_id=not bool(call.get("id")),
+                args_error=str(call.get("argsError")) if call.get("argsError") else None,
+                args_repairs=tuple(str(item) for item in call.get("argsRepairs") or ()),
             )
             for idx, call in enumerate(deduped_calls, start=1)
             for resolved_name in (name_map.get(str(call.get("name") or ""), str(call.get("name") or "")),)

@@ -27,6 +27,11 @@ from app.ai.runtime.tooling import (
     responses_tool_definition_to_model_tool,
     tool_error_message,
 )
+from app.ai.runtime.tool_argument_guard import (
+    ToolArgumentCircuitBreaker,
+    invalid_arguments_output,
+    is_argument_failure,
+)
 from app.ai.runtime.types import (
     AssistantMessageHandler,
     ChatProviderResult,
@@ -156,6 +161,7 @@ def run_single_turn_tool_loop(
     images_offloaded = False
     is_responses = single_turn_provider.capabilities.protocol == "openai_responses"
     trace_mode = "responses_stream" if is_responses else "stream"
+    argument_guard = ToolArgumentCircuitBreaker()
 
     for round_index in range(max(1, max_rounds)):
         finalization_round = max_rounds_finalization_round(
@@ -327,31 +333,47 @@ def run_single_turn_tool_loop(
                 call.name,
                 sorted(call.args.keys()),
             )
-            try:
-                output = invoke_tool_handler(tool_handler, call.name, call.args, progress_event_id, call_id)
-            except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
-                raise
-            except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop) as exc:
-                attach_provider_control_flow_metadata(
-                    exc,
-                    model=selected_model,
-                    fallback_used=fallback_used,
-                    fallback_reason_code=fallback_reason_code,
-                )
-                raise
-            except Exception as exc:
-                logger.warning(
-                    "AI provider tool handler returned recoverable error protocol=%s model=%s call_id=%s tool=%s error=%s",
-                    single_turn_provider.capabilities.protocol,
-                    single_turn_provider.model_name,
-                    call_id,
-                    call.name,
-                    exc,
-                    exc_info=True,
-                )
-                output = tool_error_message(call.name, exc)
-                if tool_preview_handler is not None and progress_event_id is None:
+            intercepted = bool(call.args_error) or argument_guard.is_open(call.name)
+            if call.args_error:
+                output = invalid_arguments_output(call.name, call.args_error)
+                if tool_preview_handler is not None:
                     tool_preview_handler(call.name, preview_key, "failed")
+            elif argument_guard.is_open(call.name):
+                output = argument_guard.circuit_open_output(call.name)
+                if tool_preview_handler is not None:
+                    tool_preview_handler(call.name, preview_key, "circuit_open")
+            else:
+                try:
+                    output = invoke_tool_handler(tool_handler, call.name, call.args, progress_event_id, call_id)
+                except (AIExecutionCancelled, AutoExecutionBlockRequired, ExecutionLeaseLost):
+                    raise
+                except (ApprovalRequired, HumanInputRequired, ToolBudgetHardStop) as exc:
+                    attach_provider_control_flow_metadata(
+                        exc,
+                        model=selected_model,
+                        fallback_used=fallback_used,
+                        fallback_reason_code=fallback_reason_code,
+                    )
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "AI provider tool handler returned recoverable error protocol=%s model=%s call_id=%s tool=%s error=%s",
+                        single_turn_provider.capabilities.protocol,
+                        single_turn_provider.model_name,
+                        call_id,
+                        call.name,
+                        exc,
+                        exc_info=True,
+                    )
+                    output = tool_error_message(call.name, exc)
+                    if tool_preview_handler is not None and progress_event_id is None:
+                        tool_preview_handler(call.name, preview_key, "failed")
+            if not intercepted or call.args_error:
+                output_failed = isinstance(output, dict) and output.get("status") == "failed"
+                output_code = str(output.get("code") or "") if isinstance(output, dict) else ""
+                opened = argument_guard.record(call.name, error_code=output_code or None, failed=output_failed)
+                if output_failed and is_argument_failure(output_code) and isinstance(output, dict):
+                    output = argument_guard.annotate_failure(call.name, output, opened=opened)
 
             assistant_call_entry: dict[str, Any] = {
                 "id": call_id,
