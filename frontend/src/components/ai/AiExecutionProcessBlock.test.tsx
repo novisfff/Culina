@@ -6,12 +6,15 @@ import {
   AiCancelledRunNotice,
   AiExecutionProcessBlock,
   AiSteerNotice,
+  classifyProcessStepFailureRecovery,
   runActivityEventLabel,
   runActivityKind,
   type AiProcessStep,
 } from './AiExecutionProcessBlock';
 
-function makeActivityStep(overrides: Partial<AiRunEvent> & { id: string; user_message: string }): AiProcessStep {
+function makeActivityStep(
+  overrides: Partial<AiRunEvent> & { id: string; user_message: string },
+): Extract<AiProcessStep, { kind: 'activity' }> {
   const event: AiRunEvent = {
     run_id: 'run-1',
     type: 'tool',
@@ -334,6 +337,204 @@ describe('AiExecutionProcessBlock', () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle')?.click();
     });
     expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('思考已中断');
+    await rendered.unmount();
+  });
+
+  it('de-escalates recovered local failures into a calm settled summary with transparent retry/skip tags', async () => {
+    const steps: AiProcessStep[] = [
+      makeReasoningStep({ status: 'done', durationMs: 4400 }),
+      makeActivityStep({
+        id: 'evt-inv',
+        internal_code: 'inventory.read_available_items',
+        user_message: '已读取可用库存 11 项',
+        status: 'completed',
+      }),
+      {
+        ...makeActivityStep({
+          id: 'evt-plan-fail',
+          internal_code: 'plan.update',
+          user_message: '「更新任务进度清单」调用失败',
+          status: 'failed',
+        }),
+        retriedSucceeded: true,
+      },
+      makeActivityStep({
+        id: 'evt-tape-fail',
+        internal_code: 'workspace.read_tape_entry',
+        user_message: '「读取草稿上下文」调用失败',
+        status: 'failed',
+      }),
+      makeActivityStep({
+        id: 'evt-draft-ok',
+        internal_code: 'meal_plan.create_draft',
+        user_message: '生成「餐食计划确认表单」',
+        status: 'completed',
+      }),
+    ];
+
+    expect(classifyProcessStepFailureRecovery(steps, 2, 'waiting_approval')).toBe('retried');
+    expect(classifyProcessStepFailureRecovery(steps, 3, 'waiting_approval')).toBe('skipped');
+    expect(classifyProcessStepFailureRecovery(steps, 2, 'failed')).toBe('none');
+
+    const rendered = await mount(
+      <AiExecutionProcessBlock
+        steps={steps}
+        isMessageRunning={false}
+        hasFollowingContent
+        messageStatus="waiting_approval"
+      />,
+    );
+
+    const block = rendered.container.querySelector('.ai-process-block');
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(block?.className).toContain('is-settled');
+    expect(block?.className).not.toContain('is-failed');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // Counts only the 2 completed activity steps, never counting failed steps as completed.
+    expect(toggle.textContent).toContain('已思考 4.4 秒 · 完成 2 步处理');
+    expect(toggle.querySelector('.ai-process-meta.is-recovered')?.textContent).toBe('含 2 步异常');
+    expect(toggle.querySelector('.ai-process-summary-icon.is-completed')).not.toBeNull();
+
+    await act(async () => {
+      toggle.click();
+    });
+
+    const recoveredRows = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-process-step.status-recovered-failure'));
+    expect(recoveredRows).toHaveLength(2);
+    expect(recoveredRows[0]?.textContent).toContain('处理失败：「更新任务进度清单」调用失败');
+    expect(recoveredRows[0]?.querySelector('.ai-process-step-tag')?.textContent).toBe('已重试');
+    expect(recoveredRows[1]?.textContent).toContain('处理失败：「读取草稿上下文」调用失败');
+    expect(recoveredRows[1]?.querySelector('.ai-process-step-tag')?.textContent).toBe('已跳过');
+
+    await rendered.unmount();
+  });
+
+  it('keeps unrecovered and terminal failures highlighted in red and auto-expanded', async () => {
+    const circuitBreakerSteps: AiProcessStep[] = [
+      makeActivityStep({
+        id: 'evt-inv',
+        internal_code: 'inventory.read_available_items',
+        user_message: '已读取可用库存 11 项',
+        status: 'completed',
+      }),
+      makeActivityStep({
+        id: 'evt-fail-1',
+        internal_code: 'meal_recommendation.recommend_now',
+        user_message: '「即时餐食推荐卡」调用失败',
+        status: 'failed',
+      }),
+      makeActivityStep({
+        id: 'evt-fail-2',
+        internal_code: 'meal_recommendation.recommend_now',
+        user_message: '「即时餐食推荐卡」调用失败',
+        status: 'failed',
+      }),
+      // A trailing skill event alone must NOT count as recovery for a failed tool.
+      makeActivityStep({
+        id: 'evt-skill',
+        type: 'skill',
+        internal_code: 'meal_recommendation',
+        user_message: '即时餐食推荐',
+        status: 'completed',
+      }),
+    ];
+
+    expect(classifyProcessStepFailureRecovery(circuitBreakerSteps, 1, 'completed')).toBe('none');
+    expect(classifyProcessStepFailureRecovery(circuitBreakerSteps, 2, 'completed')).toBe('none');
+
+    const rendered = await mount(
+      <AiExecutionProcessBlock
+        steps={circuitBreakerSteps}
+        isMessageRunning={false}
+        hasFollowingContent={false}
+        messageStatus="completed"
+      />,
+    );
+
+    expect(rendered.container.querySelector('.ai-process-block')?.className).toContain('is-failed');
+    expect(rendered.container.querySelector('.ai-process-toggle')?.getAttribute('aria-expanded')).toBe('true');
+    expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理失败：「即时餐食推荐卡」调用失败');
+    expect(rendered.container.querySelectorAll('.ai-process-step.status-failed')).toHaveLength(2);
+    expect(rendered.container.querySelector('.ai-process-step.status-recovered-failure')).toBeNull();
+
+    // Even when a later step completed, a message with status="failed" must never de-escalate failures.
+    const failedMessageSteps: AiProcessStep[] = [
+      makeActivityStep({
+        id: 'evt-fail-draft',
+        internal_code: 'meal_plan.create_draft',
+        user_message: '「餐食计划确认表单」调用失败',
+        status: 'failed',
+      }),
+      makeActivityStep({
+        id: 'evt-later-ok',
+        internal_code: 'meal_plan.create_draft',
+        user_message: '生成「餐食计划确认表单」',
+        status: 'completed',
+      }),
+    ];
+    await rendered.rerender(
+      <AiExecutionProcessBlock
+        steps={failedMessageSteps}
+        isMessageRunning={false}
+        hasFollowingContent={false}
+        messageStatus="failed"
+      />,
+    );
+    expect(rendered.container.querySelector('.ai-process-block')?.className).toContain('is-failed');
+    expect(rendered.container.querySelector('.ai-process-step.status-failed .ai-process-step-icon.icon-failed')).not.toBeNull();
+    expect(rendered.container.querySelector('.ai-process-step.status-recovered-failure')).toBeNull();
+
+    await rendered.unmount();
+  });
+
+  it('renders folded narration steps inside the expanded body without inflating activity counts', async () => {
+    await import('./entries/AiMarkdownEntry');
+    const steps: AiProcessStep[] = [
+      makeActivityStep({
+        id: 'evt-inv',
+        user_message: '已读取可用库存 11 项',
+        status: 'completed',
+      }),
+      {
+        kind: 'narration',
+        key: 'narration:t1',
+        partId: 't1',
+        text: '先按 **库存优先** 整理候选，再生成计划草稿。',
+      },
+      makeActivityStep({
+        id: 'evt-draft',
+        internal_code: 'meal_plan.create_draft',
+        user_message: '生成「餐食计划确认表单」',
+        status: 'completed',
+      }),
+    ];
+
+    const rendered = await mount(
+      <AiExecutionProcessBlock
+        steps={steps}
+        isMessageRunning={false}
+        hasFollowingContent
+        messageStatus="completed"
+      />,
+    );
+
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent).toContain('已完成 2 步处理');
+
+    await act(async () => {
+      toggle.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const narrationStep = rendered.container.querySelector<HTMLElement>('.ai-process-step.kind-narration');
+    expect(narrationStep).not.toBeNull();
+    expect(narrationStep?.getAttribute('data-narration-part-id')).toBe('t1');
+    expect(narrationStep?.querySelector('.ai-process-step-label')?.textContent).toBe('阶段说明');
+    expect(narrationStep?.querySelector('.ai-process-narration-box .ai-message-markdown.is-compact strong')?.textContent).toBe('库存优先');
+
     await rendered.unmount();
   });
 });

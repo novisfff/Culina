@@ -884,19 +884,30 @@ describe('MessageBubble run activity rendering', () => {
     await flushAsync();
     const messageBody = rendered.container.querySelector('.ai-message-body') as HTMLElement;
     const textBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-message-text-block'));
-    const activities = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-process-block'));
+    const processBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-process-block'));
     const approvalTitle = Array.from(messageBody.querySelectorAll('h3')).find((title) => title.textContent === '确认更新食材信息') as HTMLElement;
     const approvalPanel = approvalTitle.closest('.ai-approval-panel') as HTMLElement;
-    expect(textBlocks).toHaveLength(2);
-    expect(activities).toHaveLength(2);
+    // Leading text stays outside; the intermediate narration between lookup and draft folds into one unified process block.
+    expect(textBlocks).toHaveLength(1);
+    expect(processBlocks).toHaveLength(1);
     expect(textBlocks[0]?.textContent).toContain('我先看一下当前食材。');
-    expect(activities[0]?.textContent).toContain('调用「食材资料」');
-    expect(textBlocks[1]?.textContent).toContain('已经查到同名食材');
-    expect(activities[1]?.textContent).toContain('生成「食材档案确认表单」');
-    expect(textBlocks[0]?.compareDocumentPosition(activities[0] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(activities[0]?.compareDocumentPosition(textBlocks[1] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(textBlocks[1]?.compareDocumentPosition(activities[1] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(activities[1]?.compareDocumentPosition(approvalPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(textBlocks[0]?.compareDocumentPosition(processBlocks[0] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(processBlocks[0]?.compareDocumentPosition(approvalPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const toggle = processBlocks[0]?.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      toggle.click();
+    });
+    await flushAsync();
+    const steps = Array.from(processBlocks[0]?.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step') ?? []);
+    expect(steps).toHaveLength(3);
+    expect(steps[0]?.textContent).toContain('调用「食材资料」');
+    expect(steps[1]?.className).toContain('kind-narration');
+    expect(steps[1]?.textContent).toContain('已经查到同名食材');
+    expect(steps[2]?.textContent).toContain('生成「食材档案确认表单」');
+    expect(steps[0]?.compareDocumentPosition(steps[1] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(steps[1]?.compareDocumentPosition(steps[2] as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     rendered.unmount();
   });
 
@@ -1983,6 +1994,316 @@ describe('MessageBubble status strip and in-place retry', () => {
     expect(bodyText).not.toContain('已更新任务进度');
     expect(bodyText).not.toContain('已完成：已读取');
     expect(rendered.container.querySelectorAll('.ai-process-reasoning-box .ai-message-markdown.is-compact ul li')).toHaveLength(2);
+    rendered.unmount();
+  });
+
+  it('folds intermediate narrations and recovered failures per execution phase while keeping user-facing text outside', async () => {
+    const planApproval = approval({
+      id: 'approval-meal-plan-1',
+      title: '确认创建餐食计划',
+      instruction: '确认后会把计划项写入餐食计划。',
+      approval_type: 'meal_plan.create',
+      status: 'rejected',
+      decision: 'rejected',
+      draft_schema_version: 'meal_plan.v1',
+      field_schema: [],
+      initial_values: {},
+      submitted_values: {},
+    });
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'message-multi-phase',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '这份五天晚餐计划已被你拒绝，想先按哪个方向重排？\n\n已经按你的选择重排过两版。',
+          content_type: 'parts',
+          parts: [
+            // Phase 1: reasoning -> tool -> narration -> failed plan.update -> script -> redundant ok plan.update -> plan -> narration -> draft tool -> invisible draft -> approval
+            { id: 'p0', type: 'reasoning', text: '先检查家庭偏好与库存。', status: 'done', duration_ms: 2100 },
+            {
+              id: 'p1',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-inv',
+                run_id: 'run-multi',
+                type: 'tool',
+                internal_code: 'inventory.read_available_items',
+                user_message: '已读取可用库存 11 项',
+                status: 'completed',
+                created_at: '2026-12-05T08:00:01Z',
+              },
+            },
+            { id: 'p2', type: 'text', text: '家庭偏好里没有记录忌口，我先从菜谱库找候选。' },
+            {
+              id: 'p3',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-plan-fail',
+                run_id: 'run-multi',
+                type: 'tool',
+                internal_code: 'plan.update',
+                user_message: '「更新任务进度清单」调用失败',
+                status: 'failed',
+                created_at: '2026-12-05T08:00:02Z',
+              },
+            },
+            {
+              id: 'p4',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-script-ok',
+                run_id: 'run-multi',
+                type: 'script',
+                internal_code: 'script.rank_candidates',
+                user_message: '自动处理已完成',
+                status: 'completed',
+                created_at: '2026-12-05T08:00:03Z',
+              },
+            },
+            {
+              id: 'p5',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-plan-ok',
+                run_id: 'run-multi',
+                type: 'tool',
+                internal_code: 'plan.update',
+                user_message: '已更新任务进度',
+                status: 'completed',
+                created_at: '2026-12-05T08:00:04Z',
+              },
+            },
+            {
+              id: 'p6',
+              type: 'plan_progress',
+              plan: {
+                title: '五天晚餐规划',
+                completedCount: 2,
+                totalCount: 2,
+                updatedAt: '2026-12-05T08:00:04Z',
+                steps: [
+                  { id: 's1', label: '核查库存与菜谱', status: 'completed', detail: null },
+                  { id: 's2', label: '生成晚餐草稿', status: 'completed', detail: null },
+                ],
+              },
+            },
+            { id: 'p7', type: 'text', text: '现在生成这份 5 天晚餐计划草稿，等你确认后再正式写入。' },
+            {
+              id: 'p8',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-draft-ok',
+                run_id: 'run-multi',
+                type: 'tool',
+                internal_code: 'meal_plan.create_draft',
+                user_message: '生成「餐食计划确认表单」',
+                status: 'completed',
+                created_at: '2026-12-05T08:00:05Z',
+              },
+            },
+            { id: 'p9', type: 'draft', draft: { id: 'draft-1', title: '草稿' } as never },
+            { id: 'p10', type: 'approval_request', approval: planApproval },
+
+            // Phase 2: reasoning -> waiting human_input -> user-facing text -> human_input_request
+            { id: 'p11', type: 'reasoning', text: '用户拒绝了方案，询问偏好方向。', status: 'done', duration_ms: 900 },
+            {
+              id: 'p12',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-wait-hi',
+                run_id: 'run-multi',
+                type: 'tool',
+                internal_code: 'human_input.request',
+                user_message: '等待用户补充信息',
+                status: 'waiting',
+                created_at: '2026-12-05T08:00:06Z',
+              },
+            },
+            { id: 'p13', type: 'text', text: '这份五天晚餐计划已被你拒绝，想先按哪个方向重排？' },
+            {
+              id: 'p14',
+              type: 'human_input_request',
+              status: 'answered',
+              request: {
+                id: 'hi-1',
+                question: '你想怎么调整？',
+                input_type: 'single_choice',
+                options: [{ id: 'opt-1', label: '更清淡快手' }],
+              } as never,
+              response: { selected_option_ids: ['opt-1'], text: '更清淡快手' } as never,
+            },
+
+            // Phase 3: final user-facing summary before result card stays outside
+            { id: 'p15', type: 'reasoning', text: '汇总结果。', status: 'done', duration_ms: 800 },
+            {
+              id: 'p16',
+              type: 'run_activity',
+              activity: {
+                id: 'evt-summary-tool',
+                run_id: 'run-multi',
+                type: 'tool',
+                internal_code: 'meal_plan.list',
+                user_message: '已查询餐食计划',
+                status: 'completed',
+                created_at: '2026-12-05T08:00:07Z',
+              },
+            },
+            { id: 'p17', type: 'text', text: '已经按你的选择重排过两版。' },
+          ],
+          run_id: 'run-multi',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-12-05T08:00:08Z',
+        }}
+        user={testUser}
+        onApprovalDecision={() => undefined}
+        onHumanInputResponse={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await flushAsync();
+
+    const body = rendered.container.querySelector('.ai-message-body') as HTMLElement;
+    const processBlocks = Array.from(body.querySelectorAll<HTMLElement>('.ai-process-block'));
+    const mainTextBlocks = Array.from(body.querySelectorAll<HTMLElement>('.ai-message-text-block'));
+
+    // Exactly 3 process blocks (Phase 1 unified, Phase 2 waiting, Phase 3 settled) instead of 5+ fragments.
+    expect(processBlocks).toHaveLength(3);
+    // Only the 2 real user-facing texts stay outside; the 2 mid-workflow narrations folded into Phase 1.
+    expect(mainTextBlocks.map((el) => el.textContent?.trim())).toEqual([
+      '这份五天晚餐计划已被你拒绝，想先按哪个方向重排？',
+      '已经按你的选择重排过两版。',
+    ]);
+
+    // Phase 1 block is calm settled (NOT red is-failed) with subtle recovered meta.
+    const phase1Block = processBlocks[0] as HTMLElement;
+    expect(phase1Block.className).toContain('is-settled');
+    expect(phase1Block.className).not.toContain('is-failed');
+    const phase1Toggle = phase1Block.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(phase1Toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(phase1Toggle.textContent).toContain('已思考 2.1 秒 · 完成 3 步处理');
+    expect(phase1Toggle.querySelector('.ai-process-meta.is-recovered')?.textContent).toBe('含 1 步异常');
+
+    // Expand Phase 1 and verify chronological steps, narrations, and retried tag (even though completed plan.update was filtered).
+    await act(async () => {
+      phase1Toggle.click();
+    });
+    await flushAsync();
+    const phase1Steps = Array.from(phase1Block.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
+    expect(phase1Steps.map((step) => step.className)).toEqual([
+      expect.stringContaining('kind-reasoning'),
+      expect.stringContaining('kind-tool'),
+      expect.stringContaining('kind-narration'),
+      expect.stringContaining('status-recovered-failure'),
+      expect.stringContaining('kind-tool'),
+      expect.stringContaining('kind-narration'),
+      expect.stringContaining('kind-draft'),
+    ]);
+    expect(phase1Steps[2]?.textContent).toContain('家庭偏好里没有记录忌口');
+    expect(phase1Steps[3]?.querySelector('.ai-process-step-tag')?.textContent).toBe('已重试');
+    expect(phase1Steps[5]?.textContent).toContain('现在生成这份 5 天晚餐计划草稿');
+
+    // Copying message text copies only visible main texts (excluding folded mid-workflow narrations).
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    const copyBtn = rendered.container.querySelector<HTMLButtonElement>('button[aria-label="复制回复"]') as HTMLButtonElement;
+    await act(async () => {
+      copyBtn.click();
+    });
+    expect(writeText).toHaveBeenCalledWith('这份五天晚餐计划已被你拒绝，想先按哪个方向重排？\n\n已经按你的选择重排过两版。');
+
+    rendered.unmount();
+  });
+
+  it('keeps user-facing text directly before approval_request or steer_notice outside and preserves process block identity while streaming', async () => {
+    const planApproval = approval({
+      id: 'approval-preface',
+      title: '确认创建餐食计划',
+      instruction: '确认后会写入餐食计划。',
+      approval_type: 'meal_plan.create',
+      draft_schema_version: 'meal_plan.v1',
+      field_schema: [],
+      initial_values: {},
+      submitted_values: {},
+    });
+    const renderStreaming = (parts: Parameters<typeof MessageBubble>[0]['message']['parts'], status: string) => (
+      <MessageBubble
+        message={{
+          id: 'message-stream-stability',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '',
+          content_type: 'parts',
+          parts,
+          run_id: 'run-stability',
+          status,
+          metadata: {},
+          created_at: '2026-12-05T08:00:00Z',
+        }}
+        user={testUser}
+        isLatestAssistant
+        onApprovalDecision={() => undefined}
+        onHumanInputResponse={vi.fn().mockResolvedValue(undefined)}
+      />
+    );
+
+    const tool1 = {
+      id: 'act-1',
+      type: 'run_activity' as const,
+      activity: {
+        id: 'evt-1',
+        run_id: 'run-stability',
+        type: 'tool' as const,
+        internal_code: 'inventory.read_available_items',
+        user_message: '已读取可用库存 11 项',
+        status: 'completed' as const,
+        created_at: '2026-12-05T08:00:01Z',
+      },
+    };
+    const narration = { id: 'txt-mid', type: 'text' as const, text: '库存看完了，再查下菜谱。' };
+    const tool2 = {
+      id: 'act-2',
+      type: 'run_activity' as const,
+      activity: {
+        id: 'evt-2',
+        run_id: 'run-stability',
+        type: 'tool' as const,
+        internal_code: 'recipe.search',
+        user_message: '正在查询菜谱库',
+        status: 'running' as const,
+        created_at: '2026-12-05T08:00:02Z',
+      },
+    };
+    const approvalPreface = { id: 'txt-preface', type: 'text' as const, text: '草稿已准备好，请核对后确认。' };
+
+    const rendered = await renderWithQuery(renderStreaming([tool1, narration], 'running'));
+    await flushAsync();
+
+    // While narration is still at the tail, it renders as live main text and process block has 1 instance.
+    const initialBlock = rendered.container.querySelector('.ai-process-block');
+    expect(rendered.container.querySelectorAll('.ai-message-text-block')).toHaveLength(1);
+
+    // Once tool2 arrives, narration folds into the SAME process block DOM node (key preserved).
+    await rendered.rerender(renderStreaming([tool1, narration, tool2], 'running'));
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-process-block')).toBe(initialBlock);
+    expect(rendered.container.querySelectorAll('.ai-message-text-block')).toHaveLength(0);
+    expect(rendered.container.querySelector('.ai-process-step.kind-narration')?.textContent).toContain('库存看完了，再查下菜谱。');
+
+    // Text directly before approval_request (with no tool call after) must stay OUTSIDE as main text.
+    await rendered.rerender(renderStreaming([
+      tool1,
+      narration,
+      { ...tool2, activity: { ...tool2.activity, status: 'completed', user_message: '已查询菜谱库' } },
+      approvalPreface,
+      { id: 'app-1', type: 'approval_request', approval: planApproval },
+    ], 'waiting_approval'));
+    await flushAsync();
+    const visibleTexts = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-message-text-block'));
+    expect(visibleTexts.map((el) => el.textContent?.trim())).toEqual(['草稿已准备好，请核对后确认。']);
     rendered.unmount();
   });
 });
