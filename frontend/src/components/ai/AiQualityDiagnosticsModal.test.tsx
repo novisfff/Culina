@@ -15,7 +15,7 @@ afterEach(() => {
   container = null;
 });
 
-function renderModal() {
+function renderModal(overrides: { isError?: boolean; isLoading?: boolean } = {}) {
   const onClose = vi.fn();
   const onRetry = vi.fn();
   container = document.createElement('div');
@@ -25,8 +25,8 @@ function renderModal() {
     root?.render(
       <AiQualityDiagnosticsModal
         metrics={null}
-        isLoading={false}
-        isError={false}
+        isLoading={overrides.isLoading ?? false}
+        isError={overrides.isError ?? false}
         onRetry={onRetry}
         onClose={onClose}
       />,
@@ -47,5 +47,18 @@ describe('AiQualityDiagnosticsModal', () => {
     act(() => view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());
 
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders diagnostic fetch failures with a semantic error state block and retry action', () => {
+    const { onRetry, view } = renderModal({ isError: true });
+
+    expect(view.querySelector('.ai-quality-card.is-warning')).toBeNull();
+    expect(view.querySelector('.ai-quality-card.is-error [role="alert"]')?.textContent).toContain('暂时读不到指标');
+    const retryButton = Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.includes('重新读取'),
+    );
+    expect(retryButton).toBeTruthy();
+    act(() => retryButton?.click());
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

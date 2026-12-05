@@ -264,4 +264,41 @@ describe('ModelUsage privacy boundaries', () => {
     screen.getByRole('button', { name: '重置筛选条件' }).click();
     expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
+
+  it('expands a request record for full breakdown without leaking internal identifiers', async () => {
+    const user = userEvent.setup();
+    const page: ModelUsageFamilyRequestLogPage = {
+      ...personalPage,
+      scope: 'family',
+      items: [{
+        ...personalPage.items[0],
+        capability: 'llm',
+        provider: 'family-model-profile-main',
+        requested_model: 'gpt-4o',
+        billing_model: 'gpt-4o-mini',
+        subject_label: '林妈妈',
+        provider_request_id: 'req_hidden_999',
+        cost_cny: '0.12',
+        measurement_status: 'exact',
+        meters: [{ meter: 'input_tokens', quantity: '120' }, { meter: 'output_tokens', quantity: '45' }],
+      }],
+    };
+    const { container } = render(
+      <ModelUsageRequestLogs
+        page={page}
+        providerNames={{ 'family-model-profile-main': '家庭主服务' }}
+      />,
+    );
+
+    const toggle = screen.getByRole('button', { name: '展开请求详情' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(toggle);
+    expect(screen.getByRole('button', { name: '收起请求详情' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('精确统计')).toBeVisible();
+    expect(screen.getByText('家庭主服务')).toBeVisible();
+    expect(screen.getByText('gpt-4o')).toBeVisible();
+    expect(screen.getByText('gpt-4o-mini')).toBeVisible();
+    expect(container.textContent).not.toContain('family-model-profile-main');
+    expect(container.textContent).not.toContain('req_hidden_999');
+  });
 });

@@ -172,6 +172,7 @@ export interface ModelUsageMeterChartItem {
   label: string;
   quantity: string;
   quantityText: string;
+  unitLabel: string;
 }
 
 export interface ModelUsageMeterGroup {
@@ -197,6 +198,25 @@ const METER_UNIT: Record<ModelUsageMeter, ModelUsageMeterUnit> = {
   rerank_documents: 'counts',
   generated_images: 'counts',
   request_units: 'counts',
+};
+
+export const MODEL_USAGE_METER_UNIT_LABELS: Record<ModelUsageMeter, string> = {
+  input_tokens: '',
+  uncached_input_tokens: '',
+  cached_input_tokens: '',
+  output_tokens: '',
+  total_tokens: '',
+  embedding_tokens: '',
+  audio_input_tokens: '',
+  audio_output_tokens: '',
+  tts_tokens: '',
+  audio_input_seconds: '秒',
+  audio_output_seconds: '秒',
+  tts_characters: '字',
+  rerank_requests: '次',
+  rerank_documents: '篇',
+  generated_images: '张',
+  request_units: '次',
 };
 
 const METER_GROUPS: ReadonlyArray<{ unit: ModelUsageMeterUnit; label: string }> = [
@@ -233,6 +253,7 @@ export function buildModelUsageMeterGroups(totals: ModelUsageMeterTotal[]): Mode
         label: unit === 'tokens' ? MODEL_USAGE_METER_OPTIONS[meter].label.replace(/\s*（?Token）?$/, '') : MODEL_USAGE_METER_OPTIONS[meter].label,
         quantity: modelUsageScaledIntegerToDecimal(quantity),
         quantityText: formatScaledQuantity(quantity),
+        unitLabel: MODEL_USAGE_METER_UNIT_LABELS[meter],
       })),
   })).filter((group) => group.items.length > 0);
 }

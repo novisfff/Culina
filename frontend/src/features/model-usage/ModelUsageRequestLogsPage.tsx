@@ -57,6 +57,18 @@ export function ModelUsageRequestLogsPage(props: Props) {
     if (!profiles?.length) return undefined;
     return Object.fromEntries(profiles.map((profile) => [profile.id, profile.display_name]));
   }, [providerSettingsQuery.data?.provider_profiles]);
+  const providerOptions = useMemo(() => {
+    const profiles = providerSettingsQuery.data?.provider_profiles ?? [];
+    if (!profiles.length) return [];
+    const options = [
+      { value: '', label: '全部服务' },
+      ...profiles.map((profile) => ({ value: profile.id, label: profile.display_name })),
+    ];
+    if (draftFilters.provider && !options.some((option) => option.value === draftFilters.provider)) {
+      options.push({ value: draftFilters.provider, label: draftFilters.provider });
+    }
+    return options;
+  }, [providerSettingsQuery.data?.provider_profiles, draftFilters.provider]);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const filtersDirty = ['dateFrom', 'dateTo', 'capability', 'status', 'provider', 'model'].some(
@@ -145,14 +157,28 @@ export function ModelUsageRequestLogsPage(props: Props) {
           </div>
           {isFamilyScope ? (
             <div id="model-usage-advanced-filters" className="model-usage-request-advanced-fields" hidden={!showAdvanced}>
-              <label className="model-usage-request-provider-filter">
-                <span>模型服务</span>
-                <input
-                  value={draftFilters.provider}
-                  placeholder="例如 openai"
-                  onChange={(event) => logs.actions.patchDraftFilters({ provider: event.target.value })}
-                />
-              </label>
+              {providerOptions.length > 0 ? (
+                <div className="model-usage-request-filter-field model-usage-request-filter-dropdown model-usage-request-provider-filter">
+                  <span>模型服务</span>
+                  <DropdownSelect
+                    ariaLabel="模型服务"
+                    triggerAriaLabel="模型服务"
+                    value={draftFilters.provider}
+                    options={providerOptions}
+                    placeholder="全部服务"
+                    onChange={(value) => logs.actions.patchDraftFilters({ provider: value ?? '' })}
+                  />
+                </div>
+              ) : (
+                <label className="model-usage-request-provider-filter">
+                  <span>模型服务</span>
+                  <input
+                    value={draftFilters.provider}
+                    placeholder="输入服务名称"
+                    onChange={(event) => logs.actions.patchDraftFilters({ provider: event.target.value })}
+                  />
+                </label>
+              )}
               <label className="model-usage-request-model-filter">
                 <span>模型</span>
                 <input
@@ -166,8 +192,16 @@ export function ModelUsageRequestLogsPage(props: Props) {
         </div>
         <div className="model-usage-request-filter-actions">
           {isFamilyScope ? (
-          <button type="button" className="tertiary-button" aria-expanded={showAdvanced} aria-controls="model-usage-advanced-filters"
-            onClick={() => setShowAdvanced((current) => !current)}>{showAdvanced ? '收起筛选' : '更多筛选'}</button>
+          <button
+            type="button"
+            className="tertiary-button model-usage-filter-toggle"
+            aria-expanded={showAdvanced}
+            aria-controls="model-usage-advanced-filters"
+            onClick={() => setShowAdvanced((current) => !current)}
+          >
+            <span>{showAdvanced ? '收起筛选' : '更多筛选'}</span>
+            <span className="model-usage-filter-toggle-caret" aria-hidden="true" />
+          </button>
           ) : null}
           <span role="status">{filtersDirty ? '筛选已修改，点击“查看记录”应用。' : requestQuery.isFetching ? '正在更新记录…' : ''}</span>
           <button type="button" onClick={logs.actions.resetFilters}>清除筛选</button>
@@ -177,7 +211,7 @@ export function ModelUsageRequestLogsPage(props: Props) {
       </section>
         <div className="model-usage-request-filter-summary">
           <span>已应用：{filters.dateFrom} 至 {filters.dateTo} · {capabilityOptions.find((option) => option.value === filters.capability)?.label} · {statusOptions.find((option) => option.value === filters.status)?.label}
-            {filters.provider ? ` · 服务：${filters.provider}` : ''}{filters.model ? ` · 模型：${filters.model}` : ''}
+            {filters.provider ? ` · 服务：${providerNames?.[filters.provider] || filters.provider}` : ''}{filters.model ? ` · 模型：${filters.model}` : ''}
           </span>
 
         </div>
