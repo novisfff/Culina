@@ -54,12 +54,15 @@ export function HumanInputRequestPanel({
   const [error, setError] = useState('');
   const canChoose = request.inputMode === 'choice' || request.inputMode === 'choice_or_text';
   const canType = request.inputMode === 'text' || request.inputMode === 'choice_or_text';
+  const hasOptions = canChoose && request.options.length > 0;
   const manualText = text.trim();
   const hasManualAnswer = manualText.length > 0 || !request.required;
   const isResolved = isCancelled || isAnswered || !isPending;
   const isInteractive = isLatest && isPending && !isResolved && Boolean(onResponse);
   const isDisabled = !isInteractive || isSubmitting;
   const answerSummary = isCancelled ? '' : submittedAnswerSummary || persistedAnswerSummary || (isResolved ? '已提交回答' : '');
+  const resolvedHasCustomText = isResolved && !isCancelled && selectedIds.length === 0 && Boolean(answerSummary);
+  const resolvedExpandLabel = hasOptions ? '查看选项' : '查看详情';
 
   useEffect(() => {
     if (isCancelled) {
@@ -148,105 +151,138 @@ export function HumanInputRequestPanel({
   };
 
   return (
-    <div className={`ai-message-part ai-human-input-request${isResolved ? ' is-resolved' : ''}`}>
-      <div className={`ai-approval-panel ai-clarification-surface ${isResolved && !isExpanded ? 'is-collapsed is-human-input-resolved' : 'is-expanded'}${isResolved && !isCancelled ? ' is-answered-surface' : ''}`}>
+    <div className={`ai-message-part ai-human-input-request${isResolved ? ' is-resolved' : ''}${isCancelled ? ' is-cancelled' : ''}`}>
+      <section
+        className={`ai-approval-panel ai-human-input-card ai-clarification-surface ${isResolved && !isExpanded ? 'is-collapsed is-human-input-resolved' : 'is-expanded'}${isResolved && !isCancelled ? ' is-answered-surface' : ''}${isCancelled ? ' is-cancelled-surface' : ''}`}
+        aria-label={isResolved ? (isCancelled ? '已取消的补充问题' : '已提交的补充问题') : '需要补充信息'}
+      >
         {isResolved ? (
           <div className="ai-approval-head-shell ai-human-input-resolved-head">
-            <div className="ai-human-input-resolved-left">
-              <span
-                className={`ai-human-input-resolved-mark${isCancelled ? ' is-cancelled' : ''}`}
-                aria-hidden="true"
-              >
-                {isCancelled ? (
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M18 6 6 18M6 6l12 12" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                )}
-              </span>
-              <div className="ai-approval-head-copy">
-                <div className="ai-approval-title-row">
-                  <h3 className="ai-approval-heading">
-                    <button
-                      className="ai-approval-head"
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() => setIsExpanded((current) => !current)}
-                    >
-                      {request.question}
-                    </button>
-                  </h3>
-                </div>
-                {isExpanded && request.reason ? <p>{request.reason}</p> : null}
-                {isCancelled ? <p className="ai-human-input-cancelled-summary">这次处理已取消，回答未提交</p> : (
-                  <p className="ai-human-input-answer-summary"><span>回答</span><strong>{answerSummary}</strong></p>
-                )}
-              </div>
-            </div>
-            <div className="ai-approval-head-actions">
-              <span className={`ai-approval-status ${isCancelled ? 'status-cancelled' : 'status-approved'}`}>{isCancelled ? '已取消' : '已提交'}</span>
-              <button
-                type="button"
-                className="ai-human-input-expand-pill"
-                aria-expanded={isExpanded}
-                onClick={() => setIsExpanded((current) => !current)}
-              >
-                <span>{isExpanded ? '收起' : '查看选项'}</span>
-                <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`} aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+            <div className="ai-human-input-resolved-topbar">
+              <div className="ai-human-input-resolved-status-group">
+                <span
+                  className={`ai-human-input-resolved-mark${isCancelled ? ' is-cancelled' : ''}`}
+                  aria-hidden="true"
+                >
+                  {isCancelled ? (
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M18 6 6 18M6 6l12 12" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
                 </span>
-              </button>
+                <span className={`ai-approval-status ${isCancelled ? 'status-cancelled' : 'status-approved'}`}>
+                  {isCancelled ? '已取消' : '已提交'}
+                </span>
+              </div>
+              <span className="ai-human-input-expand-cue" aria-hidden="true">
+                <span>{isExpanded ? '收起' : resolvedExpandLabel}</span>
+                <span className={`ai-approval-toggle-icon ${isExpanded ? 'is-expanded' : ''}`}>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </span>
+              </span>
+            </div>
+            <div className="ai-human-input-resolved-copy">
+              <h3 className="ai-approval-heading ai-human-input-question">
+                <button
+                  className="ai-approval-head ai-human-input-toggle-btn"
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => setIsExpanded((current) => !current)}
+                >
+                  {request.question}
+                </button>
+              </h3>
+              {isExpanded && request.reason ? <p className="ai-human-input-reason">{request.reason}</p> : null}
+              {isCancelled ? (
+                <p className="ai-human-input-cancelled-summary">这次处理已取消，回答未提交</p>
+              ) : (
+                <div className="ai-human-input-answer-summary">
+                  <span className="ai-human-input-answer-label">回答</span>
+                  <strong className="ai-human-input-answer-value">{answerSummary}</strong>
+                </div>
+              )}
             </div>
           </div>
         ) : (
-          <div className="ai-approval-head ai-human-input-pending-head">
-            <div className="ai-approval-head-copy">
-              <div className="ai-clarification-head-meta">
-                <span className="ai-clarification-eyebrow">需要你选一下</span>
-                {canChoose && request.options.length > 0 ? (
-                  <span className="ai-clarification-count">{request.options.length} 个候选</span>
-                ) : null}
+          <div className="ai-human-input-pending-head">
+            <div className="ai-human-input-pending-topbar">
+              <div className="ai-human-input-pending-lead">
+                <span className="ai-human-input-pending-mark" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+                  </svg>
+                </span>
+                <span className="ai-human-input-eyebrow">{hasOptions ? '需要你选一下' : '需要你补充'}</span>
               </div>
-              <div className="ai-approval-title-row"><h3>{request.question}</h3></div>
-              {request.reason ? <p>{request.reason}</p> : null}
+              {hasOptions ? (
+                <span className="ai-human-input-meta">{request.options.length} 个候选</span>
+              ) : !request.required ? (
+                <span className="ai-human-input-meta">选填</span>
+              ) : null}
             </div>
+            <h3 className="ai-human-input-question">{request.question}</h3>
+            {request.reason ? <p className="ai-human-input-reason">{request.reason}</p> : null}
           </div>
         )}
         <div className="ai-approval-body-wrapper" aria-hidden={isResolved && !isExpanded}>
           <div className="ai-approval-body-content">
-            {canChoose && request.options.length > 0 ? (
-              <div className="ai-clarification-options">
+            {hasOptions ? (
+              <div className="ai-clarification-options ai-human-input-options">
                 {request.options.map((option, index) => {
                   const isSelected = selectedIds.includes(option.id);
+                  const optionStateClass = isResolved
+                    ? isSelected
+                      ? ' is-selected is-resolved-choice'
+                      : ' is-resolved-unselected'
+                    : isSelected
+                      ? ' is-selected'
+                      : '';
                   return (
                     <button
                       key={option.id}
                       type="button"
-                      className={`ai-clarification-option is-interactive ${isSelected ? 'is-selected' : ''}`}
+                      className={`ai-clarification-option is-interactive${optionStateClass}`}
                       onClick={() => handleChoiceClick({ id: option.id, label: option.label })}
                       disabled={isDisabled}
                     >
-                      <span className="ai-clarification-option-index">{index + 1}</span>
+                      <span className="ai-clarification-option-index" aria-hidden="true">
+                        {isResolved && isSelected ? (
+                          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        ) : (
+                          index + 1
+                        )}
+                      </span>
                       <span className="ai-clarification-option-copy">
                         <strong>{option.label}</strong>
                         {option.description ? <p>{option.description}</p> : null}
                       </span>
-                      {isSelected ? (
+                      {isResolved ? (
+                        isSelected ? (
+                          <span className="ai-human-input-choice-tag">已选</span>
+                        ) : (
+                          <span className="ai-human-input-choice-spacer" aria-hidden="true" />
+                        )
+                      ) : isSelected ? (
                         <svg className="ai-clarification-option-arrow is-selected" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <polyline points="20 6 9 17 4 12" />
                         </svg>
                       ) : (
                         <svg className="ai-clarification-option-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M5 12h14m-6-6 6 6-6 6" />
+                          <polyline points="9 6 15 12 9 18" />
                         </svg>
                       )}
                     </button>
                   );
                 })}
-                {canType ? (
+                {canType && !isResolved ? (
                   <button
                     type="button"
                     className={`ai-clarification-option ai-clarification-option-manual ai-clarification-manual-trigger${isManualOpen ? ' is-selected' : ''}`}
@@ -261,10 +297,29 @@ export function HumanInputRequestPanel({
                     }}
                     disabled={isDisabled}
                   >
-                    <span className="ai-clarification-manual-copy">手动输入其他做法或要求…</span>
-                    <span className="ai-clarification-manual-action">{isManualOpen ? '收起输入' : '+ 展开输入'}</span>
+                    <span className="ai-human-input-manual-lead">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                      </svg>
+                      <span className="ai-clarification-manual-copy">手动输入其他做法或要求…</span>
+                    </span>
+                    <span className="ai-clarification-manual-action">{isManualOpen ? '收起输入' : '展开输入'}</span>
                   </button>
                 ) : null}
+                {resolvedHasCustomText ? (
+                  <div className="ai-human-input-resolved-manual-note">
+                    <span className="ai-human-input-resolved-manual-label">手动补充</span>
+                    <strong>{answerSummary}</strong>
+                  </div>
+                ) : null}
+              </div>
+            ) : isResolved && !isCancelled && answerSummary ? (
+              <div className="ai-human-input-resolved-detail-body">
+                <div className="ai-human-input-resolved-manual-note">
+                  <span className="ai-human-input-resolved-manual-label">提交内容</span>
+                  <strong>{answerSummary}</strong>
+                </div>
               </div>
             ) : null}
             {pendingOption ? (
@@ -276,14 +331,24 @@ export function HumanInputRequestPanel({
                 </div>
               </div>
             ) : null}
-            {canType && isManualOpen ? (
-              <div className="ai-human-input-manual-panel">
-                <label className="ai-approval-comment-field">
+            {canType && isManualOpen && !isResolved ? (
+              <div className={`ai-human-input-manual-panel${hasOptions ? ' has-options-above' : ''}`}>
+                <label className="ai-human-input-manual-field">
                   <span>手动输入</span>
-                  <textarea className="text-input" rows={3} value={text} disabled={isDisabled} onChange={(event) => { setText(event.target.value); setPendingOption(null); }} placeholder="告诉 AI 你希望怎么处理，AI 会按你的要求继续。" />
+                  <textarea
+                    className="text-input"
+                    rows={3}
+                    value={text}
+                    disabled={isDisabled}
+                    onChange={(event) => {
+                      setText(event.target.value);
+                      setPendingOption(null);
+                    }}
+                    placeholder="告诉 AI 你希望怎么处理，AI 会按你的要求继续。"
+                  />
                 </label>
-                <div className="ai-approval-actions">
-                  {canChoose && request.options.length > 0 ? (
+                <div className="ai-approval-actions ai-human-input-manual-actions">
+                  {hasOptions ? (
                     <button
                       className="ghost-button"
                       type="button"
@@ -296,14 +361,21 @@ export function HumanInputRequestPanel({
                       取消
                     </button>
                   ) : null}
-                  <button className="solid-button ai-human-input-submit" type="button" onClick={submitManual} disabled={isDisabled || !hasManualAnswer}>{isSubmitting ? '正在提交…' : '提交回答'}</button>
+                  <button
+                    className="solid-button ai-human-input-submit"
+                    type="button"
+                    onClick={submitManual}
+                    disabled={isDisabled || !hasManualAnswer}
+                  >
+                    {isSubmitting ? '正在提交…' : '提交回答'}
+                  </button>
                 </div>
               </div>
             ) : null}
-            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            {error ? <p className="ai-human-input-error form-error" role="alert">{error}</p> : null}
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 }
