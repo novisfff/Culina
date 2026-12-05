@@ -1080,17 +1080,6 @@
     white-space: nowrap;
   }
 
-  .mobile-ingredient-archive-toggle {
-    justify-self: start;
-    min-height: var(--tap-min, 44px);
-  }
-
-  .mobile-ingredient-archive-toggle[aria-pressed='true'] {
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-  }
-
   .mobile-ingredient-library-list {
     display: grid;
     gap: 12px;
