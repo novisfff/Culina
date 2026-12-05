@@ -1,6 +1,7 @@
-import { memo, useEffect, useId, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useId, useRef, useState } from 'react';
+import { LazyAiMarkdownMessage } from './entries';
 
-function formatReasoningDuration(durationMs?: number | null): string {
+export function formatReasoningDuration(durationMs?: number | null): string {
   if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
     return '思考过程';
   }
@@ -8,7 +9,18 @@ function formatReasoningDuration(durationMs?: number | null): string {
     return '已思考不到 1 秒';
   }
   const seconds = durationMs / 1000;
-  return `已思考 ${seconds >= 10 ? Math.round(seconds) : seconds.toFixed(1)} 秒`;
+  if (seconds < 9.95) {
+    return `已思考 ${seconds.toFixed(1)} 秒`;
+  }
+  const roundedSeconds = Math.round(seconds);
+  if (roundedSeconds < 60) {
+    return `已思考 ${roundedSeconds} 秒`;
+  }
+  const minutes = Math.floor(roundedSeconds / 60);
+  const remainingSeconds = roundedSeconds % 60;
+  return remainingSeconds > 0
+    ? `已思考 ${minutes} 分 ${remainingSeconds} 秒`
+    : `已思考 ${minutes} 分`;
 }
 
 export interface AiReasoningBlockProps {
@@ -17,6 +29,7 @@ export interface AiReasoningBlockProps {
   status?: string | null;
   durationMs?: number | null;
   isMessageRunning?: boolean;
+  messageStatus?: string | null;
 }
 
 export const AiReasoningBlock = memo(function AiReasoningBlock({
@@ -25,10 +38,15 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
   status,
   durationMs,
   isMessageRunning,
+  messageStatus,
 }: AiReasoningBlockProps) {
   const isThinking = isMessageRunning === undefined
     ? status === 'thinking'
     : (isMessageRunning && status !== 'done');
+  const normalizedMessageStatus = (messageStatus ?? '').toLowerCase();
+  const isInterrupted = !isThinking
+    && durationMs == null
+    && (normalizedMessageStatus === 'failed' || normalizedMessageStatus === 'cancelled');
   const [expanded, setExpanded] = useState<boolean>(isThinking);
   const userToggledRef = useRef(false);
   const wasThinkingRef = useRef(isThinking);
@@ -54,11 +72,15 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
   const trimmed = text.trim();
   if (!trimmed) return null;
 
-  const heading = isThinking ? '正在思考…' : formatReasoningDuration(durationMs);
+  const heading = isThinking
+    ? '正在思考…'
+    : isInterrupted
+      ? '思考已中断'
+      : formatReasoningDuration(durationMs);
 
   return (
     <section
-      className={`ai-reasoning-block${isThinking ? ' is-thinking' : ' is-done'}${expanded ? ' is-expanded' : ''}`}
+      className={`ai-reasoning-block${isThinking ? ' is-thinking' : isInterrupted ? ' is-interrupted' : ' is-done'}${expanded ? ' is-expanded' : ''}`}
       aria-label="思考过程"
       data-reasoning-part-id={partId}
     >
@@ -75,6 +97,11 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
         <span className="ai-reasoning-toggle-lead">
           {isThinking ? (
             <span className="ai-reasoning-dot" aria-hidden="true" />
+          ) : isInterrupted ? (
+            <svg className="ai-reasoning-icon is-interrupted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <rect x="9" y="9" width="6" height="6" rx="1" />
+            </svg>
           ) : (
             <svg className="ai-reasoning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M9 18h6" />
@@ -96,7 +123,9 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
           ref={bodyRef}
           className={`ai-reasoning-body${isThinking ? ' is-live' : ''}`}
         >
-          <p className="ai-reasoning-text">{trimmed}</p>
+          <Suspense fallback={<p className="ai-reasoning-text">{trimmed}</p>}>
+            <LazyAiMarkdownMessage text={trimmed} isStreaming={isThinking} compact />
+          </Suspense>
         </div>
       ) : null}
     </section>

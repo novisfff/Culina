@@ -104,6 +104,7 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
           status={props.approval.status}
           schemaVersion={props.recipeCookSchemaVersion}
           requiresRegeneration={props.recipeCookRequiresRegeneration}
+          ingredientOptions={props.ingredientOptions}
           onDraftChange={props.onStructuredDraftChange}
         />
       );
@@ -137,6 +138,8 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
           draft={props.structuredDraft}
           readonly={props.readonly}
           status={props.approval.status}
+          foodOptions={props.foodOptions}
+          ingredientOptions={props.ingredientOptions}
           onChange={props.onStructuredDraftChange}
         />
       );
@@ -147,6 +150,7 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
             draft={props.structuredDraft}
             readonly={props.readonly}
             status={props.approval.status}
+            foodOptions={props.foodOptions}
             onChange={props.onStructuredDraftChange}
           />
         );
@@ -200,6 +204,8 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
           draft={draft}
           readonly={props.readonly}
           status={props.approval.status}
+          foodOptions={props.foodOptions}
+          ingredientOptions={props.ingredientOptions}
           onUpdateItem={(index, patch) => {
             const operations = asDraftArray(props.structuredDraft.operations);
             props.onStructuredDraftChange({

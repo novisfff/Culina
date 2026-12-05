@@ -224,6 +224,118 @@ describe('AiExecutionProcessBlock', () => {
     expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('等你补充：等待用户补充信息');
     await rendered.unmount();
   });
+
+  it('avoids duplicate 已完成：已 / 正在处理：正在 prefixes on verifiable tool progress messages', () => {
+    const completedVerified = makeActivityStep({
+      id: 'evt-verified-done',
+      user_message: '已读取可用库存 11 项',
+      status: 'completed',
+    });
+    const runningVerified = makeActivityStep({
+      id: 'evt-verified-running',
+      user_message: '正在读取可用库存',
+      status: 'running',
+    });
+    const completedGeneric = makeActivityStep({
+      id: 'evt-generic-done',
+      user_message: '调用「可用库存」',
+      status: 'completed',
+    });
+    expect(completedVerified.kind === 'activity' && completedVerified.label).toBe('已读取可用库存 11 项');
+    expect(runningVerified.kind === 'activity' && runningVerified.label).toBe('正在读取可用库存');
+    expect(completedGeneric.kind === 'activity' && completedGeneric.label).toBe('已完成：调用「可用库存」');
+  });
+
+  it('formats long reasoning durations in minutes and seconds, renders Markdown inside reasoning, and embeds honest plan checklist', async () => {
+    await import('./entries/AiMarkdownEntry');
+    const steps: AiProcessStep[] = [
+      makeReasoningStep({
+        text: '库存情况明确了：\n\n- **鸡蛋**：27 个（`冷藏`）\n- 米饭：4 份',
+        status: 'done',
+        durationMs: 119000,
+      }),
+      makeActivityStep({
+        id: 'evt-inv',
+        user_message: '已读取可用库存 11 项',
+        status: 'completed',
+      }),
+    ];
+    const plan = {
+      title: '周末两天午晚餐搭配思路分析',
+      completedCount: 0,
+      totalCount: 4,
+      updatedAt: '2026-12-04T00:00:00Z',
+      steps: [
+        { id: 's1', label: '核查库存、临期与待买清单', status: 'in_progress' as const, detail: null },
+        { id: 's2', label: '核查菜谱库可用候选', status: 'pending' as const, detail: null },
+        { id: 's3', label: '按四餐整理搭配思路', status: 'pending' as const, detail: null },
+        { id: 's4', label: '输出方案', status: 'pending' as const, detail: null },
+      ],
+    };
+    const rendered = await mount(
+      <AiExecutionProcessBlock
+        steps={steps}
+        plan={plan}
+        isMessageRunning={false}
+        hasFollowingContent
+        messageStatus="completed"
+      />,
+    );
+
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent).toContain('已思考 1 分 59 秒 · 完成 1 步处理');
+
+    await act(async () => {
+      toggle.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const planNode = rendered.container.querySelector('.ai-process-plan');
+    expect(planNode?.textContent).toContain('周末两天午晚餐搭配思路分析');
+    expect(planNode?.textContent).toContain('规划 4 项');
+    expect(planNode?.textContent).not.toContain('已完成 0/4');
+    // Stale in_progress step is demoted to neutral pending once run is settled.
+    expect(planNode?.querySelector('.ai-process-plan-step.is-in_progress')).toBeNull();
+
+    const reasoningMarkdown = rendered.container.querySelector('.ai-process-reasoning-box .ai-message-markdown.is-compact');
+    expect(reasoningMarkdown).not.toBeNull();
+    expect(reasoningMarkdown?.querySelectorAll('ul li')).toHaveLength(2);
+    expect(reasoningMarkdown?.querySelector('strong')?.textContent).toBe('鸡蛋');
+    expect(reasoningMarkdown?.querySelector('code')?.textContent).toBe('冷藏');
+
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('已读取可用库存 11 项');
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).not.toContain('已完成：已读取');
+
+    await rendered.unmount();
+  });
+
+  it('marks reasoning without duration as interrupted when message failed or was cancelled', async () => {
+    const steps: AiProcessStep[] = [
+      makeActivityStep({ id: 'evt-1', user_message: '已读取可用库存 11 项', status: 'completed' }),
+      makeReasoningStep({ status: 'done', durationMs: undefined }),
+    ];
+    const rendered = await mount(
+      <AiExecutionProcessBlock
+        steps={steps}
+        isMessageRunning={false}
+        hasFollowingContent={false}
+        messageStatus="cancelled"
+      />,
+    );
+
+    expect(rendered.container.querySelector('.ai-process-block')?.className).toContain('is-interrupted');
+    expect(rendered.container.querySelector('.ai-process-summary-icon.is-completed')).toBeNull();
+    expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理已中断 · 已完成 1 步');
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle')?.click();
+    });
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('思考已中断');
+    await rendered.unmount();
+  });
 });
 
 describe('AiSteerNotice and AiCancelledRunNotice', () => {

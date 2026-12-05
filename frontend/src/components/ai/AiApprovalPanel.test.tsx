@@ -1704,8 +1704,22 @@ describe('ApprovalPanel', () => {
 
     expect(rendered.container.querySelector('.ai-meal-plan-summary-card')?.textContent).toContain('待确认餐食计划变更');
     expect(rendered.container.querySelector('.ai-draft-summary-card.ai-meal-plan-summary-card')?.textContent).toContain('变更');
-    expect(Array.from(rendered.container.querySelectorAll('[role="note"]')).some((note) => note.textContent?.includes('缺少食材提醒'))).toBe(true);
+    // 4 operations > compact threshold (3): delete is auto-expanded while normal ops start collapsed
+    const disclosureTriggers = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-disclosure-trigger'));
+    expect(disclosureTriggers).toHaveLength(4);
+    expect(disclosureTriggers[0]?.getAttribute('aria-expanded')).toBe('false');
+    expect(disclosureTriggers[3]?.getAttribute('aria-expanded')).toBe('true');
     expect(Array.from(rendered.container.querySelectorAll('[role="alert"]')).some((note) => note.textContent?.includes('删除影响'))).toBe(true);
+
+    // Click "展开全部" to inspect all 4 operations inline
+    const expandAllBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-draft-expand-all-button');
+    expect(expandAllBtn?.textContent).toBe('展开全部');
+    await act(async () => {
+      expandAllBtn?.click();
+    });
+    expect(expandAllBtn?.textContent).toBe('收起全部');
+
+    expect(Array.from(rendered.container.querySelectorAll('[role="note"]')).some((note) => note.textContent?.includes('缺少食材提醒'))).toBe(true);
     expect(rendered.container.textContent).toContain('变更新增1、修改1、更新状态1、删除1');
     expect(rendered.container.textContent).toContain('当前：2026-06-12 · 晚餐 · 番茄炒蛋');
     expect(rendered.container.textContent).toContain('调整后：2026-06-12 · 午餐 · 牛肉面');
@@ -1735,6 +1749,47 @@ describe('ApprovalPanel', () => {
       },
       '',
     );
+    rendered.unmount();
+  });
+
+  it('collapses large shopping list drafts (> 3 items) into disclosure rows while auto-expanding items needing attention or newly added', async () => {
+    const pending = shoppingApproval({
+      initial_values: {
+        draft: {
+          draftType: 'shopping_list',
+          items: [
+            { title: '白味噌', ingredient_id: 'ing-1', quantity: 200, unit: 'g', reason: '味噌汤' },
+            { title: '嫩豆腐', ingredient_id: 'ing-2', quantity: 1, unit: '盒', reason: '味噌汤' },
+            { title: '鸡蛋', ingredient_id: 'ing-3', quantity: 12, unit: '个', reason: '常备' },
+            { title: '', ingredient_id: null, quantity: 1, unit: '份', reason: '待补充名称' },
+          ],
+        },
+      },
+    });
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} onDecision={vi.fn()} />);
+
+    const triggers = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-disclosure-trigger'));
+    expect(triggers).toHaveLength(4);
+    expect(triggers[0]?.getAttribute('aria-expanded')).toBe('false');
+    expect(triggers[1]?.getAttribute('aria-expanded')).toBe('false');
+    expect(triggers[2]?.getAttribute('aria-expanded')).toBe('false');
+    expect(triggers[3]?.getAttribute('aria-expanded')).toBe('true');
+
+    // Clicking a collapsed row opens its editor
+    await act(async () => {
+      triggers[0]?.click();
+    });
+    expect(triggers[0]?.getAttribute('aria-expanded')).toBe('true');
+
+    // Adding a new shopping item auto-expands the new row
+    const addBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-draft-add-button');
+    expect(addBtn).toBeTruthy();
+    await act(async () => {
+      addBtn?.click();
+    });
+    const updatedTriggers = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-disclosure-trigger'));
+    expect(updatedTriggers).toHaveLength(5);
+    expect(updatedTriggers[4]?.getAttribute('aria-expanded')).toBe('true');
     rendered.unmount();
   });
 

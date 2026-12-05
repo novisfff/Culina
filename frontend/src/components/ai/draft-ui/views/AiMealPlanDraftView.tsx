@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import type { AiApprovalRequest } from '../../../../api/types';
 import { todayKey } from '../../../../lib/date';
-import { DatePickerField } from '../../../ui-kit';
+import { DatePickerField, StatusBadge } from '../../../ui-kit';
 import {
   AiSearchableResourceSelect,
   ApprovalSelectField,
@@ -10,12 +11,16 @@ import {
 } from '../../AiApprovalFields';
 import type { AiResourceOption, AiResourceOptionLoader } from '../../AiApprovalFields';
 import { asDraftArray, asText } from '../../aiDraftValueUtils';
+import { AiDraftDisclosureRow } from '../AiDraftDisclosureRow';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
+
+const COMPACT_LIST_THRESHOLD = 3;
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },
@@ -113,6 +118,18 @@ function resolvedTitle(status: AiApprovalRequest['status'], hasOperations: boole
   });
 }
 
+function mealPlanEntryNeedsAttention(entry: Record<string, unknown>, isOperation: boolean): boolean {
+  if (isOperation) {
+    const action = asText(entry.action);
+    if (action === 'delete') return true;
+    if (action === 'set_status') return false;
+    const record = mealPlanItemRecord(recordFrom(entry.payload));
+    return !record.foodId || !record.date;
+  }
+  const record = mealPlanItemRecord(entry);
+  return !record.foodId || !record.date;
+}
+
 export function AiMealPlanDraftView(props: {
   draft: Record<string, unknown>;
   readonly: boolean;
@@ -125,6 +142,32 @@ export function AiMealPlanDraftView(props: {
   const operations = asDraftArray(props.draft.operations);
   const items = asDraftArray(props.draft.items);
   const hasOperations = operations.length > 0;
+  const activeEntries = hasOperations ? operations : items;
+  const useCompactRows = props.status === 'pending' && activeEntries.length > COMPACT_LIST_THRESHOLD;
+  const [expandedIndices, setExpandedIndices] = useState<number[]>(() => {
+    if (activeEntries.length <= COMPACT_LIST_THRESHOLD) return [];
+    const initial: number[] = [];
+    activeEntries.forEach((entry, index) => {
+      if (mealPlanEntryNeedsAttention(entry, hasOperations)) {
+        initial.push(index);
+      }
+    });
+    return initial;
+  });
+  const expandedIndexSet = new Set(expandedIndices);
+  const toggleIndexExpanded = (index: number) => {
+    setExpandedIndices((current) => (
+      current.includes(index) ? current.filter((item) => item !== index) : [...current, index]
+    ));
+  };
+  const allExpanded = useCompactRows && activeEntries.every((_, index) => expandedIndexSet.has(index));
+  const toggleAllExpanded = () => {
+    if (allExpanded) {
+      setExpandedIndices([]);
+    } else {
+      setExpandedIndices(activeEntries.map((_, index) => index));
+    }
+  };
   const summaryItems = mealPlanSummaryItems(items, operations);
   const mergeRecordPatch = (base: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> => {
     const next: Record<string, unknown> = { ...base };
@@ -145,11 +188,19 @@ export function AiMealPlanDraftView(props: {
     });
   };
   const addDraftItem = (key: string, item: Record<string, unknown>) => {
-    props.onDraftChange({ ...props.draft, [key]: [...asDraftArray(props.draft[key]), item] });
+    const currentItems = asDraftArray(props.draft[key]);
+    const nextIndex = currentItems.length;
+    setExpandedIndices((current) => (current.includes(nextIndex) ? current : [...current, nextIndex]));
+    props.onDraftChange({ ...props.draft, [key]: [...currentItems, item] });
   };
   const removeDraftItem = (key: string, index: number) => {
     const currentItems = asDraftArray(props.draft[key]);
     if (currentItems.length <= 1) return;
+    setExpandedIndices((current) => (
+      current
+        .filter((itemIndex) => itemIndex !== index)
+        .map((itemIndex) => (itemIndex > index ? itemIndex - 1 : itemIndex))
+    ));
     props.onDraftChange({ ...props.draft, [key]: currentItems.filter((_, itemIndex) => itemIndex !== index) });
   };
   const updateOperationPayloadItem = (index: number, patch: Record<string, unknown>) => {
@@ -162,11 +213,37 @@ export function AiMealPlanDraftView(props: {
       )),
     });
   };
-  const renderMissingIngredients = (item: Record<string, unknown>, onChange: (nextItems: MissingIngredient[]) => void) => {
+  const [expandedMissingIndices, setExpandedMissingIndices] = useState<number[]>([]);
+  const toggleMissingExpanded = (index: number) => {
+    setExpandedMissingIndices((current) => (
+      current.includes(index) ? current.filter((item) => item !== index) : [...current, index]
+    ));
+  };
+  const renderMissingIngredients = (
+    item: Record<string, unknown>,
+    index: number,
+    onChange: (nextItems: MissingIngredient[]) => void,
+  ) => {
     const normalizedItems = normalizeMealPlanIngredientItems(
       item.missingIngredientItems ?? item.missing_ingredient_items ?? item.missingIngredients ?? item.missing_ingredients,
       [...props.ingredientOptions],
     );
+    const isMissingOpen = normalizedItems.length > 0 || expandedMissingIndices.includes(index);
+    if (!isMissingOpen) {
+      return (
+        <div className="ai-meal-plan-missing-collapsed">
+          <button
+            type="button"
+            className="ghost-button ai-meal-plan-missing-toggle"
+            aria-expanded={false}
+            onClick={() => toggleMissingExpanded(index)}
+          >
+            <span>缺少食材提醒（无）</span>
+            <small>{props.readonly ? '查看' : '按需补充'}</small>
+          </button>
+        </div>
+      );
+    }
     return (
       <AiDraftImpactNote tone={normalizedItems.length > 0 ? 'warning' : 'neutral'} title="缺少食材提醒">
         <p>这里只提醒计划中缺少的食材，不会修改库存或加入采购清单。</p>
@@ -183,11 +260,15 @@ export function AiMealPlanDraftView(props: {
   };
   const renderPlanPreviewCard = (item: Record<string, unknown>, index: number, badge: string) => {
     const record = mealPlanItemRecord(item);
+    const previewOption = findResourceOption(props.foodOptions, { id: record.foodId, name: record.title });
     return (
       <AiDraftItemCard
         key={`${badge}-${record.date}-${record.title}-${index}`}
         title={record.title || '未选择食物'}
         summary={[record.date, mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '未安排餐食'}
+        leading={record.foodId || record.title
+          ? <AiDraftEntityThumb imageUrl={previewOption?.imageUrl} category={previewOption?.description} name={record.title || previewOption?.label} />
+          : <AiDraftVisualBadge icon="missing" tone="warning" />}
         status={badge}
         className="ai-meal-plan-preview-card"
       >
@@ -204,17 +285,20 @@ export function AiMealPlanDraftView(props: {
   ) => {
     const record = mealPlanItemRecord(item);
     const selectedFood = props.foodOptions.find((option) => option.id === record.foodId) ?? null;
-    return (
-      <AiDraftItemCard
-        key={`${options.badge}-${record.date}-${record.title}-${index}`}
-        title={record.title || selectedFood?.label || '未选择食物'}
-        summary={[record.date, mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '未安排餐食'}
-        status={options.badge}
-        className="ai-meal-plan-item-card"
-        footer={options.removable && !props.readonly ? (
-          <button className="ghost-button ai-draft-remove-button" type="button" onClick={options.onRemove}>移除这项安排</button>
-          ) : undefined}
-      >
+    const missingCount = mealPlanMissingIngredientCount(item);
+    const needsAttention = !record.foodId || !record.date;
+    const itemTitle = record.title || selectedFood?.label || '未选择食物';
+    const itemSummary = [record.date, mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '未安排餐食';
+    const compactSummary = [
+      record.date,
+      mealTypeLabel(record.mealType),
+      missingCount > 0 ? `缺 ${missingCount} 项食材` : '',
+    ].filter(Boolean).join(' · ') || '未安排餐食';
+    const footer = options.removable && !props.readonly ? (
+      <button className="ghost-button ai-draft-remove-button" type="button" onClick={options.onRemove}>移除这项安排</button>
+    ) : undefined;
+    const body = (
+      <>
         <p>{selectedFood?.description || (record.foodId ? '已选择食物' : '请选择食物')}</p>
         {options.before ? (
           <AiDraftImpactNote tone="plan" title="原内容与调整后">
@@ -247,7 +331,7 @@ export function AiMealPlanDraftView(props: {
           loadOptions={props.onLoadResourceOptions}
           onSelect={(option) => patchItem({ foodId: option.id, food_id: undefined, recipeId: undefined, recipe_id: undefined, title: option.label })}
         />
-        {renderMissingIngredients(item, (nextItems) => patchItem({
+        {renderMissingIngredients(item, index, (nextItems) => patchItem({
           missingIngredientItems: nextItems,
           missingIngredients: nextItems.map((ingredient) => ingredient.name),
         }))}
@@ -255,6 +339,48 @@ export function AiMealPlanDraftView(props: {
           <span>安排原因</span>
           <textarea className="text-input" rows={2} value={record.reason} disabled={props.readonly} placeholder="安排原因" onChange={(event) => patchItem({ reason: event.target.value })} />
         </label>
+      </>
+    );
+
+    const foodOption = selectedFood ?? findResourceOption(props.foodOptions, { id: record.foodId, name: itemTitle });
+    const leading = needsAttention
+      ? <AiDraftVisualBadge icon="missing" tone="warning" />
+      : <AiDraftEntityThumb imageUrl={foodOption?.imageUrl} category={foodOption?.description} name={itemTitle} />;
+
+    if (useCompactRows) {
+      return (
+        <AiDraftDisclosureRow
+          key={`${options.badge}-${index}`}
+          title={itemTitle}
+          summary={compactSummary}
+          leading={leading}
+          tone={needsAttention ? 'warning' : 'plan'}
+          badge={(
+            <StatusBadge size="compact" tone={needsAttention ? 'warning' : 'plan'}>
+              {needsAttention ? '需补充' : options.badge}
+            </StatusBadge>
+          )}
+          expanded={expandedIndexSet.has(index)}
+          onToggle={() => toggleIndexExpanded(index)}
+          footer={footer}
+          className="ai-meal-plan-item-card"
+        >
+          {body}
+        </AiDraftDisclosureRow>
+      );
+    }
+
+    return (
+      <AiDraftItemCard
+        key={`${options.badge}-${record.date}-${record.title}-${index}`}
+        title={itemTitle}
+        summary={itemSummary}
+        leading={leading}
+        status={options.badge}
+        className="ai-meal-plan-item-card"
+        footer={footer}
+      >
+        {body}
       </AiDraftItemCard>
     );
   };
@@ -291,6 +417,24 @@ export function AiMealPlanDraftView(props: {
     );
   }
 
+  const sectionAction = (useCompactRows || (!hasOperations && !props.readonly)) ? (
+    <div className="ai-draft-section-actions">
+      {useCompactRows ? (
+        <button
+          className="ghost-button ai-draft-expand-all-button"
+          type="button"
+          aria-pressed={allExpanded}
+          onClick={toggleAllExpanded}
+        >
+          {allExpanded ? '收起全部' : '展开全部'}
+        </button>
+      ) : null}
+      {!hasOperations && !props.readonly ? (
+        <button className="ghost-button ai-draft-add-button" type="button" onClick={() => addDraftItem('items', { date: todayKey(), mealType: 'dinner', title: '', foodId: '', reason: '', missingIngredients: [] })}>添加餐食安排</button>
+      ) : null}
+    </div>
+  ) : null;
+
   return (
     <div className="ai-recipe-editor ai-confirmation-editor ai-meal-plan-draft-editor">
       <AiDraftSummaryCard
@@ -303,43 +447,61 @@ export function AiMealPlanDraftView(props: {
       </AiDraftImpactNote>
       <AiDraftSection
         title="餐食安排"
-        description={hasOperations ? '按操作逐项核对将保存的计划变更。' : '每项餐食安排都需要选择食物。'}
-        action={!hasOperations && !props.readonly ? (
-          <button className="ghost-button ai-draft-add-button" type="button" onClick={() => addDraftItem('items', { date: todayKey(), mealType: 'dinner', title: '', foodId: '', reason: '', missingIngredients: [] })}>添加餐食安排</button>
-        ) : null}
+        description={useCompactRows
+          ? '条目较多，默认折叠展示摘要，点击任意条目可展开修改。'
+          : (hasOperations ? '按操作逐项核对将保存的计划变更。' : '每项餐食安排都需要选择食物。')}
+        action={sectionAction}
       >
         {hasOperations ? operations.map((operation, index) => {
           const action = asText(operation.action);
           const payload = recordFrom(operation.payload);
           const before = recordFrom(operation.before);
           if (action === 'set_status') {
-            return (
-              <AiDraftItemCard
-                key={`${action}-${asText(operation.targetId)}-${index}`}
-                title={asText(before.title) || asText(operation.targetId) || '餐食安排'}
-                summary={[asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ') || '餐食安排'}
-                status={mealPlanActionLabel(action)}
-                className="ai-meal-plan-item-card"
-              >
+            const title = asText(before.title) || asText(operation.targetId) || '餐食安排';
+            const summary = [asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ') || '餐食安排';
+            const content = (
+              <>
                 <p>状态：{mealPlanStatusLabel(before.status)} → {mealPlanStatusLabel(payload.status)}</p>
                 <ApprovalSelectField label="计划状态" value={asText(payload.status, 'planned')} disabled={props.readonly} options={PLAN_STATUS_OPTIONS} icon="meal" onChange={(status) => updateOperationPayloadItem(index, { status })} />
                 <label className="ai-resource-field ai-meal-plan-reason-field">
                   <span>补充说明</span>
                   <textarea className="text-input" rows={2} value={asText(payload.reason)} disabled={props.readonly} placeholder="可选，说明完成或跳过原因" onChange={(event) => updateOperationPayloadItem(index, { reason: event.target.value })} />
                 </label>
+              </>
+            );
+            if (useCompactRows) {
+              return (
+                <AiDraftDisclosureRow
+                  key={`${action}-${asText(operation.targetId)}-${index}`}
+                  title={title}
+                  summary={`${summary} · ${mealPlanStatusLabel(before.status)} → ${mealPlanStatusLabel(payload.status)}`}
+                  tone="plan"
+                  badge={<StatusBadge size="compact" tone="plan">{mealPlanActionLabel(action)}</StatusBadge>}
+                  expanded={expandedIndexSet.has(index)}
+                  onToggle={() => toggleIndexExpanded(index)}
+                  className="ai-meal-plan-item-card"
+                >
+                  {content}
+                </AiDraftDisclosureRow>
+              );
+            }
+            return (
+              <AiDraftItemCard
+                key={`${action}-${asText(operation.targetId)}-${index}`}
+                title={title}
+                summary={summary}
+                status={mealPlanActionLabel(action)}
+                className="ai-meal-plan-item-card"
+              >
+                {content}
               </AiDraftItemCard>
             );
           }
           if (action === 'delete') {
-            return (
-              <AiDraftItemCard
-                key={`${action}-${asText(operation.targetId)}-${index}`}
-                title={asText(before.title) || asText(operation.targetId) || '餐食安排'}
-                summary={[asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ') || '餐食安排'}
-                status={mealPlanActionLabel(action)}
-                tone="danger"
-                className="ai-meal-plan-item-card is-danger"
-              >
+            const title = asText(before.title) || asText(operation.targetId) || '餐食安排';
+            const summary = [asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ') || '餐食安排';
+            const content = (
+              <>
                 <p>确认后只删除这项餐食安排，不删除食物。</p>
                 <AiDraftImpactNote tone="danger" title="删除影响">
                   <p>删除餐食安排：{[asText(before.date), mealTypeLabel(before.mealType), asText(before.title)].filter(Boolean).join(' · ') || asText(operation.targetId)}</p>
@@ -349,6 +511,34 @@ export function AiMealPlanDraftView(props: {
                   <span>删除原因</span>
                   <textarea className="text-input" rows={2} value={asText(payload.reason)} disabled={props.readonly} placeholder="可选，说明删除原因" onChange={(event) => updateOperationPayloadItem(index, { reason: event.target.value })} />
                 </label>
+              </>
+            );
+            if (useCompactRows) {
+              return (
+                <AiDraftDisclosureRow
+                  key={`${action}-${asText(operation.targetId)}-${index}`}
+                  title={title}
+                  summary={summary}
+                  tone="danger"
+                  badge={<StatusBadge size="compact" tone="danger">{mealPlanActionLabel(action)}</StatusBadge>}
+                  expanded={expandedIndexSet.has(index)}
+                  onToggle={() => toggleIndexExpanded(index)}
+                  className="ai-meal-plan-item-card is-danger"
+                >
+                  {content}
+                </AiDraftDisclosureRow>
+              );
+            }
+            return (
+              <AiDraftItemCard
+                key={`${action}-${asText(operation.targetId)}-${index}`}
+                title={title}
+                summary={summary}
+                status={mealPlanActionLabel(action)}
+                tone="danger"
+                className="ai-meal-plan-item-card is-danger"
+              >
+                {content}
               </AiDraftItemCard>
             );
           }

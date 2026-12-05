@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import type { AiApprovalRequest } from '../../../../api/types';
-import { DatePickerField, StarRatingInput } from '../../../ui-kit';
+import { DatePickerField, StarRatingInput, StatusBadge } from '../../../ui-kit';
 import {
   AiSearchableResourceSelect,
   ApprovalComboboxField,
@@ -14,12 +15,16 @@ import {
   draftNumberFromInput,
   draftNumberInputValue,
 } from '../../aiDraftValueUtils';
+import { AiDraftDisclosureRow } from '../AiDraftDisclosureRow';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
+
+const COMPACT_LIST_THRESHOLD = 3;
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },
@@ -139,6 +144,15 @@ export function AiMealLogDraftView(props: {
   const isCreate = !action || action === 'create';
   const createRecord = action === 'create' ? payload : props.draft;
   const updateRecord = { ...before, ...payload };
+  const initialCreateFoods = mealLogFoodsFromDraft(createRecord.foods);
+  const [expandedFoodIndices, setExpandedFoodIndices] = useState<number[]>(() => {
+    if (initialCreateFoods.length <= COMPACT_LIST_THRESHOLD) return [];
+    const initial: number[] = [];
+    initialCreateFoods.forEach((food, index) => {
+      if (!asText(food.foodId)) initial.push(index);
+    });
+    return initial;
+  });
 
   const updateCreateRecord = (patch: Record<string, unknown>) => {
     if (action === 'create') {
@@ -211,6 +225,17 @@ export function AiMealLogDraftView(props: {
 
   const renderCreateEditor = () => {
     const foods = mealLogFoodsFromDraft(createRecord.foods);
+    const useCompactFoods = foods.length > COMPACT_LIST_THRESHOLD;
+    const expandedFoodSet = new Set(expandedFoodIndices);
+    const allFoodsExpanded = useCompactFoods && foods.every((_, index) => expandedFoodSet.has(index));
+    const toggleFoodExpanded = (index: number) => {
+      setExpandedFoodIndices((current) => (
+        current.includes(index) ? current.filter((i) => i !== index) : [...current, index]
+      ));
+    };
+    const toggleAllFoodsExpanded = () => {
+      setExpandedFoodIndices(allFoodsExpanded ? [] : foods.map((_, index) => index));
+    };
     const updateFood = (index: number, patch: Record<string, unknown>) => {
       updateCreateRecord({
         foods: foods.map((food, foodIndex) => (
@@ -219,10 +244,15 @@ export function AiMealLogDraftView(props: {
       });
     };
     const addFood = () => {
+      const nextIndex = foods.length;
+      setExpandedFoodIndices((current) => (current.includes(nextIndex) ? current : [...current, nextIndex]));
       updateCreateRecord({ foods: [...foods, { foodId: '', name: '', servings: 1, note: '' }] });
     };
     const removeFood = (index: number) => {
       if (foods.length <= 1) return;
+      setExpandedFoodIndices((current) => (
+        current.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
+      ));
       updateCreateRecord({ foods: foods.filter((_, foodIndex) => foodIndex !== index) });
     };
 
@@ -260,11 +290,27 @@ export function AiMealLogDraftView(props: {
         </AiDraftSection>
         <AiDraftSection
           title="食物项"
-          description="每项食物都需要选择；还没有的食物请先添加到食物库。"
-          action={!props.readonly ? (
-            <button className="ghost-button ai-draft-add-button" type="button" onClick={addFood}>
-              添加食物
-            </button>
+          description={useCompactFoods
+            ? '食物条目较多，默认折叠展示摘要，未选择的食物自动展开。'
+            : '每项食物都需要选择；还没有的食物请先添加到食物库。'}
+          action={(useCompactFoods || !props.readonly) ? (
+            <div className="ai-draft-section-actions">
+              {useCompactFoods ? (
+                <button
+                  className="ghost-button ai-draft-expand-all-button"
+                  type="button"
+                  aria-pressed={allFoodsExpanded}
+                  onClick={toggleAllFoodsExpanded}
+                >
+                  {allFoodsExpanded ? '收起全部' : '展开全部'}
+                </button>
+              ) : null}
+              {!props.readonly ? (
+                <button className="ghost-button ai-draft-add-button" type="button" onClick={addFood}>
+                  添加食物
+                </button>
+              ) : null}
+            </div>
           ) : null}
         >
           {foods.map((food, index) => {
@@ -283,64 +329,62 @@ export function AiMealLogDraftView(props: {
             const afterStock = Number.isFinite(currentStock) && Number.isFinite(requestedStock)
               ? String(Number(Math.max(0, currentStock - requestedStock).toFixed(2)))
               : '';
-
-            return (
-              <AiDraftItemCard
-                key={`${asText(food.name)}-${index}`}
-                title={asText(food.name) || selectedFood?.label || `食物 ${index + 1}`}
-                summary={`食物 ${index + 1}`}
-                status={formatServingCount(food.servings) + ' 份'}
-                className="ai-meal-log-food-item"
-                footer={!props.readonly && foods.length > 1 ? (
-                  <button className="ghost-button ai-draft-remove-button" type="button" onClick={() => removeFood(index)}>
-                    移除食物
-                  </button>
-                ) : undefined}
-              >
-                <p>{selectedFood?.description || (asText(food.foodId) ? '已选择食物' : '请选择食物')}</p>
-                <AiSearchableResourceSelect
-                  kind="food"
-                  label="食物"
-                  value={asText(food.foodId)}
-                  selectedLabel={asText(food.name)}
-                  placeholder="选择食物"
-                  disabled={props.readonly}
-                  selectedOption={selectedFood}
-                  loadOptions={props.onLoadResourceOptions}
-                  onSelect={(option) => updateFood(index, {
-                    foodId: option.id,
-                    food_id: option.id,
-                    name: option.label,
-                    foodType: option.foodType || '',
-                    deductStock: false,
-                    stockQuantity: undefined,
-                    stockUnit: option.unit || '',
-                    stockCurrentQuantity: option.stockQuantity !== null && option.stockQuantity !== undefined
-                      ? String(option.stockQuantity)
-                      : '',
-                    stockAfterQuantity: undefined,
-                  })}
-                />
-                <label className="ai-resource-field">
-                  <span>份数</span>
-                  <input
-                    className="text-input"
-                    type="number"
-                    min={0.1}
-                    step={0.1}
-                    value={draftNumberInputValue(food.servings, 1)}
+            const needsAttention = !asText(food.foodId);
+            const foodTitle = asText(food.name) || selectedFood?.label || `食物 ${index + 1}`;
+            const servingsText = `${formatServingCount(food.servings)} 份`;
+            const footer = !props.readonly && foods.length > 1 ? (
+              <button className="ghost-button ai-draft-remove-button" type="button" onClick={() => removeFood(index)}>
+                移除食物
+              </button>
+            ) : undefined;
+            const foodDesc = selectedFood?.description || (asText(food.foodId) ? '已选择食物' : '请选择食物');
+            const body = (
+              <>
+                <div className="ai-meal-log-food-top">
+                  <AiSearchableResourceSelect
+                    kind="food"
+                    label="食物"
+                    value={asText(food.foodId)}
+                    selectedLabel={asText(food.name)}
+                    placeholder="选择食物"
                     disabled={props.readonly}
-                    onChange={(event) => updateFood(index, { servings: draftNumberFromInput(event.target.value) })}
+                    selectedOption={selectedFood}
+                    loadOptions={props.onLoadResourceOptions}
+                    onSelect={(option) => updateFood(index, {
+                      foodId: option.id,
+                      food_id: option.id,
+                      name: option.label,
+                      foodType: option.foodType || '',
+                      deductStock: false,
+                      stockQuantity: undefined,
+                      stockUnit: option.unit || '',
+                      stockCurrentQuantity: option.stockQuantity !== null && option.stockQuantity !== undefined
+                        ? String(option.stockQuantity)
+                        : '',
+                      stockAfterQuantity: undefined,
+                    })}
                   />
-                </label>
+                  <label className="ai-resource-field">
+                    <span>份数</span>
+                    <input
+                      className="text-input"
+                      type="number"
+                      min={0.1}
+                      step={0.1}
+                      value={draftNumberInputValue(food.servings, 1)}
+                      disabled={props.readonly}
+                      onChange={(event) => updateFood(index, { servings: draftNumberFromInput(event.target.value) })}
+                    />
+                  </label>
+                </div>
                 <label className="ai-resource-field ai-confirmation-copy-field">
                   <span>食物备注</span>
                   <textarea
                     className="text-input"
-                    rows={2}
+                    rows={1}
                     value={asText(food.note)}
                     disabled={props.readonly}
-                    placeholder="这份食物的补充说明"
+                    placeholder="这份食物的补充说明（可选）"
                     onChange={(event) => updateFood(index, { note: event.target.value })}
                   />
                 </label>
@@ -409,6 +453,51 @@ export function AiMealLogDraftView(props: {
                     ) : null}
                   </AiDraftImpactNote>
                 ) : null}
+              </>
+            );
+
+            const foodOption = selectedFood ?? findResourceOption(props.foodOptions, {
+              id: asText(food.foodId),
+              name: foodTitle,
+            });
+            const foodLeading = needsAttention
+              ? <AiDraftVisualBadge icon="missing" tone="warning" />
+              : <AiDraftEntityThumb imageUrl={foodOption?.imageUrl} category={foodOption?.description} name={foodTitle} />;
+
+            if (useCompactFoods) {
+              return (
+                <AiDraftDisclosureRow
+                  key={`food-${index}`}
+                  title={foodTitle}
+                  summary={[servingsText, asText(food.note)].filter(Boolean).join(' · ')}
+                  leading={foodLeading}
+                  tone={needsAttention ? 'warning' : 'neutral'}
+                  badge={(
+                    <StatusBadge size="compact" tone={needsAttention ? 'warning' : 'plan'}>
+                      {needsAttention ? '待选择' : servingsText}
+                    </StatusBadge>
+                  )}
+                  expanded={expandedFoodSet.has(index)}
+                  onToggle={() => toggleFoodExpanded(index)}
+                  footer={footer}
+                  className="ai-meal-log-food-item"
+                >
+                  {body}
+                </AiDraftDisclosureRow>
+              );
+            }
+
+            return (
+              <AiDraftItemCard
+                key={`${asText(food.name)}-${index}`}
+                title={foodTitle}
+                summary={`食物 ${index + 1} · ${foodDesc}`}
+                leading={foodLeading}
+                status={servingsText}
+                className="ai-meal-log-food-item"
+                footer={footer}
+              >
+                {body}
               </AiDraftItemCard>
             );
           })}
@@ -438,7 +527,7 @@ export function AiMealLogDraftView(props: {
             <span>餐食备注</span>
             <textarea
               className="text-input"
-              rows={3}
+              rows={2}
               value={asText(createRecord.notes)}
               disabled={props.readonly}
               placeholder="记录这一餐的整体情况"

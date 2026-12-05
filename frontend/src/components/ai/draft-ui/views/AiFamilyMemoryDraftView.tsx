@@ -116,23 +116,29 @@ export function AiFamilyMemoryDraftView(props: {
         items={summaryItems}
       />
       <AiDraftSection title="可见范围与分类">
-        <OptionChipGroup
-          ariaLabel="选择记忆可见范围"
-          size="small"
-          value={scope}
-          options={FAMILY_MEMORY_SCOPE_OPTIONS.map((option) => ({ ...option, disabled: props.readonly }))}
-          onChange={(nextScope) => updateDraft({ scope: nextScope })}
-        />
-        <p className="ai-memory-draft-scope-note">
-          {FAMILY_MEMORY_SCOPE_DESCRIPTIONS[scope]}
-        </p>
-        <OptionChipGroup
-          ariaLabel="选择记忆分类"
-          size="small"
-          value={category}
-          options={FAMILY_MEMORY_CATEGORY_OPTIONS.map((option) => ({ ...option, disabled: props.readonly }))}
-          onChange={(nextCategory) => updateDraft({ category: nextCategory })}
-        />
+        <div className="ai-memory-draft-chip-block">
+          <span className="ai-memory-draft-chip-label">可见范围</span>
+          <OptionChipGroup
+            ariaLabel="选择记忆可见范围"
+            size="small"
+            value={scope}
+            options={FAMILY_MEMORY_SCOPE_OPTIONS.map((option) => ({ ...option, disabled: props.readonly }))}
+            onChange={(nextScope) => updateDraft({ scope: nextScope })}
+          />
+          <p className="ai-memory-draft-scope-note">
+            {FAMILY_MEMORY_SCOPE_DESCRIPTIONS[scope]}
+          </p>
+        </div>
+        <div className="ai-memory-draft-chip-block">
+          <span className="ai-memory-draft-chip-label">记忆分类</span>
+          <OptionChipGroup
+            ariaLabel="选择记忆分类"
+            size="small"
+            value={category}
+            options={FAMILY_MEMORY_CATEGORY_OPTIONS.map((option) => ({ ...option, disabled: props.readonly }))}
+            onChange={(nextCategory) => updateDraft({ category: nextCategory })}
+          />
+        </div>
       </AiDraftSection>
       <AiDraftSection title="记忆内容与有效期">
         <label className="ai-resource-field ai-confirmation-copy-field">
@@ -147,7 +153,7 @@ export function AiFamilyMemoryDraftView(props: {
             onChange={(event) => updateDraft({ content: event.target.value })}
           />
         </label>
-        <div className="ai-resource-field">
+        <div className="ai-resource-field ai-memory-draft-expiry">
           <span>到期日期（可选）</span>
           <DatePickerField
             ariaLabel="记忆到期日期"

@@ -1,5 +1,7 @@
-import { memo, useEffect, useId, useRef, useState } from 'react';
-import type { AiRunEvent } from '../../api/types';
+import { memo, Suspense, useEffect, useId, useRef, useState } from 'react';
+import type { AiPlanProgress, AiPlanProgressStep, AiRunEvent } from '../../api/types';
+import { formatReasoningDuration } from './AiReasoningBlock';
+import { LazyAiMarkdownMessage } from './entries';
 import { extractRunActivitySkillName, isDraftRunActivityEvent } from './aiWorkspaceHelpers';
 
 export type AiProcessActivityKind = 'skill' | 'tool' | 'draft';
@@ -33,6 +35,51 @@ export function isCancelledRunActivityEvent(event: AiRunEvent): boolean {
   return event.status === 'cancelled' || event.type === 'cancel';
 }
 
+export function isRedundantPlanUpdateActivity(event: AiRunEvent, hasPlanProgressPart: boolean): boolean {
+  if (!hasPlanProgressPart) return false;
+  return event.internal_code === 'plan.update' && event.status !== 'failed';
+}
+
+export function planStepStatusLabel(status: AiPlanProgressStep['status'], isRunActive: boolean): string {
+  if (status === 'completed') return '已完成';
+  if (status === 'in_progress') return isRunActive ? '进行中' : '未完成';
+  if (status === 'skipped') return '已跳过';
+  return '待执行';
+}
+
+export function effectivePlanStepStatus(
+  status: AiPlanProgressStep['status'],
+  isRunActive: boolean,
+): AiPlanProgressStep['status'] {
+  if (!isRunActive && status === 'in_progress') {
+    return 'pending';
+  }
+  return status;
+}
+
+export function formatPlanProgressBadge(
+  plan: AiPlanProgress,
+  isRunActive: boolean,
+): { label: string; tone: 'active' | 'done' | 'muted' } {
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const total = plan.totalCount > 0 ? plan.totalCount : steps.length;
+  const completed = Math.min(total, Math.max(0, plan.completedCount));
+  if (isRunActive) {
+    return { label: `已完成 ${completed}/${total}`, tone: 'active' };
+  }
+  const allSettled = steps.length > 0 && (
+    completed >= total
+    || steps.every((step) => step.status === 'completed' || step.status === 'skipped')
+  );
+  if (allSettled) {
+    return { label: `已完成 ${completed}/${total}`, tone: 'done' };
+  }
+  if (completed === 0) {
+    return { label: `规划 ${total} 项`, tone: 'muted' };
+  }
+  return { label: `进度 ${completed}/${total}`, tone: 'muted' };
+}
+
 export function runActivityKind(event: AiRunEvent): AiProcessActivityKind {
   if (event.type === 'skill') return 'skill';
   return isDraftRunActivityEvent(event) ? 'draft' : 'tool';
@@ -57,13 +104,18 @@ function runActivityToolLabel(event: AiRunEvent): string {
   if (event.type === 'script') return runActivityScriptLabel(event);
   if (event.status === 'waiting') return `等你补充：${event.user_message}`;
   if (event.status === 'failed') return `处理失败：${event.user_message}`;
+  const rawMessage = normalizeToolMessage(event.user_message);
   if (isDraftRunActivityEvent(event)) {
-    const message = event.user_message.startsWith('生成「') ? event.user_message : `生成「${event.user_message}」`;
+    if (event.status === 'completed' && rawMessage.startsWith('已')) return rawMessage;
+    if (event.status !== 'completed' && rawMessage.startsWith('正在')) return rawMessage;
+    const message = rawMessage.startsWith('生成「') ? rawMessage : `生成「${rawMessage}」`;
     return event.status === 'completed' ? `已${message}` : `正在${message}`;
   }
-  const message = normalizeToolMessage(event.user_message);
-  const normalized = message.replace(/^处理：/, '').trim();
-  return event.status === 'completed' ? `已完成：${normalized}` : `正在处理：${normalized}`;
+  const normalized = rawMessage.replace(/^处理：/, '').trim();
+  if (event.status === 'completed') {
+    return normalized.startsWith('已') ? normalized : `已完成：${normalized}`;
+  }
+  return normalized.startsWith('正在') ? normalized : `正在处理：${normalized}`;
 }
 
 export function runActivityEventLabel(event: AiRunEvent): string {
@@ -72,21 +124,26 @@ export function runActivityEventLabel(event: AiRunEvent): string {
   return runActivityToolLabel(event);
 }
 
-function formatReasoningDuration(durationMs?: number | null): string {
-  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
-    return '思考过程';
-  }
-  if (durationMs < 1000) {
-    return '已思考不到 1 秒';
-  }
-  const seconds = durationMs / 1000;
-  return `已思考 ${seconds >= 10 ? Math.round(seconds) : seconds.toFixed(1)} 秒`;
-}
-
-function ProcessStepIcon({ step, isActive }: { step: AiProcessStep; isActive: boolean }) {
+function ProcessStepIcon({
+  step,
+  isActive,
+  isInterrupted,
+}: {
+  step: AiProcessStep;
+  isActive: boolean;
+  isInterrupted?: boolean;
+}) {
   if (step.kind === 'reasoning') {
     if (isActive) {
       return <span className="ai-process-dot" aria-hidden="true" />;
+    }
+    if (isInterrupted) {
+      return (
+        <svg className="ai-process-step-icon icon-interrupted" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <rect x="9" y="9" width="6" height="6" rx="1" />
+        </svg>
+      );
     }
     return (
       <svg className="ai-process-step-icon icon-reasoning" viewBox="0 0 24 24" aria-hidden="true">
@@ -135,6 +192,15 @@ function ProcessStepIcon({ step, isActive }: { step: AiProcessStep; isActive: bo
       <svg className="ai-process-step-icon icon-waiting" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7.5v4.75l3 1.75" />
+      </svg>
+    );
+  }
+
+  if (isInterrupted) {
+    return (
+      <svg className="ai-process-step-icon icon-interrupted" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <rect x="9" y="9" width="6" height="6" rx="1" />
       </svg>
     );
   }
@@ -223,17 +289,24 @@ function computeTotalReasoningDurationMs(steps: AiProcessStep[]): number | null 
 
 export interface AiExecutionProcessBlockProps {
   steps: AiProcessStep[];
+  plan?: AiPlanProgress | null;
   isMessageRunning: boolean;
   hasFollowingContent: boolean;
+  messageStatus?: string | null;
 }
 
 export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   steps,
+  plan,
   isMessageRunning,
   hasFollowingContent,
+  messageStatus,
 }: AiExecutionProcessBlockProps) {
   const reasoningSteps = steps.filter((step): step is Extract<AiProcessStep, { kind: 'reasoning' }> => step.kind === 'reasoning');
   const activitySteps = steps.filter((step): step is Extract<AiProcessStep, { kind: 'activity' }> => step.kind === 'activity');
+  const hasPlan = Boolean(plan && Array.isArray(plan.steps) && plan.steps.length > 0);
+  const normalizedMessageStatus = (messageStatus ?? '').toLowerCase();
+  const isMessageInterrupted = !isMessageRunning && (normalizedMessageStatus === 'failed' || normalizedMessageStatus === 'cancelled');
 
   const isStepRunning = (step: AiProcessStep): boolean => {
     if (!isMessageRunning) return false;
@@ -247,11 +320,12 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   const interruptedSteps = !isMessageRunning
     ? activitySteps.filter((step) => step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status))
     : [];
+  const hasInterruptedReasoning = isMessageInterrupted && reasoningSteps.some((step) => step.durationMs == null);
 
   const hasActiveStep = activeSteps.length > 0;
   const hasFailedStep = failedSteps.length > 0;
   const hasWaitingStep = waitingSteps.length > 0;
-  const hasInterruptedStep = interruptedSteps.length > 0;
+  const hasInterruptedStep = interruptedSteps.length > 0 || hasInterruptedReasoning;
   const hasAttentionStep = hasFailedStep || hasWaitingStep;
   const isLive = hasActiveStep || (isMessageRunning && !hasFollowingContent);
   const shouldAutoExpand = isLive || hasAttentionStep;
@@ -282,7 +356,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
     node.scrollTop = node.scrollHeight;
   }, [expanded, liveReasoningText]);
 
-  if (steps.length === 0) return null;
+  if (steps.length === 0 && !hasPlan) return null;
 
   const completedActivityCount = activitySteps.filter((step) => step.event.status === 'completed').length;
   const uniqueSkillNames = Array.from(
@@ -309,12 +383,16 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
     const preferredWaiting = nonSkillWaiting.length > 0 ? nonSkillWaiting : waitingSteps;
     summaryTitle = preferredWaiting[preferredWaiting.length - 1].label;
   } else if (hasInterruptedStep) {
-    if (completedActivityCount > 0) {
+    if (completedActivityCount > 0 && completedActivityCount < activitySteps.length) {
       summaryTitle = `处理已中断 · 已完成 ${completedActivityCount}/${activitySteps.length} 步`;
+    } else if (completedActivityCount > 0) {
+      summaryTitle = `处理已中断 · 已完成 ${completedActivityCount} 步`;
+    } else if (activitySteps.length === 1) {
+      summaryTitle = `已中断：${activitySteps[0].event.user_message.trim() || '处理步骤'}`;
+    } else if (activitySteps.length > 1) {
+      summaryTitle = `处理已中断（共 ${activitySteps.length} 步）`;
     } else {
-      summaryTitle = activitySteps.length === 1
-        ? `已中断：${activitySteps[0].event.user_message.trim() || '处理步骤'}`
-        : `处理已中断（共 ${activitySteps.length} 步）`;
+      summaryTitle = '思考已中断';
     }
   } else {
     const totalReasoningDurationMs = computeTotalReasoningDurationMs(steps);
@@ -326,8 +404,10 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
       summaryTitle = activitySteps[0].label;
     } else if (uniqueSkillNames.length === 1) {
       summaryTitle = `${uniqueSkillNames[0]} · 完成 ${activitySteps.length} 步处理`;
-    } else {
+    } else if (activitySteps.length > 0) {
       summaryTitle = `已完成 ${activitySteps.length} 步处理`;
+    } else if (plan) {
+      summaryTitle = plan.title.trim() || '任务规划';
     }
   }
 
@@ -340,6 +420,9 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
         : hasInterruptedStep
           ? ' is-interrupted'
           : ' is-settled';
+
+  const planBadge = hasPlan && plan ? formatPlanProgressBadge(plan, isMessageRunning) : null;
+  const planTitle = hasPlan && plan ? (plan.title.trim() || '任务规划') : '';
 
   return (
     <section
@@ -376,32 +459,72 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
       </button>
       {expanded ? (
         <div id={contentId} className="ai-process-body">
+          {hasPlan && plan && planBadge ? (
+            <div className="ai-process-plan" aria-label={planTitle}>
+              <div className="ai-process-plan-header">
+                <span className="ai-process-plan-title">{planTitle}</span>
+                <span className={`ai-process-plan-badge tone-${planBadge.tone}`}>{planBadge.label}</span>
+              </div>
+              <ol className="ai-process-plan-list">
+                {plan.steps.map((planStep) => {
+                  const visualStatus = effectivePlanStepStatus(planStep.status, isMessageRunning);
+                  return (
+                    <li key={planStep.id} className={`ai-process-plan-step is-${visualStatus}`}>
+                      <span
+                        className="ai-process-plan-dot"
+                        role="img"
+                        aria-label={planStepStatusLabel(planStep.status, isMessageRunning)}
+                      >
+                        {visualStatus === 'completed' ? '✓' : visualStatus === 'in_progress' ? '•' : visualStatus === 'skipped' ? '–' : '○'}
+                      </span>
+                      <span className="ai-process-plan-copy">
+                        <span className="ai-process-plan-label">{planStep.label}</span>
+                        {planStep.detail ? <small className="ai-process-plan-detail">{planStep.detail}</small> : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          ) : null}
           {steps.map((step) => {
             if (step.kind === 'reasoning') {
               const isThinking = isMessageRunning && step.status !== 'done';
+              const isStepInterrupted = !isThinking && isMessageInterrupted && step.durationMs == null;
               return (
                 <div
                   key={step.key}
-                  className={`ai-process-step kind-reasoning${isThinking ? ' is-active' : ' status-completed'}`}
+                  className={`ai-process-step kind-reasoning${isThinking ? ' is-active' : isStepInterrupted ? ' status-interrupted' : ' status-completed'}`}
                   data-reasoning-part-id={step.partId}
                 >
                   <div className="ai-process-step-row">
-                    <ProcessStepIcon step={step} isActive={isThinking} />
+                    <ProcessStepIcon step={step} isActive={isThinking} isInterrupted={isStepInterrupted} />
                     <span className="ai-process-step-label">
-                      {isThinking ? '正在思考…' : formatReasoningDuration(step.durationMs)}
+                      {isThinking
+                        ? '正在思考…'
+                        : isStepInterrupted
+                          ? '思考已中断'
+                          : formatReasoningDuration(step.durationMs)}
                     </span>
                   </div>
                   <div
                     ref={isThinking ? liveReasoningBodyRef : undefined}
                     className={`ai-process-reasoning-box${isThinking ? ' is-live' : ''}`}
                   >
-                    <p className="ai-process-reasoning-text">{step.text}</p>
+                    <Suspense fallback={<p className="ai-process-reasoning-text">{step.text}</p>}>
+                      <LazyAiMarkdownMessage text={step.text} isStreaming={isThinking} compact />
+                    </Suspense>
                   </div>
                 </div>
               );
             }
 
-            const displayStatus = step.activityKind === 'skill' ? 'called' : step.event.status;
+            const isRowInterrupted = !isMessageRunning && step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status);
+            const displayStatus = step.activityKind === 'skill'
+              ? 'called'
+              : isRowInterrupted
+                ? 'interrupted'
+                : step.event.status;
             const isRowActive = isMessageRunning && step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status);
             return (
               <div
@@ -409,7 +532,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
                 className={`ai-process-step kind-${step.activityKind} status-${displayStatus}${isRowActive ? ' is-active' : ''}`}
               >
                 <div className="ai-process-step-row">
-                  <ProcessStepIcon step={step} isActive={isRowActive} />
+                  <ProcessStepIcon step={step} isActive={isRowActive} isInterrupted={isRowInterrupted} />
                   <span className="ai-process-step-label" title={step.label}>{step.label}</span>
                 </div>
               </div>

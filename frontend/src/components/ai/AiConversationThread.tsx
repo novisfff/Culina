@@ -1,11 +1,12 @@
-import { createContext, lazy, memo, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
+  AiApprovalRequest,
   AiInventoryCardAction,
   AiInventoryResultItem,
   AiMessage,
   AiMessageImagePartData,
+  AiMessagePart,
   AiPlanProgress,
-  AiPlanProgressStep,
   AiProductLoopPrompt,
   AiResultCard,
   AiRunEvent,
@@ -27,9 +28,13 @@ import {
   AiCancelledRunNotice,
   AiExecutionProcessBlock,
   AiSteerNotice,
+  effectivePlanStepStatus,
+  formatPlanProgressBadge,
   isActiveRunEventStatus,
   isCancelledRunActivityEvent,
+  isRedundantPlanUpdateActivity,
   isSteerRunActivityEvent,
+  planStepStatusLabel,
   runActivityEventLabel,
   runActivityKind,
   type AiProcessStep,
@@ -39,7 +44,7 @@ import { AiReasoningBlock } from './AiReasoningBlock';
 import { AiApprovalHost } from './views/AiApprovalHost';
 import { AiHumanInputHost } from './views/AiHumanInputHost';
 import { AiMessagePartRenderer, type NormalizedAiMessagePart } from './views/AiMessagePartRenderer';
-import { loadAiApproval, loadAiHumanInput, loadAiMarkdown } from './entries';
+import { LazyAiMarkdownMessage, loadAiApproval, loadAiHumanInput } from './entries';
 import { ResultCard } from './AiResultCards';
 import {
   isDraftRunActivityEvent,
@@ -72,7 +77,6 @@ export function AiResultCardReplacementProvider({
   );
 }
 
-const LazyMarkdownMessage = lazy(loadAiMarkdown);
 const LazyAiApprovalEntry = lazy(loadAiApproval);
 const LazyAiHumanInputEntry = lazy(loadAiHumanInput);
 
@@ -129,7 +133,7 @@ function hasDraftOutcome(message: AiMessage) {
 }
 
 type MessageTimelineItem =
-  | { key: string; type: 'process_group'; steps: AiProcessStep[] }
+  | { key: string; type: 'process_group'; steps: AiProcessStep[]; plan?: AiPlanProgress }
   | { key: string; type: 'steer_notice'; event: AiRunEvent }
   | { key: string; type: 'cancelled_notice'; event: AiRunEvent }
   | { key: string; type: 'image_group'; images: AiMessageImagePartData[] }
@@ -141,6 +145,9 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
   // them in exactly that order. In particular, never infer an anchor for
   // approval/result cards from status or timestamps, and never inject run
   // events from a second source into the user-visible message stream.
+  const hasPlanProgressPart = parts.some(
+    (part) => part.type === 'plan_progress' && Boolean(part.plan?.steps?.length),
+  );
   const activityStateByCollapseKey = new Map<string, { event: AiRunEvent; firstPartIndex: number }>();
   parts.forEach((part, partIndex) => {
     if (part.type !== 'run_activity' || !part.activity) return;
@@ -174,6 +181,9 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
           type: 'cancelled_notice',
           event: activity,
         });
+        return;
+      }
+      if (isRedundantPlanUpdateActivity(activity, hasPlanProgressPart)) {
         return;
       }
       const step: AiProcessStep = {
@@ -218,6 +228,21 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
       }
       return;
     }
+    if (part.type === 'plan_progress') {
+      if (!part.plan?.steps?.length) return;
+      const previous = durableItems[durableItems.length - 1];
+      if (previous?.type === 'process_group') {
+        previous.plan = part.plan;
+      } else {
+        durableItems.push({
+          key: `process-group:${part.id || partIndex}`,
+          type: 'process_group',
+          steps: [],
+          plan: part.plan,
+        });
+      }
+      return;
+    }
     if (part.type === 'text') {
       const trimmed = (part.text ?? '').trim();
       if (!trimmed) return;
@@ -247,30 +272,24 @@ function createMessageTimelineItems(parts: AiMessage['parts']): MessageTimelineI
   return durableItems;
 }
 
-function planStepStatusLabel(status: AiPlanProgressStep['status']) {
-  if (status === 'completed') return '已完成';
-  if (status === 'in_progress') return '进行中';
-  if (status === 'skipped') return '已跳过';
-  return '待执行';
-}
-
 function PlanProgressCard({ plan, isRunActive = false }: { plan: AiPlanProgress; isRunActive?: boolean }) {
   const steps = Array.isArray(plan.steps) ? plan.steps : [];
-  const total = plan.totalCount > 0 ? plan.totalCount : steps.length;
-  const completed = Math.min(total, Math.max(0, plan.completedCount));
-  const isAllSettled = steps.length > 0 && !isRunActive && steps.every((step) => step.status === 'completed' || step.status === 'skipped');
-  const [isExpanded, setIsExpanded] = useState(!isAllSettled);
+  const [isExpanded, setIsExpanded] = useState(isRunActive);
+  const userToggledRef = useRef(false);
+  const wasActiveRef = useRef(isRunActive);
 
   useEffect(() => {
-    if (isRunActive) {
+    if (isRunActive && !wasActiveRef.current && !userToggledRef.current) {
       setIsExpanded(true);
-    } else if (isAllSettled) {
+    } else if (!isRunActive && wasActiveRef.current && !userToggledRef.current) {
       setIsExpanded(false);
     }
-  }, [isAllSettled, isRunActive]);
+    wasActiveRef.current = isRunActive;
+  }, [isRunActive]);
 
   if (steps.length === 0) return null;
   const heading = plan.title.trim() || '任务进度';
+  const badge = formatPlanProgressBadge(plan, isRunActive);
 
   return (
     <section className={`ai-plan-progress${isExpanded ? ' is-expanded' : ' is-collapsed'}`} aria-label={heading}>
@@ -278,27 +297,37 @@ function PlanProgressCard({ plan, isRunActive = false }: { plan: AiPlanProgress;
         type="button"
         className="ai-plan-progress-header ai-plan-progress-toggle"
         aria-expanded={isExpanded}
-        onClick={() => setIsExpanded((current) => !current)}
+        onClick={() => {
+          userToggledRef.current = true;
+          setIsExpanded((current) => !current);
+        }}
       >
         <strong className="ai-plan-progress-title">{heading}</strong>
         <span className="ai-plan-progress-header-meta">
-          <span className="ai-plan-progress-count">已完成 {completed}/{total}</span>
-          <span className="ai-plan-progress-chevron" aria-hidden="true">{isExpanded ? '收起' : '展开'}</span>
+          <span className={`ai-plan-progress-count tone-${badge.tone}`}>{badge.label}</span>
+          <span className="ai-plan-progress-chevron" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </span>
         </span>
       </button>
       {isExpanded ? (
         <ol className="ai-plan-progress-list">
-          {steps.map((step) => (
-            <li key={step.id} className={`ai-plan-progress-step is-${step.status}`}>
-              <span className="ai-plan-progress-dot" role="img" aria-label={planStepStatusLabel(step.status)}>
-                {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '•' : step.status === 'skipped' ? '–' : '○'}
-              </span>
-              <span className="ai-plan-progress-step-copy">
-                <span className="ai-plan-progress-step-label">{step.label}</span>
-                {step.detail ? <small className="ai-plan-progress-step-detail">{step.detail}</small> : null}
-              </span>
-            </li>
-          ))}
+          {steps.map((step) => {
+            const visualStatus = effectivePlanStepStatus(step.status, isRunActive);
+            return (
+              <li key={step.id} className={`ai-plan-progress-step is-${visualStatus}`}>
+                <span className="ai-plan-progress-dot" role="img" aria-label={planStepStatusLabel(step.status, isRunActive)}>
+                  {visualStatus === 'completed' ? '✓' : visualStatus === 'in_progress' ? '•' : visualStatus === 'skipped' ? '–' : '○'}
+                </span>
+                <span className="ai-plan-progress-step-copy">
+                  <span className="ai-plan-progress-step-label">{step.label}</span>
+                  {step.detail ? <small className="ai-plan-progress-step-detail">{step.detail}</small> : null}
+                </span>
+              </li>
+            );
+          })}
         </ol>
       ) : null}
     </section>
@@ -407,6 +436,20 @@ export const MessageBubble = memo(function MessageBubble({
     }
   }
   const firstPendingApprovalId = displayParts.find((part) => part.approval?.status === 'pending')?.approval?.id ?? null;
+  const approvalParts = displayParts.filter(
+    (part): part is AiMessagePart & { approval: AiApprovalRequest } =>
+      part.type === 'approval_request' && Boolean(part.approval),
+  );
+  const totalApprovals = approvalParts.length;
+  const pendingApprovalCount = approvalParts.filter((part) => part.approval.status === 'pending').length;
+  const resolvedApprovalCount = totalApprovals - pendingApprovalCount;
+  const approvalIndexById = new Map<string, number>();
+  approvalParts.forEach((part, index) => {
+    approvalIndexById.set(part.approval.id, index + 1);
+  });
+  const activeApprovalIndex = firstPendingApprovalId ? (approvalIndexById.get(firstPendingApprovalId) ?? null) : null;
+  const firstApprovalPartId = approvalParts[0]?.id ?? null;
+  const showApprovalQueueBar = !isUser && totalApprovals > 1 && pendingApprovalCount > 0;
   const fallbackCode = isUser ? null : modelUsageFallbackCodeFromMessageMetadata(message.metadata);
 
   const [messageCopied, setMessageCopied] = useState(false);
@@ -498,7 +541,7 @@ export const MessageBubble = memo(function MessageBubble({
           {fallbackCode ? <ModelUsageDegradationNotice capability="llm" code={fallbackCode} /> : null}
           {timelineItems.map((item, itemIndex) => {
             if (item.type === 'process_group') {
-              if (item.steps.length === 1 && item.steps[0].kind === 'reasoning') {
+              if (!item.plan && item.steps.length === 1 && item.steps[0].kind === 'reasoning') {
                 const reasoningStep = item.steps[0];
                 return (
                   <AiReasoningBlock
@@ -508,7 +551,18 @@ export const MessageBubble = memo(function MessageBubble({
                     status={reasoningStep.status}
                     durationMs={reasoningStep.durationMs}
                     isMessageRunning={isMessageActivelyRunning}
+                    messageStatus={message.status}
                   />
+                );
+              }
+              if (item.plan && item.steps.length === 0) {
+                return (
+                  <div key={item.key} className="ai-message-part ai-plan-progress-part">
+                    <PlanProgressCard
+                      plan={item.plan}
+                      isRunActive={isUnfinishedAssistantMessage(message) || isAssistantResponseActive}
+                    />
+                  </div>
                 );
               }
               const hasFollowingContent = timelineItems
@@ -518,8 +572,10 @@ export const MessageBubble = memo(function MessageBubble({
                 <AiExecutionProcessBlock
                   key={item.key}
                   steps={item.steps}
+                  plan={item.plan}
                   isMessageRunning={isMessageActivelyRunning}
                   hasFollowingContent={hasFollowingContent}
+                  messageStatus={message.status}
                 />
               );
             }
@@ -540,7 +596,7 @@ export const MessageBubble = memo(function MessageBubble({
               return (
                 <div key={item.key} className="ai-message-text-block">
                   <Suspense fallback={<p>{item.text}</p>}>
-                    <LazyMarkdownMessage
+                    <LazyAiMarkdownMessage
                       text={item.text}
                       isStreaming={isMessageActivelyRunning && itemIndex === lastTextTimelineIndex}
                     />
@@ -549,12 +605,8 @@ export const MessageBubble = memo(function MessageBubble({
               );
             }
             const { part } = item;
-            if (part.type === 'plan_progress' && part.plan) {
-              return (
-                <div key={item.key} className="ai-message-part ai-plan-progress-part">
-                  <PlanProgressCard plan={part.plan} isRunActive={isUnfinishedAssistantMessage(message) || isAssistantResponseActive} />
-                </div>
-              );
+            if (part.type === 'plan_progress') {
+              return null;
             }
             if (part.type === 'error_recovery' && !part.card) {
               const upgradeText = part.text?.trim() || '当前版本暂不支持新的做菜确认，请刷新后再试。原草稿已安全保留。';
@@ -608,21 +660,66 @@ export const MessageBubble = memo(function MessageBubble({
                   : !isLatestAssistant && isPendingApproval
                     ? '请先处理最新的待确认草稿。'
                     : undefined;
+              const approvalIndex = approvalIndexById.get(part.approval.id) ?? 1;
+              const isQueuedLocked = isPendingApproval && Boolean(firstPendingApprovalId) && part.approval.id !== firstPendingApprovalId;
+              const queuePosition = totalApprovals > 1
+                ? { index: approvalIndex, total: totalApprovals, isQueuedLocked }
+                : undefined;
+              const shouldRenderQueueBar = showApprovalQueueBar && part.id === firstApprovalPartId;
               return (
-                <AiApprovalHost key={item.key} open busy={isSubmittingThisApproval}>
-                  <Suspense fallback={<div className="subtle" role="status">正在加载待确认内容…</div>}>
-                    <LazyAiApprovalEntry
-                      approval={part.approval}
-                      foods={foods}
-                      ingredients={ingredients}
-                      resourceOptionLoader={resourceOptionLoader}
-                      onDecision={onApprovalDecision}
-                      isLatest={isLatestAssistant}
-                      canSubmit={canSubmitApproval || !isPendingApproval}
-                      submitDisabledReason={submitDisabledReason}
-                    />
-                  </Suspense>
-                </AiApprovalHost>
+                <Fragment key={item.key}>
+                  {shouldRenderQueueBar ? (
+                    <div className="ai-approval-queue-bar" role="region" aria-label="待确认队列进度">
+                      <div className="ai-approval-queue-summary">
+                        <strong>
+                          {resolvedApprovalCount > 0
+                            ? `已处理 ${resolvedApprovalCount}/${totalApprovals} · 当前第 ${activeApprovalIndex ?? totalApprovals} 项`
+                            : `共 ${totalApprovals} 项待确认 · 当前第 ${activeApprovalIndex ?? 1} 项`}
+                        </strong>
+                        {pendingApprovalCount > 1 ? (
+                          <span className="ai-approval-queue-hint">完成当前项后自动展开下一项</span>
+                        ) : null}
+                      </div>
+                      <ol className="ai-approval-queue-steps" aria-label="待确认步骤">
+                        {approvalParts.map((approvalPart, stepIdx) => {
+                          const stepStatus = approvalPart.approval.status !== 'pending'
+                            ? 'done'
+                            : approvalPart.approval.id === firstPendingApprovalId
+                              ? 'active'
+                              : 'queued';
+                          const stepLabel = approvalPart.approval.title || `第 ${stepIdx + 1} 项`;
+                          return (
+                            <li
+                              key={approvalPart.approval.id}
+                              className={`ai-approval-queue-step is-${stepStatus}`}
+                              title={`${stepIdx + 1}. ${stepLabel}`}
+                              aria-current={stepStatus === 'active' ? 'step' : undefined}
+                            >
+                              <span className="ai-approval-queue-step-dot" aria-hidden="true">
+                                {stepStatus === 'done' ? '✓' : stepIdx + 1}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  ) : null}
+                  <AiApprovalHost open busy={isSubmittingThisApproval}>
+                    <Suspense fallback={<div className="subtle" role="status">正在加载待确认内容…</div>}>
+                      <LazyAiApprovalEntry
+                        approval={part.approval}
+                        foods={foods}
+                        ingredients={ingredients}
+                        resourceOptionLoader={resourceOptionLoader}
+                        onDecision={onApprovalDecision}
+                        isLatest={isLatestAssistant}
+                        canSubmit={canSubmitApproval || !isPendingApproval}
+                        submitDisabledReason={submitDisabledReason}
+                        queuePosition={queuePosition}
+                      />
+                    </Suspense>
+                  </AiApprovalHost>
+                </Fragment>
               );
             }
             if (part.type === 'human_input_request' && part.request) {

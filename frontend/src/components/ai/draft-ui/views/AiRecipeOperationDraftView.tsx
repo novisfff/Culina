@@ -127,10 +127,12 @@ export function AiRecipeOperationDraftView(props: {
         <AiDraftSection title="删除确认">
           <AiDraftImpactNote tone="danger" title="删除影响" className="ai-recipe-danger-impact">
             <p>要删除的菜谱：{recipe.title || asText(before.title) || '当前菜谱'}</p>
-            <p>关联食物：{asNumber(deleteImpact.linkedFoodCount, 0)} 项</p>
-            <p>关联计划：{asNumber(deleteImpact.planItemCount, 0)} 条</p>
-            <p>做菜记录：{asNumber(deleteImpact.cookLogCount, 0)} 条</p>
-            <p>相关图片：{asNumber(deleteImpact.mediaCount, mediaCount)} 张</p>
+            <div className="ai-recipe-delete-stats">
+              <div className="ai-recipe-delete-stat"><span>关联食物：</span><strong>{asNumber(deleteImpact.linkedFoodCount, 0)} 项</strong></div>
+              <div className="ai-recipe-delete-stat"><span>关联计划：</span><strong>{asNumber(deleteImpact.planItemCount, 0)} 条</strong></div>
+              <div className="ai-recipe-delete-stat"><span>做菜记录：</span><strong>{asNumber(deleteImpact.cookLogCount, 0)} 条</strong></div>
+              <div className="ai-recipe-delete-stat"><span>相关图片：</span><strong>{asNumber(deleteImpact.mediaCount, mediaCount)} 张</strong></div>
+            </div>
           </AiDraftImpactNote>
           <label className="ai-resource-field ai-confirmation-copy-field">
             <span>删除原因</span>

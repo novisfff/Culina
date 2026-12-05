@@ -23,6 +23,7 @@ import { AiMealIdeaProposal } from './AiMealIdeaProposal';
 import {
   AI_RESULT_PLACEHOLDER,
   evidenceText,
+  formatResultTimestamp,
   inventoryExpiryText,
   inventoryItems,
   inventoryStatusText,
@@ -30,6 +31,7 @@ import {
   localizeInventoryOperationText,
   localizeOperationResultText,
   operationResultEntityLabel,
+  operationResultEntityTypeLabel,
   operationResultEntities,
   operationResultOperationLabel,
   operationResultProjection,
@@ -299,7 +301,7 @@ function ClarificationCard({ card }: { card: AiResultCard }) {
             <section key={item.id} className="ai-clarification-option">
               <span className="ai-clarification-option-index">选项 {index + 1}</span>
               <strong>{item.label}</strong>
-              <p>{[item.summary, item.updatedAt ? `更新于 ${item.updatedAt}` : null].filter(Boolean).join(' · ')}</p>
+              <p>{[item.summary, item.updatedAt ? `更新于 ${formatResultTimestamp(item.updatedAt)}` : null].filter(Boolean).join(' · ')}</p>
             </section>
           ))}
         </div>
@@ -457,17 +459,40 @@ function OperationResultCardContent({
       {shouldShowExecutionExplanation && <p className="ai-query-reason">{executionExplanation}</p>}
       {childOperations.length > 0 && (
         <div className="ai-query-evidence" aria-label="组合方案包含的操作">
-          {childOperations.map((child) => (
-            <span key={child.operationId || child.draftId}>
-              {child.previewSummary || (child.draftType === 'meal_plan' ? '餐食计划' : child.draftType === 'shopping_list' ? '采购清单' : child.draftType)}
-              {typeof child.entityCount === 'number' && child.entityCount > 0 ? ` · ${child.entityCount} 项` : ''}
-            </span>
-          ))}
+          {childOperations.map((child) => {
+            const rawSummary = child.previewSummary?.trim()
+              ? localizeInventoryOperationText(child.previewSummary.trim())
+              : '';
+            const fallbackLabel = child.draftType === 'meal_plan'
+              ? '餐食计划'
+              : child.draftType === 'shopping_list'
+                ? '待买清单'
+                : child.draftType;
+            const summaryLabel = rawSummary || fallbackLabel;
+            const showCountSuffix = typeof child.entityCount === 'number'
+              && (child.entityCount > 1 || (!rawSummary && child.entityCount > 0));
+            return (
+              <span key={child.operationId || child.draftId}>
+                {summaryLabel}
+                {showCountSuffix ? ` · ${child.entityCount} 项` : ''}
+              </span>
+            );
+          })}
         </div>
       )}
       {entities.length > 0 && (
         <div className="ai-query-recommendation-list" aria-label="已完成内容">
           {entities.map((item) => {
+            const entityLabel = operationResultEntityLabel(item);
+            const entityTypeLabel = operationResultEntityTypeLabel(item);
+            const operationLabel = operationResultOperationLabel(item);
+            const showEntityType = Boolean(entityTypeLabel)
+              && entityTypeLabel !== entityLabel
+              && entityTypeLabel !== operationLabel;
+            const updatedLabel = item.updatedAt ? `更新于 ${formatResultTimestamp(item.updatedAt)}` : null;
+            const metaText = [showEntityType ? entityTypeLabel : null, operationLabel || null, updatedLabel]
+              .filter(Boolean)
+              .join(' · ');
             return (
               <section key={item.id} className="ai-recommendation-item ai-operation-result-item">
                 <span className="ai-operation-result-state" aria-label="已完成">
@@ -476,10 +501,8 @@ function OperationResultCardContent({
                   </svg>
                 </span>
                 <div className="ai-operation-result-item-copy">
-                  <strong>{operationResultEntityLabel(item)}</strong>
-                  <p>
-                    {[operationResultOperationLabel(item), item.updatedAt ? `更新于 ${item.updatedAt}` : null].filter(Boolean).join(' · ')}
-                  </p>
+                  <strong>{entityLabel}</strong>
+                  {metaText ? <p>{metaText}</p> : null}
                 </div>
               </section>
             );

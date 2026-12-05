@@ -1,12 +1,14 @@
+import { useState } from 'react';
 import type { AiApprovalRequest } from '../../../../api/types';
-import { DatePickerField } from '../../../ui-kit';
-import { ApprovalSelectField, ResourceSelectIcon } from '../../AiApprovalFields';
+import { DatePickerField, StatusBadge } from '../../../ui-kit';
+import { ApprovalSelectField, ResourceSelectIcon, type AiResourceOption } from '../../AiApprovalFields';
 import { asDraftArray, asNumber, asText, draftNumberInputValue } from '../../aiDraftValueUtils';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftEntityThumb, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
 type RecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' | 'unknown';
@@ -109,6 +111,7 @@ export function AiRecipeCookDraftView(props: {
   status: AiApprovalRequest['status'];
   schemaVersion: RecipeCookSchemaVersion;
   requiresRegeneration: boolean;
+  ingredientOptions?: readonly AiResourceOption[];
   onDraftChange: (next: Record<string, unknown>) => void;
 }) {
   const previewItems = asDraftArray(props.draft.previewItems);
@@ -119,6 +122,12 @@ export function AiRecipeCookDraftView(props: {
   const executionCopy = props.schemaVersion === 'recipe_cook_operation.v2'
     ? '确认后会按预览扣减库存，并同时保存餐食记录。'
     : '这份做菜建议需要刷新后重新确认；当前不会扣减库存或保存餐食记录。';
+  const hasSupplementalNotes = Boolean(
+    asText(props.draft.notes).trim()
+    || asText(props.draft.resultNote).trim()
+    || asText(props.draft.adjustments).trim(),
+  );
+  const [notesExpanded, setNotesExpanded] = useState(hasSupplementalNotes);
   const updateDraft = (patch: Record<string, unknown>) => props.onDraftChange({ ...props.draft, ...patch });
 
   if (props.status !== 'pending') {
@@ -163,18 +172,17 @@ export function AiRecipeCookDraftView(props: {
 
       <AiDraftSection
         title="做菜结果"
-        description="确认本次做菜设置，并补充要保存到餐食记录的结果。"
+        description="确认本次做菜设置，并按需补充餐食记录备注。"
       >
-        <div className="ai-recipe-draft-section">
-          <div className="ai-recipe-draft-section-head">
+        <div className="ai-recipe-draft-section ai-recipe-cook-subblock">
+          <div className="ai-recipe-cook-subblock-eyebrow">
             <strong>做菜设置</strong>
-            <span>确认本次做菜份数、日期、餐别和关联计划。</span>
+            <span>份数、日期与餐别</span>
           </div>
-          <div className="ai-confirmation-grid">
+          <div className="ai-confirmation-grid ai-confirmation-grid-three">
             <label className="ai-resource-field">
               <span>份数</span>
               <input className="text-input" type="number" min={0.1} step={0.1} value={draftNumberInputValue(props.draft.servings, 1)} disabled />
-              <small>份数会改变库存扣减预览，如需调整请重新生成做菜安排</small>
             </label>
             <label className="ai-resource-field ai-resource-field-date">
               <span>日期</span>
@@ -195,36 +203,64 @@ export function AiRecipeCookDraftView(props: {
               icon="meal"
               onChange={(mealType) => updateDraft({ mealType })}
             />
-            <div className="ai-resource-field">
-              <span>餐食记录</span>
-              <p className="ai-recipe-summary-note">{mealLogCopy}</p>
-            </div>
           </div>
-          <AiDraftImpactNote tone="neutral" title="关联计划">
+          <p className="ai-recipe-cook-inline-hint">
+            份数会改变库存扣减预览，如需调整请重新生成做菜安排；{mealLogCopy}。
+          </p>
+          <AiDraftImpactNote tone="neutral" title="关联计划" hideTitle>
             <p>关联计划：{recipeCookLinkedPlanSummary(linkedPlanItem)}</p>
           </AiDraftImpactNote>
         </div>
-        <div className="ai-recipe-draft-section">
-          <div className="ai-recipe-draft-section-head">
-            <strong>餐食记录补充</strong>
-            <span>
-              {props.schemaVersion === 'recipe_cook_operation.v2'
-                ? '完成后会自动保存餐食记录；这里补充备注与结果说明。'
-                : '这份做菜建议需要刷新后重新确认，当前不会保存餐食记录。'}
-            </span>
+
+        <div className="ai-recipe-draft-section ai-recipe-cook-subblock">
+          <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
+            <div>
+              <strong>餐食记录补充</strong>
+              <span>
+                {props.schemaVersion === 'recipe_cook_operation.v2'
+                  ? '完成后会自动保存餐食记录；可按需补充备注与口味调整。'
+                  : '这份做菜建议需要刷新后重新确认，当前不会保存餐食记录。'}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="ghost-button ai-draft-section-collapse-toggle"
+              aria-expanded={notesExpanded}
+              onClick={() => setNotesExpanded((current) => !current)}
+            >
+              <span>{notesExpanded ? '收起' : '补充备注'}</span>
+              <svg
+                className={`ai-draft-disclosure-chevron${notesExpanded ? ' is-expanded' : ''}`}
+                viewBox="0 0 24 24"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
           </div>
-          <label className="ai-resource-field ai-confirmation-copy-field">
-            <span>餐食备注</span>
-            <textarea className="text-input" rows={2} value={asText(props.draft.notes)} disabled={props.readonly || props.requiresRegeneration} placeholder="生成餐食记录时附带说明" onChange={(event) => updateDraft({ notes: event.target.value })} />
-          </label>
-          <label className="ai-resource-field ai-confirmation-copy-field">
-            <span>结果备注</span>
-            <textarea className="text-input" rows={2} value={asText(props.draft.resultNote)} disabled={props.readonly || props.requiresRegeneration} placeholder="记录成品效果、口味等" onChange={(event) => updateDraft({ resultNote: event.target.value })} />
-          </label>
-          <label className="ai-resource-field ai-confirmation-copy-field">
-            <span>调整说明</span>
-            <textarea className="text-input" rows={2} value={asText(props.draft.adjustments)} disabled={props.readonly || props.requiresRegeneration} placeholder="记录替换食材或临时调整" onChange={(event) => updateDraft({ adjustments: event.target.value })} />
-          </label>
+          {notesExpanded ? (
+            <div className="ai-recipe-cook-notes-grid">
+              <label className="ai-resource-field ai-confirmation-copy-field">
+                <span>餐食备注</span>
+                <textarea className="text-input" rows={2} value={asText(props.draft.notes)} disabled={props.readonly || props.requiresRegeneration} placeholder="生成餐食记录时附带说明" onChange={(event) => updateDraft({ notes: event.target.value })} />
+              </label>
+              <label className="ai-resource-field ai-confirmation-copy-field">
+                <span>结果备注</span>
+                <textarea className="text-input" rows={2} value={asText(props.draft.resultNote)} disabled={props.readonly || props.requiresRegeneration} placeholder="记录成品效果、口味等" onChange={(event) => updateDraft({ resultNote: event.target.value })} />
+              </label>
+              <label className="ai-resource-field ai-confirmation-copy-field">
+                <span>调整说明</span>
+                <textarea className="text-input" rows={2} value={asText(props.draft.adjustments)} disabled={props.readonly || props.requiresRegeneration} placeholder="记录替换食材或临时调整" onChange={(event) => updateDraft({ adjustments: event.target.value })} />
+              </label>
+            </div>
+          ) : null}
         </div>
       </AiDraftSection>
 
@@ -232,68 +268,108 @@ export function AiRecipeCookDraftView(props: {
         title="食材与库存"
         description="按食材核对库存扣减预览和缺少食材提醒。"
       >
-        <div className="ai-recipe-draft-section">
+        {shortages.length > 0 ? (
+          <div className="ai-recipe-draft-section ai-recipe-cook-subblock">
+            <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
+              <div>
+                <strong>缺少食材提醒</strong>
+                <span>缺少食材时不能直接扣减库存。</span>
+              </div>
+              <StatusBadge size="compact" tone="warning">{`${shortages.length} 项缺料`}</StatusBadge>
+            </div>
+            <AiDraftImpactNote tone="warning" title="库存提醒">
+              当前安排还不能确认。请先补齐库存或调整份数，再重新生成做菜安排。
+            </AiDraftImpactNote>
+            {shortages.map((item, index) => {
+              const shortageOption = findResourceOption(props.ingredientOptions, {
+                id: asText(item.ingredient_id),
+                name: asText(item.ingredient_name),
+              });
+              return (
+                <AiDraftItemCard
+                  key={`${asText(item.ingredient_name)}-${index}`}
+                  title={asText(item.ingredient_name) || `缺少食材 ${index + 1}`}
+                  summary={`缺 ${formatDraftQuantity(item.missing_quantity, item.unit)} · 现有 ${formatDraftQuantity(item.available_quantity, item.unit)} · 需要 ${formatDraftQuantity(item.required_quantity, item.unit)}`}
+                  leading={(
+                    <AiDraftEntityThumb
+                      imageUrl={shortageOption?.imageUrl}
+                      category={shortageOption?.description}
+                      name={asText(item.ingredient_name)}
+                      tone="warning"
+                    />
+                  )}
+                  tone="warning"
+                  className="ai-recipe-cook-shortage-card"
+                >
+                  <p className="ai-recipe-cook-batch-copy">请补齐库存或重新生成做菜安排。</p>
+                </AiDraftItemCard>
+              );
+            })}
+          </div>
+        ) : null}
+
+        <div className="ai-recipe-draft-section ai-recipe-cook-subblock">
           <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
             <div>
               <strong>库存扣减预览</strong>
               <span>按食材核对所需数量和将扣减的库存。</span>
             </div>
-            <span>{previewItems.length} 项</span>
+            <StatusBadge size="compact" tone="neutral">{`${previewItems.length} 项`}</StatusBadge>
           </div>
-          {previewItems.length > 0 ? previewItems.map((item, index) => {
-            const batches = asDraftArray(item.batches);
-            return (
-              <AiDraftItemCard
-                key={`${asText(item.ingredient_name)}-${index}`}
-                title={asText(item.ingredient_name) || `食材 ${index + 1}`}
-                summary={`需要 ${formatDraftQuantity(item.requested_quantity, item.unit)}`}
-                className="ai-recipe-cook-preview-card"
-              >
-                <div className="ai-recipe-cook-batch-list">
-                  {batches.length > 0 ? batches.map((batch, batchIndex) => (
-                    <p className="ai-recipe-cook-batch-copy" key={`${asText(batch.inventory_item_id)}-${batchIndex}`}>
-                      库存明细 {batchIndex + 1}：扣减 {formatDraftQuantity(batch.quantity, batch.unit)}
-                      {asText(batch.storage_location) ? ` · ${asText(batch.storage_location)}` : ''}
-                      {asText(batch.purchase_date) ? ` · 购于 ${asText(batch.purchase_date)}` : ''}
-                      {asText(batch.expiry_date) ? ` · 到期 ${asText(batch.expiry_date)}` : ''}
-                    </p>
-                  )) : (
-                    <p className="ai-recipe-summary-note">还没有具体库存明细，确认前建议重新预览库存。</p>
-                  )}
-                </div>
-              </AiDraftItemCard>
-            );
-          }) : (
+          {previewItems.length > 0 ? (
+            <div className="ai-recipe-cook-preview-list">
+              {previewItems.map((item, index) => {
+                const batches = asDraftArray(item.batches);
+                const ingredientOption = findResourceOption(props.ingredientOptions, {
+                  id: asText(item.ingredient_id),
+                  name: asText(item.ingredient_name),
+                });
+                return (
+                  <AiDraftItemCard
+                    key={`${asText(item.ingredient_name)}-${index}`}
+                    title={asText(item.ingredient_name) || `食材 ${index + 1}`}
+                    leading={(
+                      <AiDraftEntityThumb
+                        imageUrl={ingredientOption?.imageUrl}
+                        category={ingredientOption?.description}
+                        name={asText(item.ingredient_name)}
+                      />
+                    )}
+                    status={`需要 ${formatDraftQuantity(item.requested_quantity, item.unit)}`}
+                    className="ai-recipe-cook-preview-card"
+                  >
+                    <div className="ai-recipe-cook-batch-list">
+                      {batches.length > 0 ? batches.map((batch, batchIndex) => (
+                        <p className="ai-recipe-cook-batch-copy" key={`${asText(batch.inventory_item_id)}-${batchIndex}`}>
+                          库存明细 {batchIndex + 1}：扣减 {formatDraftQuantity(batch.quantity, batch.unit)}
+                          {asText(batch.storage_location) ? ` · ${asText(batch.storage_location)}` : ''}
+                          {asText(batch.purchase_date) ? ` · 购于 ${asText(batch.purchase_date)}` : ''}
+                          {asText(batch.expiry_date) ? ` · 到期 ${asText(batch.expiry_date)}` : ''}
+                        </p>
+                      )) : (
+                        <p className="ai-recipe-summary-note">还没有具体库存明细，确认前建议重新预览库存。</p>
+                      )}
+                    </div>
+                  </AiDraftItemCard>
+                );
+              })}
+            </div>
+          ) : (
             <p className="ai-recipe-summary-note">没有库存扣减项，确认前建议检查菜谱食材或重新生成做菜安排。</p>
           )}
         </div>
-        <div className="ai-recipe-draft-section">
-          <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
-            <div>
-              <strong>缺少食材提醒</strong>
-              <span>缺少食材时不能直接扣减库存。</span>
+
+        {shortages.length === 0 ? (
+          <div className="ai-recipe-draft-section ai-recipe-cook-subblock">
+            <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
+              <div>
+                <strong>缺少食材提醒</strong>
+                <span>预览没有发现缺少的食材，可以按上方内容扣减库存。</span>
+              </div>
+              <StatusBadge size="compact" tone="success">库存充足</StatusBadge>
             </div>
-            <span>{shortages.length > 0 ? `${shortages.length} 项` : '库存充足'}</span>
           </div>
-          {shortages.length > 0 ? (
-            <AiDraftImpactNote tone="warning" title="库存提醒">
-              当前安排还不能确认。请先补齐库存或调整份数，再重新生成做菜安排。
-            </AiDraftImpactNote>
-          ) : (
-            <p className="ai-recipe-summary-note">预览没有发现缺少的食材，可以按上方内容扣减库存。</p>
-          )}
-          {shortages.map((item, index) => (
-            <AiDraftItemCard
-              key={`${asText(item.ingredient_name)}-${index}`}
-              title={asText(item.ingredient_name) || `缺少食材 ${index + 1}`}
-              summary={`缺 ${formatDraftQuantity(item.missing_quantity, item.unit)} · 现有 ${formatDraftQuantity(item.available_quantity, item.unit)} · 需要 ${formatDraftQuantity(item.required_quantity, item.unit)}`}
-              tone="warning"
-              className="ai-recipe-cook-shortage-card"
-            >
-              <span>请补齐库存或重新生成做菜安排。</span>
-            </AiDraftItemCard>
-          ))}
-        </div>
+        ) : null}
       </AiDraftSection>
     </div>
   );

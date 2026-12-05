@@ -2,12 +2,13 @@ import { useMemo, useState } from 'react';
 
 import { INVENTORY_STORAGE_PRESETS } from '../ingredients/ingredientWorkspaceForms';
 import { DatePickerField } from '../ui-kit';
-import { ApprovalComboboxField, ApprovalSelectField } from './AiApprovalFields';
+import { ApprovalComboboxField, ApprovalSelectField, type AiResourceOption } from './AiApprovalFields';
 import { asText } from './aiDraftValueUtils';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftResolvedSummary } from './draft-ui/AiDraftResolvedSummary';
 import { AiDraftSection } from './draft-ui/AiDraftSection';
 import { AiDraftSummaryCard } from './draft-ui/AiDraftSummaryCard';
+import { AiDraftEntityThumb, findResourceOption } from './draft-ui/AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from './draft-ui/aiDraftStatusModel';
 import {
   groupInventoryIntakeItems,
@@ -33,6 +34,8 @@ type AiInventoryIntakeApprovalProps = {
   draft: DraftRecord | InventoryIntakeDraft;
   readonly?: boolean;
   status?: string;
+  foodOptions?: readonly AiResourceOption[];
+  ingredientOptions?: readonly AiResourceOption[];
   onChange: (draft: InventoryIntakeDraft) => void;
 };
 
@@ -90,6 +93,8 @@ function inventoryIntakeItemTitle(item: InventoryIntakeDraftItem) {
 function InventoryIntakeRow({
   item,
   intakeDate,
+  imageUrl,
+  categoryHint,
   readonly,
   expanded,
   onToggle,
@@ -97,6 +102,8 @@ function InventoryIntakeRow({
 }: {
   item: InventoryIntakeDraftItem;
   intakeDate: string;
+  imageUrl?: string;
+  categoryHint?: string;
   readonly: boolean;
   expanded: boolean;
   onToggle: () => void;
@@ -128,6 +135,12 @@ function InventoryIntakeRow({
         aria-expanded={expanded}
         onClick={onToggle}
       >
+        <AiDraftEntityThumb
+          imageUrl={imageUrl}
+          category={categoryHint}
+          name={title}
+          tone={needsAttention ? 'warning' : 'warm'}
+        />
         <span className="ai-inventory-intake-row-copy">
           <strong>{title}</strong>
           <small>{inventoryIntakeItemSummary(item)}</small>
@@ -314,6 +327,8 @@ export function AiInventoryIntakeApproval({
   draft: rawDraft,
   readonly = false,
   status = 'pending',
+  foodOptions,
+  ingredientOptions,
   onChange,
 }: AiInventoryIntakeApprovalProps) {
   const draft = inventoryIntakeDraftFromRecord(rawDraft as Record<string, unknown>);
@@ -469,17 +484,25 @@ export function AiInventoryIntakeApproval({
             className="ai-inventory-intake-group"
           >
             <div className="ai-inventory-intake-group-list">
-              {groups.shopping.map((item) => (
-                <InventoryIntakeRow
-                  key={item.lineId}
-                  item={item}
-                  intakeDate={draft.intakeDate}
-                  readonly={readonly}
-                  expanded={expandedIds.has(item.lineId)}
-                  onToggle={() => toggleExpanded(item.lineId)}
-                  onPatch={(patch) => handleItemPatch(item.lineId, patch)}
-                />
-              ))}
+              {groups.shopping.map((item) => {
+                const matched = findResourceOption(
+                  item.targetKind === 'food' ? foodOptions : ingredientOptions,
+                  { id: item.targetId, name: inventoryIntakeItemTitle(item) },
+                );
+                return (
+                  <InventoryIntakeRow
+                    key={item.lineId}
+                    item={item}
+                    intakeDate={draft.intakeDate}
+                    imageUrl={matched?.imageUrl}
+                    categoryHint={matched?.description}
+                    readonly={readonly}
+                    expanded={expandedIds.has(item.lineId)}
+                    onToggle={() => toggleExpanded(item.lineId)}
+                    onPatch={(patch) => handleItemPatch(item.lineId, patch)}
+                  />
+                );
+              })}
             </div>
           </AiDraftSection>
         ) : null}
@@ -492,17 +515,25 @@ export function AiInventoryIntakeApproval({
             className="ai-inventory-intake-group"
           >
             <div className="ai-inventory-intake-group-list">
-              {groups.direct.map((item) => (
-                <InventoryIntakeRow
-                  key={item.lineId}
-                  item={item}
-                  intakeDate={draft.intakeDate}
-                  readonly={readonly}
-                  expanded={expandedIds.has(item.lineId)}
-                  onToggle={() => toggleExpanded(item.lineId)}
-                  onPatch={(patch) => handleItemPatch(item.lineId, patch)}
-                />
-              ))}
+              {groups.direct.map((item) => {
+                const matched = findResourceOption(
+                  item.targetKind === 'food' ? foodOptions : ingredientOptions,
+                  { id: item.targetId, name: inventoryIntakeItemTitle(item) },
+                );
+                return (
+                  <InventoryIntakeRow
+                    key={item.lineId}
+                    item={item}
+                    intakeDate={draft.intakeDate}
+                    imageUrl={matched?.imageUrl}
+                    categoryHint={matched?.description}
+                    readonly={readonly}
+                    expanded={expandedIds.has(item.lineId)}
+                    onToggle={() => toggleExpanded(item.lineId)}
+                    onPatch={(patch) => handleItemPatch(item.lineId, patch)}
+                  />
+                );
+              })}
             </div>
           </AiDraftSection>
         ) : null}

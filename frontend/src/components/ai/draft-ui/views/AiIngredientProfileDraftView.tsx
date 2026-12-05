@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import type { AiApprovalRequest } from '../../../../api/types';
+import { StatusBadge } from '../../../ui-kit';
 import { buildUnitPresetOptions, INVENTORY_STORAGE_PRESETS } from '../../../ingredients/ingredientWorkspaceForms';
 import { getIngredientEditorCategoryPresets } from '../../../ingredients/workspaceModel';
 import {
@@ -6,12 +8,16 @@ import {
   ApprovalSelectField,
 } from '../../AiApprovalFields';
 import { asDraftArray, asNumber, asText } from '../../aiDraftValueUtils';
+import { AiDraftDisclosureRow } from '../AiDraftDisclosureRow';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftItemCard } from '../AiDraftItemCard';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
+import { AiDraftEntityThumb, AiDraftVisualBadge } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
+
+const COMPACT_LIST_THRESHOLD = 3;
 
 const INGREDIENT_CATEGORY_OPTIONS = getIngredientEditorCategoryPresets().map((item) => ({
   value: item.label,
@@ -240,6 +246,9 @@ function IngredientProfileFields(props: {
       <AiDraftSection
         title="高级设置"
         description="如果平时会用“袋、盒”等单位，可以在这里设置换算；不确定时先留空。"
+        collapsible
+        defaultExpanded={unitConversions.length > 0 || Boolean(asText(props.payload.notes).trim())}
+        collapsedHint="未设置其他单位换算或备注，需要时可展开补充。"
         className="ai-ingredient-profile-section"
       >
         <div className="ai-ingredient-profile-conversion-list">
@@ -321,6 +330,29 @@ function AiIngredientProfileBatchDraftView(props: {
   status: AiApprovalRequest['status'];
   onDraftChange: (next: DraftRecord) => void;
 }) {
+  const useCompactRows = props.status === 'pending' && props.operations.length > COMPACT_LIST_THRESHOLD;
+  const [expandedIndices, setExpandedIndices] = useState<number[]>(() => {
+    if (props.operations.length <= COMPACT_LIST_THRESHOLD) return [];
+    const initial: number[] = [];
+    props.operations.forEach((operation, index) => {
+      const payload = recordFrom(operation.payload);
+      if (!asText(payload.name).trim() || !asText(payload.default_unit).trim() || !asText(payload.default_storage).trim()) {
+        initial.push(index);
+      }
+    });
+    return initial;
+  });
+  const expandedSet = new Set(expandedIndices);
+  const toggleIndex = (index: number) => {
+    setExpandedIndices((current) => (
+      current.includes(index) ? current.filter((i) => i !== index) : [...current, index]
+    ));
+  };
+  const allExpanded = useCompactRows && props.operations.every((_, index) => expandedSet.has(index));
+  const toggleAllExpanded = () => {
+    setExpandedIndices(allExpanded ? [] : props.operations.map((_, index) => index));
+  };
+
   const names = props.operations.map((operation) => asText(recordFrom(operation.payload).name)).filter(Boolean);
   const batchItems = [
     { label: '食材信息', value: `${props.operations.length} 项` },
@@ -375,7 +407,57 @@ function AiIngredientProfileBatchDraftView(props: {
       <AiDraftImpactNote tone="plan" title="确认后">
         <p>会一次把 {props.operations.length} 项食材添加到食材库，不会记录库存数量。</p>
       </AiDraftImpactNote>
-      {props.operations.map((operation, index) => {
+      {useCompactRows ? (
+        <AiDraftSection
+          title="待添加食材列表"
+          description="条目较多，默认折叠展示摘要，点击任意食材可展开修改。"
+          action={(
+            <button
+              type="button"
+              className="ghost-button ai-draft-expand-all-button"
+              aria-pressed={allExpanded}
+              onClick={toggleAllExpanded}
+            >
+              {allExpanded ? '收起全部' : '展开全部'}
+            </button>
+          )}
+        >
+          {props.operations.map((operation, index) => {
+            const payload = recordFrom(operation.payload);
+            const name = asText(payload.name) || `食材 ${index + 1}`;
+            const unit = asText(payload.default_unit);
+            const storage = asText(payload.default_storage);
+            const category = asText(payload.category);
+            const needsAttention = !asText(payload.name).trim() || !unit.trim() || !storage.trim();
+            const itemLeading = needsAttention
+              ? <AiDraftVisualBadge icon="missing" tone="warning" />
+              : <AiDraftEntityThumb imageUrl={undefined} category={category} name={name} />;
+            return (
+              <AiDraftDisclosureRow
+                key={asText(operation.operationId) || String(index)}
+                title={name}
+                summary={[category, unit ? `单位 ${unit}` : '', storage].filter(Boolean).join(' · ') || '待补充信息'}
+                leading={itemLeading}
+                tone={needsAttention ? 'warning' : 'plan'}
+                badge={(
+                  <StatusBadge size="compact" tone={needsAttention ? 'warning' : 'plan'}>
+                    {needsAttention ? '需补充' : '将添加'}
+                  </StatusBadge>
+                )}
+                expanded={expandedSet.has(index)}
+                onToggle={() => toggleIndex(index)}
+                className="ai-ingredient-profile-batch-item"
+              >
+                <IngredientProfileFields
+                  payload={payload}
+                  readonly={props.readonly}
+                  onPayloadChange={(patch) => updatePayload(index, patch)}
+                />
+              </AiDraftDisclosureRow>
+            );
+          })}
+        </AiDraftSection>
+      ) : props.operations.map((operation, index) => {
         const payload = recordFrom(operation.payload);
         return (
           <AiDraftItemCard

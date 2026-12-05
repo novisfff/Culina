@@ -3,7 +3,7 @@ import type { AiInventoryBatchOption, InventoryStatus } from '../../api/types';
 import { resolveMediaUrl } from '../../lib/assets';
 import { INVENTORY_STORAGE_PRESETS, buildUnitPresetOptions } from '../ingredients/ingredientWorkspaceForms';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ApprovalComboboxField, ApprovalSelectField } from './AiApprovalFields';
+import { ApprovalComboboxField, ApprovalSelectField, type AiResourceOption } from './AiApprovalFields';
 import {
   inventoryOperationItemDisplayName,
   type InventoryOperationDraftItemPatch,
@@ -11,12 +11,16 @@ import {
   type InventoryOperationDraftViewModel,
 } from './aiInventoryOperationDraftModel';
 import { draftNumberFromInput, draftNumberInputValue } from './aiDraftValueUtils';
+import { AiDraftDisclosureRow } from './draft-ui/AiDraftDisclosureRow';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftItemCard } from './draft-ui/AiDraftItemCard';
 import { AiDraftResolvedSummary } from './draft-ui/AiDraftResolvedSummary';
 import { AiDraftSection } from './draft-ui/AiDraftSection';
 import { AiDraftSummaryCard } from './draft-ui/AiDraftSummaryCard';
+import { AiDraftEntityThumb, findResourceOption } from './draft-ui/AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from './draft-ui/aiDraftStatusModel';
+
+const COMPACT_LIST_THRESHOLD = 3;
 
 const ACTION_LABELS: Record<string, string> = {
   consume: '扣减库存',
@@ -104,18 +108,51 @@ export function AiInventoryOperationEditor({
   draft,
   readonly,
   status,
+  foodOptions,
+  ingredientOptions,
   onUpdateItem,
   onRemoveItem,
 }: {
   draft: InventoryOperationDraftViewModel;
   readonly: boolean;
   status?: string;
+  foodOptions?: readonly AiResourceOption[];
+  ingredientOptions?: readonly AiResourceOption[];
   onUpdateItem: (index: number, patch: InventoryOperationDraftItemPatch) => void;
   onRemoveItem: (index: number) => void;
 }) {
   const operations = draft.operations;
   const fieldIdPrefix = useId();
   const [expandedDetails, setExpandedDetails] = useState<Record<string, boolean>>({});
+  const useCompactRows = !readonly && operations.length > COMPACT_LIST_THRESHOLD;
+  const [expandedOpIndices, setExpandedOpIndices] = useState<number[]>(() => {
+    if (operations.length <= COMPACT_LIST_THRESHOLD) return [];
+    const initial: number[] = [];
+    operations.forEach((item, index) => {
+      const action = item.action || 'consume';
+      const qty = typeof item.quantity === 'number' ? item.quantity : Number(item.quantity);
+      if (action === 'dispose' || !Number.isFinite(qty) || qty <= 0) {
+        initial.push(index);
+      }
+    });
+    return initial;
+  });
+  const expandedOpSet = new Set(expandedOpIndices);
+  const toggleOpExpanded = (index: number) => {
+    setExpandedOpIndices((current) => (
+      current.includes(index) ? current.filter((i) => i !== index) : [...current, index]
+    ));
+  };
+  const allOpsExpanded = useCompactRows && operations.every((_, index) => expandedOpSet.has(index));
+  const toggleAllOpsExpanded = () => {
+    setExpandedOpIndices(allOpsExpanded ? [] : operations.map((_, index) => index));
+  };
+  const handleRemoveItem = (index: number) => {
+    setExpandedOpIndices((current) => (
+      current.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
+    ));
+    onRemoveItem(index);
+  };
   const toggleDetails = (key: string) => {
     setExpandedDetails((current) => ({ ...current, [key]: !current[key] }));
   };
@@ -214,12 +251,24 @@ export function AiInventoryOperationEditor({
       <AiDraftSection
         title="变更内容"
         description={
-          operations.every((item) => item.targetType === 'food')
-            ? '核对成品食物、变更方式和库存信息。'
-            : operations.some((item) => item.targetType === 'food')
-              ? '核对食材或成品、变更方式和库存信息。'
-              : '核对食材、变更方式和库存信息。'
+          useCompactRows
+            ? '条目较多，默认折叠展示摘要，丢弃项自动展开，点击任意条目可展开修改。'
+            : operations.every((item) => item.targetType === 'food')
+              ? '核对成品食物、变更方式和库存信息。'
+              : operations.some((item) => item.targetType === 'food')
+                ? '核对食材或成品、变更方式和库存信息。'
+                : '核对食材、变更方式和库存信息。'
         }
+        action={useCompactRows ? (
+          <button
+            type="button"
+            className="ghost-button ai-draft-expand-all-button"
+            aria-pressed={allOpsExpanded}
+            onClick={toggleAllOpsExpanded}
+          >
+            {allOpsExpanded ? '收起全部' : '展开全部'}
+          </button>
+        ) : null}
         className="ai-inventory-operation-items-section"
       >
         <div className="ai-inventory-operation-list">
@@ -240,69 +289,106 @@ export function AiInventoryOperationEditor({
                 ? `来自 ${sourceQuantity} ${sourceUnit}`
                 : ''
             );
-
-            return (
-              <AiDraftItemCard
-                key={detailKey}
-                title={inventoryOperationItemDisplayName(item)}
-                summary={operationDescription(action, item, batchOptions, inventoryItemId)}
-                status={<span className={`ai-inventory-operation-kind action-${action}`}>{ACTION_LABELS[action] ?? '处理'}</span>}
-                tone={action === 'dispose' ? 'danger' : 'warning'}
-                className={`ai-inventory-operation-item action-${action}`}
-                footer={operations.length > 1 ? (
-                  <button
-                    className="ghost-button ai-draft-remove-button compact-remove"
-                    type="button"
-                    onClick={() => onRemoveItem(index)}
-                  >
-                    移除
-                  </button>
-                ) : undefined}
+            const itemTitle = inventoryOperationItemDisplayName(item);
+            const itemDesc = operationDescription(action, item, batchOptions, inventoryItemId);
+            const actionBadge = <span className={`ai-inventory-operation-kind action-${action}`}>{ACTION_LABELS[action] ?? '处理'}</span>;
+            const footer = operations.length > 1 ? (
+              <button
+                className="ghost-button ai-draft-remove-button compact-remove"
+                type="button"
+                onClick={() => handleRemoveItem(index)}
               >
-                {image ? (
-                  <div className="ai-inventory-operation-main-row">
-                    <MediaWithPlaceholder
-                      className="ai-inventory-operation-img"
-                      src={resolveMediaUrl(image, 'thumb')}
-                      alt=""
-                      showLabel={false}
-                      ariaHidden
-                    />
-                  </div>
-                ) : null}
+                移除
+              </button>
+            ) : undefined;
+            const hasConsumeBatchSelector = action === 'consume' && batchOptions.length > 0;
+            const body = (
+              <>
+                <div className={hasConsumeBatchSelector ? 'ai-inventory-operation-consume-row' : undefined}>
+                  <div className={image ? 'ai-inventory-operation-media-qty-row' : 'ai-inventory-operation-qty-shell'}>
+                    {image ? (
+                      <div className="ai-inventory-operation-main-row">
+                        <MediaWithPlaceholder
+                          className="ai-inventory-operation-img"
+                          src={resolveMediaUrl(image, 'thumb')}
+                          alt=""
+                          showLabel={false}
+                          ariaHidden
+                        />
+                      </div>
+                    ) : null}
 
-                {action === 'consume' && !inventoryItemId ? (
-                  <small className="ai-inventory-operation-subtext">默认优先扣减更早到期的库存</small>
-                ) : null}
-
-                <div className="ai-inventory-quantity-group">
-                  <label className="ai-inventory-quantity-label" htmlFor={quantityInputId}>
-                    {action === 'dispose' ? '丢弃数量' : '扣减数量'}
-                  </label>
-                  <div className="ai-inventory-quantity-controls">
-                    <input
-                      id={quantityInputId}
-                      className="text-input quantity-input"
-                      type="number"
-                      min={0.01}
-                      step={0.01}
-                      value={draftNumberInputValue(item.quantity, 0.01)}
-                      onChange={(event) => onUpdateItem(index, {
-                        quantity: draftNumberFromInput(event.target.value),
-                      })}
-                    />
-                    <ApprovalComboboxField
-                      label="单位"
-                      value={item.unit}
-                      disabled={readonly}
-                      placeholder="单位"
-                      options={unitOptionsForItem(item)}
-                      className="ai-inventory-unit-field"
-                      onChange={(value) => onUpdateItem(index, { unit: value })}
-                    />
+                    <div className="ai-inventory-quantity-group">
+                      <label className="ai-inventory-quantity-label" htmlFor={quantityInputId}>
+                        {action === 'dispose' ? '丢弃数量' : '扣减数量'}
+                      </label>
+                      <div className="ai-inventory-quantity-controls">
+                        <input
+                          id={quantityInputId}
+                          className="text-input quantity-input"
+                          type="number"
+                          min={0.01}
+                          step={0.01}
+                          value={draftNumberInputValue(item.quantity, 0.01)}
+                          onChange={(event) => onUpdateItem(index, {
+                            quantity: draftNumberFromInput(event.target.value),
+                          })}
+                        />
+                        <ApprovalComboboxField
+                          label="单位"
+                          value={item.unit}
+                          disabled={readonly}
+                          placeholder="单位"
+                          options={unitOptionsForItem(item)}
+                          className="ai-inventory-unit-field"
+                          onChange={(value) => onUpdateItem(index, { unit: value })}
+                        />
+                      </div>
+                      {action === 'consume' && !inventoryItemId ? (
+                        <small className="ai-inventory-operation-subtext">默认优先扣减更早到期的库存</small>
+                      ) : null}
+                      {conversionSummary ? <small className="ai-inventory-conversion-note">{conversionSummary}</small> : null}
+                    </div>
                   </div>
+
+                  {hasConsumeBatchSelector ? (
+                    <div className="ai-inventory-operation-details">
+                      <div className="ai-inventory-progressive-section">
+                        <div className="ai-inventory-operation-detail-copy">
+                          <strong>选择库存</strong>
+                          <span>
+                            {inventoryItemId
+                              ? '已指定库存，只会扣减这份库存。'
+                              : '按到期日优先：确认时会优先扣减更早到期的库存。'}
+                          </span>
+                        </div>
+                        <button
+                          className="tertiary-button ai-inventory-detail-toggle"
+                          type="button"
+                          aria-expanded={Boolean(expandedDetails[detailKey])}
+                          onClick={() => toggleDetails(detailKey)}
+                        >
+                          {expandedDetails[detailKey] ? '收起库存选择' : '指定库存'}
+                        </button>
+                        {expandedDetails[detailKey] ? (
+                          <ApprovalSelectField
+                            label="库存"
+                            value={inventoryItemId}
+                            disabled={readonly}
+                            options={[
+                              ...(canUseAutomaticBatch ? [{ value: '', label: '自动优先扣减临期库存' }] : []),
+                              ...batchOptions.map((option) => ({
+                                value: option.id,
+                                label: `${option.label} · 剩余 ${option.remainingQuantity} ${option.unit}`,
+                              })),
+                            ]}
+                            onChange={(value) => onUpdateItem(index, { inventoryItemId: value || null })}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-                {conversionSummary ? <small className="ai-inventory-conversion-note">{conversionSummary}</small> : null}
 
                 {action === 'dispose' ? (
                   <AiDraftImpactNote
@@ -328,44 +414,55 @@ export function AiInventoryOperationEditor({
                     </div>
                   </AiDraftImpactNote>
                 ) : null}
+              </>
+            );
 
-                {action === 'consume' && batchOptions.length > 0 ? (
-                  <div className="ai-inventory-operation-details">
-                    <div className="ai-inventory-progressive-section">
-                      <div className="ai-inventory-operation-detail-copy">
-                        <strong>选择库存</strong>
-                        <span>
-                          {inventoryItemId
-                            ? '已指定库存，只会扣减这份库存。'
-                            : '按到期日优先：确认时会优先扣减更早到期的库存。'}
-                        </span>
-                      </div>
-                      <button
-                        className="tertiary-button ai-inventory-detail-toggle"
-                        type="button"
-                        aria-expanded={Boolean(expandedDetails[detailKey])}
-                        onClick={() => toggleDetails(detailKey)}
-                      >
-                        {expandedDetails[detailKey] ? '收起库存选择' : '指定库存'}
-                      </button>
-                      {expandedDetails[detailKey] ? (
-                        <ApprovalSelectField
-                          label="库存"
-                          value={inventoryItemId}
-                          disabled={readonly}
-                          options={[
-                            ...(canUseAutomaticBatch ? [{ value: '', label: '自动优先扣减临期库存' }] : []),
-                            ...batchOptions.map((option) => ({
-                              value: option.id,
-                              label: `${option.label} · 剩余 ${option.remainingQuantity} ${option.unit}`,
-                            })),
-                          ]}
-                          onChange={(value) => onUpdateItem(index, { inventoryItemId: value || null })}
-                        />
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
+            const matchedOption = findResourceOption(
+              item.targetType === 'food' ? foodOptions : ingredientOptions,
+              { id: targetId, name: itemTitle },
+            );
+            const resolvedPhotoUrl = (image ? resolveMediaUrl(image, 'thumb') : undefined)
+              ?? matchedOption?.imageUrl;
+            const itemLeading = (
+              <AiDraftEntityThumb
+                imageUrl={resolvedPhotoUrl}
+                category={matchedOption?.description}
+                name={itemTitle}
+                tone={action === 'dispose' ? 'danger' : 'warning'}
+              />
+            );
+
+            if (useCompactRows) {
+              return (
+                <AiDraftDisclosureRow
+                  key={detailKey}
+                  title={itemTitle}
+                  summary={`${formatInventoryQuantity(item.quantity, item.unit)} · ${itemDesc}`}
+                  leading={itemLeading}
+                  tone={action === 'dispose' ? 'danger' : 'warning'}
+                  badge={actionBadge}
+                  expanded={expandedOpSet.has(index)}
+                  onToggle={() => toggleOpExpanded(index)}
+                  footer={footer}
+                  className={`ai-inventory-operation-item action-${action}`}
+                >
+                  {body}
+                </AiDraftDisclosureRow>
+              );
+            }
+
+            return (
+              <AiDraftItemCard
+                key={detailKey}
+                title={itemTitle}
+                summary={itemDesc}
+                leading={itemLeading}
+                status={actionBadge}
+                tone={action === 'dispose' ? 'danger' : 'warning'}
+                className={`ai-inventory-operation-item action-${action}`}
+                footer={footer}
+              >
+                {body}
               </AiDraftItemCard>
             );
           })}
