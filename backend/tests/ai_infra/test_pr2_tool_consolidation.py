@@ -31,7 +31,15 @@ from app.models.domain import (
     RecipeIngredient,
     ShoppingListItem,
 )
-from app.services.ai_auto_execution.intent_evidence import trusted_sources_from_tool_output
+from app.services.ai_auto_execution.intent_evidence import (
+    trusted_sources_from_tool_output,
+    validate_intent_evidence,
+)
+from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
+from app.services.ai_auto_execution.policy_types import (
+    CriticalEvidenceRequirement,
+    EffectiveAuthorization,
+)
 
 from ._support import AIAgentInfraTestCase
 
@@ -301,12 +309,30 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
             self.assertEqual([item["id"] for item in by_ids["items"]], ["shop-done"])
             self.assertEqual(by_ids["missingIds"], ["shop-other", "shop-missing"])
 
-            # Explicit status="pending" with ids respects filter
+            # Explicit status="pending" with ids respects filter and does NOT misreport done item as missing
             by_ids_pending = executor.call(
                 "shopping.read",
-                {"ids": ["shop-pending", "shop-done"], "status": "pending"},
+                {"ids": ["shop-pending", "shop-done", "shop-missing"], "status": "pending"},
             )
             self.assertEqual([item["id"] for item in by_ids_pending["items"]], ["shop-pending"])
+            self.assertEqual(by_ids_pending["missingIds"], ["shop-missing"])
+
+            # Existing done item filtered out by status="pending" must not raise or appear in missingIds
+            only_done_filtered = executor.call(
+                "shopping.read",
+                {"ids": ["shop-done"], "status": "pending"},
+            )
+            self.assertEqual(only_done_filtered["items"], [])
+            self.assertEqual(only_done_filtered["missingIds"], [])
+
+            # Paginated ids must not misreport second-page existing items as missing
+            paged = executor.call(
+                "shopping.read",
+                {"ids": ["shop-pending", "shop-done"], "limit": 1},
+            )
+            self.assertEqual(paged["count"], 1)
+            self.assertTrue(paged["hasMore"])
+            self.assertEqual(paged["missingIds"], [])
 
             # None exist in family -> unknown_entity_id
             with self.assertRaises(ToolExecutionError) as ctx:
@@ -382,6 +408,14 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
             self.assertEqual([item["id"] for item in log_out["items"]], ["log-1"])
             self.assertEqual(log_out["missingIds"], ["log-other"])
 
+            # meal_log ids with non-matching filter must not misreport existing log as missing
+            log_filtered = executor.call(
+                "meal_log.read_recent",
+                {"ids": ["log-1", "log-other"], "mealType": "breakfast"},
+            )
+            self.assertEqual(log_filtered["items"], [])
+            self.assertEqual(log_filtered["missingIds"], ["log-other"])
+
             with self.assertRaises(ToolExecutionError) as ctx_log_missing:
                 executor.call("meal_log.read_recent", {"ids": ["log-other"]})
             self.assertEqual(ctx_log_missing.exception.code, "unknown_entity_id")
@@ -397,6 +431,21 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
             plan_by_ids = executor.call("meal_plan.read_existing", {"ids": ["plan-1", "plan-other"]})
             self.assertEqual([item["id"] for item in plan_by_ids["items"]], ["plan-1"])
             self.assertEqual(plan_by_ids["missingIds"], ["plan-other"])
+
+            # meal_plan ids with non-matching mealType or query must not misreport existing plan as missing
+            plan_filtered = executor.call(
+                "meal_plan.read_existing",
+                {"ids": ["plan-1", "plan-other"], "mealType": "breakfast"},
+            )
+            self.assertEqual(plan_filtered["items"], [])
+            self.assertEqual(plan_filtered["missingIds"], ["plan-other"])
+
+            plan_query_filtered = executor.call(
+                "meal_plan.read_existing",
+                {"ids": ["plan-1", "plan-other"], "query": "完全不匹配的菜名XYZ"},
+            )
+            self.assertEqual(plan_query_filtered["items"], [])
+            self.assertEqual(plan_query_filtered["missingIds"], ["plan-other"])
 
             with self.assertRaises(ToolExecutionError) as ctx_plan_missing:
                 executor.call("meal_plan.read_existing", {"ids": ["plan-other"]})
@@ -466,3 +515,134 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 operation="restock",  # type: ignore[arg-type]
                 instruction="入库2个番茄",
             )
+
+    def test_catalog_resolve_purchasable_cannot_bypass_disambiguation_for_food_drafts(self) -> None:
+        with self.SessionLocal() as db:
+            yogurt_self = Food(
+                id="food-yogurt-self",
+                family_id=self.family.id,
+                name="酸奶",
+                type=FoodType.SELF_MADE,
+                category="饮品",
+                flavor_tags=[],
+                scene="早餐",
+                notes="",
+            )
+            yogurt_pkg = Food(
+                id="food-yogurt-pkg",
+                family_id=self.family.id,
+                name="酸奶",
+                type=FoodType.PACKAGED,
+                category="饮品",
+                flavor_tags=[],
+                scene="早餐",
+                notes="",
+            )
+            db.add_all([yogurt_self, yogurt_pkg])
+            db.commit()
+
+            executor = self._executor(db)
+            purchasable_out = executor.call(
+                "catalog.resolve",
+                {"kind": "purchasable", "names": ["酸奶"]},
+            )
+            self.assertEqual(purchasable_out["results"][0]["status"], "exact")
+            self.assertEqual(purchasable_out["results"][0]["candidates"][0]["id"], "food-yogurt-pkg")
+
+            trusted = trusted_sources_from_tool_output(
+                tool_name="catalog.resolve",
+                tool_call_id="call-purchasable-yogurt",
+                output=purchasable_out,
+                family_id=self.family.id,
+            )
+            self.assertIn("call-purchasable-yogurt", trusted)
+            self.assertEqual(
+                trusted["call-purchasable-yogurt"].allowed_draft_types,
+                frozenset({"shopping_list"}),
+            )
+
+            # Attempting to auto-execute food_profile (food.set_favorite) using
+            # kind="purchasable" resolution must fail closed to manual_confirmation.
+            evidence_input = {
+                "intentClarity": "explicit_context_resolved",
+                "sourceQuotes": [{"fields": ["action", "payload.isFavorite"], "text": "收藏酸奶"}],
+                "resolutionSources": [
+                    {
+                        "fields": ["targetId"],
+                        "kind": "tool_result",
+                        "referenceId": "call-purchasable-yogurt",
+                        "entityId": "food-yogurt-pkg",
+                    }
+                ],
+                "defaultedFields": [],
+                "ambiguityCodes": [],
+            }
+            evidence, decision = auto_execution_policy_registry.evaluate_draft(
+                db=db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                draft_type="food_profile",
+                payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile.v1",
+                    "action": "set_favorite",
+                    "targetId": "food-yogurt-pkg",
+                    "payload": {"isFavorite": True},
+                },
+                evidence_input=evidence_input,
+                current_message="收藏酸奶",
+                trusted_resolution_sources=trusted,
+                authorization=EffectiveAuthorization(
+                    enabled=True,
+                    source="member_and_family_policy",
+                    snapshot={},
+                    reason_codes=(),
+                ),
+                auto_execution_attempted=False,
+                has_continuation=False,
+                is_composite=False,
+                has_external_side_effect=False,
+                registered_revert_adapters=frozenset({"food_favorite"}),
+            )
+            self.assertEqual(decision.route, "manual_confirmation")
+            self.assertIn("resolution_source_untrusted", evidence.reason_codes)
+
+            # The same purchasable source remains trusted for shopping_list drafts.
+            shopping_evidence = validate_intent_evidence(
+                evidence={
+                    "intentClarity": "explicit_context_resolved",
+                    "sourceQuotes": [],
+                    "resolutionSources": [
+                        {
+                            "fields": ["items[0].foodId"],
+                            "kind": "tool_result",
+                            "referenceId": "call-purchasable-yogurt",
+                            "entityId": "food-yogurt-pkg",
+                        }
+                    ],
+                    "defaultedFields": [],
+                    "ambiguityCodes": [],
+                },
+                current_message="把酸奶加入购物清单",
+                family_id=self.family.id,
+                requirements=(
+                    CriticalEvidenceRequirement(
+                        field="items[0].foodId",
+                        expected_value="food-yogurt-pkg",
+                        matcher_key="entity_id",
+                    ),
+                ),
+                trusted_sources=trusted,
+                draft_type="shopping_list",
+            )
+            self.assertIn("items[0].foodId", shopping_evidence.verified_fields)
+            self.assertNotIn("resolution_source_untrusted", shopping_evidence.reason_codes)
+
+            # Missing/unknown kind on catalog.resolve fails closed.
+            missing_kind = trusted_sources_from_tool_output(
+                tool_name="catalog.resolve",
+                tool_call_id="call-missing-kind",
+                output={"results": purchasable_out["results"]},
+                family_id=self.family.id,
+            )
+            self.assertEqual(missing_kind, {})

@@ -48,7 +48,7 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 - state 只保存菜谱标题、当前缺失名、待处理名称和已确认 Ingredient ID，不复制完整菜谱 payload。
 - 发现多个缺失项时先说明总体缺口，然后逐项审批；前一个 Ingredient 未确认前不得推进下一个，也不得生成 Recipe 草稿。
 - 审批成功后只恢复 `recipe_draft`，由模型重新基于真实 ID 继续解析；运行时不自动生成或提交 Recipe 草稿。
-- `meal_idea_subject.v1` 只是用户接受的提案上下文，不代表 Recipe 已存在；仍需完整配料解析、lint 和独立 Recipe 审批。
+- `meal_idea_subject.v1` 只是用户接受的提案上下文，不代表 Recipe 已存在；仍需完整配料解析、服务端校验和独立 Recipe 审批。
 
 ## 审批规则
 

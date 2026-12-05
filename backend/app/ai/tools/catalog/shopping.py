@@ -91,20 +91,21 @@ def shopping_read_pending(context: ToolContext, payload: dict[str, Any]) -> dict
         "hasMore": has_more,
     }
     if ids:
-        found_ids = {item.id for item in items}
-        missing_ids = [item_id for item_id in ids if item_id not in found_ids]
-        if not items and not query and offset == 0:
-            existing_any = context.db.scalar(
-                select(ShoppingListItem.id)
-                .where(
-                    ShoppingListItem.family_id == context.family_id,
-                    ShoppingListItem.id.in_(ids),
+        has_filters_or_paging = status != "all" or bool(query) or offset > 0 or has_more
+        if has_filters_or_paging:
+            existing_ids = set(
+                context.db.scalars(
+                    select(ShoppingListItem.id).where(
+                        ShoppingListItem.family_id == context.family_id,
+                        ShoppingListItem.id.in_(ids),
+                    )
                 )
-                .limit(1)
             )
-            if existing_any is None:
-                raise ToolExecutionError("购物项不存在或不属于当前家庭", code="unknown_entity_id")
-        result["missingIds"] = missing_ids
+        else:
+            existing_ids = {item.id for item in items}
+        if not items and not query and offset == 0 and not existing_ids:
+            raise ToolExecutionError("购物项不存在或不属于当前家庭", code="unknown_entity_id")
+        result["missingIds"] = [item_id for item_id in ids if item_id not in existing_ids]
     return result
 
 

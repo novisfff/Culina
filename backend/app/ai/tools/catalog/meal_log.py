@@ -157,8 +157,21 @@ def meal_log_read_recent(context: ToolContext, payload: dict[str, Any]) -> dict[
     )
     has_more = len(logs) > limit
     logs = logs[:limit]
-    if ids and not logs and not query and not meal_type and not date_from and not date_to and offset == 0:
-        raise ToolExecutionError("餐食记录不存在或不属于当前家庭", code="unknown_entity_id")
+    if ids:
+        has_filters_or_paging = bool(query or meal_type or date_from or date_to or offset > 0 or has_more)
+        if has_filters_or_paging:
+            existing_ids = set(
+                context.db.scalars(
+                    select(MealLog.id).where(
+                        MealLog.family_id == context.family_id,
+                        MealLog.id.in_(ids),
+                    )
+                )
+            )
+        else:
+            existing_ids = {item.id for item in logs}
+        if not logs and not query and not meal_type and not date_from and not date_to and offset == 0 and not existing_ids:
+            raise ToolExecutionError("餐食记录不存在或不属于当前家庭", code="unknown_entity_id")
     media_map = build_media_map(
         get_media_assets_for_entities(
             context.db,
@@ -176,8 +189,7 @@ def meal_log_read_recent(context: ToolContext, payload: dict[str, Any]) -> dict[
         "hasMore": has_more,
     }
     if ids:
-        found_ids = {item.id for item in logs}
-        result["missingIds"] = [item_id for item_id in ids if item_id not in found_ids]
+        result["missingIds"] = [item_id for item_id in ids if item_id not in existing_ids]
     return result
 
 

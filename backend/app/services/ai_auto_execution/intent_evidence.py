@@ -47,6 +47,7 @@ _RESOLUTION_TOOL_NAMES = {
     "food.batch_resolve",
     "purchasable.resolve_candidates",
 }
+_PURCHASABLE_DRAFT_TYPES: frozenset[str] = frozenset({"shopping_list"})
 _IDENTITY_ONLY_TOOL_NAMES = {
     "inventory.read",
     "inventory.read_available_items",
@@ -142,6 +143,7 @@ def validate_intent_evidence(
     family_id: str,
     requirements: tuple[CriticalEvidenceRequirement, ...],
     trusted_sources: dict[str, TrustedResolutionSource],
+    draft_type: str | None = None,
 ) -> IntentEvidenceValidation:
     normalized_evidence = deepcopy(evidence) if isinstance(evidence, dict) else {}
     raw_clarity = str(normalized_evidence.get("intentClarity") or "")
@@ -173,12 +175,19 @@ def validate_intent_evidence(
         if not matched:
             _append_reason(reason_codes, "source_quote_mismatch")
 
+    eligible_trusted_sources = {
+        ref_id: trusted
+        for ref_id, trusted in trusted_sources.items()
+        if trusted.allowed_draft_types is None
+        or (draft_type is not None and draft_type in trusted.allowed_draft_types)
+    }
     source_trust: dict[int, TrustedResolutionSource | None] = {}
     for source in sources:
         trusted = _resolve_trusted_source(
             source=source,
             family_id=family_id,
             trusted_sources=trusted_sources,
+            draft_type=draft_type,
         )
         source_trust[id(source)] = trusted
         if trusted is None:
@@ -210,7 +219,7 @@ def validate_intent_evidence(
                 requirements=requirements,
                 sources=sources,
                 source_trust=source_trust,
-                trusted_sources=trusted_sources,
+                trusted_sources=eligible_trusted_sources,
             )
             if canonical is _UNVERIFIABLE:
                 _append_reason(reason_codes, "source_value_unverifiable")
@@ -370,6 +379,18 @@ def trusted_sources_from_tool_output(
         # disambiguate ambiguous same-name foods on behalf of the user.
         if output.get("filteredByFoodTypes") is True:
             return {}
+        allowed_draft_types: frozenset[str] | None = None
+        if tool_name == "purchasable.resolve_candidates":
+            allowed_draft_types = _PURCHASABLE_DRAFT_TYPES
+        elif tool_name == "catalog.resolve":
+            resolve_kind = output.get("kind")
+            if resolve_kind == "purchasable":
+                # Fail closed: `purchasable` implicitly subsets Foods to
+                # PURCHASABLE_FOOD_TYPES and must not disambiguate non-shopping
+                # food drafts (e.g. food_profile, meal_log, meal_plan).
+                allowed_draft_types = _PURCHASABLE_DRAFT_TYPES
+            elif resolve_kind not in {"ingredient", "food"}:
+                return {}
         versions: dict[str, int | str | None] = {}
         values: dict[str, dict[str, Any]] = {}
         for result in output.get("results") or []:
@@ -409,6 +430,7 @@ def trusted_sources_from_tool_output(
             family_id=family_id,
             versions=versions,
             values=values,
+            allowed_draft_types=allowed_draft_types,
         )
     if tool_name not in _READ_TOOL_NAMES:
         return {}
@@ -439,6 +461,7 @@ def _resolve_trusted_source(
     source: dict[str, Any],
     family_id: str,
     trusted_sources: dict[str, TrustedResolutionSource],
+    draft_type: str | None = None,
 ) -> TrustedResolutionSource | None:
     reference_id = str(source.get("referenceId") or "")
     entity_id = str(source.get("entityId") or "")
@@ -446,6 +469,10 @@ def _resolve_trusted_source(
     if trusted is None:
         return None
     if trusted.reference_id != reference_id or trusted.family_id != family_id:
+        return None
+    if trusted.allowed_draft_types is not None and (
+        draft_type is None or draft_type not in trusted.allowed_draft_types
+    ):
         return None
     if trusted.kind != source.get("kind") or entity_id not in trusted.entity_versions:
         return None
@@ -1084,6 +1111,7 @@ def _trusted_tool_source(
     family_id: str,
     versions: dict[str, int | str | None],
     values: dict[str, dict[str, Any]],
+    allowed_draft_types: frozenset[str] | None = None,
 ) -> dict[str, TrustedResolutionSource]:
     if not versions:
         return {}
@@ -1094,6 +1122,7 @@ def _trusted_tool_source(
             family_id=family_id,
             entity_versions=versions,
             entity_values=values,
+            allowed_draft_types=allowed_draft_types,
         )
     }
 

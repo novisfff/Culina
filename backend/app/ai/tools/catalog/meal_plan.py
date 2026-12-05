@@ -198,8 +198,15 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
             "hasMore": has_more,
         }
         if ids:
-            found_ids = {item.id for item in plans}
-            res["missingIds"] = [item_id for item_id in ids if item_id not in found_ids]
+            existing_ids = set(
+                context.db.scalars(
+                    select(FoodPlanItem.id).where(
+                        FoodPlanItem.family_id == context.family_id,
+                        FoodPlanItem.id.in_(ids),
+                    )
+                )
+            )
+            res["missingIds"] = [item_id for item_id in ids if item_id not in existing_ids]
         return res
     plans = list(
         context.db.scalars(
@@ -208,16 +215,28 @@ def meal_plan_read_existing(context: ToolContext, payload: dict[str, Any]) -> di
     )
     has_more = len(plans) > limit
     plans = plans[:limit]
-    if ids and not plans and not query and not meal_type and not recipe_id and not plan_date and offset == 0:
-        raise ToolExecutionError("餐食计划不存在或不属于当前家庭", code="unknown_entity_id")
+    if ids:
+        has_filters_or_paging = bool(query or meal_type or recipe_id or plan_date or offset > 0 or has_more)
+        if has_filters_or_paging:
+            existing_ids = set(
+                context.db.scalars(
+                    select(FoodPlanItem.id).where(
+                        FoodPlanItem.family_id == context.family_id,
+                        FoodPlanItem.id.in_(ids),
+                    )
+                )
+            )
+        else:
+            existing_ids = {item.id for item in plans}
+        if not plans and not query and not meal_type and not recipe_id and not plan_date and offset == 0 and not existing_ids:
+            raise ToolExecutionError("餐食计划不存在或不属于当前家庭", code="unknown_entity_id")
     result: dict[str, Any] = {
         "items": [serialize_meal_plan_tool_item(item) for item in plans],
         "count": len(plans),
         "hasMore": has_more,
     }
     if ids:
-        found_ids = {item.id for item in plans}
-        result["missingIds"] = [item_id for item_id in ids if item_id not in found_ids]
+        result["missingIds"] = [item_id for item_id in ids if item_id not in existing_ids]
     return result
 
 
