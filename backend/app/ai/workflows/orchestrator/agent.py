@@ -181,9 +181,7 @@ def _context_ever_had_changeset(context: SkillContext) -> bool:
         payload = artifact.get("payload")
         if isinstance(payload, dict) and str(payload.get("changesetId") or "").strip():
             return True
-    if context.db is not None and context.family_id and context.run_id and hasattr(context.db, "scalar"):
-        from app.services.ai_operations.staging_changeset import StagingChangesetService
-
+    if isinstance(context.db, Session) and context.family_id and context.run_id:
         if StagingChangesetService.has_any_changeset_for_run(
             context.db,
             family_id=context.family_id,

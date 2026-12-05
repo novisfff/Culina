@@ -484,6 +484,8 @@ def test_context_has_readable_artifacts_recognizes_timeline_drafts_and_metadata_
         }
     ]
     assert _context_has_readable_artifacts(ctx_in_run) is False
+    # Mock/non-Session DB contexts must not falsely unlock changeset.* tools
+    assert _context_ever_had_changeset(_make_skill_context()) is False
 
 
 def test_plan_update_and_read_tape_entry_return_tool_input_validation_failed() -> None:
