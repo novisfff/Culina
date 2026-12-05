@@ -6,6 +6,8 @@ import { extractRunActivitySkillName, isDraftRunActivityEvent } from './aiWorksp
 
 export type AiProcessActivityKind = 'skill' | 'tool' | 'draft';
 
+export type ProcessStepFailureRecovery = 'none' | 'retried' | 'skipped';
+
 export type AiProcessStep =
   | {
       kind: 'reasoning';
@@ -16,12 +18,51 @@ export type AiProcessStep =
       durationMs?: number | null;
     }
   | {
+      kind: 'narration';
+      key: string;
+      partId: string;
+      text: string;
+    }
+  | {
       kind: 'activity';
       key: string;
       event: AiRunEvent;
       activityKind: AiProcessActivityKind;
       label: string;
+      retriedSucceeded?: boolean;
     };
+
+export function classifyProcessStepFailureRecovery(
+  steps: AiProcessStep[],
+  stepIndex: number,
+  messageStatus?: string | null,
+): ProcessStepFailureRecovery {
+  const step = steps[stepIndex];
+  if (!step || step.kind !== 'activity' || step.event.status !== 'failed') {
+    return 'none';
+  }
+  if ((messageStatus ?? '').toLowerCase() === 'failed') {
+    return 'none';
+  }
+  if (step.retriedSucceeded) {
+    return 'retried';
+  }
+  const failedCode = step.event.internal_code?.trim() || '';
+  let hasLaterCompletedWork = false;
+  for (let index = stepIndex + 1; index < steps.length; index += 1) {
+    const later = steps[index];
+    if (later.kind !== 'activity' || later.event.status !== 'completed') {
+      continue;
+    }
+    if (failedCode && later.event.internal_code?.trim() === failedCode) {
+      return 'retried';
+    }
+    if (later.activityKind !== 'skill') {
+      hasLaterCompletedWork = true;
+    }
+  }
+  return hasLaterCompletedWork ? 'skipped' : 'none';
+}
 
 export function isActiveRunEventStatus(status: AiRunEvent['status']): boolean {
   return status === 'pending' || status === 'running';
@@ -154,6 +195,14 @@ function ProcessStepIcon({
     );
   }
 
+  if (step.kind === 'narration') {
+    return (
+      <svg className="ai-process-step-icon icon-narration" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
+      </svg>
+    );
+  }
+
   if (step.activityKind === 'skill') {
     return (
       <svg className="ai-process-step-icon icon-skill" viewBox="0 0 24 24" aria-hidden="true">
@@ -166,6 +215,16 @@ function ProcessStepIcon({
     );
   }
 
+  if (step.event.status === 'failed') {
+    return (
+      <svg className="ai-process-step-icon icon-failed" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 8v4.5" />
+        <path d="M12 16h.01" />
+      </svg>
+    );
+  }
+
   if (step.activityKind === 'draft') {
     return (
       <svg className="ai-process-step-icon icon-draft" viewBox="0 0 24 24" aria-hidden="true">
@@ -173,16 +232,6 @@ function ProcessStepIcon({
         <path d="M8.25 8.25h7.5" />
         <path d="M8.25 12h7.5" />
         <path d="M8.25 15.75h4.75" />
-      </svg>
-    );
-  }
-
-  if (step.event.status === 'failed') {
-    return (
-      <svg className="ai-process-step-icon icon-failed" viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 8v4.5" />
-        <path d="M12 16h.01" />
       </svg>
     );
   }
@@ -311,11 +360,24 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   const isStepRunning = (step: AiProcessStep): boolean => {
     if (!isMessageRunning) return false;
     if (step.kind === 'reasoning') return step.status !== 'done';
+    if (step.kind === 'narration') return false;
     return isActiveRunEventStatus(step.event.status);
   };
 
+  const failureRecoveryByKey = new Map<string, ProcessStepFailureRecovery>();
+  steps.forEach((step, index) => {
+    if (step.kind === 'activity' && step.event.status === 'failed') {
+      failureRecoveryByKey.set(step.key, classifyProcessStepFailureRecovery(steps, index, messageStatus));
+    }
+  });
+
   const activeSteps = steps.filter(isStepRunning);
   const failedSteps = activitySteps.filter((step) => step.event.status === 'failed');
+  const unrecoveredFailedSteps = failedSteps.filter((step) => failureRecoveryByKey.get(step.key) === 'none');
+  const recoveredFailedSteps = failedSteps.filter((step) => {
+    const recovery = failureRecoveryByKey.get(step.key);
+    return recovery === 'retried' || recovery === 'skipped';
+  });
   const waitingSteps = activitySteps.filter((step) => step.event.status === 'waiting');
   const interruptedSteps = !isMessageRunning
     ? activitySteps.filter((step) => step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status))
@@ -323,7 +385,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   const hasInterruptedReasoning = isMessageInterrupted && reasoningSteps.some((step) => step.durationMs == null);
 
   const hasActiveStep = activeSteps.length > 0;
-  const hasFailedStep = failedSteps.length > 0;
+  const hasFailedStep = unrecoveredFailedSteps.length > 0;
   const hasWaitingStep = waitingSteps.length > 0;
   const hasInterruptedStep = interruptedSteps.length > 0 || hasInterruptedReasoning;
   const hasAttentionStep = hasFailedStep || hasWaitingStep;
@@ -370,14 +432,19 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
 
   let summaryTitle = '';
   let summaryMeta = '';
+  let isSummaryMetaRecovered = false;
   if (hasActiveStep) {
     const latestActive = activeSteps[activeSteps.length - 1];
-    summaryTitle = latestActive.kind === 'reasoning' ? '正在思考…' : latestActive.label;
+    summaryTitle = latestActive.kind === 'reasoning'
+      ? '正在思考…'
+      : latestActive.kind === 'activity'
+        ? latestActive.label
+        : '正在处理…';
     if (activitySteps.length > 1) {
       summaryMeta = `已完成 ${completedActivityCount}/${activitySteps.length}`;
     }
   } else if (hasFailedStep) {
-    summaryTitle = failedSteps[failedSteps.length - 1].label;
+    summaryTitle = unrecoveredFailedSteps[unrecoveredFailedSteps.length - 1].label;
   } else if (hasWaitingStep) {
     const nonSkillWaiting = waitingSteps.filter((step) => step.activityKind !== 'skill');
     const preferredWaiting = nonSkillWaiting.length > 0 ? nonSkillWaiting : waitingSteps;
@@ -396,18 +463,26 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
     }
   } else {
     const totalReasoningDurationMs = computeTotalReasoningDurationMs(steps);
-    if (reasoningSteps.length > 0 && activitySteps.length > 0) {
-      summaryTitle = `${formatReasoningDuration(totalReasoningDurationMs)} · 完成 ${activitySteps.length} 步处理`;
+    const hasRecoveredFailures = recoveredFailedSteps.length > 0;
+    const settledActivityCount = hasRecoveredFailures ? completedActivityCount : activitySteps.length;
+    if (reasoningSteps.length > 0 && settledActivityCount > 0) {
+      summaryTitle = `${formatReasoningDuration(totalReasoningDurationMs)} · 完成 ${settledActivityCount} 步处理`;
     } else if (reasoningSteps.length > 0) {
       summaryTitle = formatReasoningDuration(totalReasoningDurationMs);
-    } else if (activitySteps.length === 1) {
+    } else if (!hasRecoveredFailures && activitySteps.length === 1) {
       summaryTitle = activitySteps[0].label;
-    } else if (uniqueSkillNames.length === 1) {
-      summaryTitle = `${uniqueSkillNames[0]} · 完成 ${activitySteps.length} 步处理`;
-    } else if (activitySteps.length > 0) {
-      summaryTitle = `已完成 ${activitySteps.length} 步处理`;
+    } else if (!hasRecoveredFailures && uniqueSkillNames.length === 1) {
+      summaryTitle = `${uniqueSkillNames[0]} · 完成 ${settledActivityCount} 步处理`;
+    } else if (settledActivityCount > 0) {
+      summaryTitle = `已完成 ${settledActivityCount} 步处理`;
     } else if (plan) {
       summaryTitle = plan.title.trim() || '任务规划';
+    } else {
+      summaryTitle = '处理已完成';
+    }
+    if (hasRecoveredFailures) {
+      summaryMeta = `含 ${recoveredFailedSteps.length} 步异常`;
+      isSummaryMetaRecovered = true;
     }
   }
 
@@ -449,7 +524,9 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
           <span className="ai-process-title" title={summaryTitle}>{summaryTitle}</span>
         </span>
         <span className="ai-process-toggle-tail">
-          {summaryMeta ? <span className="ai-process-meta">{summaryMeta}</span> : null}
+          {summaryMeta ? (
+            <span className={`ai-process-meta${isSummaryMetaRecovered ? ' is-recovered' : ''}`}>{summaryMeta}</span>
+          ) : null}
           <span className="ai-process-chevron" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="m6 9 6 6 6-6" />
@@ -519,21 +596,53 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
               );
             }
 
+            if (step.kind === 'narration') {
+              return (
+                <div
+                  key={step.key}
+                  className="ai-process-step kind-narration status-completed"
+                  data-narration-part-id={step.partId}
+                >
+                  <div className="ai-process-step-row">
+                    <ProcessStepIcon step={step} isActive={false} />
+                    <span className="ai-process-step-label">阶段说明</span>
+                  </div>
+                  <div className="ai-process-narration-box">
+                    <Suspense fallback={<p className="ai-process-reasoning-text">{step.text}</p>}>
+                      <LazyAiMarkdownMessage text={step.text} isStreaming={false} compact />
+                    </Suspense>
+                  </div>
+                </div>
+              );
+            }
+
+            const failureRecovery = failureRecoveryByKey.get(step.key) ?? 'none';
+            const isRecoveredFailure = step.event.status === 'failed' && failureRecovery !== 'none';
             const isRowInterrupted = !isMessageRunning && step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status);
             const displayStatus = step.activityKind === 'skill'
               ? 'called'
               : isRowInterrupted
                 ? 'interrupted'
-                : step.event.status;
+                : isRecoveredFailure
+                  ? 'recovered-failure'
+                  : step.event.status;
             const isRowActive = isMessageRunning && step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status);
+            const recoveryTagLabel = failureRecovery === 'retried'
+              ? '已重试'
+              : failureRecovery === 'skipped'
+                ? '已跳过'
+                : null;
             return (
               <div
                 key={step.key}
                 className={`ai-process-step kind-${step.activityKind} status-${displayStatus}${isRowActive ? ' is-active' : ''}`}
               >
-                <div className="ai-process-step-row">
+                <div className={`ai-process-step-row${recoveryTagLabel ? ' has-tag' : ''}`}>
                   <ProcessStepIcon step={step} isActive={isRowActive} isInterrupted={isRowInterrupted} />
                   <span className="ai-process-step-label" title={step.label}>{step.label}</span>
+                  {recoveryTagLabel ? (
+                    <span className="ai-process-step-tag">{recoveryTagLabel}</span>
+                  ) : null}
                 </div>
               </div>
             );
