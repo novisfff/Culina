@@ -13,7 +13,6 @@ GitHub Actions `Backend AI` to prevent silent regression across:
 
 from __future__ import annotations
 
-import ast
 import re
 from datetime import date, timedelta
 from decimal import Decimal
@@ -22,6 +21,7 @@ from typing import Any
 
 from app.ai.errors import ToolExecutionError
 from app.ai.observability import error_codes
+from app.services.ai_contracts.errors import ApprovalRequired
 from app.ai.runtime.tool_loop import _IMAGE_PRESERVING_PREREAD_TOOLS
 from app.ai.tools.argument_repair import repair_tool_arguments
 from app.ai.runtime.tooling import (
@@ -36,7 +36,10 @@ from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registr
 from app.ai.tools.validation import validate_json_value
 from app.ai.workflows.orchestrator.context_assembler import visible_tools
 from app.ai.workflows.orchestrator.draft_capture import prepare_tool_payload
-from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
+from app.ai.workflows.orchestrator.profiles import (
+    COOKING_ASSISTANT_PROFILE,
+    MAIN_WORKSPACE_PROFILE,
+)
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.tools import OrchestratorToolGateway
@@ -68,6 +71,7 @@ from app.services.ai_operations.inventory_intake import normalize_inventory_inta
 from app.services.ai_operations.registry_types import DraftNormalizeContext
 
 from ._support import AIAgentInfraTestCase
+from .test_layer_boundaries import _python_files, collect_forbidden_imports
 
 _BACKEND_APP_DIR = Path(__file__).resolve().parents[2] / "app"
 _DRAFTS_DIR = _BACKEND_APP_DIR / "services" / "ai_contracts" / "drafts"
@@ -122,14 +126,15 @@ _FORBIDDEN_SERVER_ONLY_FIELDS_ANY_DEPTH = frozenset(
 # Server-computed at draft root only (`recipe.steps[].summary` is a valid user-editable step field).
 _FORBIDDEN_SERVER_ONLY_FIELDS_DRAFT_ROOT = frozenset({"summary"})
 
-# Legacy tool / built-in script names retired in PR 2 that must NEVER reappear in skills catalog.
+# Exact 14 retired tools + 4 retired built-in scripts + skill.run_script from PR #230
+# that must NEVER reappear anywhere in backend/app/ai/skills/catalog/.
 _DEPRECATED_TOOL_AND_SCRIPT_NAMES = frozenset(
     {
         "inventory.read_summary",
         "inventory.read_available_items",
         "inventory.read_expiring_items",
+        "inventory.read_expired_items",
         "inventory.read_low_stock_items",
-        "inventory.read_by_id",
         "inventory.create_unit_conversion_operation_draft",
         "ingredient.resolve_candidates",
         "ingredient.batch_resolve",
@@ -140,9 +145,9 @@ _DEPRECATED_TOOL_AND_SCRIPT_NAMES = frozenset(
         "meal_plan.read_by_id",
         "meal_log.read_by_id",
         "script.lint_recipe_draft",
-        "script.lint_meal_plan_draft",
-        "script.lint_inventory_intake_draft",
-        "script.lint_shopping_draft",
+        "script.expand_meal_slots",
+        "script.validate_meal_plan",
+        "script.render_plan_preview",
         "skill.run_script",
     }
 )
@@ -177,6 +182,51 @@ def _schema_declares_properties(node: dict[str, Any]) -> bool:
             isinstance(branch, dict) and _schema_declares_properties(branch) for branch in branches
         ):
             return True
+    return False
+
+
+def _node_is_direct_object_type(node: dict[str, Any]) -> bool:
+    schema_type = node.get("type")
+    if schema_type == "object":
+        return True
+    if isinstance(schema_type, list) and "object" in schema_type:
+        return True
+    return False
+
+
+def _has_blackbox_object_branch(node: dict[str, Any]) -> bool:
+    """Return True if any union (`anyOf`/`oneOf`) object branch or direct object node lacks named properties."""
+    for combinator in ("anyOf", "oneOf"):
+        branches = node.get(combinator)
+        if isinstance(branches, list):
+            if any(isinstance(branch, dict) and _has_blackbox_object_branch(branch) for branch in branches):
+                return True
+    all_of = node.get("allOf")
+    if isinstance(all_of, list) and all_of:
+        dict_branches = [branch for branch in all_of if isinstance(branch, dict)]
+        if any(_schema_has_object_type(branch) for branch in dict_branches):
+            if not any(_schema_declares_properties(branch) for branch in dict_branches):
+                return True
+    if _node_is_direct_object_type(node):
+        props = node.get("properties")
+        if not (isinstance(props, dict) and len(props) > 0):
+            return True
+    return False
+
+
+def _schema_is_closed_named_object(node: dict[str, Any]) -> bool:
+    if _has_blackbox_object_branch(node):
+        return False
+    if _node_is_direct_object_type(node):
+        return node.get("additionalProperties") is False
+    for combinator in ("anyOf", "oneOf"):
+        branches = node.get(combinator)
+        if isinstance(branches, list):
+            object_branches = [
+                branch for branch in branches if isinstance(branch, dict) and _schema_has_object_type(branch)
+            ]
+            if object_branches:
+                return all(_schema_is_closed_named_object(branch) for branch in object_branches)
     return False
 
 
@@ -367,6 +417,64 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                 f"Non-strict tool {defn.name!r} must emit strict=False in Responses format.",
             )
 
+        # Also verify runtime-rewritten schemas returned by visible_tools() (e.g. dynamic
+        # skill.inject / ui.propose_actions rewriting and continuation exposure): no strict-enabled
+        # tool may silently lose strict compatibility at runtime.
+        skill_registry = build_workspace_skill_registry()
+        injection_manager = SkillInjectionManager(skill_registry)
+        runtime_profiles = [
+            (MAIN_WORKSPACE_PROFILE, [s.manifest.key for s in skill_registry.list()]),
+            (COOKING_ASSISTANT_PROFILE, ["cooking_assistant"]),
+        ]
+        for profile, active_skills in runtime_profiles:
+            runtime_state = OrchestratorRunState(
+                active_skill_keys=active_skills,
+                profile_key=profile.key,
+                response_style=profile.response_style,
+                capability_policy=profile.capability_policy,
+                base_budget_config=profile.budget_config,
+                budget_config=profile.budget_config,
+                injection_history=[],
+                trace_round_index=0,
+                message_id=f"msg-pr4-strict-{profile.key}",
+                part_id=f"part-pr4-strict-{profile.key}",
+                historical_tool_signatures=[],
+            )
+            runtime_tools = visible_tools(
+                registry.list(),
+                injection_manager=injection_manager,
+                state=runtime_state,
+            )
+            for rt_defn in runtime_tools:
+                if rt_defn.allow_strict_mode:
+                    _, rt_params = build_model_tool_parameters(rt_defn)
+                    rt_compiled = try_compile_strict_json_schema(rt_params)
+                    self.assertIsNotNone(
+                        rt_compiled,
+                        f"Runtime visible_tools() ({profile.key}) broke strict compilation for {rt_defn.name!r} "
+                        f"(expose_continuation={rt_defn.expose_continuation}).",
+                    )
+                    assert rt_compiled is not None
+                    self.assertTrue(
+                        is_strict_tool_schema_compatible(rt_compiled),
+                        f"Runtime visible_tools() ({profile.key}) broke strict compatibility for {rt_defn.name!r}.",
+                    )
+                    rt_depth = schema_object_nesting_depth(rt_compiled)
+                    self.assertLessEqual(
+                        rt_depth,
+                        MAX_STRICT_SCHEMA_DEPTH,
+                        f"Runtime visible_tools() ({profile.key}) depth {rt_depth} > {MAX_STRICT_SCHEMA_DEPTH} for {rt_defn.name!r}.",
+                    )
+                    rt_chat = chat_tool_definition_to_model_tool(rt_defn, strict=True)
+                    rt_resp = responses_tool_definition_to_model_tool(rt_defn, strict=True)
+                    self.assertIs(rt_chat["function"].get("strict"), True)
+                    self.assertIs(rt_resp.get("strict"), True)
+                else:
+                    rt_chat = chat_tool_definition_to_model_tool(rt_defn, strict=True)
+                    rt_resp = responses_tool_definition_to_model_tool(rt_defn, strict=True)
+                    self.assertFalse(bool(rt_chat["function"].get("strict")))
+                    self.assertIs(rt_resp.get("strict"), False)
+
         # strip_strict_mode_nulls strips placeholder None on non-nullable optional fields
         # while preserving explicit None on genuinely nullable fields.
         sample_schema = {
@@ -545,7 +653,7 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                     if key in _FORBIDDEN_SERVER_ONLY_FIELDS_ANY_DEPTH:
                         forbidden_field_hits.append(f"{path}.{key}")
                     if key == "payload" and isinstance(sub, dict) and _schema_has_object_type(sub):
-                        if not _schema_declares_properties(sub):
+                        if _has_blackbox_object_branch(sub):
                             blackbox_payload_hits.append(f"{path}.payload")
                     inspect_node(sub, f"{path}.{key}")
                 for snake, keys in by_snake.items():
@@ -623,9 +731,11 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             if defn.name == "inventory.create_intake_draft":
                 source_ref = draft_root_props.get("sourceReference")
                 self.assertIsInstance(source_ref, dict)
+                assert isinstance(source_ref, dict)
                 self.assertTrue(
-                    _schema_declares_properties(source_ref),
-                    "inventory.create_intake_draft.sourceReference must be a closed named object.",
+                    _schema_is_closed_named_object(source_ref),
+                    "inventory.create_intake_draft.sourceReference must be a closed named object "
+                    "(non-empty properties and additionalProperties=False).",
                 )
             if defn.name == "recipe.create_draft":
                 self.assertIn(
@@ -639,21 +749,14 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
         self.assertEqual(duplicate_alias_hits, [], f"Found snake/camel sibling duplicates: {duplicate_alias_hits}")
         self.assertEqual(forbidden_field_hits, [], f"Found forbidden server-only fields: {forbidden_field_hits}")
 
-        # AST boundary check: services/ai_contracts/drafts/ MUST NEVER import app.ai.*
-        draft_py_files = sorted(_DRAFTS_DIR.glob("*.py"))
+        # AST boundary check: reuse full layer-boundary AST scanner (covers subpackages,
+        # relative imports, `from app import ai`, and dynamic `importlib.import_module`).
+        draft_py_files = _python_files(_DRAFTS_DIR)
         self.assertGreater(len(draft_py_files), 0)
-        forbidden_imports: list[str] = []
-        for py_file in draft_py_files:
-            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name == "app.ai" or alias.name.startswith("app.ai."):
-                            forbidden_imports.append(f"{py_file.name}: import {alias.name}")
-                elif isinstance(node, ast.ImportFrom):
-                    mod = node.module or ""
-                    if mod == "app.ai" or mod.startswith("app.ai."):
-                        forbidden_imports.append(f"{py_file.name}: from {mod} import ...")
+        forbidden_imports = collect_forbidden_imports(
+            draft_py_files,
+            forbidden_prefixes=("app.ai",),
+        )
         self.assertEqual(
             forbidden_imports,
             [],
@@ -668,7 +771,7 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
         tool_registry = build_workspace_tool_registry()
         skill_registry = build_workspace_skill_registry()
         registered_tools = {d.name for d in tool_registry.list()}
-        skills = sorted(skill_registry.list_skills(), key=lambda s: s.manifest.key) if hasattr(skill_registry, "list_skills") else sorted(skill_registry._skills.values(), key=lambda s: s.manifest.key)
+        skills = sorted(skill_registry.list(), key=lambda s: s.manifest.key)
         registered_skill_keys = {s.manifest.key for s in skills}
 
         self.assertEqual(len(skills), 10)
@@ -765,38 +868,55 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             )
             by_name = {t.name: t for t in tools}
 
-            if policy.carrier == "source":
-                # Source carrier: owner skill's own draft tool(s) carry the continuation
-                owner_draft_tools = [
-                    name
-                    for name in skill_registry._skills[owner_skill].manifest.tools
-                    if name in by_name and by_name[name].side_effect == "draft"
-                ]
-                self.assertGreater(len(owner_draft_tools), 0)
-                for dt_name in owner_draft_tools:
+            # Compute exact expected continuation state schemas per draft tool for active_keys,
+            # then assert BOTH positive mounting on carriers AND negative non-leakage on all other draft tools.
+            expected_schemas_by_tool: dict[str, set[str]] = {}
+            for active_owner in active_keys:
+                owner_manifest = skill_registry.get(active_owner).manifest
+                for _, active_policy in owner_manifest.handoffs.items():
+                    if active_policy.carrier == "source":
+                        for dt_name in owner_manifest.tools:
+                            if dt_name in by_name and by_name[dt_name].side_effect == "draft":
+                                expected_schemas_by_tool.setdefault(dt_name, set()).add(active_policy.state_schema)
+                    else:
+                        if active_policy.target_skill not in active_keys:
+                            continue
+                        target_tools = set(skill_registry.get(active_policy.target_skill).manifest.tools)
+                        for t in tools:
+                            if (
+                                t.name in target_tools
+                                and t.side_effect == "draft"
+                                and active_policy.required_draft_type in (t.draft_types or ())
+                            ):
+                                expected_schemas_by_tool.setdefault(t.name, set()).add(active_policy.state_schema)
+
+            self.assertGreater(
+                len(expected_schemas_by_tool),
+                0,
+                f"Handoff {owner_skill}.{reason_code} resolved no carrier draft tool.",
+            )
+            for draft_tool in (t for t in tools if t.side_effect == "draft"):
+                expected_schemas = expected_schemas_by_tool.get(draft_tool.name)
+                if expected_schemas:
                     self.assertTrue(
-                        by_name[dt_name].expose_continuation,
-                        f"Source carrier {owner_skill}.{reason_code} must expose continuation on {dt_name}.",
+                        draft_tool.expose_continuation,
+                        f"Carrier {draft_tool.name} must expose continuation for active_keys={active_keys}.",
                     )
-                    self.assertIn(policy.state_schema, by_name[dt_name].continuation_state_schemas)
-            else:
-                # Target carrier: target draft tool matching required_draft_type carries the continuation
-                matching_target_tools = [
-                    t
-                    for t in tools
-                    if t.side_effect == "draft" and policy.required_draft_type in (t.draft_types or ())
-                ]
-                self.assertGreater(
-                    len(matching_target_tools),
-                    0,
-                    f"Target carrier {owner_skill}.{reason_code} had no matching draft tool.",
-                )
-                for target_tool in matching_target_tools:
-                    self.assertTrue(
-                        target_tool.expose_continuation,
-                        f"Target carrier {owner_skill}.{reason_code} must expose continuation on {target_tool.name}.",
+                    self.assertEqual(
+                        set(draft_tool.continuation_state_schemas),
+                        expected_schemas,
+                        f"Carrier {draft_tool.name} continuation_state_schemas mismatch for active_keys={active_keys}.",
                     )
-                    self.assertIn(policy.state_schema, target_tool.continuation_state_schemas)
+                else:
+                    self.assertFalse(
+                        draft_tool.expose_continuation,
+                        f"Non-carrier draft tool {draft_tool.name} leaked continuation under active_keys={active_keys}.",
+                    )
+                    self.assertEqual(
+                        draft_tool.continuation_state_schemas,
+                        (),
+                        f"Non-carrier draft tool {draft_tool.name} leaked continuation_state_schemas under active_keys={active_keys}.",
+                    )
 
         # Skill without any source-carrier handoff (e.g. recipe_draft alone) must NOT expose continuation
         recipe_only_tools = {
@@ -810,7 +930,63 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
         self.assertFalse(recipe_only_tools["recipe.create_draft"].expose_continuation)
 
         # Runtime gateway enforcement rejects continuation on a tool with expose_continuation=False
+        # using a 100% schema-valid recipe draft (proving the failure is NOT caused by missing draft fields).
         with self.SessionLocal() as db:
+            gw_egg = Ingredient(
+                id="ing-pr4-gw-egg",
+                family_id=self.family.id,
+                name="鸡蛋",
+                category="蛋奶",
+                default_unit="个",
+                default_storage="冷藏",
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
+                default_expiry_mode=IngredientExpiryMode.MANUAL_DATE.value,
+            )
+            db.add(gw_egg)
+            db.commit()
+
+            valid_recipe_draft = {
+                "action": "create",
+                "payload": {
+                    "title": "测试煎蛋",
+                    "servings": 1,
+                    "prep_minutes": 5,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {"ingredient_id": gw_egg.id, "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个"}
+                    ],
+                    "steps": [
+                        {"text": "热锅倒油"},
+                        {"text": "打入鸡蛋小火煎熟"},
+                        {"text": "撒盐出锅装盘"},
+                    ],
+                },
+            }
+
+            # Control check: the exact same draft without continuation passes validation
+            # and reaches normal draft-capture suspension (ApprovalRequired).
+            control_state = _make_state(["recipe_draft"])
+            control_gateway = OrchestratorToolGateway(
+                context=SkillContext(
+                    db=db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conv-pr4-gw-ctrl",
+                    run_id="run-pr4-gw-ctrl",
+                    conversation=[],
+                    current_message="创建菜谱",
+                    tool_executor=self._make_executor(db),
+                ),
+                state=control_state,
+                injection_manager=injection_manager,
+            )
+            control_gateway.refresh_tools()
+            with self.assertRaises(ApprovalRequired):
+                control_gateway.call_tool("recipe.create_draft", {"draft": valid_recipe_draft})
+            self.assertEqual(len(control_state.draft_outputs), 1)
+            self.assertEqual(control_state.draft_outputs[0]["draft_type"], "recipe")
+            self.assertEqual(control_state.draft_outputs[0]["payload"]["payload"]["title"], "测试煎蛋")
+
             state = _make_state(["recipe_draft"])
             gateway = OrchestratorToolGateway(
                 context=SkillContext(
@@ -827,11 +1003,12 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                 injection_manager=injection_manager,
             )
             gateway.refresh_tools()
+
             with self.assertRaises(ToolExecutionError) as exc_ctx:
                 gateway.call_tool(
                     "recipe.create_draft",
                     {
-                        "draft": {"title": "测试菜谱", "servings": 1, "prep_minutes": 5, "difficulty": "easy"},
+                        "draft": valid_recipe_draft,
                         "continuation": {
                             "workflowId": "wf-pr4-mismatch",
                             "stepKey": "step-1",
@@ -841,7 +1018,7 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                             "requiredDraftType": "ingredient_profile",
                             "stateSchema": "recipe_missing_ingredient.v1",
                             "state": {
-                                "recipeTitle": "测试菜谱",
+                                "recipeTitle": "测试煎蛋",
                                 "currentIngredient": "番茄",
                                 "pendingIngredientNames": [],
                                 "completedIngredientIds": [],
@@ -850,6 +1027,11 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                     },
                 )
             self.assertEqual(exc_ctx.exception.code, error_codes.TOOL_INPUT_VALIDATION_FAILED)
+            self.assertIn("continuation", str(exc_ctx.exception))
+            self.assertEqual(
+                (state.quality_summary.get("runMetrics") or {}).get("continuationRejectedCount"),
+                1,
+            )
 
     # ------------------------------------------------------------------
     # Gate 5: End-to-End Envelope Inference & Consolidated Tool Smoke
