@@ -160,32 +160,35 @@ describe('ShoppingIntakeDialog', () => {
     expect(freeTextAction?.classList.contains('ghost-button')).toBe(true);
   });
 
-  it('uses warm Culina surfaces instead of cold gray shopping panels', () => {
+  it('uses warm Culina surfaces and medium single-column layout instead of cold gray shopping panels', () => {
+    renderDialog();
+    const modal = container!.querySelector('.workspace-modal');
+    expect(modal?.classList.contains('workspace-modal-medium')).toBe(true);
+    expect(modal?.classList.contains('workspace-modal-wide')).toBe(false);
+    expect(modal?.querySelector('.inventory-shopping-intake-select.card')).toBeNull();
+
     const styles = readFileSync(
       resolve(__dirname, '../../styles/11-inventory-maintenance.css'),
       'utf8',
     );
 
     expect(styles).toMatch(
-      /\.inventory-shopping-intake-select\.card \{[^}]*background: var\(--surface-warm, #fcfaf7\);/,
+      /\.inventory-shopping-intake-select \{[^}]*display: grid;/,
     );
     expect(styles).toMatch(
-      /\.inventory-shopping-review-overview \{[^}]*background: var\(--surface-warm, #fcfaf7\);/,
+      /\.inventory-shopping-review-overview \{[^}]*background: var\(--surface-warm\);/,
     );
     expect(styles).toMatch(
-      /\.inventory-shopping-review-section\.inventory-maintenance-section \{[^}]*background: var\(--surface-warm, #fcfaf7\);/,
+      /\.inventory-shopping-review-section \{[^}]*display: grid;/,
     );
     expect(styles).toMatch(
-      /\.inventory-shopping-intake-item \.ui-status-badge\.tone-neutral \{[^}]*background: var\(--surface-muted, #f6f0ea\);/,
+      /\.inventory-shopping-intake-item \.ui-status-badge\.tone-neutral \{[^}]*background: var\(--surface-muted\);/,
     );
     expect(styles).toMatch(
       /\.inventory-shopping-intake-modal > \.workspace-overlay-body \{[^}]*overflow-x: hidden;/,
     );
     expect(styles).toMatch(
       /\.inventory-shopping-intake-content \{[^}]*overflow-x: hidden;/,
-    );
-    expect(styles).toContain(
-      'grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);',
     );
     expect(styles).not.toContain(
       'grid-template-columns: minmax(280px, 0.82fr) minmax(360px, 1.18fr);',
@@ -773,5 +776,59 @@ describe('ShoppingIntakeDialog', () => {
     const live = container!.querySelector('[aria-live="polite"]');
     expect(live).toBeTruthy();
     expect(live?.textContent).toMatch(/可在|撤销/);
+  });
+
+  it('shows a 2-step indicator on select/review and hides it on result', () => {
+    renderDialog({ step: 'select' });
+    const selectStepper = container!.querySelector('.inventory-shopping-stepper');
+    expect(selectStepper).not.toBeNull();
+    expect(selectStepper?.textContent).toContain('选择买到的');
+    expect(selectStepper?.textContent).toContain('核对并入库');
+    expect(selectStepper?.querySelector('.inventory-shopping-step-pill.is-current')?.textContent).toContain('选择买到的');
+
+    renderDialog({ step: 'review' });
+    const reviewStepper = container!.querySelector('.inventory-shopping-stepper');
+    expect(reviewStepper?.querySelector('.inventory-shopping-step-pill.is-done')?.textContent).toContain('选择买到的');
+    expect(reviewStepper?.querySelector('.inventory-shopping-step-pill.is-current')?.textContent).toContain('核对并入库');
+
+    renderDialog({ step: 'result', draft: makeDraft([exactItem]), result });
+    expect(container!.querySelector('.inventory-shopping-stepper')).toBeNull();
+  });
+
+  it('supports bulk select/deselect in select step and puts recommended free-text candidate first', () => {
+    const candidateItem: ShoppingIntakeDraftItem = {
+      ...freeTextItem,
+      shoppingItemId: 's-salmon',
+      title: '三文鱼',
+      selected: false,
+    };
+    const salmonCandidate = {
+      kind: 'ingredient' as const,
+      id: 'ing-salmon',
+      name: '三文鱼',
+      quantityTrackingMode: 'track_quantity' as const,
+    };
+    const onToggleItem = vi.fn();
+    renderDialog({
+      step: 'select',
+      draft: makeDraft([exactItem, candidateItem]),
+      freeTextCandidatesByItemId: { 's-salmon': [salmonCandidate] },
+      freeTextLinkOptions: [salmonCandidate],
+      onToggleItem,
+    });
+
+    const bulkButton = container!.querySelector<HTMLButtonElement>('.inventory-shopping-bulk-toggle');
+    expect(bulkButton?.textContent?.trim()).toBe('全部勾选');
+    act(() => {
+      bulkButton?.click();
+    });
+    // exactItem is already selected, so only the unselected item should be toggled.
+    expect(onToggleItem).toHaveBeenCalledTimes(1);
+    expect(onToggleItem).toHaveBeenCalledWith('s-salmon');
+
+    const freeTextButtons = Array.from(
+      container!.querySelectorAll<HTMLButtonElement>('.inventory-freetext-action-btn'),
+    ).map((btn) => btn.textContent?.trim());
+    expect(freeTextButtons).toEqual(['匹配 三文鱼', '搜索其他食材或成品', '只记录已购买']);
   });
 });

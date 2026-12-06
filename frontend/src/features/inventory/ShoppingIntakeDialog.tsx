@@ -334,6 +334,7 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
       onClose={closeIfAllowed}
     >
       <WorkspaceModal
+        size="medium"
         title={title}
         titleId="shopping-intake-title"
         description={description}
@@ -341,7 +342,6 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
         closeLabel="关闭"
         closeAriaLabel="关闭购买记录"
         className={[
-          'workspace-modal-wide',
           'inventory-shopping-intake-modal',
           props.step === 'result' ? 'is-result' : '',
         ].filter(Boolean).join(' ')}
@@ -399,6 +399,18 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
             />
           ) : null}
 
+          {!loading && props.step !== 'result' && props.draft && props.draft.items.length > 0 ? (
+            <div className="inventory-shopping-stepper" aria-label="记录购买步骤">
+              <span className={`inventory-shopping-step-pill ${props.step === 'select' ? 'is-current' : 'is-done'}`}>
+                {props.step === 'select' ? '1' : '✓'} 选择买到的
+              </span>
+              <span className="inventory-shopping-step-sep" aria-hidden="true">›</span>
+              <span className={`inventory-shopping-step-pill ${props.step === 'review' ? 'is-current' : ''}`}>
+                2 核对并入库
+              </span>
+            </div>
+          ) : null}
+
           {!loading && props.step === 'select' && props.draft ? (
             <SelectStep
               draft={props.draft}
@@ -454,15 +466,43 @@ function SelectStep(props: {
   onCompleteFreeText: (shoppingItemId: string) => void;
   onLinkFreeText: (shoppingItemId: string, candidate: FreeTextLinkCandidate) => void;
 }) {
+  const allSelected =
+    props.draft.items.length > 0 && props.draft.items.every((item) => item.selected);
+
+  function handleToggleAll() {
+    if (props.busy) return;
+    const targetSelected = !allSelected;
+    for (const item of props.draft.items) {
+      if (item.selected !== targetSelected) {
+        props.onToggleItem(item.shoppingItemId);
+      }
+    }
+  }
+
   return (
-    <section className="card inventory-maintenance-section inventory-shopping-intake-select" aria-label="采购清单内容">
-      <div className="inventory-maintenance-section-head">
-        <span>采购清单</span>
-        <em>{props.draft.items.length} 项</em>
+    <section className="inventory-shopping-intake-select" aria-label="采购清单内容">
+      <div className="inventory-shopping-select-head">
+        <div className="inventory-shopping-select-title">
+          <span>采购清单</span>
+          <em>{props.draft.items.length} 项</em>
+        </div>
+        {props.draft.items.length > 1 ? (
+          <button
+            type="button"
+            className="inventory-shopping-bulk-toggle"
+            disabled={props.busy}
+            onClick={handleToggleAll}
+          >
+            {allSelected ? '取消全选' : '全部勾选'}
+          </button>
+        ) : null}
       </div>
       <div className="inventory-maintenance-item-list">
         {props.draft.items.map((item) => {
           const error = fieldErrorFor(props.fieldErrors, item.shoppingItemId);
+          const isUnresolvedFreeText =
+            item.kind === 'free_text' && item.resolution !== 'complete_without_inventory';
+          const badgeTone = isUnresolvedFreeText ? 'warning' : 'neutral';
           return (
             <article
               key={item.shoppingItemId}
@@ -470,6 +510,7 @@ function SelectStep(props: {
                 'inventory-maintenance-item-card',
                 'inventory-shopping-intake-item',
                 item.selected ? 'is-selected' : '',
+                item.kind === 'free_text' ? 'is-free-text' : '',
                 error ? 'has-error' : '',
               ]
                 .filter(Boolean)
@@ -488,7 +529,7 @@ function SelectStep(props: {
                 <div className="inventory-maintenance-item-copy">
                   <div className="inventory-maintenance-item-title-row">
                     <strong>{item.title}</strong>
-                    <StatusBadge tone="neutral" size="compact">
+                    <StatusBadge tone={badgeTone} size="compact">
                       {itemKindLabel(item)}
                     </StatusBadge>
                   </div>
@@ -541,40 +582,32 @@ function ReviewStep(props: {
 
   return (
     <div className="inventory-maintenance-review-layout">
-      <section className="inventory-shopping-review-overview" aria-label="库存核对摘要">
+      <section
+        className={`inventory-shopping-review-overview${props.exceptions.length > 0 ? ' has-exceptions' : ''}`}
+        aria-label="库存核对摘要"
+      >
         <div className="inventory-shopping-review-stats">
-          <article>
-            <span>本次加入库存</span>
-            <strong>{props.selectedItems.length}</strong>
-            <em>项</em>
-          </article>
-          <article>
-            <span>按计划</span>
-            <strong>{cleanItems.length}</strong>
-            <em>项</em>
-          </article>
-          <article className={props.exceptions.length > 0 ? 'has-exceptions' : ''}>
-          <span>需要调整</span>
-            <strong>{props.exceptions.length}</strong>
-            <em>项</em>
-          </article>
+          <span>本次加入库存 <strong>{props.selectedItems.length}</strong> 项</span>
+          <span>按计划 <strong>{cleanItems.length}</strong> 项</span>
+          <span className={props.exceptions.length > 0 ? 'is-warning' : ''}>
+            需要调整 <strong>{props.exceptions.length}</strong> 项
+          </span>
         </div>
         <div className="inventory-shopping-review-defaults">
-          <div>
-            <span>购买日期</span>
-            <time dateTime={props.draft.purchaseDate}>{props.draft.purchaseDate}</time>
-          </div>
-          <p>存放位置和到期日会沿用食材的默认设置，有变化时再调整。</p>
+          <time dateTime={props.draft.purchaseDate}>购买日期 {props.draft.purchaseDate}</time>
+          <p>位置和到期日默认沿用食材设置，有变化时展开调整。</p>
         </div>
       </section>
 
       <section
-        className="inventory-maintenance-section inventory-shopping-review-section"
+        className="inventory-shopping-review-section"
         aria-label="本次加入库存内容"
       >
-        <div className="inventory-maintenance-section-head">
-          <span>本次加入库存内容</span>
-          <em>{reviewItems.length} 项</em>
+        <div className="inventory-shopping-select-head">
+          <div className="inventory-shopping-select-title">
+            <span>本次加入库存内容</span>
+            <em>{reviewItems.length} 项</em>
+          </div>
         </div>
         {reviewItems.length === 0 ? (
           <p className="subtle">当前没有需要核对的库存内容。</p>
@@ -602,19 +635,14 @@ function ReviewStep(props: {
 
       <section
         className={[
-          'inventory-maintenance-section',
-          'inventory-shopping-review-section',
           'inventory-shopping-review-exceptions',
           props.exceptions.length === 0 ? 'is-empty' : '',
         ]
           .filter(Boolean)
           .join(' ')}
-        aria-label="例外与差异"
+        aria-label="差异与例外"
       >
-        <div className="inventory-maintenance-section-head">
-          <span>差异与例外</span>
-          <em>{props.exceptions.length} 项</em>
-        </div>
+        <span className="inventory-maintenance-live">差异与例外：{props.exceptions.length} 项</span>
         {props.exceptions.length === 0 ? (
           <div className="inventory-shopping-review-empty" role="status">
             <span aria-hidden="true">✓</span>
@@ -975,18 +1003,6 @@ function FreeTextActions(props: {
   return (
     <div className="inventory-maintenance-freetext-actions">
       <div className="inventory-maintenance-freetext-actions-group">
-        <ActionButton
-          tone="secondary"
-          size="compact"
-          type="button"
-          className={`inventory-freetext-action-btn is-complete-btn ${isCompletedWithoutInventory ? 'is-active' : ''}`}
-          disabled={props.busy}
-          data-field-key={`${props.item.shoppingItemId}:resolution`}
-          onClick={() => props.onComplete(props.item.shoppingItemId)}
-        >
-          只记录已购买
-        </ActionButton>
-
         {props.candidates.length > 0 &&
           props.candidates.map((candidate) => {
             const isCompatible = isFreeTextLinkCandidateUnitCompatible(candidate, props.item.plannedUnit);
@@ -1018,6 +1034,18 @@ function FreeTextActions(props: {
             {searchOpen ? '收起搜索' : '搜索其他食材或成品'}
           </ActionButton>
         )}
+
+        <ActionButton
+          tone="secondary"
+          size="compact"
+          type="button"
+          className={`inventory-freetext-action-btn is-complete-btn ${isCompletedWithoutInventory ? 'is-active' : ''}`}
+          disabled={props.busy}
+          data-field-key={`${props.item.shoppingItemId}:resolution`}
+          onClick={() => props.onComplete(props.item.shoppingItemId)}
+        >
+          只记录已购买
+        </ActionButton>
       </div>
 
       <div className="inventory-freetext-tips">

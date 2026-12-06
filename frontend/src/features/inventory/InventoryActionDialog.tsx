@@ -483,7 +483,33 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
     ...(hasUpcoming ? [{ value: 'snooze' as const, label: '稍后提醒' }] : []),
   ];
 
-  const footerInfo = (
+  const intentDescription =
+    handlingIntent === 'dispose'
+      ? isPresenceGroup(group)
+        ? '确认没有库存后会清除该项提醒。'
+        : '清理不能继续使用的过期批次，仍可使用的可切至「暂时保留」。'
+      : handlingIntent === 'retain'
+        ? '仍可继续使用时保留原到期日，并设置下次提醒。'
+        : '仅推迟临期提醒，不会修改原到期日。';
+
+  const correctingBatch =
+    mode.kind === 'correct_date'
+      ? group.batches.find((batch) => batch.inventoryItemId === mode.inventoryItemId) ?? null
+      : null;
+
+  const footerInfo = correctingBatch ? (
+    <>
+      <span>正在更正</span>
+      <strong>
+        {isPresenceGroup(group)
+          ? '只记录是否有库存'
+          : `${formatQuantityValue(correctingBatch.remainingQuantity)} ${correctingBatch.unit} · ${
+              correctingBatch.storageLocation || '未填写存放位置'
+            }`}
+      </strong>
+      <p>{targetName}</p>
+    </>
+  ) : (
     <>
       <span>已选择</span>
       <strong>
@@ -590,12 +616,13 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
       onClose={closeIfAllowed}
     >
       <WorkspaceModal
+        size="medium"
+        eyebrow={isFoodGroup ? '正在更新的成品' : '正在更新的食材'}
         title={title}
         titleId="inventory-action-dialog-title"
         description={description}
         closeLabel="关闭"
         closeAriaLabel="关闭"
-        className="workspace-modal-wide"
         busy={busy}
         onClose={closeIfAllowed}
         footerInfo={footerInfo}
@@ -607,6 +634,7 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
             'ui-operation-loading-host',
             busy ? 'is-busy' : '',
           ].filter(Boolean).join(' ')}
+          data-intent={mode.kind === 'dispose_confirm' ? 'dispose' : handlingIntent}
           aria-busy={busy}
         >
           <OperationLoadingOverlay active={busy} title="正在更新库存" />
@@ -625,40 +653,44 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
 
           {showsBatchList ? (
             <>
-              <section className="card inventory-action-summary-card">
-                <div className="inventory-action-summary-copy">
-                  <p className="eyebrow">{isFoodGroup ? '正在更新的成品' : '正在更新的食材'}</p>
-                  <h4>{targetName}</h4>
-                  <p className="subtle">{group.detail}</p>
+              {mode.kind === 'dispose_confirm' ? (
+                <div className="inventory-action-confirm-banner" role="note">
+                  <strong>
+                    {isPresenceGroup(group)
+                      ? `即将把「${targetName}」标记为没有库存`
+                      : `即将丢弃 ${selectedValidCount} 批过期库存（${selectedQuantityLabels.join('、') || '未填写数量'}）`}
+                  </strong>
+                  <p>操作提交后不可撤销，请核对下方批次。</p>
                 </div>
-                <div className="inventory-action-summary-metrics">
-                  <article>
-                    <span>已过期</span>
-                    <strong>{expiredBatches.length}</strong>
-                    <em>{isPresenceGroup(group) ? '项' : '条'}</em>
-                  </article>
-                  <article>
-                    <span>即将到期</span>
-                    <strong>{upcomingBatches.length}</strong>
-                    <em>{isPresenceGroup(group) ? '项' : '条'}</em>
-                  </article>
-                  <article>
-                    <span>已选</span>
-                    <strong>{selectedValidCount}</strong>
-                    <em>{isPresenceGroup(group) ? '项' : '条'}</em>
-                  </article>
+              ) : (
+                <div className="inventory-action-status-strip" aria-label="库存提醒概况">
+                  <div className="inventory-action-status-pills">
+                    {expiredBatches.length > 0 ? (
+                      <StatusBadge tone="danger" size="compact">
+                        {expiredBatches.length} {isPresenceGroup(group) ? '项' : '批'}已过期
+                      </StatusBadge>
+                    ) : null}
+                    {upcomingBatches.length > 0 ? (
+                      <StatusBadge tone="warning" size="compact">
+                        {upcomingBatches.length} {isPresenceGroup(group) ? '项' : '批'}即将到期
+                      </StatusBadge>
+                    ) : null}
+                  </div>
+                  <span className="inventory-action-selection-pill">
+                    已选 {selectedValidCount}/{validIdList.length}
+                  </span>
                 </div>
-              </section>
+              )}
 
               {mode.kind === 'review' || mode.kind === 'snooze' ? (
-                <section className="inventory-action-intent-panel" aria-labelledby="inventory-action-intent-title">
-                  <div className="inventory-action-intent-copy">
+                <section
+                  className="inventory-action-intent-panel"
+                  data-intent={handlingIntent}
+                  aria-labelledby="inventory-action-intent-title"
+                >
+                  <div className="inventory-action-intent-head">
                     <span id="inventory-action-intent-title">处理方式</span>
-                    <p>
-                      {hasExpired
-                        ? '丢弃不能继续使用的库存，仍可使用的可以暂时保留。'
-                        : '设置下一次提醒，不会修改原到期日。'}
-                    </p>
+                    <p>{intentDescription}</p>
                   </div>
                   <OptionChipGroup
                     ariaLabel="库存变更方式"
@@ -682,13 +714,13 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
               ) : null}
 
               {mode.kind === 'snooze' ? (
-                <section className="card inventory-action-snooze-panel">
-                  <div className="inventory-action-field-head">
+                <section className="inventory-action-snooze-panel">
+                  <div className="inventory-action-snooze-head">
                     <span>再次提醒日期</span>
                     <p className="subtle">
                       {mode.audience === 'expired'
-                        ? '原到期日仍会显示；你确认暂时可用后，系统只负责再次提醒。'
-                        : '不会把未到期库存标记为已过期，只推迟提醒。'}
+                        ? '原到期日仍会保留，仅重新提醒。'
+                        : '仅推迟提醒，不会标记为已过期。'}
                     </p>
                   </div>
                   <OptionChipGroup
@@ -735,27 +767,59 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
                   <>
                     {expiredForList.length > 0 ? (
                       <BatchSection
-                        title={isPresenceGroup(group) ? "已过期" : "已过期库存"}
+                        title={isPresenceGroup(group) ? '已过期' : '已过期库存'}
                         count={expiredForList.length}
                         batches={expiredForList}
                         selectedIds={selectedIds}
                         validIds={validIds}
                         busy={busy}
                         showCorrect={mode.kind === 'review'}
+                        showBulkToggle={mode.kind !== 'dispose_confirm'}
                         onToggle={toggleBatch}
+                        onToggleAll={(batchIds, selectAll) => {
+                          if (busy) return;
+                          setSelectedIds((current) => {
+                            const next = new Set(current);
+                            for (const id of batchIds) {
+                              if (selectAll) {
+                                next.add(id);
+                              } else {
+                                next.delete(id);
+                              }
+                            }
+                            return [...next];
+                          });
+                          setLocalError(null);
+                        }}
                         onCorrect={enterCorrectDate}
                       />
                     ) : null}
                     {upcomingForList.length > 0 ? (
                       <BatchSection
-                        title={isPresenceGroup(group) ? "即将到期" : "即将到期库存"}
+                        title={isPresenceGroup(group) ? '即将到期' : '即将到期库存'}
                         count={upcomingForList.length}
                         batches={upcomingForList}
                         selectedIds={selectedIds}
                         validIds={validIds}
                         busy={busy}
                         showCorrect={mode.kind === 'review'}
+                        showBulkToggle={mode.kind !== 'dispose_confirm'}
                         onToggle={toggleBatch}
+                        onToggleAll={(batchIds, selectAll) => {
+                          if (busy) return;
+                          setSelectedIds((current) => {
+                            const next = new Set(current);
+                            for (const id of batchIds) {
+                              if (selectAll) {
+                                next.add(id);
+                              } else {
+                                next.delete(id);
+                              }
+                            }
+                            return [...next];
+                          });
+                          setLocalError(null);
+                        }}
                         onCorrect={enterCorrectDate}
                       />
                     ) : null}
@@ -788,14 +852,33 @@ function BatchSection(props: {
   validIds: Set<string>;
   busy: boolean;
   showCorrect: boolean;
+  showBulkToggle: boolean;
   onToggle: (inventoryItemId: string) => void;
+  onToggleAll: (batchIds: string[], selectAll: boolean) => void;
   onCorrect: (inventoryItemId: string) => void;
 }) {
+  const selectableIds = props.batches
+    .filter((batch) => props.validIds.has(batch.inventoryItemId))
+    .map((batch) => batch.inventoryItemId);
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => props.selectedIds.includes(id));
+
   return (
-    <section className="card inventory-action-batch-section">
-      <div className="inventory-action-field-head inventory-action-batch-section-head">
-        <span>{props.title}</span>
-        <em>{props.count} 批库存</em>
+    <section className="inventory-action-batch-section">
+      <div className="inventory-action-batch-section-head">
+        <div className="inventory-action-batch-section-title">
+          <span>{props.title}</span>
+          <em>{props.count} 批</em>
+        </div>
+        {props.showBulkToggle && selectableIds.length > 1 ? (
+          <button
+            type="button"
+            className="inventory-action-bulk-toggle"
+            disabled={props.busy}
+            onClick={() => props.onToggleAll(selectableIds, !allSelected)}
+          >
+            {allSelected ? '取消全选' : '全部勾选'}
+          </button>
+        ) : null}
       </div>
       <div className="inventory-action-batch-list">
         {props.batches.map((batch) => {
@@ -893,17 +976,16 @@ function CorrectDatePanel(props: {
 
   return (
     <section className="inventory-action-correct-panel">
-      <div className="card inventory-action-summary-card">
-        <div>
-          <p className="eyebrow">更正库存</p>
+      <div className="inventory-action-correct-summary">
+        <div className="inventory-action-correct-copy">
           <h4>{getActionGroupTargetName(props.group)}</h4>
           <p className="subtle">
             {formatQuantityValue(target.remainingQuantity)} {target.unit} · {target.storageLocation || '未填写存放位置'}
           </p>
         </div>
-        <div className="inventory-action-batch-meta">
-          <span>原到期日 {compactDateLabel(target.expiryDate)}</span>
-        </div>
+        <StatusBadge tone={isExpiredBatch(target) ? 'danger' : 'warning'} size="compact">
+          原到期日 {compactDateLabel(target.expiryDate)}
+        </StatusBadge>
       </div>
       <div className="inventory-action-date-field">
         <span>更正后的到期日</span>

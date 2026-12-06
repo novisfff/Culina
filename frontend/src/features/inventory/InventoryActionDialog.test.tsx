@@ -692,4 +692,49 @@ describe('InventoryActionDialog', () => {
     ).toEqual([false, false]);
   });
 
+  it('uses medium modal chrome, omits zero status counts, tracks intent tint, and supports bulk toggle', () => {
+    const expiredOnlyGroup: ExpiryInventoryActionGroup = {
+      ...mixedGroup,
+      batches: [
+        batch({ inventoryItemId: 'expired-a', rowVersion: 1, daysLeft: -3, expiryDate: '2026-07-08', remainingQuantity: 2, unit: '个' }),
+        batch({ inventoryItemId: 'expired-b', rowVersion: 2, daysLeft: -1, expiryDate: '2026-07-10', remainingQuantity: 1, unit: '盒' }),
+      ],
+      expiredBatchCount: 2,
+      todayBatchCount: 0,
+      soonBatchCount: 0,
+      laterBatchCount: 0,
+      totalBatchCount: 2,
+      detail: '2 项库存已过期',
+    };
+
+    const { view } = renderDialog({ group: expiredOnlyGroup });
+    const modal = view.querySelector('.workspace-modal');
+    expect(modal?.classList.contains('workspace-modal-medium')).toBe(true);
+    expect(modal?.classList.contains('workspace-modal-wide')).toBe(false);
+    expect(modal?.querySelector('.workspace-overlay-close')).not.toBeNull();
+    expect(view.querySelector('.inventory-action-summary-card')).toBeNull();
+
+    const statusStrip = view.querySelector('.inventory-action-status-strip');
+    expect(statusStrip?.textContent).toContain('2 批已过期');
+    expect(statusStrip?.textContent).not.toContain('即将到期');
+    expect(statusStrip?.textContent).toContain('已选 2/2');
+
+    const content = view.querySelector('.inventory-action-content');
+    expect(content?.getAttribute('data-intent')).toBe('dispose');
+
+    const bulkToggle = view.querySelector<HTMLButtonElement>('.inventory-action-bulk-toggle');
+    expect(bulkToggle?.textContent?.trim()).toBe('取消全选');
+    act(() => {
+      bulkToggle?.click();
+    });
+    expect(selectedIds(view)).toEqual([]);
+    expect(view.querySelector('.inventory-action-bulk-toggle')?.textContent?.trim()).toBe('全部勾选');
+    act(() => {
+      view.querySelector<HTMLButtonElement>('.inventory-action-bulk-toggle')?.click();
+    });
+    expect(selectedIds(view)).toEqual(['expired-a', 'expired-b']);
+
+    clickButton(view, '暂时保留');
+    expect(content?.getAttribute('data-intent')).toBe('retain');
+  });
 });
