@@ -633,7 +633,7 @@ def test_unified_quantity_ledger_food_consume_and_ai_revert_adapter_scope(
 
     with patch("app.api.foods.today_for_family", return_value=TODAY), patch(
         "app.services.food_inventory.today_for_family", return_value=TODAY
-    ):
+    ), patch("app.services.inventory_operations.today_for_family", return_value=TODAY):
         food_payload = _create_packaged_milk(client, name="账本酸奶")
         food_id = food_payload["id"]
         r1 = client.post(

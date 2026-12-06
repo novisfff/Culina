@@ -758,7 +758,10 @@ describe('useAppWorkspaceQueries', () => {
         task: { kind: 'meal-detail', mealLogId: 'meal-55', returnTo: 'history' },
       },
     });
-    await flushQueries();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await flushQueries();
+      if (harness.current().mealLogDetail) break;
+    }
 
     expect(getMealLog).toHaveBeenCalledWith('meal-55');
     expect(harness.current().needsMealLogDetailFallback).toBe(true);
@@ -783,7 +786,10 @@ describe('useAppWorkspaceQueries', () => {
         task: { kind: 'meal-detail', mealLogId: 'meal-gone', returnTo: 'history' },
       },
     });
-    await flushQueries();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await flushQueries();
+      if (missingHarness.current().mealLogDetailQuery.isSuccess) break;
+    }
 
     expect(missingHarness.current().mealLogDetailQuery.isSuccess).toBe(true);
     expect(missingHarness.current().mealLogDetailQuery.isError).toBe(false);
