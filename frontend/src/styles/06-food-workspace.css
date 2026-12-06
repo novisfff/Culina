@@ -1636,12 +1636,6 @@
   background: linear-gradient(145deg, #fbf6f0 0%, #f4ebe1 100%);
 }
 
-.food-plan-week-mobile-item-media.is-empty .media-placeholder svg {
-  width: 24px;
-  height: 24px;
-  opacity: 0.55;
-}
-
 .food-plan-week-mobile-item-media img {
   object-fit: cover;
 }

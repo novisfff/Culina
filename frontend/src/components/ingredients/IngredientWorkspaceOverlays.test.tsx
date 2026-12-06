@@ -254,7 +254,8 @@ describe('IngredientWorkspaceOverlays inventory action dialog', () => {
     expect(view.textContent).toContain('即将到期库存');
     expect(view.querySelector('input[value="inventory-expired-1"]')).not.toBeNull();
     expect(view.querySelector('input[value="inventory-upcoming-1"]')).not.toBeNull();
-    expect(view.querySelector('.workspace-modal.workspace-modal-wide')).not.toBeNull();
+    expect(view.querySelector('.workspace-modal.workspace-modal-medium')).not.toBeNull();
+    expect(view.querySelector('.workspace-modal-wide')).toBeNull();
     expect(view.querySelector('.destroy-expired-row')).toBeNull();
   });
 
@@ -307,7 +308,7 @@ describe('IngredientWorkspaceOverlays inventory action dialog', () => {
 
     expect(disposeSelectedInventoryBatches).toHaveBeenCalledWith(versionedItems);
     expect(closeOverlay).not.toHaveBeenCalled();
-    expect(view.querySelector('.workspace-modal.workspace-modal-wide')).not.toBeNull();
+    expect(view.querySelector('.workspace-modal.workspace-modal-medium')).not.toBeNull();
   });
 });
 

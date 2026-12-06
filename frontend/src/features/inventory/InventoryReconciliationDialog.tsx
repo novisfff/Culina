@@ -153,7 +153,10 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
   const loading = Boolean(props.loading);
   const deferredOrderedGroups = useDeferredValue(props.orderedGroups);
   const isDeferringGroups =
-    !loading && props.step === 'review' && deferredOrderedGroups !== props.orderedGroups;
+    !loading &&
+    props.step === 'review' &&
+    deferredOrderedGroups.length === 0 &&
+    props.orderedGroups.length > 0;
   // Loading the read-only checklist must never trap the user in the overlay.
   // Only an in-flight inventory write needs to prevent closing or dismissal.
   const closeLocked = busy && !loading;
@@ -321,6 +324,7 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
       onClose={closeIfAllowed}
     >
       <WorkspaceModal
+        size="medium"
         title={title}
         titleId="inventory-reconciliation-title"
         description={description}
@@ -328,8 +332,6 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
         closeLabel="关闭"
         closeAriaLabel="关闭快速盘点"
         className={[
-          'workspace-modal-wide',
-          'inventory-maintenance-modal',
           'inventory-reconciliation-modal',
           props.step === 'result' ? 'is-result' : '',
         ].filter(Boolean).join(' ')}
@@ -356,6 +358,46 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
           </div>
 
           {!loading && props.step !== 'result' ? (
+            <div className="inventory-reconciliation-stepper" aria-label="盘点步骤">
+              <div className="inventory-reconciliation-steps">
+                <span
+                  className={[
+                    'inventory-reconciliation-step-pill',
+                    props.step === 'review' ? 'is-current' : 'is-done',
+                  ].join(' ')}
+                >
+                  {props.step === 'review' ? '1 核对库存' : '✓ 核对库存'}
+                </span>
+                <span className="inventory-reconciliation-step-sep" aria-hidden="true">›</span>
+                <span
+                  className={[
+                    'inventory-reconciliation-step-pill',
+                    props.step === 'summary' ? 'is-current' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  2 确认变更
+                </span>
+              </div>
+              {props.step === 'review' && totalCount > 0 ? (
+                <div className="inventory-reconciliation-touched-status">
+                  {summary.totalTouched > 0 ? (
+                    <strong>
+                      已记{' '}
+                      {formatSubmitSummaryLines(summary)
+                        .map((line) => `${line.label} ${line.count}`)
+                        .join(' · ')}
+                    </strong>
+                  ) : (
+                    <span>还有 {totalCount} 项未确认</span>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {!loading && props.step === 'review' ? (
             <InventoryReconciliationScopeStep
               scope={props.scope}
               checkedCount={checkedCount}
@@ -413,7 +455,7 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
             />
           ) : null}
 
-          {!loading && props.step === 'review' && props.draft ? (
+          {!loading && !isLoadError && props.step === 'review' && props.draft && props.groups.length > 0 ? (
             <InventoryReconciliationReviewStep
               draft={props.draft}
               orderedGroups={deferredOrderedGroups}

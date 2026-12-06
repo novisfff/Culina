@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mediaApi } from '../api/mediaApi';
-import { MediaWithPlaceholder } from './MediaPlaceholder';
+import { MediaWithPlaceholder, resolveCategoryPlaceholderTone } from './MediaPlaceholder';
 
 vi.mock('../api/mediaApi', () => ({
   mediaApi: {
@@ -42,7 +44,9 @@ describe('MediaWithPlaceholder', () => {
 
     expect(container.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('empty');
     expect(container.querySelector('.media-placeholder.state-empty')).not.toBeNull();
+    expect(container.querySelector('.media-placeholder-stage')).not.toBeNull();
     expect(container.querySelector('.media-placeholder-empty-icon')).not.toBeNull();
+    expect(container.querySelector('.media-placeholder-empty-slash')).toBeNull();
     expect(container.querySelector('.media-placeholder-glow')).toBeNull();
     expect(container.querySelector('.media-placeholder-spark')).toBeNull();
     expect(container.querySelector('.media-placeholder-label')?.textContent).toBe('还没有图片');
@@ -263,6 +267,90 @@ describe('MediaWithPlaceholder', () => {
       else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete');
       if (naturalWidthDescriptor) Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', naturalWidthDescriptor);
       else Reflect.deleteProperty(HTMLImageElement.prototype, 'naturalWidth');
+    }
+  });
+
+  it('maps ingredient and food categories to distinct placeholder tones including dish and snack', () => {
+    expect(resolveCategoryPlaceholderTone('蔬菜')).toBe('veg');
+    expect(resolveCategoryPlaceholderTone('菌菇')).toBe('veg');
+    expect(resolveCategoryPlaceholderTone('蛋奶')).toBe('dairy');
+    expect(resolveCategoryPlaceholderTone('肉类')).toBe('meat');
+    expect(resolveCategoryPlaceholderTone('水产')).toBe('seafood');
+    expect(resolveCategoryPlaceholderTone('水果')).toBe('fruit');
+    expect(resolveCategoryPlaceholderTone('调料')).toBe('seasoning');
+    expect(resolveCategoryPlaceholderTone('主食')).toBe('pantry');
+    expect(resolveCategoryPlaceholderTone('罐头腌菜')).toBe('pantry');
+    expect(resolveCategoryPlaceholderTone('坚果果干')).toBe('pantry');
+    expect(resolveCategoryPlaceholderTone('家常菜')).toBe('dish');
+    expect(resolveCategoryPlaceholderTone('熟食')).toBe('dish');
+    expect(resolveCategoryPlaceholderTone('外卖')).toBe('dish');
+    expect(resolveCategoryPlaceholderTone('零食饮品')).toBe('snack');
+    expect(resolveCategoryPlaceholderTone('烘焙食材')).toBe('snack');
+    expect(resolveCategoryPlaceholderTone('')).toBeNull();
+  });
+
+  it('renders category placeholders inside the adaptive stage with harmonized tone classes', () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    for (const [category, tone] of [
+      ['蛋奶', 'dairy'],
+      ['家常菜', 'dish'],
+      ['零食饮品', 'snack'],
+    ] as const) {
+      act(() => {
+        root.render(<MediaWithPlaceholder src={undefined} alt={category} category={category} />);
+      });
+
+      const placeholder = container.querySelector('.media-placeholder');
+      expect(placeholder?.classList.contains('ui-media-placeholder-category')).toBe(true);
+      expect(placeholder?.classList.contains(`ui-media-placeholder-tone-${tone}`)).toBe(true);
+      expect(placeholder?.querySelector('.media-placeholder-stage .media-placeholder-category-icon')).not.toBeNull();
+    }
+
+    act(() => root.unmount());
+  });
+
+  it('uses frameless styling for generic states and proportional non-overflowing sizing for compact thumbnails', () => {
+    const styles = readFileSync(resolve(__dirname, '../styles/legacy-primitives.css'), 'utf8');
+
+    expect(styles).not.toMatch(/\.media-placeholder \{[^}]*container-type:/);
+    expect(styles).toMatch(
+      /\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*background: transparent;/,
+    );
+    expect(styles).toMatch(
+      /\.media-placeholder\.is-compact \.media-placeholder-stage,[\s\S]*?\.media-placeholder\.is-compact:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*width: 100%;[^}]*height: 100%;[^}]*background: transparent;/,
+    );
+    expect(styles).toMatch(
+      /\.media-placeholder\.is-compact \.media-placeholder-stage svg,[\s\S]*?\.media-placeholder\.is-compact:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage svg \{[^}]*width: 82%;[^}]*height: 82%;/,
+    );
+  });
+
+  it('marks placeholders at or below 72px as compact', () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 40,
+      height: 40,
+      top: 0,
+      left: 0,
+      bottom: 40,
+      right: 40,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(<MediaWithPlaceholder src={undefined} alt="牛奶" category="蛋奶" />);
+      });
+      expect(container.querySelector('.media-placeholder')?.classList.contains('is-compact')).toBe(true);
+    } finally {
+      rectSpy.mockRestore();
+      act(() => root.unmount());
     }
   });
 });

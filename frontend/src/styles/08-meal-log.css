@@ -2561,12 +2561,6 @@
   min-height: 0;
 }
 
-.meal-cover .media-placeholder svg {
-  width: 54%;
-  max-width: 40px;
-  max-height: 40px;
-}
-
 .meal-cover-tile {
   position: relative;
   overflow: hidden;

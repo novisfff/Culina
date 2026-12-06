@@ -977,16 +977,6 @@
     font-weight: 700;
   }
 
-  .mobile-food-library-cover.is-empty .media-placeholder {
-    background: linear-gradient(145deg, #fcf8f3 0%, #f4ebe1 100%);
-  }
-
-  .mobile-food-library-cover.is-empty .media-placeholder svg {
-    width: 34px;
-    height: 34px;
-    opacity: 0.56;
-  }
-
   .mobile-food-library-body {
     display: grid;
     align-content: center;
