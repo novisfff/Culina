@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mediaAccessReferenceFromUrl, renewMediaUrl, shouldRenewMediaUrl } from '../lib/assets';
 
 export type MediaPlaceholderState = 'empty' | 'loading' | 'error';
@@ -260,6 +260,8 @@ function MediaPlaceholderIcon({
   return <EmptyPlaceholderIcon />;
 }
 
+const COMPACT_PLACEHOLDER_THRESHOLD_PX = 72;
+
 export function MediaPlaceholder(props: {
   className?: string;
   state?: MediaPlaceholderState;
@@ -267,12 +269,33 @@ export function MediaPlaceholder(props: {
   showLabel?: boolean;
   category?: string | null;
 }) {
+  const rootRef = useRef<HTMLSpanElement | null>(null);
+  const [isCompact, setIsCompact] = useState(false);
+
+  useLayoutEffect(() => {
+    const element = rootRef.current;
+    if (!element) return;
+    const updateCompact = () => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+      const nextCompact =
+        rect.width <= COMPACT_PLACEHOLDER_THRESHOLD_PX || rect.height <= COMPACT_PLACEHOLDER_THRESHOLD_PX;
+      setIsCompact((previous) => (previous === nextCompact ? previous : nextCompact));
+    };
+    updateCompact();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateCompact);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const state = props.state ?? 'empty';
   const categoryTone = state === 'empty' ? resolveCategoryPlaceholderTone(props.category) : null;
   const label = props.label ?? DEFAULT_MEDIA_PLACEHOLDER_LABELS[state];
   const className = [
     'media-placeholder',
     `state-${state}`,
+    isCompact ? 'is-compact' : undefined,
     categoryTone ? 'ui-media-placeholder-category' : undefined,
     categoryTone ? CATEGORY_TONE_CLASS_MAP[categoryTone] : undefined,
     props.className,
@@ -281,7 +304,7 @@ export function MediaPlaceholder(props: {
     .join(' ');
 
   return (
-    <span className={className} aria-hidden="true" data-state={state}>
+    <span ref={rootRef} className={className} aria-hidden="true" data-state={state}>
       {state === 'loading' && <span className="media-placeholder-glow" />}
       <span className="media-placeholder-stage">
         <MediaPlaceholderIcon state={state} categoryTone={categoryTone} />

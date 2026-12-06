@@ -367,7 +367,6 @@
     linear-gradient(140deg, var(--media-placeholder-bg-1) 0%, var(--media-placeholder-bg-2) 100%);
   color: var(--media-placeholder-ink);
   pointer-events: none;
-  container-type: size;
 }
 
 .media-placeholder::before {
@@ -541,8 +540,9 @@
   z-index: 2;
   display: grid;
   place-items: center;
-  width: clamp(52px, 50cqmin, 108px);
-  height: clamp(52px, 50cqmin, 108px);
+  height: clamp(52px, 50%, 104px);
+  width: auto;
+  aspect-ratio: 1;
   border-radius: 30%;
   background: rgba(255, 255, 255, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.84);
@@ -567,8 +567,9 @@
 }
 
 .media-placeholder:not(.ui-media-placeholder-category) .media-placeholder-stage {
-  width: clamp(56px, 56cqmin, 114px);
-  height: clamp(56px, 56cqmin, 114px);
+  height: clamp(56px, 56%, 114px);
+  width: auto;
+  aspect-ratio: 1;
   border-radius: 0;
   border-color: transparent;
   background: transparent;
@@ -613,66 +614,34 @@
   color: var(--media-placeholder-ink);
 }
 
-@container (max-width: 72px) {
-  .media-placeholder {
-    gap: 0;
-  }
-
-  .media-placeholder::before {
-    display: none;
-  }
-
-  .media-placeholder .media-placeholder-stage,
-  .media-placeholder:not(.ui-media-placeholder-category) .media-placeholder-stage {
-    width: 100%;
-    height: 100%;
-    border-radius: 0;
-    border-color: transparent;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .media-placeholder .media-placeholder-stage svg,
-  .media-placeholder:not(.ui-media-placeholder-category) .media-placeholder-stage svg {
-    width: 82%;
-    height: 82%;
-    filter: drop-shadow(0 2px 6px var(--media-placeholder-shadow));
-  }
-
-  .media-placeholder-label {
-    display: none;
-  }
+.media-placeholder.is-compact {
+  gap: 0;
 }
 
-@container (max-height: 72px) {
-  .media-placeholder {
-    gap: 0;
-  }
+.media-placeholder.is-compact::before {
+  display: none;
+}
 
-  .media-placeholder::before {
-    display: none;
-  }
+.media-placeholder.is-compact .media-placeholder-stage,
+.media-placeholder.is-compact:not(.ui-media-placeholder-category) .media-placeholder-stage {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
 
-  .media-placeholder .media-placeholder-stage,
-  .media-placeholder:not(.ui-media-placeholder-category) .media-placeholder-stage {
-    width: 100%;
-    height: 100%;
-    border-radius: 0;
-    border-color: transparent;
-    background: transparent;
-    box-shadow: none;
-  }
+.media-placeholder.is-compact .media-placeholder-stage svg,
+.media-placeholder.is-compact:not(.ui-media-placeholder-category) .media-placeholder-stage svg {
+  width: 82%;
+  height: 82%;
+  filter: drop-shadow(0 2px 6px var(--media-placeholder-shadow));
+}
 
-  .media-placeholder .media-placeholder-stage svg,
-  .media-placeholder:not(.ui-media-placeholder-category) .media-placeholder-stage svg {
-    width: 82%;
-    height: 82%;
-    filter: drop-shadow(0 2px 6px var(--media-placeholder-shadow));
-  }
-
-  .media-placeholder-label {
-    display: none;
-  }
+.media-placeholder.is-compact .media-placeholder-label {
+  display: none;
 }
 
 .media-placeholder-back-frame {

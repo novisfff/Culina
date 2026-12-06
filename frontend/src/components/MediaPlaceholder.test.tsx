@@ -315,14 +315,42 @@ describe('MediaWithPlaceholder', () => {
   it('uses frameless styling for generic states and proportional non-overflowing sizing for compact thumbnails', () => {
     const styles = readFileSync(resolve(__dirname, '../styles/legacy-primitives.css'), 'utf8');
 
+    expect(styles).not.toMatch(/\.media-placeholder \{[^}]*container-type:/);
     expect(styles).toMatch(
       /\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*background: transparent;/,
     );
     expect(styles).toMatch(
-      /@container \(max-width: 72px\)[\s\S]*?\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*width: 100%;[^}]*height: 100%;[^}]*background: transparent;/,
+      /\.media-placeholder\.is-compact \.media-placeholder-stage,[\s\S]*?\.media-placeholder\.is-compact:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*width: 100%;[^}]*height: 100%;[^}]*background: transparent;/,
     );
     expect(styles).toMatch(
-      /@container \(max-width: 72px\)[\s\S]*?\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage svg \{[^}]*width: 82%;[^}]*height: 82%;/,
+      /\.media-placeholder\.is-compact \.media-placeholder-stage svg,[\s\S]*?\.media-placeholder\.is-compact:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage svg \{[^}]*width: 82%;[^}]*height: 82%;/,
     );
+  });
+
+  it('marks placeholders at or below 72px as compact', () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 40,
+      height: 40,
+      top: 0,
+      left: 0,
+      bottom: 40,
+      right: 40,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(<MediaWithPlaceholder src={undefined} alt="牛奶" category="蛋奶" />);
+      });
+      expect(container.querySelector('.media-placeholder')?.classList.contains('is-compact')).toBe(true);
+    } finally {
+      rectSpy.mockRestore();
+      act(() => root.unmount());
+    }
   });
 });
