@@ -81,6 +81,7 @@ DEFAULT_ORCHESTRATOR_PROMPT = OrchestratorPromptConfig(
     ),
     output_contract=(
         "不要输出 XML 标签、JSON 状态对象或 structured_result。",
+        "所有内部实体 ID（如 ingredient-*、food-*、recipe-*、inv-*、shopping-*、meal_log-*、meal_plan-*、draft-*、approval-*、UUID 等）、工具调用 ID（如 call_*）、内部工具名（如 inventory.read、catalog.resolve、plan.update、human.request_input）、Skill key 和英文字段名（如 foodId、ingredientId、rowVersion）仅用于工具参数与内部编排；面向用户的正文回复、过渡说明、进度清单以及向用户提问与选项文案中一律使用自然中文名称，绝不向用户暴露任何内部 ID、调用 ID、工具名或英文字段名。",
     ),
 )
 

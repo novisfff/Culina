@@ -31,19 +31,20 @@ function makeTimelineEvent(
 }
 
 describe('AiReasoningBlock', () => {
-  it('stays expanded while thinking and auto-collapses when done with duration label', () => {
-    const { rerender } = render(
+  it('renders a calm non-expandable status indicator without leaking raw reasoning text into chat', () => {
+    const { container, rerender } = render(
       <AiReasoningBlock
         partId="r-1"
-        text="先核对冰箱剩余番茄与鸡蛋"
+        text="call_12345 ingredient-e5ae6aa95966 先核对冰箱剩余番茄与鸡蛋"
         status="thinking"
         isMessageRunning
       />,
     );
 
-    const toggle = screen.getByRole('button', { name: /正在思考/ });
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('先核对冰箱剩余番茄与鸡蛋')).toBeInTheDocument();
+    expect(screen.getByText('正在思考…')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText(/ingredient-e5ae6aa95966/)).not.toBeInTheDocument();
+    expect(container.querySelector('.ai-reasoning-body')).toBeNull();
 
     rerender(
       <AiReasoningBlock
@@ -55,40 +56,19 @@ describe('AiReasoningBlock', () => {
       />,
     );
 
-    const doneToggle = screen.getByRole('button', { name: /已思考 2\.5 秒/ });
-    expect(doneToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('已思考 2.5 秒')).toBeInTheDocument();
     expect(screen.queryByText(/决定推荐番茄炒蛋/)).not.toBeInTheDocument();
-
-    fireEvent.click(doneToggle);
-    expect(doneToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText(/决定推荐番茄炒蛋/)).toBeInTheDocument();
+    expect(container.querySelector('.ai-reasoning-body')).toBeNull();
   });
 
-  it('respects manual user collapse/expand preference across status updates', () => {
-    const { rerender } = render(
-      <AiReasoningBlock partId="r-2" text="思考中内容" status="thinking" isMessageRunning />,
-    );
-    const toggle = screen.getByRole('button', { name: /正在思考/ });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-    rerender(
-      <AiReasoningBlock partId="r-2" text="思考中内容" status="done" durationMs={600} isMessageRunning={false} />,
-    );
-    // Because user explicitly toggled open, stays open even after completion.
-    expect(screen.getByRole('button', { name: /已思考不到 1 秒/ })).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('formats durations >= 60s as minutes/seconds, renders compact Markdown, and marks cancelled reasoning interrupted', async () => {
+  it('formats durations >= 60s as minutes/seconds, handles sub-second and cancelled reasoning cleanly', () => {
+    expect(formatReasoningDuration(600)).toBe('已思考不到 1 秒');
     expect(formatReasoningDuration(119000)).toBe('已思考 1 分 59 秒');
     expect(formatReasoningDuration(120000)).toBe('已思考 2 分');
     expect(formatReasoningDuration(9960)).toBe('已思考 10 秒');
+    expect(formatReasoningDuration(undefined)).toBe('已完成思考');
 
-    await import('./entries/AiMarkdownEntry');
-    const { container } = render(
+    const { rerender } = render(
       <AiReasoningBlock
         partId="r-md"
         text={'核查结果：\n\n- **番茄** 3 个\n- `鸡蛋` 12 个'}
@@ -99,18 +79,10 @@ describe('AiReasoningBlock', () => {
       />,
     );
 
-    const toggle = screen.getByRole('button', { name: /已思考 2 分 5 秒/ });
-    fireEvent.click(toggle);
+    expect(screen.getByText('已思考 2 分 5 秒')).toBeInTheDocument();
+    expect(screen.queryByText(/番茄/)).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      const md = container.querySelector('.ai-reasoning-body .ai-message-markdown.is-compact');
-      expect(md).not.toBeNull();
-      expect(md?.querySelectorAll('ul li')).toHaveLength(2);
-      expect(md?.querySelector('strong')?.textContent).toBe('番茄');
-      expect(md?.querySelector('code')?.textContent).toBe('鸡蛋');
-    });
-
-    render(
+    rerender(
       <AiReasoningBlock
         partId="r-cancelled"
         text="未完成的推理片段"
@@ -119,7 +91,8 @@ describe('AiReasoningBlock', () => {
         messageStatus="cancelled"
       />,
     );
-    expect(screen.getByRole('button', { name: /思考已中断/ })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('思考已中断')).toBeInTheDocument();
+    expect(screen.queryByText(/未完成的推理片段/)).not.toBeInTheDocument();
   });
 });
 
@@ -305,9 +278,9 @@ describe('aiTimelineReducer reasoning deltas', () => {
         isMessageRunning={false}
       />,
     );
-    const toggle = screen.getByRole('button', { name: /思考过程/ });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('已完成思考')).toBeInTheDocument();
     expect(screen.queryByText('正在思考…')).not.toBeInTheDocument();
+    expect(screen.queryByText(/遗留状态推理/)).not.toBeInTheDocument();
   });
 
   it('supports Arrow-key keyboard navigation inside listbox and auto-scroll key tracking for reasoning', () => {

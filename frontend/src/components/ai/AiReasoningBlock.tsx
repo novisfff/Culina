@@ -1,9 +1,8 @@
-import { memo, Suspense, useEffect, useId, useRef, useState } from 'react';
-import { LazyAiMarkdownMessage } from './entries';
+import { memo } from 'react';
 
 export function formatReasoningDuration(durationMs?: number | null): string {
   if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
-    return '思考过程';
+    return '已完成思考';
   }
   if (durationMs < 1000) {
     return '已思考不到 1 秒';
@@ -47,27 +46,6 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
   const isInterrupted = !isThinking
     && durationMs == null
     && (normalizedMessageStatus === 'failed' || normalizedMessageStatus === 'cancelled');
-  const [expanded, setExpanded] = useState<boolean>(isThinking);
-  const userToggledRef = useRef(false);
-  const wasThinkingRef = useRef(isThinking);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const contentId = useId();
-
-  useEffect(() => {
-    if (isThinking && !wasThinkingRef.current && !userToggledRef.current) {
-      setExpanded(true);
-    } else if (!isThinking && wasThinkingRef.current && !userToggledRef.current) {
-      setExpanded(false);
-    }
-    wasThinkingRef.current = isThinking;
-  }, [isThinking]);
-
-  useEffect(() => {
-    if (!isThinking || !expanded) return;
-    const node = bodyRef.current;
-    if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, [expanded, isThinking, text]);
 
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -80,20 +58,12 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
 
   return (
     <section
-      className={`ai-reasoning-block${isThinking ? ' is-thinking' : isInterrupted ? ' is-interrupted' : ' is-done'}${expanded ? ' is-expanded' : ''}`}
-      aria-label="思考过程"
+      className={`ai-reasoning-block${isThinking ? ' is-thinking' : isInterrupted ? ' is-interrupted' : ' is-done'}`}
+      aria-label="思考状态"
+      role={isThinking ? 'status' : undefined}
       data-reasoning-part-id={partId}
     >
-      <button
-        type="button"
-        className="ai-reasoning-toggle"
-        aria-expanded={expanded}
-        aria-controls={contentId}
-        onClick={() => {
-          userToggledRef.current = true;
-          setExpanded((current) => !current);
-        }}
-      >
+      <div className="ai-reasoning-status">
         <span className="ai-reasoning-toggle-lead">
           {isThinking ? (
             <span className="ai-reasoning-dot" aria-hidden="true" />
@@ -111,23 +81,7 @@ export const AiReasoningBlock = memo(function AiReasoningBlock({
           )}
           <span className="ai-reasoning-title">{heading}</span>
         </span>
-        <span className="ai-reasoning-chevron" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </span>
-      </button>
-      {expanded ? (
-        <div
-          id={contentId}
-          ref={bodyRef}
-          className={`ai-reasoning-body${isThinking ? ' is-live' : ''}`}
-        >
-          <Suspense fallback={<p className="ai-reasoning-text">{trimmed}</p>}>
-            <LazyAiMarkdownMessage text={trimmed} isStreaming={isThinking} compact />
-          </Suspense>
-        </div>
-      ) : null}
+      </div>
     </section>
   );
 });

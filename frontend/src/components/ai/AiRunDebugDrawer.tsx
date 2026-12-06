@@ -6,10 +6,29 @@ import { queryKeys } from '../../api/queryKeys';
 import type { AiRunLLMExchange, AiRunTraceTreeNode } from '../../api/types';
 import { WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
 
+function formatDebugReasoningDuration(durationMs?: number | null): string {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0) {
+    return '已完成思考';
+  }
+  const seconds = Math.max(0.1, durationMs / 1000);
+  if (seconds < 10) {
+    return `已思考 ${seconds.toFixed(1)} 秒`;
+  }
+  return `已思考 ${Math.round(seconds)} 秒`;
+}
+
+export type AiDebugReasoningEntry = {
+  id: string;
+  text: string;
+  status?: string | null;
+  durationMs?: number | null;
+};
+
 type AiRunDebugDrawerProps = {
   runId: string | null;
   open: boolean;
   onClose: () => void;
+  reasoningEntries?: AiDebugReasoningEntry[];
 };
 
 type DebugTab = 'timeline' | 'errors';
@@ -736,7 +755,7 @@ function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: A
   );
 }
 
-export function AiRunDebugDrawer({ runId, open, onClose }: AiRunDebugDrawerProps) {
+export function AiRunDebugDrawer({ runId, open, onClose, reasoningEntries = [] }: AiRunDebugDrawerProps) {
   const [activeTab, setActiveTab] = useState<DebugTab>('timeline');
   const enabled = Boolean(open && runId);
   const traceQuery = useQuery({
@@ -787,14 +806,27 @@ export function AiRunDebugDrawer({ runId, open, onClose }: AiRunDebugDrawerProps
     traceTree: traceQuery.data ?? null,
     traceSpans: spans,
     llmExchanges: exchangesQuery.data ?? null,
+    reasoningEntries,
     traceConfig: {
       traceId: traceQuery.data?.traceId || exchangesQuery.data?.traceId || '',
       spanCount: spans.length,
       toolSpanCount: spans.filter(isToolSpan).length,
       llmExchangeCount: exchanges.length,
+      reasoningCount: reasoningEntries.length,
       tokenUsage: summarizeUsage(exchanges),
     },
   };
+  const totalReasoningDurationMs = useMemo(() => {
+    let total = 0;
+    let hasDuration = false;
+    for (const entry of reasoningEntries) {
+      if (typeof entry.durationMs === 'number' && Number.isFinite(entry.durationMs) && entry.durationMs >= 0) {
+        total += entry.durationMs;
+        hasDuration = true;
+      }
+    }
+    return hasDuration ? total : null;
+  }, [reasoningEntries]);
 
   if (!open || !runId) return null;
 
@@ -836,9 +868,9 @@ export function AiRunDebugDrawer({ runId, open, onClose }: AiRunDebugDrawerProps
             <span>{isPermissionDenied ? '完整 AI 处理记录仅限家庭主理人查看。' : error instanceof Error ? error.message : '请稍后重试。'}</span>
           </div>
         ) : activeTab === 'timeline' ? (
-          traceQuery.data?.tree.length ? (
+          (traceQuery.data?.tree.length || reasoningEntries.length > 0) ? (
             <div className="ai-debug-timeline">
-              <TraceOverview spans={spans} exchanges={exchanges} />
+              {traceQuery.data?.tree.length ? <TraceOverview spans={spans} exchanges={exchanges} /> : null}
               {(failedSpans.length > 0 || failedExchanges.length > 0) ? (
                 <div className="ai-debug-error-pin" role="alert">
                   <span>
@@ -854,12 +886,46 @@ export function AiRunDebugDrawer({ runId, open, onClose }: AiRunDebugDrawerProps
                   </button>
                 </div>
               ) : null}
-              <ModelTraceSummaryState loading={exchangesQuery.isLoading} error={exchangeError} />
-              <ol className="ai-debug-tree">
-                {traceQuery.data.tree.map((node) => (
-                  <TraceNode key={node.id} runId={runId} node={node} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} />
-                ))}
-              </ol>
+              {reasoningEntries.length > 0 ? (
+                <details className="ai-debug-reasoning-panel">
+                  <summary className="ai-debug-reasoning-summary">
+                    <span>
+                      模型原始思考（{reasoningEntries.length} 段
+                      {totalReasoningDurationMs !== null ? ` · ${formatDebugReasoningDuration(totalReasoningDurationMs)}` : ''}）
+                    </span>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </summary>
+                  <div className="ai-debug-reasoning-list">
+                    {reasoningEntries.map((entry, index) => (
+                      <article key={entry.id} className="ai-debug-reasoning-item" data-debug-reasoning-id={entry.id}>
+                        <div className="ai-debug-reasoning-item-head">
+                          <strong>第 {index + 1} 段思考</strong>
+                          <span>
+                            {entry.status === 'thinking'
+                              ? '思考中'
+                              : entry.durationMs != null
+                                ? formatDebugReasoningDuration(entry.durationMs)
+                                : '思考记录'}
+                          </span>
+                        </div>
+                        <pre className="ai-debug-reasoning-text">{entry.text}</pre>
+                      </article>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
+              {traceQuery.data?.tree.length ? (
+                <>
+                  <ModelTraceSummaryState loading={exchangesQuery.isLoading} error={exchangeError} />
+                  <ol className="ai-debug-tree">
+                    {traceQuery.data.tree.map((node) => (
+                      <TraceNode key={node.id} runId={runId} node={node} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} />
+                    ))}
+                  </ol>
+                </>
+              ) : null}
             </div>
           ) : (
             <div className="ai-debug-state">还没有处理步骤。</div>

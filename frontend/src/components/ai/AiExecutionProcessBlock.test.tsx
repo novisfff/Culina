@@ -7,6 +7,7 @@ import {
   AiExecutionProcessBlock,
   AiSteerNotice,
   classifyProcessStepFailureRecovery,
+  resolveActiveReasoningLabel,
   runActivityEventLabel,
   runActivityKind,
   type AiProcessStep,
@@ -121,7 +122,9 @@ describe('AiExecutionProcessBlock', () => {
       toggle?.click();
     });
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('先检查冰箱里的蔬菜库存');
+    // Raw reasoning text is archived in the debug drawer instead of leaking into chat.
+    expect(rendered.container.querySelector('.ai-process-reasoning-box')).toBeNull();
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).not.toContain('先检查冰箱里的蔬菜库存');
     expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('已完成：调用「可用库存」');
     expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('已生成「餐食计划确认表单」');
 
@@ -249,11 +252,10 @@ describe('AiExecutionProcessBlock', () => {
     expect(completedGeneric.kind === 'activity' && completedGeneric.label).toBe('已完成：调用「可用库存」');
   });
 
-  it('formats long reasoning durations in minutes and seconds, renders Markdown inside reasoning, and embeds honest plan checklist', async () => {
-    await import('./entries/AiMarkdownEntry');
+  it('formats long reasoning durations in minutes and seconds, hides raw reasoning body, and embeds honest plan checklist', async () => {
     const steps: AiProcessStep[] = [
       makeReasoningStep({
-        text: '库存情况明确了：\n\n- **鸡蛋**：27 个（`冷藏`）\n- 米饭：4 份',
+        text: 'call_abc123 ingredient-xyz 库存情况明确了：\n\n- **鸡蛋**：27 个（`冷藏`）\n- 米饭：4 份',
         status: 'done',
         durationMs: 119000,
       }),
@@ -303,14 +305,65 @@ describe('AiExecutionProcessBlock', () => {
     // Stale in_progress step is demoted to neutral pending once run is settled.
     expect(planNode?.querySelector('.ai-process-plan-step.is-in_progress')).toBeNull();
 
-    const reasoningMarkdown = rendered.container.querySelector('.ai-process-reasoning-box .ai-message-markdown.is-compact');
-    expect(reasoningMarkdown).not.toBeNull();
-    expect(reasoningMarkdown?.querySelectorAll('ul li')).toHaveLength(2);
-    expect(reasoningMarkdown?.querySelector('strong')?.textContent).toBe('鸡蛋');
-    expect(reasoningMarkdown?.querySelector('code')?.textContent).toBe('冷藏');
-
+    expect(rendered.container.querySelector('.ai-process-reasoning-box')).toBeNull();
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).not.toContain('call_abc123');
     expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('已读取可用库存 11 项');
     expect(rendered.container.querySelector('.ai-process-body')?.textContent).not.toContain('已完成：已读取');
+
+    await rendered.unmount();
+  });
+
+  it('derives honest Chinese progress labels during thinking gaps from active plan, skill, or read context', async () => {
+    const plan = {
+      title: '五天晚餐规划',
+      completedCount: 1,
+      totalCount: 3,
+      updatedAt: '2026-12-06T00:00:00Z',
+      steps: [
+        { id: 's1', label: '核查库存与菜谱', status: 'completed' as const, detail: null },
+        { id: 's2', label: '核对缺料并起草 5 天晚餐', status: 'in_progress' as const, detail: null },
+        { id: 's3', label: '等待确认写入', status: 'pending' as const, detail: null },
+      ],
+    };
+    const thinkingStep = makeReasoningStep({ status: 'thinking', durationMs: undefined, text: 'Let me build draft items foodId=food-1' });
+    const skillStep = makeActivityStep({ id: 'evt-skill', type: 'skill', internal_code: 'meal_plan', user_message: '餐食规划', status: 'completed' });
+    const readStep = makeActivityStep({ id: 'evt-read', user_message: '已读取可用库存 11 项', status: 'completed' });
+
+    // Priority 1: active plan in_progress step
+    expect(resolveActiveReasoningLabel({ steps: [skillStep, readStep, thinkingStep], plan })).toBe('正在推进：核对缺料并起草 5 天晚餐');
+    // Priority 2a: active skill + completed read step
+    expect(resolveActiveReasoningLabel({ steps: [skillStep, readStep, thinkingStep] })).toBe('正在结合已查信息整理餐食规划…');
+    // Priority 2b: active skill before tools complete
+    expect(resolveActiveReasoningLabel({ steps: [skillStep, thinkingStep] })).toBe('正在处理餐食规划…');
+    // Priority 2c: completed read step without skill
+    expect(resolveActiveReasoningLabel({ steps: [readStep, thinkingStep] })).toBe('正在结合已查信息分析…');
+    // Priority 3: initial turn without plan/skill/tools
+    expect(resolveActiveReasoningLabel({ steps: [thinkingStep] })).toBe('正在思考…');
+
+    const rendered = await mount(
+      <AiExecutionProcessBlock
+        steps={[skillStep, readStep, thinkingStep]}
+        plan={plan}
+        isMessageRunning
+        hasFollowingContent={false}
+      />,
+    );
+    const toggle = rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle');
+    expect(toggle?.textContent).toContain('正在推进：核对缺料并起草 5 天晚餐');
+    expect(rendered.container.textContent).not.toContain('foodId=food-1');
+    expect(rendered.container.querySelector('.ai-process-step.kind-reasoning.is-active')?.textContent).toContain('正在推进：核对缺料并起草 5 天晚餐');
+
+    // Pure settled reasoning-only block renders as a calm non-expandable status header (no empty dropdown).
+    await rendered.rerender(
+      <AiExecutionProcessBlock
+        steps={[makeReasoningStep({ status: 'done', durationMs: 2400 }), makeReasoningStep({ key: 'reasoning:r2', partId: 'r2', status: 'done', durationMs: 1100 })]}
+        isMessageRunning={false}
+        hasFollowingContent
+      />,
+    );
+    expect(rendered.container.querySelector('button.ai-process-toggle')).toBeNull();
+    expect(rendered.container.querySelector('.ai-process-toggle.is-static')?.textContent).toContain('已思考 3.5 秒');
+    expect(rendered.container.querySelector('.ai-process-body')).toBeNull();
 
     await rendered.unmount();
   });

@@ -39,6 +39,7 @@ import { AiResultCardReplacementProvider, MessageBubble, type AiApprovalDecision
 import { AiComposerAttachments } from './AiComposerAttachments';
 import { AiComposerQueueTray, type AiQueueUndoNotice } from './AiComposerQueueTray';
 import { AiQualityDiagnosticsModal } from './AiQualityDiagnosticsModal';
+import type { AiDebugReasoningEntry } from './AiRunDebugDrawer';
 import { AiRecommendationPlanDialog, type AiRecommendationPlanRequest } from './AiRecommendationPlanDialog';
 import { AiThinkingTierSelector } from './AiThinkingTierSelector';
 import { AiWelcomePrompt } from './AiWelcomePrompt';
@@ -732,6 +733,25 @@ export function AiWorkspace({
     }
     return null;
   }, [displayedMessages]);
+  const debugReasoningEntries = useMemo<AiDebugReasoningEntry[]>(() => {
+    if (!debugRunId) return [];
+    const entries: AiDebugReasoningEntry[] = [];
+    for (const message of displayedMessages) {
+      if (message.run_id !== debugRunId) continue;
+      for (const part of message.parts) {
+        if (part.type !== 'reasoning') continue;
+        const text = (part.text ?? '').trim();
+        if (!text) continue;
+        entries.push({
+          id: part.id || `reasoning-${entries.length + 1}`,
+          text,
+          status: part.status ?? null,
+          durationMs: typeof part.duration_ms === 'number' ? part.duration_ms : null,
+        });
+      }
+    }
+    return entries;
+  }, [debugRunId, displayedMessages]);
   const isAiUnavailable = aiStatusQuery.data?.enabled === false;
   const isAiStatusUnknown = aiStatusQuery.isError;
   const llmCapabilityState = aiStatusQuery.data?.capabilities.llm;
@@ -2331,6 +2351,7 @@ export function AiWorkspace({
         <LazyAiDebugEntry
           runId={debugRunId}
           open={Boolean(debugRunId)}
+          reasoningEntries={debugReasoningEntries}
           onClose={() => setDebugRunId(null)}
         />
       </AiDebugHost>

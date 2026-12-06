@@ -69,12 +69,12 @@ HUMAN_INPUT_OPTION_SCHEMA = {
             "type": "string",
             "minLength": 1,
             "maxLength": 160,
-            "description": "展示给用户的简洁中文选项标题。",
+            "description": "展示给用户的简洁中文选项标题（只写通俗中文名称，禁止暴露内部实体 ID、工具调用 ID 或工具名）。",
         },
         "description": {
             "type": ["string", "null"],
             "maxLength": 360,
-            "description": "可选：选项补充说明（如剩余量、到期日或换算提示）。",
+            "description": "可选：选项补充说明（如剩余量、到期日或换算提示；面向用户展示，不要包含内部 ID 或英文字段名）。",
         },
     },
     "required": ["id", "label"],
@@ -87,7 +87,7 @@ HUMAN_INPUT_REQUEST_SCHEMA = {
             "type": "string",
             "minLength": 1,
             "maxLength": 500,
-            "description": "向用户提出的清晰中文问题（一次尽量聚焦同一决策点，最多 500 字）。",
+            "description": "向用户提出的清晰中文问题（一次尽量聚焦同一决策点，最多 500 字；只写通俗中文名称，不要暴露内部实体 ID、工具调用 ID 或工具名）。",
         },
         "inputMode": {
             "type": "string",
@@ -183,7 +183,7 @@ PLAN_PROGRESS_STEP_SCHEMA = {
         "label": {
             "type": ["string", "null"],
             "maxLength": 160,
-            "description": "步骤标题。新建步骤时必填；更新已有 id 的步骤状态时可省略，自动沿用原标题。涉及写入任务时按核查、起草暂存、提交待确认等可核实阶段命名。",
+            "description": "步骤标题。新建步骤时必填；更新已有 id 的步骤状态时可省略，自动沿用原标题。涉及写入任务时按核查、起草暂存、提交待确认等可核实阶段命名；面向用户展示，用通俗中文描述，不要暴露内部 ID 或工具名。",
         },
         "status": {
             "type": "string",
@@ -193,7 +193,7 @@ PLAN_PROGRESS_STEP_SCHEMA = {
         "detail": {
             "type": ["string", "null"],
             "maxLength": 240,
-            "description": "可选：简洁补充事实进展（如“已核查完毕”“已暂存待确认”“等待你确认执行”）。",
+            "description": "可选：简洁补充事实进展（如“已核查完毕”“已暂存待确认”“等待你确认执行”）；面向用户展示，不要包含内部 ID 或工具名。",
         },
     },
 }
