@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -308,5 +310,19 @@ describe('MediaWithPlaceholder', () => {
     }
 
     act(() => root.unmount());
+  });
+
+  it('uses frameless styling for generic states and proportional non-overflowing sizing for compact thumbnails', () => {
+    const styles = readFileSync(resolve(__dirname, '../styles/legacy-primitives.css'), 'utf8');
+
+    expect(styles).toMatch(
+      /\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*background: transparent;/,
+    );
+    expect(styles).toMatch(
+      /@container \(max-width: 72px\)[\s\S]*?\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage \{[^}]*width: 100%;[^}]*height: 100%;[^}]*background: transparent;/,
+    );
+    expect(styles).toMatch(
+      /@container \(max-width: 72px\)[\s\S]*?\.media-placeholder:not\(\.ui-media-placeholder-category\) \.media-placeholder-stage svg \{[^}]*width: 82%;[^}]*height: 82%;/,
+    );
   });
 });
