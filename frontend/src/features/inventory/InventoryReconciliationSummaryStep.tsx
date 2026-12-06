@@ -81,25 +81,51 @@ export function InventoryReconciliationSummaryStep(props: {
     return `${Number(recorded.toFixed(2))} → ${Number((actualFromBatches + actualFromCreates).toFixed(2))} ${unitProfile.default_unit} · ${clearedCount > 0 ? `清空 ${clearedCount} 批库存` : '按库存明细修正'}`;
   }
 
+  function intentTone(intent: ReconciliationIntent): { label: string; tone: 'success' | 'warning' | 'danger' } {
+    if (intent.kind === 'exact_ingredient') {
+      if (intent.action === 'confirm_all') return { label: '确认', tone: 'success' };
+      if (intent.action === 'set_absent') return { label: '清空', tone: 'danger' };
+      return { label: '调整', tone: 'warning' };
+    }
+    if (intent.kind === 'presence_ingredient') {
+      if (intent.availabilityLevel === 'absent') return { label: '清空', tone: 'danger' };
+      if (intent.availabilityLevel === 'low') return { label: '少量', tone: 'warning' };
+      return { label: '确认', tone: 'success' };
+    }
+    if (isFoodBatchIntent(intent)) {
+      if (intent.action === 'confirm_all') return { label: '确认', tone: 'success' };
+      if (intent.action === 'set_absent') return { label: '清空', tone: 'danger' };
+      return { label: '调整', tone: 'warning' };
+    }
+    if (intent.action === 'confirm') return { label: '确认', tone: 'success' };
+    if (intent.stockQuantity === '0') return { label: '清空', tone: 'danger' };
+    return { label: '调整', tone: 'warning' };
+  }
+
   return (
-    <section className="inventory-maintenance-section" aria-label="确认摘要">
-      <div className="inventory-maintenance-section-head">
-        <span>确认这些库存调整</span>
-        <em>{props.summary.totalTouched} 项</em>
-      </div>
+    <section className="inventory-reconciliation-summary-step" aria-label="确认摘要">
       {lines.length === 0 ? (
         <p className="subtle">没有可提交的改动。</p>
       ) : (
-        <ul className="inventory-maintenance-summary-list">
+        <div className="inventory-reconciliation-summary-bar" aria-label="变更统计">
+          <span>
+            本次提交 <strong>{props.summary.totalTouched}</strong> 项
+          </span>
           {lines.map((line) => (
-            <li key={line.label}>
-              <strong>{line.label}</strong>
-              <span>{line.count} 项</span>
-            </li>
+            <span key={line.label}>
+              {line.label} <strong>{line.count}</strong> 项
+            </span>
           ))}
-        </ul>
+        </div>
       )}
-      <ul className="inventory-maintenance-summary-list">
+      <div className="inventory-reconciliation-list-head">
+        <div className="inventory-reconciliation-list-title">
+          <span>确认这些库存调整</span>
+          <em>{props.summary.totalTouched} 项</em>
+        </div>
+        <span className="inventory-reconciliation-list-hint">未改动的库存不会变化</span>
+      </div>
+      <ul className="inventory-reconciliation-submit-list">
         {props.draft.intents.map((intent) => {
           const key = intentTargetKeySafe(intent);
           const group = groupByKey.get(key);
@@ -109,6 +135,7 @@ export function InventoryReconciliationSummaryStep(props: {
               : group.kind === 'food'
                 ? group.food_name
                 : group.ingredient_name;
+          const badge = intentTone(intent);
           return (
             <li key={key} className="inventory-reconciliation-submit-item">
               <div>
@@ -121,6 +148,9 @@ export function InventoryReconciliationSummaryStep(props: {
                       : intentActionLabel(intent)}
                 </span>
               </div>
+              <span className={`inventory-reconciliation-submit-badge tone-${badge.tone}`}>
+                {badge.label}
+              </span>
             </li>
           );
         })}

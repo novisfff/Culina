@@ -20,14 +20,11 @@ export function InventoryReconciliationScopeStep(props: {
   onChange: (scope: InventoryReconciliationScope) => void;
 }) {
   return (
-    <section className="inventory-maintenance-section inventory-reconciliation-scope" aria-label="盘点范围">
-      <div className="inventory-maintenance-section-head">
-        <span>盘点范围</span>
-      </div>
+    <section className="inventory-reconciliation-scope" aria-label="盘点范围">
       <OptionChipGroup
         ariaLabel="盘点范围"
         value={props.scope}
-        size="large"
+        size="medium"
         className="inventory-maintenance-chip-group"
         onChange={(value) => {
           if (!props.disabled) props.onChange(value as InventoryReconciliationScope);

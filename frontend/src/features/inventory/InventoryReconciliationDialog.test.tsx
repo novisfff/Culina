@@ -231,17 +231,24 @@ describe('InventoryReconciliationDialog', () => {
     );
   });
 
-  it('uses the shared warm surface palette for reconciliation work areas', () => {
+  it('uses the shared warm surface palette and standard medium single-column chrome', () => {
+    renderDialog();
+    const modal = container!.querySelector('.workspace-modal');
+    expect(modal?.classList.contains('workspace-modal-medium')).toBe(true);
+    expect(modal?.classList.contains('workspace-modal-wide')).toBe(false);
+    expect(modal?.classList.contains('inventory-maintenance-modal')).toBe(false);
+    expect(modal?.querySelector('.workspace-overlay-close')).not.toBeNull();
+
     const styles = readFileSync(
       resolve(__dirname, '../../styles/11-inventory-maintenance.css'),
       'utf8',
     );
 
     expect(styles).toMatch(/\.inventory-reconciliation-modal\.workspace-modal \{[^}]*background: var\(--surface-2\);/);
-    expect(styles).toMatch(/\.inventory-reconciliation-scope\.inventory-maintenance-section \{[^}]*background: var\(--surface-muted\);/);
-    expect(styles).toMatch(/\.inventory-reconciliation-list\.inventory-maintenance-section \{[^}]*background: var\(--surface-muted\);/);
+    expect(styles).toMatch(/\.inventory-reconciliation-scope \{[^}]*background: var\(--surface-warm\);/);
+    expect(styles).toMatch(/\.inventory-reconciliation-list \{[^}]*display: flex;[^}]*flex-direction: column;/);
     expect(styles).toMatch(/\.inventory-reconciliation-group-card\.inventory-maintenance-item-card \{[^}]*background: var\(--surface\);/);
-    expect(styles).toMatch(/\.inventory-reconciliation-overview \{[^}]*background: var\(--surface-muted\);/);
+    expect(styles).not.toMatch(/\.inventory-reconciliation-modal > \.workspace-overlay-head > \.workspace-overlay-close/);
   });
 
   it('presents expired exact inventory as one understandable total decision', () => {
@@ -700,11 +707,59 @@ describe('InventoryReconciliationDialog', () => {
     expect(props.onChangeScope).toHaveBeenCalledWith('suggested');
   });
 
-  it('places the compact summary before the inventory list for the mobile reading order', () => {
+  it('uses a single-column inventory list with a 2-step indicator and inline touched status instead of a side summary', () => {
     renderDialog();
+    expect(container!.querySelector('.inventory-reconciliation-side-summary')).toBeNull();
+    const stepper = container!.querySelector('.inventory-reconciliation-stepper');
+    expect(stepper).not.toBeNull();
+    expect(stepper?.textContent).toContain('1 核对库存');
+    expect(stepper?.textContent).toContain('2 确认变更');
+    expect(stepper?.textContent).toContain('还有 3 项未确认');
+
     const layout = container!.querySelector('.inventory-reconciliation-layout');
-    expect(layout?.firstElementChild).toHaveClass('inventory-reconciliation-side-summary');
-    expect(layout?.lastElementChild).toHaveClass('inventory-reconciliation-list');
+    expect(layout?.children).toHaveLength(1);
+    expect(layout?.firstElementChild).toHaveClass('inventory-reconciliation-list');
+
+    // Card decisions use soft semantic tones so only the footer CTA is solid primary.
+    const listButtons = Array.from(layout!.querySelectorAll<HTMLButtonElement>('button'));
+    expect(listButtons.some((btn) => btn.classList.contains('solid-button'))).toBe(false);
+    expect(listButtons.some((btn) => btn.classList.contains('warning-soft-button'))).toBe(true);
+    expect(listButtons.some((btn) => btn.classList.contains('soft-button'))).toBe(true);
+  });
+
+  it('collapses confirmed cards with undo support and hides the stepper on result', () => {
+    const onClearIntent = vi.fn();
+    renderDialog({
+      draft: makeDraft([buildExactConfirmAllIntent(exactGroup)]),
+      summary: {
+        confirmCount: 1,
+        adjustedCount: 0,
+        lowCount: 0,
+        absentCount: 0,
+        createdBatchCount: 0,
+        totalTouched: 1,
+      },
+      onClearIntent,
+    });
+
+    expect(container!.querySelector('.inventory-reconciliation-touched-status')?.textContent).toContain(
+      '已记 确认无误 1',
+    );
+    const eggCard = container!.querySelector('[data-group-key="exact_ingredient:ing-egg"]')!;
+    expect(eggCard.classList.contains('is-selected')).toBe(true);
+    expect(eggCard.querySelector('.inventory-reconciliation-selection-summary')).not.toBeNull();
+
+    const undoButton = Array.from(eggCard.querySelectorAll<HTMLButtonElement>('button')).find(
+      (btn) => btn.textContent?.trim() === '撤销',
+    );
+    expect(undoButton).toBeTruthy();
+    act(() => undoButton?.click());
+    expect(onClearIntent).toHaveBeenCalledWith('exact_ingredient:ing-egg');
+
+    act(() => root?.unmount());
+    container?.remove();
+    renderDialog({ step: 'result', result, draft: makeDraft() });
+    expect(container!.querySelector('.inventory-reconciliation-stepper')).toBeNull();
   });
 
   it('blocks close while busy and exposes single shared footer action bar', () => {

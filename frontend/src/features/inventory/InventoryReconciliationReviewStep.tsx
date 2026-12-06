@@ -38,7 +38,6 @@ import {
   buildGroupHeadline,
   buildPresenceIntent,
   findIntent,
-  formatSubmitSummaryLines,
   hasActiveFoodBatches,
   isFoodBatchIntent,
   isPhysicalBatchExpired,
@@ -167,39 +166,15 @@ export function InventoryReconciliationReviewStep(props: {
   onSetIntent: (intent: ReconciliationIntent) => void;
   onClearIntent: (targetKey: string) => void;
 }) {
-  const summaryLines = formatSubmitSummaryLines(props.summary);
   return (
     <div className="inventory-reconciliation-layout">
-      <aside className="inventory-maintenance-section inventory-reconciliation-side-summary" aria-label="本次摘要">
-        <div className="inventory-maintenance-section-head">
-          <span>本次摘要</span>
-          <em>{props.summary.totalTouched} 项</em>
-        </div>
-        {summaryLines.length === 0 ? (
-          <div className="inventory-reconciliation-summary-empty">
-            <span className="inventory-reconciliation-summary-icon" aria-hidden="true">✓</span>
-            <strong>从库存卡片开始确认</strong>
-            <p className="subtle">只记录你确认、调整或清空的内容。</p>
-            <span className="inventory-reconciliation-summary-remaining">
-              还有 {props.totalGroupCount} 项未确认
-            </span>
+      <section className="inventory-reconciliation-list" aria-label="库存清单">
+        <div className="inventory-reconciliation-list-head">
+          <div className="inventory-reconciliation-list-title">
+            <span>待核对库存</span>
+            <em>{props.totalGroupCount} 项</em>
           </div>
-        ) : (
-          <ul className="inventory-maintenance-summary-list">
-            {summaryLines.map((line) => (
-              <li key={line.label}>
-                <strong>{line.label}</strong>
-                <span>{line.count} 项</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </aside>
-
-      <section className="inventory-maintenance-section inventory-reconciliation-list" aria-label="库存清单">
-        <div className="inventory-maintenance-section-head">
-          <span>库存卡片</span>
-          <em>{props.totalGroupCount} 项</em>
+          <span className="inventory-reconciliation-list-hint">未点击的项不会变动</span>
         </div>
         {props.isRenderingGroups ? (
           <div className="inventory-reconciliation-list-loading" role="status" aria-live="polite">
@@ -262,6 +237,18 @@ function GroupCard(props: {
   const foodSlotIntent: FoodSlotIntent | null =
     props.intent?.kind === 'food' && !isFoodBatchIntent(props.intent) ? props.intent : null;
 
+  const isAllExpired =
+    isBatchBackedGroup &&
+    (() => {
+      const batches = batchGroupBatches(props.group as BatchBackedReconciliationGroup).filter(
+        (batch) => batch.remaining_quantity > 0,
+      );
+      return (
+        batches.length > 0 &&
+        batches.every((batch) => isPhysicalBatchExpired(batch, props.referenceDate))
+      );
+    })();
+
   return (
     <article
       className={[
@@ -270,30 +257,31 @@ function GroupCard(props: {
         props.intent ? 'is-selected' : '',
         error ? 'has-error' : '',
         headline.hasExpiredPhysicalBatch ? 'has-expired' : '',
+        isAllExpired ? 'is-all-expired' : '',
       ]
         .filter(Boolean)
         .join(' ')}
       data-group-key={targetKey}
     >
-      <div className="inventory-maintenance-item-copy">
-        <div className="inventory-maintenance-item-title-row">
-          <strong>{headline.title}</strong>
-          <span
-            className={`inventory-maintenance-chip is-confirmation is-${props.group.confirmation_status === 'current' ? 'current' : props.group.confirmation_status === 'stale' ? 'stale' : 'neutral'}`}
-          >
-            {headline.confirmationLabel}
-          </span>
-          {actionLabel ? <span className="inventory-maintenance-chip is-action">{actionLabel}</span> : null}
-          {headline.hasExpiredPhysicalBatch && !isBatchBackedGroup ? (
-            <span className="inventory-maintenance-chip is-warning">含过期库存</span>
-          ) : null}
+      {props.group.kind === 'presence_ingredient' ? (
+        <div className="inventory-maintenance-item-copy">
+          <div className="inventory-maintenance-item-title-row">
+            <strong>{headline.title}</strong>
+            <span
+              className={`inventory-maintenance-chip is-confirmation is-${props.group.confirmation_status === 'current' ? 'current' : props.group.confirmation_status === 'stale' ? 'stale' : 'neutral'}`}
+            >
+              {headline.confirmationLabel}
+            </span>
+            {actionLabel ? <span className="inventory-maintenance-chip is-action">{actionLabel}</span> : null}
+          </div>
+          <p className="subtle">{headline.detail}</p>
         </div>
-        {props.group.kind === 'presence_ingredient' ? <p className="subtle">{headline.detail}</p> : null}
-      </div>
+      ) : null}
 
       {props.group.kind === 'exact_ingredient' || (props.group.kind === 'food' && isBatchBackedFood) ? (
         <ExactGroupActions
           group={props.group}
+          headline={headline}
           intent={batchIntent}
           referenceDate={props.referenceDate}
           busy={props.busy}
@@ -319,6 +307,7 @@ function GroupCard(props: {
       {props.group.kind === 'food' && !isBatchBackedFood ? (
         <FoodGroupActions
           group={props.group}
+          headline={headline}
           intent={foodSlotIntent}
           busy={props.busy}
           fieldErrors={props.fieldErrors}
@@ -334,6 +323,7 @@ function GroupCard(props: {
 
 function ExactGroupActions(props: {
   group: BatchBackedReconciliationGroup;
+  headline: ReturnType<typeof buildGroupHeadline>;
   intent: BatchBackedReconciliationIntent | null;
   referenceDate: string;
   busy: boolean;
@@ -465,88 +455,111 @@ function ExactGroupActions(props: {
           : `将按库存明细修正 · 共 ${physicalBatches.length} 批库存`;
     return (
       <div className="inventory-reconciliation-selection-summary">
-        <div>
-          <span>已加入本次盘点</span>
-          <strong>{summary}</strong>
+        <div className="inventory-reconciliation-selection-left">
+          <span className="inventory-reconciliation-selection-check" aria-hidden="true">✓</span>
+          <div className="inventory-reconciliation-selection-copy">
+            <strong>{props.headline.title}</strong>
+            <span className="sr-only">已加入本次盘点</span>
+            <p>{summary}</p>
+          </div>
         </div>
-        <ActionButton tone="secondary" size="compact" type="button" disabled={props.busy} onClick={() => {
-          if (props.intent?.action === 'adjust_batches') openManualEditor(props.intent);
-          else openTotalEditor();
-        }}>
-          修改
-        </ActionButton>
+        <div className="inventory-reconciliation-selection-actions">
+          <ActionButton tone="secondary" size="compact" type="button" disabled={props.busy} onClick={() => {
+            if (props.intent?.action === 'adjust_batches') openManualEditor(props.intent);
+            else openTotalEditor();
+          }}>
+            修改
+          </ActionButton>
+          <ActionButton tone="tertiary" size="compact" type="button" disabled={props.busy} onClick={props.onClearIntent}>
+            撤销
+          </ActionButton>
+        </div>
       </div>
     );
   }
 
   if (mode === 'total') {
     return (
-      <div className="inventory-reconciliation-total-editor">
-        <div className="inventory-maintenance-field-head">
-          <span>家里实际还有多少？</span>
-        <p className="subtle">先确认总量，系统再建议如何调整库存。</p>
+      <div className="inventory-reconciliation-group-actions">
+        <div className="inventory-reconciliation-card-top">
+          <div className="inventory-reconciliation-card-identity">
+            <div className="inventory-maintenance-item-title-row">
+              <strong>{props.headline.title}</strong>
+              <span className="inventory-maintenance-chip is-confirmation is-neutral">调整总量</span>
+            </div>
+            <p className="inventory-reconciliation-card-sub">
+              当前记录总量 {formatQuantity(recordedQuantity)} {primaryUnit}
+              {expiredBatchCount > 0 ? ` · 含 ${expiredBatchCount} 批已过期` : ''}
+            </p>
+          </div>
         </div>
-        <QuantityUnitField
-          quantity={actualQuantity}
-          unit={actualUnit}
-          unitOptions={units.map((entry) => ({ value: entry.unit, label: entry.unit }))}
-          quantityFieldKey={`${targetKey}:actualTotal`}
-          onQuantityChange={setActualQuantity}
-          onUnitChange={setActualUnit}
-          className="inventory-reconciliation-total-field"
-        />
-        <div className={['inventory-reconciliation-suggestion', suggestion?.ok ? 'is-ready' : ''].filter(Boolean).join(' ')}>
-          <span>系统建议</span>
-          {!suggestion ? (
-            <p>填写实际总量后，系统会优先处理过期和较早到期的库存。</p>
-          ) : suggestion.ok ? (
-            <>
-              <strong>
-                建议处理 {suggestion.processedBatchIds.length} 批库存，保留 {suggestion.retainedBatchIds.length} 批库存
-              </strong>
-              <p>
-                当前库存 {formatQuantity(suggestion.recordedQuantityInDefaultUnit)} {primaryUnit}
-                {' → '}实际库存 {formatQuantity(suggestion.actualQuantityInDefaultUnit)} {primaryUnit}
-              </p>
-            </>
-          ) : (
-            <p className="inventory-maintenance-field-error">{suggestion.message}</p>
-          )}
-        </div>
-        <div className="inventory-reconciliation-editor-actions">
-          <ActionButton
-            tone="primary"
-            size="compact"
-            type="button"
-            disabled={!suggestion?.ok || props.busy}
-            onClick={() => {
-              if (!suggestion?.ok) return;
-              props.onSetIntent(suggestion.intent);
-              setMode('idle');
-            }}
-          >
-            接受建议
-          </ActionButton>
-          <ActionButton
-            tone="secondary"
-            size="compact"
-            type="button"
-            disabled={props.busy}
-            onClick={() => openManualEditor(suggestion?.ok ? suggestion.intent : null)}
-          >
-            手动调整库存
-          </ActionButton>
-          <ActionButton tone="tertiary" size="compact" type="button" onClick={() => setMode('idle')}>
-            返回
-          </ActionButton>
-          {props.intent ? (
-            <ActionButton tone="tertiary" size="compact" type="button" onClick={() => {
-              props.onClearIntent();
-              setMode('idle');
-            }}>
-              取消这项盘点
+        <div className="inventory-reconciliation-total-editor">
+          <div className="inventory-maintenance-field-head">
+            <span>家里实际还有多少？</span>
+            <p className="subtle">先确认总量，系统再建议如何调整库存。</p>
+          </div>
+          <QuantityUnitField
+            quantity={actualQuantity}
+            unit={actualUnit}
+            unitOptions={units.map((entry) => ({ value: entry.unit, label: entry.unit }))}
+            quantityFieldKey={`${targetKey}:actualTotal`}
+            onQuantityChange={setActualQuantity}
+            onUnitChange={setActualUnit}
+            className="inventory-reconciliation-total-field"
+          />
+          <div className={['inventory-reconciliation-suggestion', suggestion?.ok ? 'is-ready' : ''].filter(Boolean).join(' ')}>
+            <span>系统建议</span>
+            {!suggestion ? (
+              <p>填写实际总量后，系统会优先处理过期和较早到期的库存。</p>
+            ) : suggestion.ok ? (
+              <>
+                <strong>
+                  建议处理 {suggestion.processedBatchIds.length} 批库存，保留 {suggestion.retainedBatchIds.length} 批库存
+                </strong>
+                <p>
+                  当前库存 {formatQuantity(suggestion.recordedQuantityInDefaultUnit)} {primaryUnit}
+                  {' → '}实际库存 {formatQuantity(suggestion.actualQuantityInDefaultUnit)} {primaryUnit}
+                </p>
+              </>
+            ) : (
+              <p className="inventory-maintenance-field-error">{suggestion.message}</p>
+            )}
+          </div>
+          <div className="inventory-reconciliation-editor-actions">
+            <ActionButton
+              tone="soft"
+              size="compact"
+              type="button"
+              disabled={!suggestion?.ok || props.busy}
+              onClick={() => {
+                if (!suggestion?.ok) return;
+                props.onSetIntent(suggestion.intent);
+                setMode('idle');
+              }}
+            >
+              接受建议
             </ActionButton>
-          ) : null}
+            <ActionButton
+              tone="secondary"
+              size="compact"
+              type="button"
+              disabled={props.busy}
+              onClick={() => openManualEditor(suggestion?.ok ? suggestion.intent : null)}
+            >
+              手动调整库存
+            </ActionButton>
+            <ActionButton tone="tertiary" size="compact" type="button" onClick={() => setMode('idle')}>
+              返回
+            </ActionButton>
+            {props.intent ? (
+              <ActionButton tone="tertiary" size="compact" type="button" onClick={() => {
+                props.onClearIntent();
+                setMode('idle');
+              }}>
+                取消这项盘点
+              </ActionButton>
+            ) : null}
+          </div>
         </div>
       </div>
     );
@@ -597,34 +610,72 @@ function ExactGroupActions(props: {
     );
   }
 
+  const primaryStorageLocations = Array.from(
+    new Set(physicalBatches.map((batch) => batch.storage_location).filter(Boolean)),
+  );
+  const subCopy = allExpired
+    ? `${physicalBatches.length} 批库存全部过期${primaryStorageLocations.length ? ` · ${primaryStorageLocations.join(' / ')}` : ''}`
+    : expiredBatchCount > 0
+      ? `共 ${physicalBatches.length} 批 · 其中 ${expiredBatchCount} 批库存已过期${primaryStorageLocations.length ? ` · ${primaryStorageLocations.join(' / ')}` : ''}`
+      : `${physicalBatches.length} 批库存${primaryStorageLocations.length ? ` · ${primaryStorageLocations.join(' / ')}` : ''}`;
+
   return (
     <div className="inventory-reconciliation-group-actions">
-      <div
-        className={[
-          'inventory-reconciliation-overview',
-          hasExpiredBatches ? 'has-exception' : 'is-compact',
-        ].join(' ')}
-      >
-        <div className="inventory-reconciliation-compact-stat">
-          <span>库存总量</span>
-          <strong>{formatQuantity(recordedQuantity)} {primaryUnit}</strong>
+      <div className="inventory-reconciliation-card-top">
+        <div className="inventory-reconciliation-card-identity">
+          <div className="inventory-maintenance-item-title-row">
+            <strong>{props.headline.title}</strong>
+            <span
+              className={`inventory-maintenance-chip is-confirmation ${
+                allExpired
+                  ? 'is-danger'
+                  : expiredBatchCount > 0
+                    ? 'is-warning'
+                    : props.group.confirmation_status === 'current'
+                      ? 'is-current'
+                      : props.group.confirmation_status === 'stale'
+                        ? 'is-stale'
+                        : 'is-neutral'
+              }`}
+            >
+              {allExpired ? '全部过期' : expiredBatchCount > 0 ? '含过期' : props.headline.confirmationLabel}
+            </span>
+          </div>
+          <p
+            className={[
+              'inventory-reconciliation-card-sub',
+              allExpired ? 'is-danger' : expiredBatchCount > 0 ? 'is-warning' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            {subCopy}
+          </p>
         </div>
-        <div className="inventory-reconciliation-compact-stat">
-          <span>{hasExpiredBatches ? '可用库存' : '可用'}</span>
-          <strong>{formatQuantity(availableQuantity)} {primaryUnit}</strong>
+        <div
+          className={[
+            'inventory-reconciliation-overview',
+            hasExpiredBatches ? 'has-exception' : 'is-compact',
+          ].join(' ')}
+        >
+          <div className="inventory-reconciliation-metric-primary">
+            <span className="sr-only">库存总量</span>
+            <strong>
+              {formatQuantity(recordedQuantity)} {primaryUnit}
+            </strong>
+          </div>
+          <div className="inventory-reconciliation-metric-secondary">
+            <span>{hasExpiredBatches ? '可用库存' : '可用'}</span>
+            <strong className={availableQuantity === 0 ? 'is-zero' : ''}>
+              {formatQuantity(availableQuantity)} {primaryUnit}
+            </strong>
+          </div>
         </div>
-        <p>
-          {allExpired
-            ? `${physicalBatches.length} 批库存全部过期`
-            : expiredBatchCount > 0
-              ? `${expiredBatchCount} 批库存已过期`
-              : `${physicalBatches.length} 批库存`}
-        </p>
       </div>
       <div className="inventory-reconciliation-card-actions">
         <div className="inventory-reconciliation-primary-decisions">
           <ActionButton
-            tone="primary"
+            tone={allExpired ? 'danger-soft' : hasExpiredBatches ? 'warning-soft' : 'soft'}
             size="compact"
             type="button"
             disabled={props.busy}
@@ -658,7 +709,14 @@ function ExactGroupActions(props: {
             {allExpired ? '家里实际还有' : hasExpiredBatches ? '家里实际数量' : '实际数量不同'}
           </ActionButton>
         </div>
-        <ActionButton tone="tertiary" size="compact" type="button" disabled={props.busy} onClick={() => openManualEditor()}>
+        <ActionButton
+          tone="tertiary"
+          size="compact"
+          type="button"
+          className="inventory-reconciliation-details-btn"
+          disabled={props.busy}
+          onClick={() => openManualEditor()}
+        >
           库存详情（{physicalBatches.length}）
         </ActionButton>
       </div>
@@ -1110,6 +1168,7 @@ function PresenceGroupActions(props: {
 
 function FoodGroupActions(props: {
   group: Extract<InventoryReconciliationGroup, { kind: 'food' }>;
+  headline: ReturnType<typeof buildGroupHeadline>;
   intent: FoodSlotIntent | null;
   busy: boolean;
   fieldErrors: ReconciliationFieldError[];
@@ -1160,95 +1219,114 @@ function FoodGroupActions(props: {
           : `修正为 ${props.intent.stockQuantity} ${props.intent.stockUnit || props.group.stock_unit || '份'} · ${props.intent.storageLocation || '未填写存放位置'}`;
     return (
       <div className="inventory-reconciliation-selection-summary">
-        <div>
-          <span>已加入本次盘点</span>
-          <strong>{summary}</strong>
+        <div className="inventory-reconciliation-selection-left">
+          <span className="inventory-reconciliation-selection-check" aria-hidden="true">✓</span>
+          <div className="inventory-reconciliation-selection-copy">
+            <strong>{props.headline.title}</strong>
+            <span className="sr-only">已加入本次盘点</span>
+            <p>{summary}</p>
+          </div>
         </div>
-        <ActionButton tone="secondary" size="compact" type="button" onClick={() => setEditing(true)}>
-          修改
-        </ActionButton>
+        <div className="inventory-reconciliation-selection-actions">
+          <ActionButton tone="secondary" size="compact" type="button" onClick={() => setEditing(true)}>
+            修改
+          </ActionButton>
+          <ActionButton tone="tertiary" size="compact" type="button" onClick={props.onClearIntent}>
+            撤销
+          </ActionButton>
+        </div>
       </div>
     );
   }
 
   if (editing) {
     return (
-      <div className="inventory-reconciliation-food-editor">
-        <div className="inventory-maintenance-field-head">
-          <span>家里实际还有多少？</span>
-          <p className="subtle">按总量记录，不需要逐盒或逐袋拆分。</p>
-        </div>
-        <QuantityUnitField
-          quantity={quantity}
-          unit={unit}
-          unitOptions={[{ value: unit, label: unit }]}
-          quantityDisabled={props.busy}
-          quantityStep="0.1"
-          quantityFieldKey={`${targetKey}:stockQuantity`}
-          unitFieldKey={`${targetKey}:stockUnit`}
-          onQuantityChange={setQuantity}
-          onUnitChange={setUnit}
-          className="inventory-maintenance-quantity"
-        />
-        <div className="inventory-reconciliation-food-meta-fields">
-          <label className="inventory-maintenance-date-field">
-            <span>存放位置</span>
-            <DropdownSelect
-              ariaLabel="存放位置"
-              placeholder="选择存放位置"
-              value={storageLocation}
-              options={RECONCILIATION_STORAGE_OPTIONS}
-              triggerFieldKey={`${targetKey}:storageLocation`}
-              onChange={setStorageLocation}
-            />
-          </label>
-          <div className="inventory-maintenance-date-field">
-            <span>到期日（可选）</span>
-            <DatePickerField
-              ariaLabel="成品到期日"
-              allowClear
-              value={expiryDate}
-              disabled={props.busy}
-              triggerFieldKey={`${targetKey}:expiryDate`}
-              onChange={setExpiryDate}
-            />
+      <div className="inventory-reconciliation-group-actions">
+        <div className="inventory-reconciliation-card-top">
+          <div className="inventory-reconciliation-card-identity">
+            <div className="inventory-maintenance-item-title-row">
+              <strong>{props.headline.title}</strong>
+              <span className="inventory-maintenance-chip is-confirmation is-neutral">成品 · 调整总量</span>
+            </div>
           </div>
         </div>
-        {[qtyError, unitError, storageError]
-          .filter((error): error is ReconciliationFieldError => error !== null)
-          .map((error) => (
-            <p key={error.field} className="inventory-maintenance-field-error">{error.message}</p>
-          ))}
-        <div className="inventory-reconciliation-editor-actions">
-          <ActionButton
-            tone="primary"
-            size="compact"
-            type="button"
-            disabled={props.busy || !canConfirmActual}
-            onClick={() => {
-              props.onSetIntent(buildFoodSetStockIntent({
-                group: props.group,
-                stockQuantity: quantity,
-                stockUnit: unit,
-                expiryDate: expiryDate || null,
-                storageLocation,
-              }));
-              setEditing(false);
-            }}
-          >
-            确认实际库存
-          </ActionButton>
-          <ActionButton tone="secondary" size="compact" type="button" onClick={() => setEditing(false)}>
-            返回
-          </ActionButton>
-          {props.intent ? (
-            <ActionButton tone="tertiary" size="compact" type="button" onClick={() => {
-              props.onClearIntent();
-              setEditing(false);
-            }}>
-              取消这项盘点
+        <div className="inventory-reconciliation-food-editor">
+          <div className="inventory-maintenance-field-head">
+            <span>家里实际还有多少？</span>
+            <p className="subtle">按总量记录，不需要逐盒或逐袋拆分。</p>
+          </div>
+          <QuantityUnitField
+            quantity={quantity}
+            unit={unit}
+            unitOptions={[{ value: unit, label: unit }]}
+            quantityDisabled={props.busy}
+            quantityStep="0.1"
+            quantityFieldKey={`${targetKey}:stockQuantity`}
+            unitFieldKey={`${targetKey}:stockUnit`}
+            onQuantityChange={setQuantity}
+            onUnitChange={setUnit}
+            className="inventory-maintenance-quantity"
+          />
+          <div className="inventory-reconciliation-food-meta-fields">
+            <label className="inventory-maintenance-date-field">
+              <span>存放位置</span>
+              <DropdownSelect
+                ariaLabel="存放位置"
+                placeholder="选择存放位置"
+                value={storageLocation}
+                options={RECONCILIATION_STORAGE_OPTIONS}
+                triggerFieldKey={`${targetKey}:storageLocation`}
+                onChange={setStorageLocation}
+              />
+            </label>
+            <div className="inventory-maintenance-date-field">
+              <span>到期日（可选）</span>
+              <DatePickerField
+                ariaLabel="成品到期日"
+                allowClear
+                value={expiryDate}
+                disabled={props.busy}
+                triggerFieldKey={`${targetKey}:expiryDate`}
+                onChange={setExpiryDate}
+              />
+            </div>
+          </div>
+          {[qtyError, unitError, storageError]
+            .filter((error): error is ReconciliationFieldError => error !== null)
+            .map((error) => (
+              <p key={error.field} className="inventory-maintenance-field-error">{error.message}</p>
+            ))}
+          <div className="inventory-reconciliation-editor-actions">
+            <ActionButton
+              tone="soft"
+              size="compact"
+              type="button"
+              disabled={props.busy || !canConfirmActual}
+              onClick={() => {
+                props.onSetIntent(buildFoodSetStockIntent({
+                  group: props.group,
+                  stockQuantity: quantity,
+                  stockUnit: unit,
+                  expiryDate: expiryDate || null,
+                  storageLocation,
+                }));
+                setEditing(false);
+              }}
+            >
+              确认实际库存
             </ActionButton>
-          ) : null}
+            <ActionButton tone="secondary" size="compact" type="button" onClick={() => setEditing(false)}>
+              返回
+            </ActionButton>
+            {props.intent ? (
+              <ActionButton tone="tertiary" size="compact" type="button" onClick={() => {
+                props.onClearIntent();
+                setEditing(false);
+              }}>
+                取消这项盘点
+              </ActionButton>
+            ) : null}
+          </div>
         </div>
       </div>
     );
@@ -1256,36 +1334,54 @@ function FoodGroupActions(props: {
 
   return (
     <div className="inventory-reconciliation-group-actions">
-      <div className="inventory-reconciliation-food-question" role="note">
-        <span>按总量记录</span>
-        <strong>家里现在还有{props.group.food_name}吗？</strong>
-        <p>当前库存为 {props.group.stock_quantity} {props.group.stock_unit || '份'}，只需要确认家里的实际总量。</p>
+      <div className="inventory-reconciliation-card-top">
+        <div className="inventory-reconciliation-card-identity">
+          <div className="inventory-maintenance-item-title-row">
+            <strong>{props.headline.title}</strong>
+            <span className="inventory-maintenance-chip is-confirmation is-neutral">按总量记录</span>
+          </div>
+          <p className="inventory-reconciliation-card-sub">
+            家里现在还有{props.group.food_name}吗？{props.group.storage_location ? ` · ${props.group.storage_location}` : ''}
+          </p>
+        </div>
+        <div className="inventory-reconciliation-overview is-compact">
+          <div className="inventory-reconciliation-metric-primary">
+            <strong>
+              {props.group.stock_quantity} {props.group.stock_unit || '份'}
+            </strong>
+          </div>
+          <div className="inventory-reconciliation-metric-secondary">
+            <span>当前记录</span>
+          </div>
+        </div>
       </div>
-      <div className="inventory-reconciliation-primary-decisions">
-        <ActionButton
-          tone="primary"
-          size="compact"
-          type="button"
-          disabled={props.busy}
-          data-field-key={`${targetKey}:${props.group.stock_quantity > 0 ? 'confirm' : 'set_absent'}`}
-          onClick={() => props.onSetIntent(
-            props.group.stock_quantity > 0
-              ? buildFoodConfirmIntent(props.group)
-              : buildFoodSetAbsentIntent(props.group),
-          )}
-        >
-          {props.group.stock_quantity > 0 ? '数量没问题' : '确认家里没有'}
-        </ActionButton>
-        <ActionButton
-          tone="secondary"
-          size="compact"
-          type="button"
-          disabled={props.busy}
-          data-field-key={`${targetKey}:set_stock`}
-          onClick={() => setEditing(true)}
-        >
-          {props.group.stock_quantity > 0 ? '修正实际库存' : '家里实际有'}
-        </ActionButton>
+      <div className="inventory-reconciliation-card-actions">
+        <div className="inventory-reconciliation-primary-decisions">
+          <ActionButton
+            tone={props.group.stock_quantity > 0 ? 'soft' : 'danger-soft'}
+            size="compact"
+            type="button"
+            disabled={props.busy}
+            data-field-key={`${targetKey}:${props.group.stock_quantity > 0 ? 'confirm' : 'set_absent'}`}
+            onClick={() => props.onSetIntent(
+              props.group.stock_quantity > 0
+                ? buildFoodConfirmIntent(props.group)
+                : buildFoodSetAbsentIntent(props.group),
+            )}
+          >
+            {props.group.stock_quantity > 0 ? '数量没问题' : '确认家里没有'}
+          </ActionButton>
+          <ActionButton
+            tone="secondary"
+            size="compact"
+            type="button"
+            disabled={props.busy}
+            data-field-key={`${targetKey}:set_stock`}
+            onClick={() => setEditing(true)}
+          >
+            {props.group.stock_quantity > 0 ? '修正实际库存' : '家里实际有'}
+          </ActionButton>
+        </div>
       </div>
     </div>
   );
