@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import type { AiRunLLMExchangeResponse, AiRunTraceTreeResponse } from '../../api/types';
-import { AiRunDebugDrawer } from './AiRunDebugDrawer';
+import { AiRunDebugDrawer, type AiDebugReasoningEntry } from './AiRunDebugDrawer';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -121,7 +121,7 @@ const llmExchanges: AiRunLLMExchangeResponse = {
   ],
 };
 
-async function renderDrawer(props: { onClose?: () => void } = {}) {
+async function renderDrawer(props: { onClose?: () => void; reasoningEntries?: AiDebugReasoningEntry[] } = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -131,7 +131,12 @@ async function renderDrawer(props: { onClose?: () => void } = {}) {
     root = createRoot(container);
     root.render(
       <QueryClientProvider client={queryClient}>
-        <AiRunDebugDrawer runId="run-debug-1" open onClose={onClose} />
+        <AiRunDebugDrawer
+          runId="run-debug-1"
+          open
+          onClose={onClose}
+          reasoningEntries={props.reasoningEntries}
+        />
       </QueryClientProvider>,
     );
   });
@@ -262,5 +267,32 @@ describe('AiRunDebugDrawer', () => {
 
     expect(onClose).toHaveBeenCalledTimes(2);
     rendered.unmount();
+  });
+
+  it('archives raw reasoning entries inside a collapsible debug panel and hides them on 403 permission error', async () => {
+    vi.spyOn(api, 'getAiRunTraceTree').mockResolvedValue(traceTree);
+    vi.spyOn(api, 'getAiRunLlmExchanges').mockResolvedValue(llmExchanges);
+
+    const reasoningEntries: AiDebugReasoningEntry[] = [
+      { id: 'r-1', text: 'Let me check ingredient-e5ae6aa95966 first.', status: 'done', durationMs: 2400 },
+      { id: 'r-2', text: 'Now assembling draft payload.', status: 'done', durationMs: 1100 },
+    ];
+    const rendered = await renderDrawer({ reasoningEntries });
+
+    const panel = rendered.container.querySelector<HTMLDetailsElement>('.ai-debug-reasoning-panel');
+    expect(panel).not.toBeNull();
+    expect(panel?.querySelector('.ai-debug-reasoning-summary')?.textContent).toContain('模型原始思考（2 段 · 已思考 3.5 秒）');
+    expect(panel?.textContent).toContain('ingredient-e5ae6aa95966');
+    expect(panel?.textContent).toContain('第 1 段思考');
+    expect(panel?.textContent).toContain('第 2 段思考');
+    rendered.unmount();
+
+    // Non-owner 403 must NOT reveal archived reasoning entries.
+    const forbidden = Object.assign(new Error('Forbidden'), { status: 403, name: 'ApiError' });
+    vi.spyOn(api, 'getAiRunTraceTree').mockRejectedValue(forbidden);
+    const forbiddenRendered = await renderDrawer({ reasoningEntries });
+    expect(forbiddenRendered.container.querySelector('.ai-debug-reasoning-panel')).toBeNull();
+    expect(forbiddenRendered.container.textContent).not.toContain('ingredient-e5ae6aa95966');
+    forbiddenRendered.unmount();
   });
 });

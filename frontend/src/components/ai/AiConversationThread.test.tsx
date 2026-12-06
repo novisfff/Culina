@@ -1993,7 +1993,8 @@ describe('MessageBubble status strip and in-place retry', () => {
     expect(bodyText).toContain('已读取可用库存 11 项');
     expect(bodyText).not.toContain('已更新任务进度');
     expect(bodyText).not.toContain('已完成：已读取');
-    expect(rendered.container.querySelectorAll('.ai-process-reasoning-box .ai-message-markdown.is-compact ul li')).toHaveLength(2);
+    expect(rendered.container.querySelector('.ai-process-reasoning-box')).toBeNull();
+    expect(bodyText).not.toContain('库存情况明确了');
     rendered.unmount();
   });
 
@@ -2191,7 +2192,6 @@ describe('MessageBubble status strip and in-place retry', () => {
     await flushAsync();
     const phase1Steps = Array.from(phase1Block.querySelectorAll<HTMLElement>('.ai-process-body .ai-process-step'));
     expect(phase1Steps.map((step) => step.className)).toEqual([
-      expect.stringContaining('kind-reasoning'),
       expect.stringContaining('kind-tool'),
       expect.stringContaining('kind-narration'),
       expect.stringContaining('status-recovered-failure'),
@@ -2199,9 +2199,9 @@ describe('MessageBubble status strip and in-place retry', () => {
       expect.stringContaining('kind-narration'),
       expect.stringContaining('kind-draft'),
     ]);
-    expect(phase1Steps[2]?.textContent).toContain('家庭偏好里没有记录忌口');
-    expect(phase1Steps[3]?.querySelector('.ai-process-step-tag')?.textContent).toBe('已重试');
-    expect(phase1Steps[5]?.textContent).toContain('现在生成这份 5 天晚餐计划草稿');
+    expect(phase1Steps[1]?.textContent).toContain('家庭偏好里没有记录忌口');
+    expect(phase1Steps[2]?.querySelector('.ai-process-step-tag')?.textContent).toBe('已重试');
+    expect(phase1Steps[4]?.textContent).toContain('现在生成这份 5 天晚餐计划草稿');
 
     // Copying message text copies only visible main texts (excluding folded mid-workflow narrations).
     const writeText = vi.fn().mockResolvedValue(undefined);

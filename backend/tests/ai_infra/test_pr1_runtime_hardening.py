@@ -592,6 +592,27 @@ def test_unknown_skill_returns_allowed_skills_and_cook_page_prompt_omits_snapsho
         include_dynamic_injection_contract=False,
     )
     assert "kitchen.read_planning_snapshot" not in cook_prompt
+    assert "绝不向用户暴露任何内部 ID" in cook_prompt
+    assert "不要暴露菜谱 ID、计时器 ID、会话 ID 或内部工具名" in cook_prompt
+
+    main_prompt = build_orchestrator_system_prompt(
+        config=DEFAULT_ORCHESTRATOR_PROMPT,
+        context=ctx,
+        catalog_records=[],
+        injected_skill_records=[],
+        injected_skill_instruction_sections=[],
+        allowed_draft_types=[],
+        profile_state=MAIN_WORKSPACE_PROFILE.to_state(),
+    )
+    assert "绝不向用户暴露任何内部 ID" in main_prompt
+    assert "绝不向用户展示内部实体 ID、工具调用 ID、工具名、Skill key 或英文字段名" in main_prompt
+
+    tool_registry = build_workspace_tool_registry()
+    human_input_props = tool_registry.get("human.request_input").input_schema["properties"]
+    assert "不要暴露内部实体 ID" in human_input_props["question"]["description"]
+    assert "禁止暴露内部实体 ID" in human_input_props["options"]["items"]["properties"]["label"]["description"]
+    plan_step_props = tool_registry.get("plan.update").input_schema["properties"]["steps"]["items"]["properties"]
+    assert "不要暴露内部 ID" in plan_step_props["label"]["description"]
 
 
 def test_recommend_today_allows_more_than_3_evidence_items_in_schema() -> None:

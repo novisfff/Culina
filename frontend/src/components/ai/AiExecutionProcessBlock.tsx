@@ -319,6 +319,44 @@ function ProcessSummaryLeadIcon({
   );
 }
 
+export function resolveActiveReasoningLabel({
+  steps,
+  plan,
+}: {
+  steps: AiProcessStep[];
+  plan?: AiPlanProgress | null;
+}): string {
+  const activePlanStep = plan?.steps?.find((item) => item.status === 'in_progress' && item.label.trim());
+  if (activePlanStep) {
+    return `正在推进：${activePlanStep.label.trim()}`;
+  }
+  const activitySteps = steps.filter(
+    (step): step is Extract<AiProcessStep, { kind: 'activity' }> => step.kind === 'activity',
+  );
+  const completedNonSkillCount = activitySteps.filter(
+    (step) => step.activityKind !== 'skill' && step.event.status === 'completed',
+  ).length;
+  let latestSkillName = '';
+  for (let index = activitySteps.length - 1; index >= 0; index -= 1) {
+    if (activitySteps[index].activityKind === 'skill') {
+      const candidate = extractRunActivitySkillName(activitySteps[index].event);
+      if (candidate) {
+        latestSkillName = candidate;
+        break;
+      }
+    }
+  }
+  if (latestSkillName) {
+    return completedNonSkillCount > 0
+      ? `正在结合已查信息整理${latestSkillName}…`
+      : `正在处理${latestSkillName}…`;
+  }
+  if (completedNonSkillCount > 0) {
+    return '正在结合已查信息分析…';
+  }
+  return '正在思考…';
+}
+
 function computeTotalReasoningDurationMs(steps: AiProcessStep[]): number | null {
   let total = 0;
   let hasAny = false;
@@ -389,34 +427,40 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   const hasWaitingStep = waitingSteps.length > 0;
   const hasInterruptedStep = interruptedSteps.length > 0 || hasInterruptedReasoning;
   const hasAttentionStep = hasFailedStep || hasWaitingStep;
+  const activeReasoningLabel = resolveActiveReasoningLabel({ steps, plan });
+  const latestActiveReasoningKey = isMessageRunning
+    ? [...reasoningSteps].reverse().find((step) => step.status !== 'done')?.key ?? null
+    : null;
+  const visibleBodySteps = steps.filter((step) => {
+    if (step.kind !== 'reasoning') return true;
+    if (isMessageRunning) {
+      return step.key === latestActiveReasoningKey && (activitySteps.length > 0 || hasPlan);
+    }
+    return isMessageInterrupted && step.durationMs == null;
+  });
+  const canExpand = hasPlan || visibleBodySteps.length > 0;
+
   const isLive = hasActiveStep || (isMessageRunning && !hasFollowingContent);
-  const shouldAutoExpand = isLive || hasAttentionStep;
+  const shouldAutoExpand = canExpand && (isLive || hasAttentionStep);
 
   const [expanded, setExpanded] = useState<boolean>(shouldAutoExpand);
   const userToggledRef = useRef(false);
   const wasAutoExpandedRef = useRef(shouldAutoExpand);
-  const liveReasoningBodyRef = useRef<HTMLDivElement | null>(null);
   const contentId = useId();
 
   useEffect(() => {
+    if (!canExpand) {
+      setExpanded(false);
+      wasAutoExpandedRef.current = false;
+      return;
+    }
     if (shouldAutoExpand && !wasAutoExpandedRef.current && !userToggledRef.current) {
       setExpanded(true);
     } else if (!shouldAutoExpand && wasAutoExpandedRef.current && !userToggledRef.current) {
       setExpanded(false);
     }
     wasAutoExpandedRef.current = shouldAutoExpand;
-  }, [shouldAutoExpand]);
-
-  const liveReasoningText = isMessageRunning
-    ? reasoningSteps.find((step) => step.status !== 'done')?.text ?? ''
-    : '';
-
-  useEffect(() => {
-    if (!expanded || !liveReasoningText) return;
-    const node = liveReasoningBodyRef.current;
-    if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, [expanded, liveReasoningText]);
+  }, [canExpand, shouldAutoExpand]);
 
   if (steps.length === 0 && !hasPlan) return null;
 
@@ -436,7 +480,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   if (hasActiveStep) {
     const latestActive = activeSteps[activeSteps.length - 1];
     summaryTitle = latestActive.kind === 'reasoning'
-      ? '正在思考…'
+      ? activeReasoningLabel
       : latestActive.kind === 'activity'
         ? latestActive.label
         : '正在处理…';
@@ -501,40 +545,59 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
 
   return (
     <section
-      className={`ai-process-block${blockStateClass}${expanded ? ' is-expanded' : ''}`}
+      className={`ai-process-block${blockStateClass}${canExpand && expanded ? ' is-expanded' : ''}`}
       aria-label="AI 处理过程"
     >
-      <button
-        type="button"
-        className="ai-process-toggle"
-        aria-expanded={expanded}
-        aria-controls={contentId}
-        onClick={() => {
-          userToggledRef.current = true;
-          setExpanded((current) => !current);
-        }}
-      >
-        <span className="ai-process-toggle-lead">
-          <ProcessSummaryLeadIcon
-            hasActiveStep={hasActiveStep}
-            hasFailedStep={hasFailedStep}
-            hasWaitingStep={hasWaitingStep}
-            hasInterruptedStep={hasInterruptedStep}
-          />
-          <span className="ai-process-title" title={summaryTitle}>{summaryTitle}</span>
-        </span>
-        <span className="ai-process-toggle-tail">
-          {summaryMeta ? (
-            <span className={`ai-process-meta${isSummaryMetaRecovered ? ' is-recovered' : ''}`}>{summaryMeta}</span>
-          ) : null}
-          <span className="ai-process-chevron" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="m6 9 6 6 6-6" />
-            </svg>
+      {canExpand ? (
+        <button
+          type="button"
+          className="ai-process-toggle"
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          onClick={() => {
+            userToggledRef.current = true;
+            setExpanded((current) => !current);
+          }}
+        >
+          <span className="ai-process-toggle-lead">
+            <ProcessSummaryLeadIcon
+              hasActiveStep={hasActiveStep}
+              hasFailedStep={hasFailedStep}
+              hasWaitingStep={hasWaitingStep}
+              hasInterruptedStep={hasInterruptedStep}
+            />
+            <span className="ai-process-title" title={summaryTitle}>{summaryTitle}</span>
           </span>
-        </span>
-      </button>
-      {expanded ? (
+          <span className="ai-process-toggle-tail">
+            {summaryMeta ? (
+              <span className={`ai-process-meta${isSummaryMetaRecovered ? ' is-recovered' : ''}`}>{summaryMeta}</span>
+            ) : null}
+            <span className="ai-process-chevron" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </span>
+          </span>
+        </button>
+      ) : (
+        <div className="ai-process-toggle is-static" role={hasActiveStep ? 'status' : undefined}>
+          <span className="ai-process-toggle-lead">
+            <ProcessSummaryLeadIcon
+              hasActiveStep={hasActiveStep}
+              hasFailedStep={hasFailedStep}
+              hasWaitingStep={hasWaitingStep}
+              hasInterruptedStep={hasInterruptedStep}
+            />
+            <span className="ai-process-title" title={summaryTitle}>{summaryTitle}</span>
+          </span>
+          {summaryMeta ? (
+            <span className="ai-process-toggle-tail">
+              <span className={`ai-process-meta${isSummaryMetaRecovered ? ' is-recovered' : ''}`}>{summaryMeta}</span>
+            </span>
+          ) : null}
+        </div>
+      )}
+      {canExpand && expanded ? (
         <div id={contentId} className="ai-process-body">
           {hasPlan && plan && planBadge ? (
             <div className="ai-process-plan" aria-label={planTitle}>
@@ -564,10 +627,11 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
               </ol>
             </div>
           ) : null}
-          {steps.map((step) => {
+          {visibleBodySteps.map((step) => {
             if (step.kind === 'reasoning') {
               const isThinking = isMessageRunning && step.status !== 'done';
               const isStepInterrupted = !isThinking && isMessageInterrupted && step.durationMs == null;
+              const stepLabel = isThinking ? activeReasoningLabel : '思考已中断';
               return (
                 <div
                   key={step.key}
@@ -576,21 +640,9 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
                 >
                   <div className="ai-process-step-row">
                     <ProcessStepIcon step={step} isActive={isThinking} isInterrupted={isStepInterrupted} />
-                    <span className="ai-process-step-label">
-                      {isThinking
-                        ? '正在思考…'
-                        : isStepInterrupted
-                          ? '思考已中断'
-                          : formatReasoningDuration(step.durationMs)}
+                    <span className="ai-process-step-label" title={stepLabel}>
+                      {stepLabel}
                     </span>
-                  </div>
-                  <div
-                    ref={isThinking ? liveReasoningBodyRef : undefined}
-                    className={`ai-process-reasoning-box${isThinking ? ' is-live' : ''}`}
-                  >
-                    <Suspense fallback={<p className="ai-process-reasoning-text">{step.text}</p>}>
-                      <LazyAiMarkdownMessage text={step.text} isStreaming={isThinking} compact />
-                    </Suspense>
                   </div>
                 </div>
               );
