@@ -218,8 +218,9 @@ def test_ai_free_text_shopping_draft_executes_create_and_update_cleanly(
         )
         db.commit()
 
-        assert create_receipt.revert_adapter_key is None
-        assert create_receipt.revert_context is None
+        assert create_receipt.revert_adapter_key == "shopping_list.safe_write.v1"
+        assert create_receipt.revert_context is not None
+        assert create_receipt.revert_context["mode"] == "add"
         assert len(create_receipt.entity_ids) == 1
         created_id = create_receipt.entity_ids[0]
         created_item = db.get(ShoppingListItem, created_id)

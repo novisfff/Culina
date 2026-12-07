@@ -2137,11 +2137,11 @@ def participant_mentioned_in_message(
 
     if not allowed_clauses:
         return False
+    if _SOLO_PARTICIPANT_PATTERN.search(normalized_message):
+        return False
 
     if normalized_name and any(normalized_name in clause for clause in allowed_clauses):
         return True
-    if _SOLO_PARTICIPANT_PATTERN.search(normalized_message):
-        return False
     return any(_COLLECTIVE_PARTICIPANT_PATTERN.search(clause) for clause in allowed_clauses)
 
 
