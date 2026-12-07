@@ -1242,14 +1242,25 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             shop_open = ShoppingListItem(
                 id="shop-pr4-smoke-open",
                 family_id=self.family.id,
-                title="面包",
-                quantity=Decimal("1"),
-                unit="袋",
+                ingredient_id=egg.id,
+                title="鸡蛋",
+                quantity=Decimal("6"),
+                unit="个",
                 done=False,
                 created_by=self.user.id,
                 updated_by=self.user.id,
             )
-            db.add_all([egg, salt, dumpling, homemade, inv_egg, inv_expired, shop_done, shop_open])
+            shop_free_open = ShoppingListItem(
+                id="shop-pr4-smoke-free-open",
+                family_id=self.family.id,
+                title="保鲜膜",
+                quantity=Decimal("1"),
+                unit="卷",
+                done=False,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([egg, salt, dumpling, homemade, inv_egg, inv_expired, shop_done, shop_open, shop_free_open])
             db.commit()
 
             executor = self._make_executor(db)
@@ -1332,7 +1343,8 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             self.assertEqual(recipe_out["draft"]["payload"]["steps"][0]["text"], "鸡蛋洗净冷水下锅")
             self.assertEqual(recipe_out["draft"]["payload"]["steps"][0]["summary"], "")
 
-            # shopping.create_draft: set_done(done=False) allowed, set_done(done=True) rejected
+            # shopping.create_draft: set_done(done=False) allowed; catalog-bound set_done(done=True) rejected;
+            # pure free-text set_done(done=True) allowed.
             reopen_out = executor.call(
                 "shopping.create_draft",
                 {
@@ -1349,6 +1361,22 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                 },
             )
             self.assertIs(reopen_out["draft"]["operations"][0]["payload"]["done"], False)
+            free_complete_out = executor.call(
+                "shopping.create_draft",
+                {
+                    "draft": {
+                        "operations": [
+                            {
+                                "action": "set_done",
+                                "targetId": shop_free_open.id,
+                                "expectedRowVersion": int(shop_free_open.row_version),
+                                "payload": {"done": True},
+                            }
+                        ]
+                    }
+                },
+            )
+            self.assertIs(free_complete_out["draft"]["operations"][0]["payload"]["done"], True)
             with self.assertRaises(ToolExecutionError):
                 executor.call(
                     "shopping.create_draft",

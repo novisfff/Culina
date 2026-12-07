@@ -20,7 +20,7 @@ _DEFAULT_TITLES_BY_ADAPTER: dict[str, str] = {
     "meal_log.rating.v1": "餐食评分变更",
     "shopping_list.safe_write.v1": "购物清单变更",
     "meal_log.simple_create.v1": "新增餐食记录",
-    "meal_plan.simple_create.v1": "新增餐食计划",
+    "meal_plan.simple_create.v1": "餐食计划变更",
     "inventory.operation_ref.v1": "库存变更",
     "recipe_cook.v1": "完成做菜记录",
     "family_memory.v1": "家庭记忆变更",
@@ -116,7 +116,20 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
         items = payload.get("items") if isinstance(payload.get("items"), list) else None
         ops = payload.get("operations") if isinstance(payload.get("operations"), list) else None
         count = len(items) if items is not None else (len(ops) if ops is not None else 1)
-        return (f"购物清单变更（{count} 项）" if count > 1 else "购物清单变更"), (
+        mode = (
+            str(operation.revert_context_json.get("mode") or "")
+            if isinstance(operation.revert_context_json, dict)
+            else ""
+        )
+        mode_labels = {
+            "add": "加入购物清单",
+            "update": "调整购物清单",
+            "restore": "恢复待买项",
+            "complete": "划掉待买杂项",
+            "delete": "删除购物项",
+        }
+        base = mode_labels.get(mode, "购物清单变更")
+        return (f"{base}（{count} 项）" if count > 1 else base), (
             "自动执行" if operation.execution_mode == "policy_auto" else "手动确认"
         )
     if adapter_key == "meal_log.simple_create.v1":
@@ -126,11 +139,55 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
             preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
             return f"记录餐食：{preview}", ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
     if adapter_key == "meal_plan.simple_create.v1":
-        items = payload.get("items") if isinstance(payload.get("items"), list) else []
-        names = [str(item.get("foodName") or item.get("name") or "").strip() for item in items if isinstance(item, dict) and str(item.get("foodName") or item.get("name") or "").strip()]
+        items = payload.get("items") if isinstance(payload.get("items"), list) else None
+        ops = payload.get("operations") if isinstance(payload.get("operations"), list) else None
+        mode = (
+            str(operation.revert_context_json.get("mode") or "add")
+            if isinstance(operation.revert_context_json, dict)
+            else "add"
+        )
+        if items is not None:
+            names = [
+                str(item.get("title") or item.get("foodName") or item.get("name") or "").strip()
+                for item in items
+                if isinstance(item, dict)
+                and str(item.get("title") or item.get("foodName") or item.get("name") or "").strip()
+            ]
+            verb = "安排计划"
+        elif ops is not None:
+            names = []
+            for op in ops:
+                if not isinstance(op, dict):
+                    continue
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                before = op.get("before") if isinstance(op.get("before"), dict) else {}
+                name = str(
+                    op_payload.get("title")
+                    or before.get("title")
+                    or before.get("foodName")
+                    or op_payload.get("foodName")
+                    or ""
+                ).strip()
+                if name:
+                    names.append(name)
+            if mode == "set_status":
+                target_status = ""
+                if ops and isinstance(ops[0], dict) and isinstance(ops[0].get("payload"), dict):
+                    target_status = str(ops[0]["payload"].get("status") or "")
+                verb = "跳过计划" if target_status == "skipped" else "恢复计划"
+            else:
+                verb = {
+                    "add": "安排计划",
+                    "update": "调整计划",
+                    "delete": "移除计划",
+                }.get(mode, "调整计划")
+        else:
+            names = []
+            verb = "餐食计划变更"
         if names:
             preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
-            return f"安排计划：{preview}", ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
+            return f"{verb}：{preview}", ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
+        return verb, ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
     if adapter_key == "recipe_cook.v1":
         recipe_name = str(payload.get("recipeName") or "").strip()
         return (f"完成做菜：{recipe_name}" if recipe_name else default_title), "手动确认"

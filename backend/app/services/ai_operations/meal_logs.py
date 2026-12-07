@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import ActivityAction, MealType, MembershipStatus
 from app.core.utils import utcnow
-from app.models.domain import Food, MealLog, MealLogFood, Membership
+from app.models.domain import Food, FoodPlanItem, MealLog, MealLogFood, Membership
 from app.repos.media import build_media_map, get_meal_log_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_logs import CreateMealLogRequest, MealLogFoodRatingIn, UpdateMealCompositionRequest
 from app.schemas.meal_recording import RecordMealRequest
@@ -48,7 +49,7 @@ from app.services.meal_log_writes import (
     canonicalize_meal_rating,
     create_meal_log_with_entries,
 )
-from app.services.meal_recording import record_meal
+from app.services.meal_recording import MealRecordValidationError, record_meal
 from app.services.media import bind_media_assets, replace_media_assets
 from app.services.serializers import serialize_meal_log
 from app.services.ai_operations.registry_types import DraftExecuteContext
@@ -140,6 +141,19 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
     payload = context.payload
     foods = payload.get("foods")
     participant_ids = _validated_simple_meal_participants(payload.get("participantUserIds"))
+    raw_plan_item_id = payload.get("planItemId")
+    raw_plan_version = payload.get("expectedPlanItemRowVersion")
+    if raw_plan_item_id is None:
+        plan_fields_valid = raw_plan_version is None
+        plan_item_id: str | None = None
+    else:
+        plan_item_id = raw_plan_item_id.strip() if isinstance(raw_plan_item_id, str) else ""
+        plan_fields_valid = (
+            bool(plan_item_id)
+            and raw_plan_item_id == plan_item_id
+            and type(raw_plan_version) is int
+            and raw_plan_version >= 1
+        )
     if (
         context.committed_at is None
         or context.revertible_until is None
@@ -148,12 +162,15 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
         or payload.get("schemaVersion") != "meal_log.v1"
         or participant_ids is None
         or payload.get("mediaIds") != []
-        or payload.get("planItemId") is not None
-        or payload.get("expectedPlanItemRowVersion") is not None
+        or not plan_fields_valid
         or not isinstance(foods, list)
         or not foods
         or len(foods) > AUTO_EXECUTION_CATALOG["meal_log.simple_create"].limits["foods"]
     ):
+        return False
+    try:
+        meal_date = date.fromisoformat(str(payload.get("date")))
+    except (TypeError, ValueError):
         return False
     active_participant_ids = set(
         context.db.scalars(
@@ -201,6 +218,27 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
     )
     if not references_match:
         return False
+    if plan_item_id is not None:
+        plan_item = context.db.scalar(
+            select(FoodPlanItem).where(
+                FoodPlanItem.family_id == context.family_id,
+                FoodPlanItem.id == plan_item_id,
+            )
+        )
+        if (
+            plan_item is None
+            or plan_item.status != "planned"
+            or plan_item.meal_log_id is not None
+            or plan_item.plan_date != meal_date
+            or (
+                plan_item.meal_type.value
+                if hasattr(plan_item.meal_type, "value")
+                else str(plan_item.meal_type)
+            )
+            != str(payload.get("mealType") or "")
+            or plan_item.food_id not in food_ids
+        ):
+            return False
     try:
         _simple_meal_record_request(context)
     except ValidationError:
@@ -230,6 +268,14 @@ def _simple_meal_record_request(context: DraftExecuteContext) -> RecordMealReque
     }
     if participant_ids is not None and participant_ids != [context.user_id]:
         request_data["participant_user_ids"] = participant_ids
+    plan_item_id = payload.get("planItemId")
+    if isinstance(plan_item_id, str) and plan_item_id.strip():
+        request_data["plan_item_completions"] = [
+            {
+                "food_plan_item_id": plan_item_id.strip(),
+                "expected_food_plan_item_row_version": int(payload["expectedPlanItemRowVersion"]),
+            }
+        ]
     return RecordMealRequest.model_validate(request_data)
 
 
@@ -237,15 +283,24 @@ def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionR
     assert context.committed_at is not None
     assert context.revertible_until is not None
     request = _simple_meal_record_request(context)
-    response = record_meal(
-        context.db,
-        family_id=context.family_id,
-        actor_user_id=context.user_id,
-        request=request,
-        now=context.committed_at,
-        revertible_until=context.revertible_until,
-        emit_highlight=False,
-    )
+    try:
+        response = record_meal(
+            context.db,
+            family_id=context.family_id,
+            actor_user_id=context.user_id,
+            request=request,
+            now=context.committed_at,
+            revertible_until=context.revertible_until,
+            emit_highlight=False,
+        )
+    except FoodPlanConflict as exc:
+        if exc.code == "food_plan_item_not_found":
+            raise AIConflictError("关联计划项不存在或已被删除") from exc
+        raise AIConflictError(str(exc.message or exc)) from exc
+    except MealRecordValidationError as exc:
+        if exc.code == "food_archived":
+            raise AIConflictError(exc.message) from exc
+        raise ValueError(exc.message) from exc
     rated_food_ids = sorted(
         {
             entry.food_id
@@ -264,19 +319,27 @@ def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionR
         )
         is not None
     )
+    completed_plan_item_ids = sorted(
+        {str(item_id).strip() for item_id in (response.completed_plan_item_ids or []) if str(item_id).strip()}
+    )
+    scopes: list[AICacheScope] = ["meal_log"]
+    if affects_recipe:
+        scopes.append("recipe")
+    if completed_plan_item_ids:
+        scopes.append("meal_plan")
+    scopes.append("ai_conversation")
+    revert_context: dict[str, Any] = {
+        "schema_version": 1,
+        "meal_log_record_operation_id": response.operation.id,
+    }
+    if completed_plan_item_ids:
+        revert_context["completed_plan_item_ids"] = completed_plan_item_ids
     return DraftExecutionReceipt(
         business_entity=response.meal_log.model_dump(mode="json"),
         entity_ids=(response.meal_log.id,),
-        cache_scopes=(
-            ("meal_log", "recipe", "ai_conversation")
-            if affects_recipe
-            else ("meal_log", "ai_conversation")
-        ),
+        cache_scopes=tuple(scopes),
         revert_adapter_key="meal_log.simple_create.v1",
-        revert_context={
-            "schema_version": 1,
-            "meal_log_record_operation_id": response.operation.id,
-        },
+        revert_context=revert_context,
     )
 
 

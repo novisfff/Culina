@@ -13,18 +13,18 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 
 ## 不适用范围
 
-- 普通购物清单草稿 `shopping_list` 处理 create、update、delete 和 `set_done(done=false)` 恢复待买。
-- 任何新的 `set_done(done=true)`、部分采购、仅完成不入库、批量采购或小票入库都由 `inventory_analysis` 通过 `inventory_intake` 处理；不得用普通购物草稿绕过一体化审批。
+- 普通购物清单草稿 `shopping_list` 处理 create、update、delete、`set_done(done=false)` 恢复待买，以及仅限**纯自由文本杂项（未绑定食材/食物）**的 `set_done(done=true)` 划掉已完成。
+- 任何绑定了真实食材或成品食物的 `set_done(done=true)`、部分采购、批量采购或小票入库都由 `inventory_analysis` 通过 `inventory_intake` 处理；不得用普通购物草稿绕过一体化审批。
 - 已有库存批次的独立入库、消耗和销毁交给 `inventory_analysis`；Ingredient/Food 建档交给对应 profile Skill；餐食计划交给 `meal_plan`。
 - 食材与可采购成品优先绑定当前家庭真实 Ingredient 或 `readyMade`、`instant`、`packaged` Food；不得把外卖、堂食或自制 Food 当作可采购成品，也不得同时传 `ingredientId` 与 `foodId`。
-- 对于厨房消耗品、一次性日用杂项或用户明确只需直接记进购物清单、无需建档的项目（如“买卷保鲜膜”“买瓶洗洁精”），允许省略 `ingredientId` 与 `foodId` 生成自由文本待买项（`free_text`）；自由文本待买项始终走人工确认，不进入免确认自动执行。
+- 对于厨房消耗品、一次性日用杂项或用户明确只需直接记进购物清单、无需建档的项目（如“买卷保鲜膜”“买瓶洗洁精”），允许省略 `ingredientId` 与 `foodId` 生成自由文本待买项（`free_text`）；先经 `catalog.resolve(kind="purchasable")` 确认当前家庭库中缺失后，在满足自动执行策略时可走免确认与 1 小时撤销。
 
 ## 工作模式
 
 - `query`：调用 `shopping.read`；默认 `status=pending`，查询已完成项目使用 `status=completed`，同时查看两类时使用 `status=all`。
 - `create`：先用 `catalog.resolve(kind="purchasable", names=[...])` 解析采购对象，再读取待买项和库存并去重。“低库存”“需要补货”“把库存不足的加入清单”必须调用 `inventory.read(view="low_stock")`，因为它包含少量剩余和已经归零但配置了阈值的食材。
-- `update/delete/restore`：先读取真实购物项（支持 `shopping.read(ids=[...])`），草稿携带 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`）。恢复待买按名称调用 `shopping.read(status="completed")`，再生成 `set_done(done=false)`。
-- `shopping.create_draft` 不得生成 `set_done(done=true)`；Tool 会拒绝并要求改由 `inventory_analysis` 处理。
+- `update/delete/restore`：先读取真实购物项（支持 `shopping.read(ids=[...])`），草稿携带 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`）。恢复待买按名称调用 `shopping.read(status="completed")`，再生成 `set_done(done=false)`；纯自由文本杂项划掉已完成可生成 `set_done(done=true)`。
+- `shopping.create_draft` 严禁对绑定了 `ingredientId` 或 `foodId` 的目录项生成 `set_done(done=true)`；Tool 会拒绝并要求改由 `inventory_analysis` 处理。
 - `quantityMode` 只能是 `track_quantity` 或 `not_track_quantity`。presence-only 采购不硬填精确数量。
 
 ### 采购完成与入库

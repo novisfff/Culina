@@ -87,6 +87,7 @@ class CriticalEvidenceRequirement:
         "entity_id",
         "missing_purchasable",
         "boolean_direction",
+        "plan_status",
         "rating",
         "quantity",
         "unit",

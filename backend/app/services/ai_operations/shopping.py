@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.services.ai_contracts.errors import AIConflictError
-from app.core.enums import IngredientQuantityTrackingMode
-from app.models.domain import ShoppingListItem
+from app.core.enums import IngredientQuantityTrackingMode, InventoryOperationEntityType
+from app.models.domain import InventoryOperation, InventoryOperationLine, ShoppingListItem
 from app.schemas.shopping import CreateShoppingListItemRequest, UpdateShoppingListItemRequest
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
@@ -74,6 +74,11 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         if in_changeset
         else AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits["update_items"]
     )
+    max_delete = (
+        100
+        if in_changeset
+        else AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits["delete_items"]
+    )
     if payload.get("schemaVersion") == "shopping_list.v1":
         items = payload.get("items")
         if (
@@ -132,7 +137,7 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
             and isinstance(operation.get("before"), dict)
             and isinstance(operation.get("payload"), dict)
             and set(operation["payload"]) == {"done", "reason"}
-            and operation["payload"].get("done") is False
+            and isinstance(operation["payload"].get("done"), bool)
             and operation["payload"].get("reason") == ""
             for operation in operations
         )
@@ -140,7 +145,26 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         and len({str(operation.get("targetId") or "") for operation in operations})
         == len(operations)
     ):
-        return "restore"
+        done_flags = {bool(operation["payload"]["done"]) for operation in operations}
+        if done_flags == {False}:
+            return "restore"
+        if done_flags == {True}:
+            return "complete"
+    if (
+        actions == {"delete"}
+        and 1 <= len(operations) <= max_delete
+        and all(
+            set(operation) == _SHOPPING_MUTATION_OPERATION_FIELDS
+            and isinstance(operation.get("before"), dict)
+            and isinstance(operation.get("payload"), dict)
+            and set(operation["payload"]) == {"reason"}
+            and isinstance(operation["payload"].get("reason"), str)
+            for operation in operations
+        )
+        and len({str(operation.get("targetId") or "") for operation in operations})
+        == len(operations)
+    ):
+        return "delete"
     return None
 
 
@@ -339,6 +363,25 @@ def _apply_shopping_item_operations(
         if locked_targets is not None
         else {}
     )
+    referenced_delete_ids: set[str] = set()
+    if eligible_mode == "delete" and mutation_target_ids:
+        referenced_delete_ids = {
+            str(entity_id)
+            for entity_id in db.scalars(
+                select(InventoryOperationLine.entity_id)
+                .join(
+                    InventoryOperation,
+                    InventoryOperation.id == InventoryOperationLine.operation_id,
+                )
+                .where(
+                    InventoryOperation.family_id == family_id,
+                    InventoryOperationLine.entity_type
+                    == InventoryOperationEntityType.SHOPPING_LIST_ITEM,
+                    InventoryOperationLine.entity_id.in_(mutation_target_ids),
+                )
+            )
+            if entity_id
+        }
     deleted_target_ids: set[str] = set()
 
     for operation in operations:
@@ -409,13 +452,26 @@ def _apply_shopping_item_operations(
                 )
 
         if action == "delete":
+            delete_before_snapshot: dict[str, Any] | None = None
+
+            def _check_before_delete(row: ShoppingListItem) -> None:
+                nonlocal delete_before_snapshot
+                _check_row_version(row)
+                if (
+                    eligible_mode == "delete"
+                    and not row.done
+                    and not (row.ingredient_id and row.food_id)
+                    and row.id not in referenced_delete_ids
+                ):
+                    delete_before_snapshot = _shopping_delete_snapshot(row)
+
             try:
                 snapshot = delete_shopping_item_record(
                     db,
                     family_id=family_id,
                     user_id=user_id,
                     item_id=target_id,
-                    before_delete_check=_check_row_version,
+                    before_delete_check=_check_before_delete,
                     locked_targets=locked_targets,
                     activity_summary=lambda row: f"AI 删除购物项 {row.title}",
                 )
@@ -427,6 +483,19 @@ def _apply_shopping_item_operations(
                 raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
             except StaleDataError as exc:
                 raise AIConflictError("购物项已被其他修改更新，请刷新后重试") from exc
+            if eligible_mode == "delete":
+                if delete_before_snapshot is not None:
+                    captured_items.append(
+                        {
+                            "shopping_item_id": target_id,
+                            "before": delete_before_snapshot,
+                            "after": None,
+                            "after_row_version": 0,
+                        }
+                    )
+                else:
+                    eligible_mode = None
+                    captured_items.clear()
             deleted_target_ids.add(target_id)
             results.append({"operationId": operation.get("operationId"), "action": "delete", "item": snapshot})
             entity_ids.append(target_id)
@@ -477,12 +546,26 @@ def _apply_shopping_item_operations(
             if eligible_mode == "restore":
                 if (
                     not resynced_fields
-                    and bool(item.ingredient_id) != bool(item.food_id)
+                    and not (item.ingredient_id and item.food_id)
                     and before_done
                     and not done
                 ):
                     captured_items.append(
                         _shopping_revert_item(item, before={"done": True}, mode="restore")
+                    )
+                else:
+                    eligible_mode = None
+                    captured_items.clear()
+            elif eligible_mode == "complete":
+                if (
+                    not resynced_fields
+                    and item.ingredient_id is None
+                    and item.food_id is None
+                    and not before_done
+                    and done
+                ):
+                    captured_items.append(
+                        _shopping_revert_item(item, before={"done": False}, mode="complete")
                     )
                 else:
                     eligible_mode = None
@@ -688,6 +771,26 @@ def _shopping_safe_values(item: ShoppingListItem) -> dict[str, Any]:
     }
 
 
+def _shopping_delete_snapshot(item: ShoppingListItem) -> dict[str, Any]:
+    return {
+        "ingredient_id": item.ingredient_id,
+        "food_id": item.food_id,
+        "title": item.title,
+        "quantity": str(Decimal(str(item.quantity))),
+        "unit": item.unit,
+        "quantity_mode": (
+            item.quantity_mode.value
+            if hasattr(item.quantity_mode, "value")
+            else str(item.quantity_mode)
+        ),
+        "display_label": item.display_label,
+        "reason": item.reason,
+        "done": bool(item.done),
+        "created_by": item.created_by,
+        "created_at": item.created_at.isoformat() if item.created_at is not None else None,
+    }
+
+
 def _shopping_revert_item(
     item: ShoppingListItem,
     *,
@@ -696,6 +799,8 @@ def _shopping_revert_item(
 ) -> dict[str, Any]:
     if mode == "restore":
         after: dict[str, Any] = {"done": False}
+    elif mode == "complete":
+        after = {"done": True}
     else:
         after = _shopping_safe_values(item)
         if mode == "add":

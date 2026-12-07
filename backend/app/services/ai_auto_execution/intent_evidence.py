@@ -61,6 +61,13 @@ _PARTICIPANT_POST_NEGATION_PATTERN = re.compile(
     r"^\s*(?:今天|昨天|前天|早上|中午|晚上|刚才|这顿|这餐|这次)?\s*"
     r"(?:不|别|没|不用|无需|不必|不在家|出差|缺席|没来|没吃)"
 )
+_PLAN_LINK_EXCLUSION_PATTERN = re.compile(
+    r"(?:不是|不算|不按|别按|不要按|别消|不要消|不用消|别改|不要改|不用改|不影响|不关联|不要关联|别关联|额外吃|另外吃)"
+    r".{0,8}(?:计划|菜单)|(?:不是|不算|非)(?:按)?计划"
+)
+_SHOPPING_COMPLETE_STOCKING_GUARD_PATTERN = re.compile(
+    r"入库|登记库存|加到库存|放进库存|进库存|放进冰箱|保质期|过期|临期|到期"
+)
 _NEGATIVE_FAVORITE_PATTERNS = (
     r"(?:取消|不要|别|不再|不)\s*收藏",
     r"移出收藏",
@@ -159,7 +166,8 @@ _ACTION_STATE_DESCRIPTION_PATTERN = re.compile(
 )
 _COMPLETED_ACTION_DESCRIPTION_PATTERN = re.compile(
     r"^(?:(?:收藏|取消收藏|买|购买|记录|记下|安排|制定|修改|调整|恢复|"
-    r"取消完成|重新加入)|给.{0,24}打|(?:取消|清除|删除|去掉).{0,12}(?:评分|打分)|"
+    r"取消完成|重新加入|划掉|勾掉|勾选|标记完成|设为完成|删除|删掉|移除|移出|去掉|跳过|略过|挪到|换到|换成|取消计划)|"
+    r"给.{0,24}打|(?:取消|清除|删除|去掉).{0,12}(?:评分|打分)|"
     r"(?:评分|打分).{0,8}(?:清空|取消|删除))"
     r".{0,32}(?:了|过|着)(?:吧|啊|呀)?$"
 )
@@ -176,8 +184,10 @@ _COMPLETED_ACTION_IN_CLAUSE_PATTERN = re.compile(
     r"(?:记录了|记下了|记过了|记下来了|记录下来了|(?:记一笔|记一下|记录一下|记下来|记录下来)\s*(?:了|过))|"
     r"(?:安排了|安排过|制定了|制定过)|"
     r"(?:安排|制定)[^，,。；;！!]{1,24}(?:了|过)(?:吧|啊|呀)?$|"
-    r"(?:修改了|修改过|调整了|调整过|改成了|改为了|调成了|调为了|恢复了|恢复过|取消完成了|重新加入了)|"
-    r"(?:修改|调整|改成|改为|调成|调为|恢复)[^，,。；;！!]{1,16}(?:了|过)(?:吧|啊|呀)?$|"
+    r"(?:修改了|修改过|调整了|调整过|改成了|改为了|调成了|调为了|恢复了|恢复过|取消完成了|重新加入了|"
+    r"划掉了|勾掉了|勾选了|标记完成了|标记为完成了|标为完成了|标成完成了|标记为已买了|标为已买了|设为完成了|"
+    r"删掉了|删除了|移除了|移出了|去掉了|跳过了|略过了|挪到了|换到了|换成了|取消了)|"
+    r"(?:修改|调整|改成|改为|调成|调为|恢复|划掉|勾掉|勾选|删除|删掉|移除|移出|去掉|跳过|略过|挪到|换到|换成|取消)[^，,。；;！!]{1,16}(?:了|过)(?:吧|啊|呀)?$|"
     r"(?:打|评为|评分(?:为)?|评)\s*[0-5](?:\.[0-9]+)?\s*分\s*(?:了|过)|"
     r"(?:打了|评了|评分了|评为了)\s*[0-5](?:\.[0-9]+)?\s*分|"
     r"(?:取消|清除|删除|去掉).{0,12}(?:评分|打分).{0,4}(?:了|过)|"
@@ -352,6 +362,28 @@ def validate_intent_evidence(
                 ):
                     _append_reason(reason_codes, "source_value_unverifiable")
                     continue
+            if (
+                requirement.matcher_key == "entity_id"
+                and requirement.field == "planItemId"
+                and _PLAN_LINK_EXCLUSION_PATTERN.search(message)
+            ):
+                _append_reason(reason_codes, "source_value_unverifiable")
+                continue
+            if (
+                requirement.matcher_key == "entity_id"
+                and requirement.field.endswith(".targetId")
+                and trusted.kind == "tool_result"
+                and not _target_id_grounded_in_message(
+                    field=requirement.field,
+                    entity_id=str(canonical),
+                    trusted=trusted,
+                    message=message,
+                    family_id=family_id,
+                    requirements=requirements,
+                )
+            ):
+                _append_reason(reason_codes, "source_value_unverifiable")
+                continue
             verified = True
 
         if verified:
@@ -710,7 +742,7 @@ def _canonical_from_resolution_source(
         if trusted.kind == "conversation_artifact":
             return facts.get(field, _UNVERIFIABLE)
         return entity_id
-    if matcher_key in {"explicit_action", "missing_purchasable"}:
+    if matcher_key in {"explicit_action", "missing_purchasable", "plan_status"}:
         return _UNVERIFIABLE
     if field in facts:
         return facts[field]
@@ -783,7 +815,22 @@ def _canonical_from_quote(
             return _UNVERIFIABLE
         polarity = _command_polarity(
             current_message or quote,
-            positive_patterns=(r"收藏", r"设为完成", r"标记完成", r"开启"),
+            positive_patterns=(
+                r"收藏",
+                r"设为完成",
+                r"设为已完成",
+                r"标记完成",
+                r"标记为?已完成",
+                r"标为?已完成",
+                r"标成已完成",
+                r"标记为?已买",
+                r"标为?已买",
+                r"标成已买",
+                r"划掉",
+                r"勾掉",
+                r"勾选",
+                r"开启",
+            ),
             negative_patterns=(
                 *_NEGATIVE_FAVORITE_PATTERNS,
                 r"取消完成",
@@ -798,6 +845,31 @@ def _canonical_from_quote(
             return False
         if polarity == "positive":
             return True
+        return _UNVERIFIABLE
+    if matcher_key == "plan_status":
+        if _ACTION_GLOBAL_CANCEL_PATTERN.search(current_message):
+            return _UNVERIFIABLE
+        polarity = _command_polarity(
+            current_message or quote,
+            positive_patterns=(
+                r"恢复(?:菜单|餐食)?计划",
+                r"恢复待做",
+                r"改回(?:待做|计划中?)",
+                r"设为(?:待做|计划中?)",
+                r"重新(?:启用|恢复|开启)(?:菜单|餐食)?计划",
+            ),
+            negative_patterns=(
+                r"跳过",
+                r"略过",
+                r"设为已?跳过",
+                r"标记为?已?跳过",
+                r"标为?已?跳过",
+            ),
+        )
+        if polarity == "positive":
+            return "planned"
+        if polarity == "negative":
+            return "skipped"
         return _UNVERIFIABLE
     if matcher_key == "rating":
         if expected_value is None:
@@ -1350,6 +1422,86 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
         (r"恢复", r"取消完成", r"重新加入", r"设为未完成"),
         (),
     ),
+    "set_done:true": (
+        (
+            r"(?:划掉|勾掉|勾选|标记为?已完成|标为?已完成|标成已完成|标记为?已买|标为?已买|标成已买|设为完成|设为已完成|标记完成)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:划掉|勾掉|勾选|标记为?已完成|标为?已完成|标成已完成|标记为?已买|标为?已买|标成已买|设为完成|设为已完成|标记完成)",
+            r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:划掉|勾掉|勾选|标记为?已完成|标为?已完成|标成已完成|标记为?已买|标为?已买|标成已买|设为完成|设为已完成|标记完成)",
+        ),
+        (
+            r"划掉",
+            r"勾掉",
+            r"勾选",
+            r"标记为?已完成",
+            r"标为?已完成",
+            r"标成已完成",
+            r"标记为?已买",
+            r"标为?已买",
+            r"标成已买",
+            r"设为完成",
+            r"设为已完成",
+            r"标记完成",
+        ),
+        (
+            r"取消完成",
+            r"恢复待买",
+            r"恢复未完成",
+            r"设为未完成",
+        ),
+    ),
+    "shopping_list.delete": (
+        (
+            r"(?:删除|删掉|移除|移出|去掉)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:删除|删掉|移除|移出|去掉)",
+            r"[^\s，,。；;:：！!想没不]{1,24}\s*(?:从(?:购物|待买)?清单(?:里|中)?)?(?:删除|删掉|移除|移出|去掉)",
+        ),
+        (r"删除", r"删掉", r"移除", r"移出", r"去掉"),
+        (r"(?:恢复|保留|别删|不要删|不用删)",),
+    ),
+    "meal_plan.update": (
+        (
+            r"(?:修改|调整|改到|挪到|调到|换到|换成|改成|改为)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:修改|调整|改到|挪到|调到|换到|换成|改成|改为)",
+            r"[^\s，,。；;:：！!想没不]{1,24}\s*(?:改到|挪到|调到|换到|换成|改成|改为|修改为|修改成|调整为|调整成)",
+        ),
+        (r"修改", r"调整", r"改到", r"挪到", r"调到", r"换到", r"换成", r"改成", r"改为"),
+        (r"(?:取消|撤销)(?:修改|调整)",),
+    ),
+    "meal_plan.set_status:skipped": (
+        (
+            r"(?:跳过|略过|设为已?跳过|标记为?已?跳过|标为?已?跳过)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:跳过|略过|设为已?跳过|标记为?已?跳过|标为?已?跳过)",
+            r"[^\s，,。；;:：！!想没不]{1,24}\s*(?:跳过|略过|设为已?跳过|标记为?已?跳过|标为?已?跳过)",
+        ),
+        (r"跳过", r"略过", r"设为已?跳过", r"标记为?已?跳过", r"标为?已?跳过"),
+        (r"恢复(?:菜单|餐食)?计划", r"恢复待做", r"改回(?:待做|计划中?)"),
+    ),
+    "meal_plan.set_status:planned": (
+        (
+            r"(?:恢复(?:菜单|餐食)?计划|恢复待做|改回(?:待做|计划中?)|设为(?:待做|计划中?)|重新(?:启用|恢复|开启)(?:菜单|餐食)?计划)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:恢复(?:菜单|餐食)?计划|恢复待做|改回(?:待做|计划中?)|设为(?:待做|计划中?)|重新(?:启用|恢复|开启))",
+            r"[^\s，,。；;:：！!想没不]{1,24}\s*(?:恢复(?:菜单|餐食)?计划|恢复待做|改回(?:待做|计划中?)|设为(?:待做|计划中?))",
+        ),
+        (
+            r"恢复(?:菜单|餐食)?计划",
+            r"恢复待做",
+            r"改回(?:待做|计划中?)",
+            r"设为(?:待做|计划中?)",
+            r"重新(?:启用|恢复|开启)(?:菜单|餐食)?计划",
+        ),
+        (r"跳过", r"略过"),
+    ),
+    "meal_plan.delete": (
+        (
+            r"(?:删除|删掉|移除|移出|去掉)",
+            r"取消[^，,。；;:：！!\r\n]{0,20}(?:餐食|菜单)?计划",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:删除|删掉|移除|移出|去掉|取消)",
+            r"[^\s，,。；;:：！!想没不]{1,24}\s*(?:从(?:菜单|餐食)?计划(?:里|中)?)?(?:删除|删掉|移除|移出|去掉)",
+            r"[^\s，,。；;:：！!想没不]{1,24}(?:餐食|菜单)?计划\s*取消",
+        ),
+        (r"删除", r"删掉", r"移除", r"移出", r"去掉", r"取消"),
+        (r"(?:恢复|保留|别删|不要删|不用删)",),
+    ),
 }
 _POSITIVE_ACTION_SPECS["create"] = _POSITIVE_ACTION_SPECS["shopping_list.create"]
 _POSITIVE_ACTION_SPECS["set_done:false"] = _POSITIVE_ACTION_SPECS["restore"]
@@ -1734,6 +1886,8 @@ def _explicit_action_value(
     spec = _POSITIVE_ACTION_SPECS.get(expected)
     if spec is None:
         return _UNVERIFIABLE
+    if expected == "set_done:true" and _SHOPPING_COMPLETE_STOCKING_GUARD_PATTERN.search(full_message):
+        return _UNVERIFIABLE
     imperative_patterns, positive_patterns, negative_patterns = spec
     if not _is_explicit_action_request(
         quote,
@@ -1927,17 +2081,80 @@ def _date_value(quote: str, *, family_id: str) -> Any:
     return next(iter(candidates)) if candidates is not None and len(candidates) == 1 else _UNVERIFIABLE
 
 
-def _meal_type_value(quote: str) -> Any:
+def _meal_type_candidates(text: str) -> set[str]:
     candidates: set[str] = set()
-    if any(token in quote for token in ("夜宵", "加餐", "下午茶")):
+    if any(token in text for token in ("夜宵", "加餐", "下午茶")):
         candidates.add("snack")
-    if any(token in quote for token in ("早餐", "早饭", "早上", "今早", "明早", "昨早")):
+    if any(token in text for token in ("早餐", "早饭", "早上", "今早", "明早", "昨早")):
         candidates.add("breakfast")
-    if any(token in quote for token in ("午餐", "午饭", "中午", "今午", "明午", "昨午")):
+    if any(token in text for token in ("午餐", "午饭", "中午", "今午", "明午", "昨午")):
         candidates.add("lunch")
-    if any(token in quote for token in ("晚餐", "晚饭", "晚上", "今晚", "明晚", "昨晚")):
+    if any(token in text for token in ("晚餐", "晚饭", "晚上", "今晚", "明晚", "昨晚")):
         candidates.add("dinner")
+    return candidates
+
+
+def _meal_type_value(quote: str) -> Any:
+    candidates = _meal_type_candidates(quote)
     return next(iter(candidates)) if len(candidates) == 1 else _UNVERIFIABLE
+
+
+def _target_id_grounded_in_message(
+    *,
+    field: str,
+    entity_id: str,
+    trusted: TrustedResolutionSource,
+    message: str,
+    family_id: str,
+    requirements: tuple[CriticalEvidenceRequirement, ...],
+) -> bool:
+    scope = _concrete_item_scope(field)
+    if scope is None:
+        return True
+    action_req = next(
+        (
+            req
+            for req in requirements
+            if req.matcher_key == "explicit_action" and _concrete_item_scope(req.field) == scope
+        ),
+        None,
+    )
+    if action_req is None:
+        return True
+    action_key = str(action_req.expected_value or "")
+    facts = trusted.entity_values.get(entity_id) or {}
+    target_name = normalize_intent_text(facts.get("text"))
+    stripped_message = message
+    if target_name:
+        longer_names = [
+            other_name
+            for other_id, other_facts in trusted.entity_values.items()
+            if other_id != entity_id
+            and (other_name := normalize_intent_text(other_facts.get("text")))
+            and target_name in other_name
+            and other_name != target_name
+        ]
+        for longer in sorted(longer_names, key=len, reverse=True):
+            stripped_message = stripped_message.replace(longer, " ")
+    if action_key in {"shopping_list.delete", "set_done:true"}:
+        return bool(target_name) and target_name in stripped_message
+    if action_key in {
+        "meal_plan.delete",
+        "meal_plan.update",
+        "meal_plan.set_status:skipped",
+        "meal_plan.set_status:planned",
+    }:
+        if target_name and target_name in stripped_message:
+            return True
+        target_date = str(facts.get("date") or "").strip()
+        target_meal_type = str(facts.get("meal_type") or "").strip()
+        if target_date and target_meal_type:
+            msg_dates = _date_candidates(message, family_id=family_id) or set()
+            msg_meal_types = _meal_type_candidates(message)
+            if target_date in msg_dates and target_meal_type in msg_meal_types:
+                return True
+        return False
+    return True
 
 
 def _canonical_values_equal(matcher_key: str, actual: Any, expected: Any) -> bool:

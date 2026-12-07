@@ -262,22 +262,26 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
         raise ValueError("购物清单操作草稿不能为空")
     if len(operations) > 100:
         raise ValueError("购物清单操作一次不能超过 100 项")
-    completed_count = sum(
-        1
-        for operation in operations
-        if isinstance(operation, dict)
-        and str(operation.get("action") or "") == "set_done"
-        and isinstance(operation.get("payload"), dict)
-        and operation["payload"].get("done") is True
-    )
-    if completed_count > 1:
-        raise ValueError("一次只能完成一个需要入库的购物项，请按顺序逐项确认")
     target_ids = _string_ids(
         operation.get("targetId") or operation.get("target_id")
         for operation in operations
         if isinstance(operation, dict) and str(operation.get("action") or "") in {"update", "set_done", "delete"}
     )
     shopping_by_id = _load_by_id(db, ShoppingListItem, family_id=family_id, ids=target_ids, label="购物项")
+    catalog_completed_count = 0
+    for operation in operations:
+        if (
+            isinstance(operation, dict)
+            and str(operation.get("action") or "") == "set_done"
+            and isinstance(operation.get("payload"), dict)
+            and operation["payload"].get("done") is True
+        ):
+            tid = str(operation.get("targetId") or operation.get("target_id") or "")
+            target = shopping_by_id.get(tid)
+            if target is not None and (target.ingredient_id is not None or target.food_id is not None):
+                catalog_completed_count += 1
+    if catalog_completed_count > 1:
+        raise ValueError("一次只能完成一个需要入库的购物项，请按顺序逐项确认")
     normalized_operations: list[dict[str, Any]] = []
     for operation in operations:
         if not isinstance(operation, dict):
@@ -457,13 +461,16 @@ def _normalize_meal_plan_operation_draft(
         target = plan_items_by_id.get(target_id)
         if target is None:
             raise ValueError("餐食计划操作必须引用当前家庭真实计划项")
+        supplied_version = _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
+        if action == "set_status" and phase == "proposal" and supplied_version is None:
+            expected_row_version = int(target.row_version)
+        else:
+            expected_row_version = _normalize_expected_row_version(supplied_version)
         normalized_record: dict[str, Any] = {
             "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
             "action": action,
             "targetId": target.id,
-            "expectedRowVersion": _normalize_expected_row_version(
-                _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
-            ),
+            "expectedRowVersion": expected_row_version,
             "before": _serialize_meal_plan_before(target),
             "payload": {"reason": str((operation.get("payload") or {}).get("reason") or "")},
         }

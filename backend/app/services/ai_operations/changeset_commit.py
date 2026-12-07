@@ -163,6 +163,11 @@ def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
         inv_op_id = ctx.get("inventory_operation_id")
         if isinstance(inv_op_id, str) and inv_op_id:
             op_targets.add(("inventory_operation", inv_op_id))
+        completed_plan_ids = ctx.get("completed_plan_item_ids")
+        if isinstance(completed_plan_ids, list):
+            for pid in completed_plan_ids:
+                if isinstance(pid, str) and pid:
+                    op_targets.add(("food_plan_item", pid))
         if seen_targets & op_targets:
             return True
         seen_targets |= op_targets

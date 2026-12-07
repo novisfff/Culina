@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.enums import MembershipStatus
-from app.models.domain import Food, Membership
+from app.models.domain import Food, FoodPlanItem, Membership
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policies._common import (
     active_actor,
@@ -103,6 +103,11 @@ class SimpleMealPolicy:
                     requirements.append(
                         CriticalEvidenceRequirement(f"participantUserIds[{index}]", uid, "entity_id")
                     )
+        plan_item_id = payload.get("planItemId")
+        if isinstance(plan_item_id, str) and plan_item_id.strip():
+            requirements.append(
+                CriticalEvidenceRequirement("planItemId", plan_item_id.strip(), "entity_id")
+            )
         return tuple(requirements)
 
     def evaluate(self, context: AutoExecutionPolicyContext) -> ActionPolicyEvaluation:
@@ -110,6 +115,23 @@ class SimpleMealPolicy:
         foods = payload.get("foods")
         limit = AUTO_EXECUTION_CATALOG[self.key].limits["foods"]
         participant_ids = _validated_participant_ids(payload.get("participantUserIds"))
+        raw_plan_item_id = payload.get("planItemId")
+        raw_plan_version = payload.get("expectedPlanItemRowVersion")
+        if raw_plan_item_id is None:
+            plan_fields_valid = raw_plan_version is None
+            plan_item_id: str | None = None
+        else:
+            plan_item_id = (
+                raw_plan_item_id.strip()
+                if isinstance(raw_plan_item_id, str)
+                else ""
+            )
+            plan_fields_valid = (
+                bool(plan_item_id)
+                and raw_plan_item_id == plan_item_id
+                and type(raw_plan_version) is int
+                and raw_plan_version >= 1
+            )
         if (
             set(payload) != _TOP_LEVEL_FIELDS
             or payload.get("draftType") != "meal_log"
@@ -119,8 +141,7 @@ class SimpleMealPolicy:
             or len(foods) > limit
             or participant_ids is None
             or payload.get("mediaIds") != []
-            or payload.get("planItemId") is not None
-            or payload.get("expectedPlanItemRowVersion") is not None
+            or not plan_fields_valid
             or payload.get("mealType") not in _MEAL_TYPES
             or not active_actor(context.db, family_id=context.family_id, actor_user_id=context.actor_user_id)
         ):
@@ -142,7 +163,7 @@ class SimpleMealPolicy:
         if active_member_ids != set(participant_ids):
             return denied()
         try:
-            date.fromisoformat(str(payload.get("date")))
+            meal_date = date.fromisoformat(str(payload.get("date")))
         except (TypeError, ValueError):
             return denied()
         food_ids: list[str] = []
@@ -184,6 +205,23 @@ class SimpleMealPolicy:
         for record in records:
             food = foods_by_id[str(record["foodId"])]
             if record.get("name") != food.name or record.get("foodType") != enum_value(food.type):
+                return denied()
+        if plan_item_id is not None:
+            plan_item = context.db.scalar(
+                select(FoodPlanItem).where(
+                    FoodPlanItem.family_id == context.family_id,
+                    FoodPlanItem.id == plan_item_id,
+                )
+            )
+            if (
+                plan_item is None
+                or plan_item.status != "planned"
+                or plan_item.meal_log_id is not None
+                or plan_item.plan_date != meal_date
+                or enum_value(plan_item.meal_type) != payload.get("mealType")
+                or plan_item.food_id not in foods_by_id
+                or int(plan_item.row_version) != raw_plan_version
+            ):
                 return denied()
         requirements = self.evidence_requirements(
             db=context.db,

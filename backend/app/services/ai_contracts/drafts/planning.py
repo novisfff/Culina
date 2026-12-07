@@ -114,7 +114,7 @@ class ShoppingCreateItemInputDraftModel(DraftContractModel):
 
 
 class ShoppingOperationInputPayloadDraftModel(DraftContractModel):
-    """Model-facing lean shopping operation payload (camelCase only; set_done restricts done=false)."""
+    """Model-facing lean shopping operation payload (camelCase only; set_done(done=true) is restricted to free-text items)."""
 
     title: str | None = Field(default=None, min_length=1, max_length=80, description="采购项名称（create 必填，update 可选）。")
     ingredientId: str | None = Field(
@@ -137,16 +137,16 @@ class ShoppingOperationInputPayloadDraftModel(DraftContractModel):
     )
     displayLabel: str | None = Field(default=None, max_length=80, description="仅 not_track_quantity 时可选的展示说明。")
     reason: str | None = Field(default=None, max_length=255, description="可选：修改、恢复待买或删除的原因备注。")
-    done: Literal[False] | None = Field(
+    done: bool | None = Field(
         default=None,
-        description="仅 action=set_done 时使用且只能传 false（恢复未完成/待买）；标记买到并入库请改用 inventory.create_intake_draft。",
+        description="仅 action=set_done 时使用：传 false 表示恢复待买；仅纯自由文本杂项（未绑定食材/食物）允许传 true 标记已完成，目录食材/成品食物的采购完成请改用 inventory.create_intake_draft。",
     )
 
 
 class ShoppingOperationInputDraftModel(DraftContractModel):
     operationId: str | None = Field(default=None, min_length=1, max_length=64, description="可选：操作项唯一标识。")
     action: ShoppingActionLiteral = Field(
-        description="操作类型：create 新增待买；update 修改数量/单位/备注；set_done 仅用于恢复未完成(done=false)；delete 删除购物项。",
+        description="操作类型：create 新增待买；update 修改数量/单位/备注；set_done 恢复待买(done=false)或划掉纯自由文本杂项(done=true)；delete 删除购物项。",
     )
     targetId: str | None = Field(
         default=None,
@@ -159,7 +159,7 @@ class ShoppingOperationInputDraftModel(DraftContractModel):
     )
     payload: ShoppingOperationInputPayloadDraftModel = Field(
         default_factory=ShoppingOperationInputPayloadDraftModel,
-        description="操作载荷：create/update 填采购项字段；set_done 填 done=false；delete 可填 reason。",
+        description="操作载荷：create/update 填采购项字段；set_done 填 done(仅纯自由文本杂项可传 true)；delete 可填 reason。",
     )
 
 

@@ -169,7 +169,7 @@ const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
     'meal_log.rate_food': '餐食评分',
     'shopping_list.safe_write': '购物清单安全操作',
     'meal_log.simple_create': '简单餐食记录',
-    'meal_plan.simple_create': '简单餐食计划',
+    'meal_plan.simple_create': '餐食计划安全操作',
   },
   policyReasonCodes: {
     action_not_allowed: '动作不在免确认白名单',

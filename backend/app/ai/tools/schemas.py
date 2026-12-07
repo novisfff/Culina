@@ -298,8 +298,8 @@ SHOPPING_LIST_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
 SHOPPING_LIST_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     ShoppingListInputDraftModel,
     description=(
-        "购物清单草稿输入：纯新增填 items；修改/删除/恢复未完成(set_done 且 done=false)填 operations；不可提交空草稿。"
-        "标记已买到并入库请改用 inventory.create_intake_draft；draftType/schemaVersion 可省略由服务端推导。"
+        "购物清单草稿输入：纯新增填 items；修改/删除/恢复未完成(set_done 且 done=false)或划掉纯自由文本杂项(done=true)填 operations；不可提交空草稿。"
+        "目录食材/成品食物标记已买到并入库请改用 inventory.create_intake_draft；draftType/schemaVersion 可省略由服务端推导。"
     ),
 )
 
