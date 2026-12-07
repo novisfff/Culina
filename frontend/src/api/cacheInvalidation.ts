@@ -194,6 +194,7 @@ export async function invalidateAfterInventoryOperationReverted(queryClient: Que
     queryKeys.activityHighlights,
     queryKeys.aiConversations,
     queryKeys.aiMessagesRoot,
+    queryKeys.aiConversationRevertibleOperationsRoot,
   ]);
 }
 
@@ -300,6 +301,7 @@ export async function invalidateAfterRecipeCookReverted(queryClient: QueryClient
     queryKeys.activityHighlights,
     queryKeys.aiConversations,
     queryKeys.aiMessagesRoot,
+    queryKeys.aiConversationRevertibleOperationsRoot,
   ]);
 }
 
@@ -431,6 +433,7 @@ export async function invalidateAfterMealRecordReverted(
     queryKeys.activityHighlights,
     queryKeys.aiConversations,
     queryKeys.aiMessagesRoot,
+    queryKeys.aiConversationRevertibleOperationsRoot,
   ];
   if (options.removedFood || options.revertedStock) {
     keys.push(queryKeys.foods);
@@ -515,7 +518,10 @@ export async function invalidateAfterAiApprovalSettled(
     queryKeys.activityHighlights,
   ];
   if (conversationId) {
-    keys.unshift(queryKeys.aiMessages(conversationId));
+    keys.unshift(
+      queryKeys.aiMessages(conversationId),
+      queryKeys.aiConversationRevertibleOperations(conversationId),
+    );
   }
   await invalidateMany(queryClient, keys);
 }
@@ -540,6 +546,7 @@ const aiOperationScopeInvalidators: Record<AiCacheScope, AiOperationScopeInvalid
   family_memories: (queryClient) => invalidateAfterFamilyMemoriesChanged(queryClient),
   ai_conversation: (queryClient, conversationId) => invalidateMany(queryClient, [
     queryKeys.aiMessages(conversationId),
+    queryKeys.aiConversationRevertibleOperations(conversationId),
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
   ]),
@@ -565,6 +572,7 @@ export async function invalidateAfterAiMessageSent(queryClient: QueryClient, con
     queryKeys.aiConversations,
     queryKeys.aiQualityMetrics,
     queryKeys.aiMessages(conversationId),
+    queryKeys.aiConversationRevertibleOperations(conversationId),
   ]);
 }
 

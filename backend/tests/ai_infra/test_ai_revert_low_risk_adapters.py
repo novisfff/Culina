@@ -100,6 +100,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
             build_ai_revert_adapter_registry().keys,
             frozenset(
                 {
+                    "family_memory.v1",
                     "food.favorite.v1",
                     "inventory.operation_ref.v1",
                     "meal_log.rating.v1",

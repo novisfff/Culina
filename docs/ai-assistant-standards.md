@@ -389,11 +389,11 @@ Script 约束：
 | --- | --- | --- | --- | --- |
 | `food.set_favorite` | 一个既有食物，只设置 `favorite` 布尔值 | 不修改食物资料或图片；草稿绑定目标整数 `expectedRowVersion`（正常免确认使用 `idempotent_set`，重试复核版本一致） | catalog 默认开放 | `food.favorite.v1` / `food`, `ai_conversation` |
 | `meal_log.rate_food` | 一次评分或取消评分最多 5 个餐食 food entry；评分为 `0.5..5` 或 `null` | 只允许记录创建者或参与者；不修改餐食组成、参与人或图片 | catalog 默认开放 | `meal_log.rating.v1` / `meal_log`, `ai_conversation` |
-| `shopping_list.safe_write` | 新增或恢复待买最多 5 项；修改恰好 1 项 | 不删除、不标记买到、不入库；只允许既有食材或 readyMade/instant/packaged 食物，并校验数量模式与版本 | catalog 默认开放 | `shopping_list.safe_write.v1` / `shopping_list`, `ai_conversation` |
-| `meal_log.simple_create` | 使用最多 5 个既有食物新增一餐，参与者只能是当前执行人 | 不扣库存、不关联计划、不添加媒体；食物 ID/name/type 必须由服务端重读 | catalog 默认开放 | `meal_log.simple_create.v1` / `meal_log`, `ai_conversation` |
-| `meal_plan.simple_create` | 使用最多 5 个既有食物新增 planned 项 | 不更新状态、不联动购物清单；日期/餐别/food/recipe 必须由服务端复核 | catalog 默认开放 | `meal_plan.simple_create.v1` / `meal_plan`, `ai_conversation` |
+| `shopping_list.safe_write` | 新增、恢复或修改待买最多 5 项 | 不删除、不标记买到、不入库；支持既有食材或 readyMade/instant/packaged 食物，自由文本新增须经 `catalog.resolve(kind="purchasable", status="missing")` 证明且家庭无同名现存目录项，并校验数量模式与版本 | catalog 默认开放（受成员总开关控制） | `shopping_list.safe_write.v1` / `shopping_list`, `ai_conversation` |
+| `meal_log.simple_create` | 使用最多 5 个既有食物新增一餐，支持单人或同家庭多位活跃参与人 | 不扣库存、不关联计划、不添加媒体；食物 ID/name/type 由服务端重读；非执行人参与人须经 `family.read_context` 与用户原话提及证明 | catalog 默认开放（受成员总开关控制） | `meal_log.simple_create.v1` / `meal_log`, `ai_conversation` |
+| `meal_plan.simple_create` | 使用最多 5 个既有食物新增 planned 项 | 不更新状态、不联动购物清单；日期/餐别/food/recipe 必须由服务端复核 | catalog 默认开放（受成员总开关控制） | `meal_plan.simple_create.v1` / `meal_plan`, `ai_conversation` |
 
-五项能力由服务端 catalog 默认开放，授权来源固定为 `catalog_default`，不读取成员 preference、家庭 policy 或 consent notice。旧设置行即使关闭或版本过期也不能阻止、扩大或改变免确认范围。commit 前仍须确认当前家庭的有效 membership，并复核 action key、catalog version、policy version、Operation、领域权限与目标版本；任何不在 catalog 的动作都返回 `action_not_allowed` 并降级人工确认。
+五项能力由服务端 catalog 默认开放，并受当前家庭有效成员的个人级总开关 `memberships.ai_auto_execution_enabled`（默认开启）控制：开启时授权来源为 `catalog_default`；关闭时所有低风险草稿统一降级人工确认（reason=`member_auto_execution_disabled`），且成员总开关只能收紧、绝不能扩大或改变免确认范围。commit 与 `retry_pending_locked` 前均须按全局锁序（`AIAgentRun -> AITaskDraft -> AIOperation -> Membership -> Domain`）确认当前家庭有效 membership 与总开关状态，并复核 action key、catalog version、policy version、Operation、领域权限与目标版本；任何不在 catalog 的动作都返回 `action_not_allowed` 并降级人工确认。
 
 策略还会统一拒绝 external side effect、Continuation、Composite、重复自动执行、缺失已注册 revert adapter、部分目标已满足但部分未满足，以及动作自身的数量、身份、版本或领域限制失败。完全已满足的目标必须在领域锁下再次证明，才返回 `policy_no_change`；无法锁定或锁后变化则降级人工确认。
 
@@ -405,7 +405,7 @@ Script 约束：
 
 `server_now` 是每次 HTTP 响应级的新鲜服务端时间，不是业务执行时钟或持久化倒计时起点。消息/会话序列化必须递归刷新 operation result card、projection 和 artifact 中的 `server_now`，并在服务端时间已越界时把 `available` 水合为 `expired`；revert HTTP 响应也必须在 commit 后重新水合。前端用新鲜 `server_now` 计算客户端偏移，同时始终以持久化的绝对 `revertible_until` 为截止时间；刷新页面不得把剩余 30 分钟重新变成 1 小时。
 
-`cache_scopes` 只允许 `food`、`recipe`、`meal_log`、`meal_plan`、`shopping_list`、`inventory`、`ai_conversation`，去重后必须包含 `ai_conversation`。成功提交/撤销按 adapter 返回的领域 scope 精确失效，不得用全局清缓存代替。
+`cache_scopes` 只允许 `food`、`recipe`、`meal_log`、`meal_plan`、`shopping_list`、`inventory`、`family_memories`、`ai_conversation`，去重后必须包含 `ai_conversation`。成功提交/撤销按 adapter 返回的领域 scope 精确失效，不得用全局清缓存代替。
 
 普通 approval mutation 和撤销通过 HTTP 响应更新发起 caller；不发送跨请求 SSE 广播。SSE 只描述其所属 run 的实时进度，其他已打开页面依靠既有 query invalidation、轮询或重新获取消息收敛。
 
@@ -427,9 +427,9 @@ Script 约束：
 | `revert_adapter_version_unsupported` | 409，永久 | 持久化 context schema 与 adapter 版本不兼容 |
 | `revert_request_id_reused` | 409 | 幂等请求 ID 已被其他 Operation 使用 |
 
-注册表当前只允许七个 adapter key：`food.favorite.v1`、`meal_log.rating.v1`、`shopping_list.safe_write.v1`、`meal_log.simple_create.v1`、`meal_plan.simple_create.v1`、`inventory.operation_ref.v1`、`recipe_cook.v1`。adapter 必须在同一事务内重新校验目标、字段/版本和依赖，返回安全 entities 与 cache scopes；未注册 key 失败关闭，不能按字符串动态导入。
+注册表当前只允许八个 adapter key：`family_memory.v1`、`food.favorite.v1`、`meal_log.rating.v1`、`shopping_list.safe_write.v1`、`meal_log.simple_create.v1`、`meal_plan.simple_create.v1`、`inventory.operation_ref.v1`、`recipe_cook.v1`。adapter 必须在同一事务内重新校验目标、字段/版本和依赖，返回安全 entities 与 cache scopes；未注册 key 失败关闭，不能按字符串动态导入。
 
-做菜完成始终人工确认，提交成功后复用 `recipe_cook.v1` 提供一小时统一撤销并与菜谱页 REST 撤销双向同步；删除、媒体绑定/生成与 Continuation 不提供统一一小时撤销，始终人工确认并使用各领域既有修正或补偿流程。缺少 adapter/context/deadline 的 Operation 显示 `unsupported`，过期显示 `expired`，依赖或目标冲突显示 `blocked`，已经撤销显示 `reverted`。
+做菜完成与家庭记忆写入始终人工确认，提交成功后分别复用 `recipe_cook.v1`（与菜谱页 REST 撤销双向同步）与 `family_memory.v1`（涉及 `scope='member'` 私有记忆时仅限本人撤销，家庭主理人也返回 403，标签脱敏为 `"个人记忆"` 且绝不写入家庭 `ActivityLog`）提供一小时统一撤销；删除、媒体绑定/生成与 Continuation 不提供统一一小时撤销，始终人工确认并使用各领域既有修正或补偿流程。缺少 adapter/context/deadline 的 Operation 显示 `unsupported`，过期显示 `expired`，依赖或目标冲突显示 `blocked`，已经撤销显示 `reverted`。
 
 ### Typed continuation 与审批恢复
 

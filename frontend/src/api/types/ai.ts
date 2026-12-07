@@ -329,6 +329,31 @@ export interface AiOperationRevertConflict extends AiOperationRevertResponse {
   message: string;
 }
 
+export interface AiAutoExecutionPreference {
+  enabled: boolean;
+  updated_at: string | null;
+}
+
+export interface AiRevertibleOperationItem {
+  kind: 'operation' | 'changeset';
+  operation_id: string;
+  draft_id: string;
+  changeset_id: string | null;
+  title: string;
+  summary: string;
+  execution_mode: 'manual_approval' | 'policy_auto' | 'policy_no_change';
+  completed_at: string;
+  revertible_until: string;
+  high_impact: boolean;
+  item_count: number;
+  cache_scopes: AiCacheScope[];
+}
+
+export interface AiRevertibleOperationsResponse {
+  items: AiRevertibleOperationItem[];
+  server_now: string;
+}
+
 export type AiChangesetDryRunStatus = 'pending' | 'valid' | 'warning' | 'error';
 
 export interface AiChangesetCurrentValue {

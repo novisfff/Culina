@@ -117,6 +117,7 @@ describe('cacheInvalidation', () => {
       ['activity-highlights'],
       ['ai-conversations'],
       ['ai-messages'],
+      ['ai-conversation-revertible-operations'],
     ]);
   });
 
@@ -208,6 +209,7 @@ describe('cacheInvalidation', () => {
 
     expect(invalidatedKeys(queryClient)).toEqual([
       ['ai-messages', 'conversation-1'],
+      ['ai-conversation-revertible-operations', 'conversation-1'],
       ['ai-conversations'],
       ['ai-quality-metrics'],
       ['ai-image-jobs'],
@@ -521,6 +523,7 @@ describe('cacheInvalidation', () => {
 
     expect(invalidatedKeys(queryClient)).toEqual([
       queryKeys.aiMessages('conversation-1'),
+      queryKeys.aiConversationRevertibleOperations('conversation-1'),
       queryKeys.aiConversations,
       queryKeys.aiQualityMetrics,
     ]);
@@ -591,6 +594,7 @@ describe('cacheInvalidation', () => {
     expect(containsKey(keys, queryKeys.recipeDiscovery)).toBe(true);
     expect(containsKey(keys, queryKeys.recipeStats)).toBe(true);
     expect(containsKey(keys, queryKeys.aiMessages('conversation-1'))).toBe(true);
+    expect(containsKey(keys, queryKeys.aiConversationRevertibleOperations('conversation-1'))).toBe(true);
   });
 
   it('invalidates domain lists, search root, and activity logs after soft-archiving food, ingredient, or recipe', async () => {

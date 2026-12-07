@@ -12882,3 +12882,314 @@ button.ai-clarification-option:focus-visible {
     transition: none;
   }
 }
+
+/* PR 3: Auto-execution member preference toggle & in-conversation recent revert bar */
+.ai-auto-exec-pref-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+}
+
+.ai-auto-exec-pref-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.ai-auto-exec-pref-copy strong {
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ai-auto-exec-pref-copy p {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.ai-auto-exec-pref-error {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.ai-auto-exec-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--motion-normal) ease, background-color var(--motion-normal) ease;
+}
+
+.ai-auto-exec-switch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ai-auto-exec-switch:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ai-auto-exec-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  transition: background-color var(--motion-normal) ease;
+}
+
+.ai-auto-exec-switch.is-on .ai-auto-exec-switch-track {
+  background: var(--accent);
+}
+
+.ai-auto-exec-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transform: translateX(0);
+  transition: transform var(--motion-normal) ease;
+}
+
+.ai-auto-exec-switch.is-on .ai-auto-exec-switch-thumb {
+  transform: translateX(14px);
+}
+
+.ai-auto-exec-switch-text {
+  min-width: 42px;
+  text-align: left;
+  color: var(--text-soft);
+}
+
+.ai-auto-exec-switch.is-on .ai-auto-exec-switch-text {
+  color: var(--accent-strong);
+}
+
+.ai-recent-revert-bar {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) var(--space-4) 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  font-family: var(--font-sans);
+}
+
+.ai-recent-revert-bar.is-compact {
+  margin: var(--space-2) var(--space-3) 0;
+  padding: var(--space-2) var(--space-2);
+}
+
+.ai-recent-revert-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ai-recent-revert-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  flex-shrink: 0;
+}
+
+.ai-recent-revert-heading {
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-recent-revert-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ai-recent-revert-single,
+.ai-recent-revert-multi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.ai-recent-revert-preview {
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ai-recent-revert-toggle {
+  position: relative;
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-recent-revert-toggle:focus-visible,
+.ai-recent-revert-btn:focus-visible,
+.ai-recent-revert-cancel-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ai-recent-revert-list {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-soft);
+}
+
+.ai-recent-revert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-recent-revert-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-recent-revert-title {
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-recent-revert-meta {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.ai-recent-revert-warning {
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.ai-recent-revert-status {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+}
+
+.ai-recent-revert-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.ai-recent-revert-btn,
+.ai-recent-revert-cancel-btn {
+  position: relative;
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-recent-revert-btn.is-confirming-danger {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ai-recent-revert-btn:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+@media (max-width: 767px) {
+  .ai-auto-exec-pref-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ai-auto-exec-switch {
+    align-self: flex-start;
+  }
+
+  .ai-recent-revert-btn::after,
+  .ai-recent-revert-cancel-btn::after,
+  .ai-recent-revert-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-auto-exec-switch,
+  .ai-auto-exec-switch-track,
+  .ai-auto-exec-switch-thumb {
+    transition: none;
+  }
+}

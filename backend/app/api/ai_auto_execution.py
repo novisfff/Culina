@@ -10,14 +10,24 @@ from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.schemas.ai_auto_execution import (
+    AIAutoExecutionPreferenceOut,
+    AIAutoExecutionPreferenceUpdateRequest,
     AIOperationResultProjectionOut,
     AIRevertConflictDetailDTO,
     AIRevertRequest,
     AIRevertResponseDTO,
+    AIRevertibleOperationItemOut,
+    AIRevertibleOperationsOut,
 )
+from app.services.ai_auto_execution.settings import (
+    get_member_auto_execution_preference,
+    update_member_auto_execution_preference,
+)
+from app.services.ai_contracts.access import require_ai_conversation_access
 from app.services.ai_operations.result_projection import serialize_ai_operation_result_projection
 from app.services.ai_revert.coordinator import AIRevertCoordinator
 from app.services.ai_revert.errors import AIRevertError
+from app.services.ai_revert.recent import list_conversation_revertible_operations
 from app.services.ai_revert.types import AIRevertResponse
 
 
@@ -106,4 +116,88 @@ def revert_ai_operation(
     commit_session(db)
     return _revert_response_dto(
         AIRevertCoordinator.hydrate_response(result, server_now=utcnow())
+    )
+
+
+@router.get(
+    "/api/ai/auto-execution/preference",
+    response_model=AIAutoExecutionPreferenceOut,
+)
+def get_auto_execution_preference(
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> AIAutoExecutionPreferenceOut:
+    user, membership = auth
+    enabled, updated_at = get_member_auto_execution_preference(
+        db,
+        family_id=membership.family_id,
+        user_id=user.id,
+    )
+    return AIAutoExecutionPreferenceOut(enabled=enabled, updated_at=updated_at)
+
+
+@router.put(
+    "/api/ai/auto-execution/preference",
+    response_model=AIAutoExecutionPreferenceOut,
+)
+def update_auto_execution_preference(
+    payload: AIAutoExecutionPreferenceUpdateRequest,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> AIAutoExecutionPreferenceOut:
+    user, membership = auth
+    if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+        db.rollback()
+    try:
+        enabled, updated_at = update_member_auto_execution_preference(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+            enabled=payload.enabled,
+        )
+    except PermissionError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "member_inactive", "message": str(exc)},
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+    commit_session(db)
+    return AIAutoExecutionPreferenceOut(enabled=enabled, updated_at=updated_at)
+
+
+@router.get(
+    "/api/ai/conversations/{conversation_id}/revertible-operations",
+    response_model=AIRevertibleOperationsOut,
+)
+def get_conversation_revertible_operations(
+    conversation_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> AIRevertibleOperationsOut:
+    user, membership = auth
+    try:
+        require_ai_conversation_access(
+            db,
+            family_id=membership.family_id,
+            conversation_id=conversation_id,
+            user_id=user.id,
+            capability="view",
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    now = utcnow()
+    raw_items = list_conversation_revertible_operations(
+        db,
+        family_id=membership.family_id,
+        conversation_id=conversation_id,
+        actor_user_id=user.id,
+        actor_role=membership.role,
+        now=now,
+    )
+    return AIRevertibleOperationsOut(
+        items=[AIRevertibleOperationItemOut.model_validate(item) for item in raw_items],
+        server_now=now,
     )

@@ -324,27 +324,8 @@ class DraftCommitCoordinator:
         if is_operation_completed(operation_snapshot.status):
             return cls._replay_result(db, operation=operation_snapshot, draft=locked_draft)
 
-        # Re-resolve the server-owned catalog authorization before locking the
-        # Operation row and the domain service's own target locks.
-        policy_key = str(operation_snapshot.policy_key or locked_draft.policy_key or "")
-        policy_version = str(operation_snapshot.policy_version or locked_draft.policy_version or "")
-        authorization = resolve_effective_authorization(
-            db,
-            family_id=family_id,
-            actor_user_id=actor_user_id,
-            action_key=policy_key,
-            policy_version=policy_version,
-            for_update=True,
-        )
-        if not authorization.enabled:
-            raise AIConflictError("自动执行授权已变化，不能重试原操作")
-        cls._recheck_policy_target(
-            db,
-            draft=locked_draft,
-            actor_user_id=actor_user_id,
-            authorization=authorization,
-        )
-
+        # Lock Operation BEFORE Membership to match AIRevertCoordinator's global
+        # lock order (AIAgentRun -> AITaskDraft -> AIOperation -> Membership -> Domain).
         db.expire(operation_snapshot)
         operation = operation_for_draft_for_update(
             db,
@@ -371,6 +352,25 @@ class DraftCommitCoordinator:
             raise AIConflictError("运行已关联其他自动执行操作")
         if operation.actor_user_id != actor_user_id:
             raise AIConflictError("自动执行操作的原执行人已变化")
+
+        policy_key = str(operation.policy_key or locked_draft.policy_key or "")
+        policy_version = str(operation.policy_version or locked_draft.policy_version or "")
+        authorization = resolve_effective_authorization(
+            db,
+            family_id=family_id,
+            actor_user_id=actor_user_id,
+            action_key=policy_key,
+            policy_version=policy_version,
+            for_update=True,
+        )
+        if not authorization.enabled:
+            raise AIConflictError("自动执行授权已变化，不能重试原操作")
+        cls._recheck_policy_target(
+            db,
+            draft=locked_draft,
+            actor_user_id=actor_user_id,
+            authorization=authorization,
+        )
         if (
             authorization.source != operation.authorization_source
             or dict(authorization.snapshot) != dict(operation.authorization_snapshot_json or {})

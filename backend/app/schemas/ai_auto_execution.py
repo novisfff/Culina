@@ -46,3 +46,32 @@ class AIRevertConflictDetailDTO(AIRevertResponseDTO):
         "revert_adapter_version_unsupported",
     ]
     message: str
+
+
+class AIAutoExecutionPreferenceOut(_StrictModel):
+    enabled: bool
+    updated_at: datetime | None
+
+
+class AIAutoExecutionPreferenceUpdateRequest(_StrictModel):
+    enabled: bool
+
+
+class AIRevertibleOperationItemOut(_StrictModel):
+    kind: Literal["operation", "changeset"]
+    operation_id: str
+    draft_id: str
+    changeset_id: str | None
+    title: str
+    summary: str
+    execution_mode: Literal["manual_approval", "policy_auto", "policy_no_change"]
+    completed_at: datetime
+    revertible_until: datetime
+    high_impact: bool
+    item_count: int = Field(ge=1)
+    cache_scopes: list[AICacheScope] = Field(default_factory=list)
+
+
+class AIRevertibleOperationsOut(_StrictModel):
+    items: list[AIRevertibleOperationItemOut] = Field(default_factory=list)
+    server_now: datetime

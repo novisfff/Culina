@@ -61,6 +61,7 @@ class ShoppingServerTargets:
     ingredients: dict[str, Ingredient]
     foods: dict[str, Food]
     shopping_items: dict[str, ShoppingListItem]
+    existing_catalog_names: frozenset[str] = frozenset()
 
 
 def _require(condition: bool, reason: str = "domain_constraint_failed") -> None:
@@ -72,11 +73,33 @@ def _create_target(
     item: dict[str, Any],
     *,
     targets: ShoppingServerTargets,
-) -> tuple[str, Ingredient | Food, bool]:
+) -> tuple[str, str, bool]:
     _require(set(item) == _ITEM_FIELDS)
     ingredient_id = str(item.get("ingredient_id") or "")
     food_id = str(item.get("food_id") or "")
-    _require(bool(ingredient_id) != bool(food_id))
+    _require(not (ingredient_id and food_id))
+    if not ingredient_id and not food_id:
+        _require(item.get("ingredient_id") is None and item.get("food_id") is None)
+        raw_title = item.get("title")
+        _require(isinstance(raw_title, str))
+        title = raw_title.strip()
+        _require(bool(title) and len(title) <= 120 and raw_title == title)
+        _require(title.lower() not in targets.existing_catalog_names)
+        _require(item.get("quantity_mode") == IngredientQuantityTrackingMode.TRACK_QUANTITY.value)
+        _require(item.get("display_label") is None)
+        _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
+        _require(isinstance(item.get("unit"), str) and bool(item.get("unit").strip()))
+        try:
+            validate_shopping_quantity_and_unit(
+                ingredient=None,
+                food=None,
+                quantity=item.get("quantity"),
+                unit=item.get("unit"),
+                quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+            )
+        except ShoppingWriteValidationError as exc:
+            raise ShoppingPolicyViolation() from exc
+        return "title", f"free:{title.lower()}", True
     if ingredient_id:
         ingredient = targets.ingredients.get(ingredient_id)
         _require(ingredient is not None)
@@ -102,7 +125,7 @@ def _create_target(
             _require(decimal_equal(item.get("quantity"), 1))
             _require(item.get("unit") == (ingredient.default_unit or "份"))
             _require(item.get("display_label") == "需要补充")
-        return "ingredient_id", ingredient, tracked
+        return "ingredient_id", ingredient.id, tracked
     food = targets.foods.get(food_id)
     _require(food is not None and enum_value(food.type) in _READY_FOOD_TYPES)
     _require(item.get("title") == food.name)
@@ -120,7 +143,7 @@ def _create_target(
         )
     except ShoppingWriteValidationError as exc:
         raise ShoppingPolicyViolation() from exc
-    return "food_id", food, True
+    return "food_id", food.id, True
 
 
 def _create_requirements(
@@ -130,11 +153,17 @@ def _create_requirements(
     item: dict[str, Any],
     targets: ShoppingServerTargets,
 ) -> list[CriticalEvidenceRequirement]:
-    identity_field, target, tracked = _create_target(item, targets=targets)
-    requirements = [
-        CriticalEvidenceRequirement(action_field, "create", "explicit_action"),
-        CriticalEvidenceRequirement(f"{prefix}.{identity_field}", target.id, "entity_id"),
-    ]
+    identity_field, identity_key, tracked = _create_target(item, targets=targets)
+    if identity_field == "title":
+        requirements = [
+            CriticalEvidenceRequirement(action_field, "create", "explicit_action"),
+            CriticalEvidenceRequirement(f"{prefix}.title", item["title"], "missing_purchasable"),
+        ]
+    else:
+        requirements = [
+            CriticalEvidenceRequirement(action_field, "create", "explicit_action"),
+            CriticalEvidenceRequirement(f"{prefix}.{identity_field}", identity_key, "entity_id"),
+        ]
     if tracked:
         requirements.extend((
             CriticalEvidenceRequirement(f"{prefix}.quantity", item.get("quantity"), "quantity"),
@@ -159,11 +188,18 @@ def shopping_critical_requirements(
         identities: list[str] = []
         for index, item in enumerate(items):
             _require(isinstance(item, dict))
-            identity_field, target, tracked = _create_target(item, targets=server_targets)
-            _require(target.id not in identities)
-            identities.append(target.id)
+            identity_field, identity_key, tracked = _create_target(item, targets=server_targets)
+            _require(identity_key not in identities)
+            identities.append(identity_key)
             prefix = f"items[{index}]"
-            requirements.append(CriticalEvidenceRequirement(f"{prefix}.{identity_field}", target.id, "entity_id"))
+            if identity_field == "title":
+                requirements.append(
+                    CriticalEvidenceRequirement(f"{prefix}.title", item["title"], "missing_purchasable")
+                )
+            else:
+                requirements.append(
+                    CriticalEvidenceRequirement(f"{prefix}.{identity_field}", identity_key, "entity_id")
+                )
             if tracked:
                 requirements.extend((
                     CriticalEvidenceRequirement(f"{prefix}.quantity", item.get("quantity"), "quantity"),
@@ -188,9 +224,9 @@ def shopping_critical_requirements(
             _require(isinstance(operation, dict) and set(operation) == _CREATE_OPERATION_FIELDS)
             item = operation.get("payload")
             _require(isinstance(item, dict))
-            identity_field, target, _ = _create_target(item, targets=server_targets)
-            _require(target.id not in identities)
-            identities.append(target.id)
+            _, identity_key, _ = _create_target(item, targets=server_targets)
+            _require(identity_key not in identities)
+            identities.append(identity_key)
             requirements.extend(_create_requirements(
                 prefix=f"operations[{index}].payload",
                 action_field=f"operations[{index}].action",
@@ -200,50 +236,56 @@ def shopping_critical_requirements(
         return tuple(requirements)
 
     if action == "update":
-        _require(len(operations) == AUTO_EXECUTION_CATALOG[ShoppingSafeWritePolicy.key].limits["update_items"])
-        operation = operations[0]
-        _require(isinstance(operation, dict) and set(operation) == _MUTATION_OPERATION_FIELDS)
-        item = operation.get("payload")
-        _require(isinstance(item, dict) and set(item) == _ITEM_FIELDS)
-        target = server_targets.shopping_items.get(str(operation.get("targetId") or ""))
-        _require(target is not None and not target.done)
-        _require(bool(target.ingredient_id) != bool(target.food_id))
-        target_ingredient: Ingredient | None = None
-        target_food: Food | None = None
-        if target.ingredient_id:
-            target_ingredient = server_targets.ingredients.get(str(target.ingredient_id))
-            _require(target_ingredient is not None)
-        else:
-            target_food = server_targets.foods.get(str(target.food_id))
-            _require(target_food is not None and enum_value(target_food.type) in _READY_FOOD_TYPES)
-        _require(item.get("ingredient_id") == target.ingredient_id and item.get("food_id") == target.food_id)
-        _require(item.get("title") == target.title)
-        _require(item.get("quantity_mode") == enum_value(target.quantity_mode))
-        _require(item.get("display_label") == target.display_label)
-        if enum_value(target.quantity_mode) == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value:
-            _require(decimal_equal(item.get("quantity"), 1))
-            _require(item.get("unit") == target.unit and item.get("display_label") == "需要补充")
-        else:
-            try:
-                validate_shopping_quantity_and_unit(
-                    ingredient=target_ingredient,
-                    food=target_food,
-                    quantity=item.get("quantity"),
-                    unit=item.get("unit"),
-                    quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
-                )
-            except ShoppingWriteValidationError as exc:
-                raise ShoppingPolicyViolation() from exc
-        requirements.extend((
-            CriticalEvidenceRequirement("operations[0].action", "update", "explicit_action"),
-            CriticalEvidenceRequirement("operations[0].targetId", target.id, "entity_id"),
-        ))
-        for field, matcher in (("quantity", "quantity"), ("unit", "unit"), ("reason", "text")):
-            current_value = getattr(target, field)
-            next_value = item.get(field)
-            equal = decimal_equal(current_value, next_value) if field == "quantity" else current_value == next_value
-            if not equal:
-                requirements.append(CriticalEvidenceRequirement(f"operations[0].payload.{field}", next_value, matcher))
+        limit = AUTO_EXECUTION_CATALOG[ShoppingSafeWritePolicy.key].limits["update_items"]
+        _require(len(operations) <= limit, "batch_limit_exceeded")
+        target_ids: set[str] = set()
+        for index, operation in enumerate(operations):
+            _require(isinstance(operation, dict) and set(operation) == _MUTATION_OPERATION_FIELDS)
+            item = operation.get("payload")
+            _require(isinstance(item, dict) and set(item) == _ITEM_FIELDS)
+            target_id = str(operation.get("targetId") or "")
+            target = server_targets.shopping_items.get(target_id)
+            _require(target is not None and not target.done and target_id not in target_ids)
+            _require(not (target.ingredient_id and target.food_id))
+            target_ids.add(target_id)
+            target_ingredient: Ingredient | None = None
+            target_food: Food | None = None
+            if target.ingredient_id:
+                target_ingredient = server_targets.ingredients.get(str(target.ingredient_id))
+                _require(target_ingredient is not None)
+            elif target.food_id:
+                target_food = server_targets.foods.get(str(target.food_id))
+                _require(target_food is not None and enum_value(target_food.type) in _READY_FOOD_TYPES)
+            _require(item.get("ingredient_id") == target.ingredient_id and item.get("food_id") == target.food_id)
+            _require(item.get("title") == target.title)
+            _require(item.get("quantity_mode") == enum_value(target.quantity_mode))
+            _require(item.get("display_label") == target.display_label)
+            if enum_value(target.quantity_mode) == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value:
+                _require(decimal_equal(item.get("quantity"), 1))
+                _require(item.get("unit") == target.unit and item.get("display_label") == "需要补充")
+            else:
+                try:
+                    validate_shopping_quantity_and_unit(
+                        ingredient=target_ingredient,
+                        food=target_food,
+                        quantity=item.get("quantity"),
+                        unit=item.get("unit"),
+                        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                    )
+                except ShoppingWriteValidationError as exc:
+                    raise ShoppingPolicyViolation() from exc
+            requirements.extend((
+                CriticalEvidenceRequirement(f"operations[{index}].action", "update", "explicit_action"),
+                CriticalEvidenceRequirement(f"operations[{index}].targetId", target.id, "entity_id"),
+            ))
+            for field, matcher in (("quantity", "quantity"), ("unit", "unit"), ("reason", "text")):
+                current_value = getattr(target, field)
+                next_value = item.get(field)
+                equal = decimal_equal(current_value, next_value) if field == "quantity" else current_value == next_value
+                if not equal:
+                    requirements.append(
+                        CriticalEvidenceRequirement(f"operations[{index}].payload.{field}", next_value, matcher)
+                    )
         return tuple(requirements)
 
     if action == "set_done":
@@ -310,6 +352,7 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
             if target_id:
                 shopping_item_ids.add(target_id)
             raw_items.append(operation.get("payload"))
+    has_free_text_create = False
     for item in raw_items:
         if not isinstance(item, dict):
             continue
@@ -317,8 +360,10 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
         food_id = str(item.get("food_id") or "")
         if ingredient_id:
             ingredient_ids.add(ingredient_id)
-        if food_id:
+        elif food_id:
             food_ids.add(food_id)
+        elif not shopping_item_ids and item.get("title"):
+            has_free_text_create = True
     shopping_items = list(db.scalars(select(ShoppingListItem).where(
         ShoppingListItem.family_id == family_id,
         ShoppingListItem.id.in_(shopping_item_ids),
@@ -338,10 +383,34 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
         Food.id.in_(food_ids),
         Food.archived_at.is_(None),
     ))) if food_ids else []
+    existing_catalog_names: set[str] = set()
+    if has_free_text_create:
+        existing_catalog_names.update(
+            name.strip().lower()
+            for name in db.scalars(
+                select(Ingredient.name).where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.archived_at.is_(None),
+                )
+            )
+            if isinstance(name, str) and name.strip()
+        )
+        existing_catalog_names.update(
+            name.strip().lower()
+            for name in db.scalars(
+                select(Food.name).where(
+                    Food.family_id == family_id,
+                    Food.archived_at.is_(None),
+                    Food.type.in_(tuple(FoodType(value) for value in _READY_FOOD_TYPES)),
+                )
+            )
+            if isinstance(name, str) and name.strip()
+        )
     return ShoppingServerTargets(
         ingredients={item.id: item for item in ingredients},
         foods={item.id: item for item in foods},
         shopping_items={item.id: item for item in shopping_items},
+        existing_catalog_names=frozenset(existing_catalog_names),
     )
 
 
@@ -468,14 +537,17 @@ class ShoppingSafeWritePolicy:
             return allowed()
         action = str((operations[0] if operations else {}).get("action") or "")
         if action == "update":
-            target = targets.shopping_items[str(operations[0]["targetId"])]
-            item = operations[0]["payload"]
-            satisfied = (
-                decimal_equal(target.quantity, item.get("quantity"))
-                and target.unit == item.get("unit")
-                and target.reason == item.get("reason")
-            )
-            return allowed(all_targets_satisfied=satisfied)
+            satisfied = [
+                (
+                    decimal_equal(targets.shopping_items[str(operation["targetId"])].quantity, operation["payload"].get("quantity"))
+                    and targets.shopping_items[str(operation["targetId"])].unit == operation["payload"].get("unit")
+                    and targets.shopping_items[str(operation["targetId"])].reason == operation["payload"].get("reason")
+                )
+                for operation in operations
+            ]
+            if any(satisfied) and not all(satisfied):
+                return denied()
+            return allowed(all_targets_satisfied=all(satisfied))
         if action == "set_done":
             satisfied = [not targets.shopping_items[str(operation["targetId"])].done for operation in operations]
             if any(satisfied) and not all(satisfied):

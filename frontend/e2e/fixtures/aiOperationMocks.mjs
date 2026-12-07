@@ -212,6 +212,31 @@ export async function installAiAutoExecutionMocks(routingContext, unexpectedRequ
       return;
     }
 
+    if (method === 'GET' && url.pathname === `/api/ai/conversations/${AI_CONVERSATION_ID}/revertible-operations`) {
+      await fulfillAiJson(route, {
+        items: [],
+        server_now: hydratedServerNow,
+      });
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/api/ai/auto-execution/preference') {
+      await fulfillAiJson(route, {
+        enabled: true,
+        updated_at: hydratedServerNow,
+      });
+      return;
+    }
+
+    if (method === 'PUT' && url.pathname === '/api/ai/auto-execution/preference') {
+      const body = request.postDataJSON();
+      await fulfillAiJson(route, {
+        enabled: Boolean(body?.enabled),
+        updated_at: hydratedServerNow,
+      });
+      return;
+    }
+
     if (method === 'POST' && url.pathname === `/api/ai/operations/${AI_AUTO_OPERATION_ID}/revert`) {
       const body = request.postDataJSON();
       revertRequestBodies.push(body);

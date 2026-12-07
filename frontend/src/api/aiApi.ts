@@ -8,11 +8,13 @@ import {
   request,
 } from './request';
 import type {
+  AiAutoExecutionPreference,
   AiChangesetCommitConflict,
   AiChangesetCommitConflictItem,
   AiChangesetRevertResponse,
   AiChatAttachment,
   AiChatResponse,
+  AiRevertibleOperationsResponse,
   AiRunEvent,
   AiRunSteerResponse,
   AiConversation,
@@ -693,6 +695,17 @@ export const aiApi = {
       { method: 'POST', body: JSON.stringify(payload) },
     ),
   getAiQualityMetrics: () => aiRequest<AiQualityMetrics>('/api/ai/quality-metrics?limit=50'),
+  getAiAutoExecutionPreference: () =>
+    aiRequest<AiAutoExecutionPreference>('/api/ai/auto-execution/preference'),
+  updateAiAutoExecutionPreference: (payload: { enabled: boolean }) =>
+    aiRequest<AiAutoExecutionPreference>('/api/ai/auto-execution/preference', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getAiConversationRevertibleOperations: (conversationId: string) =>
+    aiRequest<AiRevertibleOperationsResponse>(
+      `/api/ai/conversations/${encodeURIComponent(conversationId)}/revertible-operations`,
+    ),
   getAiConversations: () => aiRequest<AiConversation[]>('/api/ai/conversations'),
   deleteAiConversation: (conversationId: string) =>
     aiRequest<void>(`/api/ai/conversations/${conversationId}`, {

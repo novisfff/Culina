@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.services.ai_contracts.errors import AIConflictError
-from app.core.enums import ActivityAction, MealType
+from app.core.enums import ActivityAction, MealType, MembershipStatus
 from app.core.utils import utcnow
-from app.models.domain import Food, MealLog, MealLogFood
+from app.models.domain import Food, MealLog, MealLogFood, Membership
 from app.repos.media import build_media_map, get_meal_log_food_media_map, get_media_assets_for_entities
 from app.schemas.meal_logs import CreateMealLogRequest, MealLogFoodRatingIn, UpdateMealCompositionRequest
 from app.schemas.meal_recording import RecordMealRequest
@@ -120,16 +120,33 @@ def _rating_revert_eligible(items: object) -> bool:
     return True
 
 
+def _validated_simple_meal_participants(raw: object) -> list[str] | None:
+    if not isinstance(raw, list) or not raw or len(raw) > 20:
+        return None
+    result: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            return None
+        uid = item.strip()
+        if not uid or uid in seen:
+            return None
+        seen.add(uid)
+        result.append(uid)
+    return result
+
+
 def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
     payload = context.payload
     foods = payload.get("foods")
+    participant_ids = _validated_simple_meal_participants(payload.get("participantUserIds"))
     if (
         context.committed_at is None
         or context.revertible_until is None
         or set(payload) != _SIMPLE_MEAL_FIELDS
         or payload.get("draftType") != "meal_log"
         or payload.get("schemaVersion") != "meal_log.v1"
-        or payload.get("participantUserIds") != [context.user_id]
+        or participant_ids is None
         or payload.get("mediaIds") != []
         or payload.get("planItemId") is not None
         or payload.get("expectedPlanItemRowVersion") is not None
@@ -137,6 +154,17 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
         or not foods
         or len(foods) > AUTO_EXECUTION_CATALOG["meal_log.simple_create"].limits["foods"]
     ):
+        return False
+    active_participant_ids = set(
+        context.db.scalars(
+            select(Membership.user_id).where(
+                Membership.family_id == context.family_id,
+                Membership.user_id.in_(participant_ids),
+                Membership.status == MembershipStatus.ACTIVE,
+            )
+        )
+    )
+    if active_participant_ids != set(participant_ids):
         return False
     food_ids: set[str] = set()
     records: list[dict[str, Any]] = []
@@ -182,25 +210,27 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
 
 def _simple_meal_record_request(context: DraftExecuteContext) -> RecordMealRequest:
     payload = context.payload
-    return RecordMealRequest.model_validate(
-        {
-            "client_request_id": f"ai:{context.operation_idempotency_key}",
-            "date": payload["date"],
-            "meal_type": payload["mealType"],
-            "target": {"kind": "new"},
-            "entries": [
-                {
-                    "food_id": item["foodId"],
-                    "servings": item["servings"],
-                    "note": item["note"],
-                    "rating": item["rating"],
-                }
-                for item in payload["foods"]
-            ],
-            "notes": payload["notes"],
-            "mood": payload["mood"],
-        }
-    )
+    participant_ids = _validated_simple_meal_participants(payload.get("participantUserIds"))
+    request_data: dict[str, Any] = {
+        "client_request_id": f"ai:{context.operation_idempotency_key}",
+        "date": payload["date"],
+        "meal_type": payload["mealType"],
+        "target": {"kind": "new"},
+        "entries": [
+            {
+                "food_id": item["foodId"],
+                "servings": item["servings"],
+                "note": item["note"],
+                "rating": item["rating"],
+            }
+            for item in payload["foods"]
+        ],
+        "notes": payload["notes"],
+        "mood": payload["mood"],
+    }
+    if participant_ids is not None and participant_ids != [context.user_id]:
+        request_data["participant_user_ids"] = participant_ids
+    return RecordMealRequest.model_validate(request_data)
 
 
 def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionReceipt:

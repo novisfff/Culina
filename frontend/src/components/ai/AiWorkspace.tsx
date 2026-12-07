@@ -66,6 +66,7 @@ import { NEW_AI_CONVERSATION_SCOPE, useAiConversationComposerState } from './use
 import { useAiQueuedMessages, type AiQueuedMessage, type AiRemovedQueuedMessage } from './useAiQueuedMessages';
 import { useAiInventoryDraftAction } from './useAiInventoryDraftAction';
 import { AiOperationRevertProvider } from '../../features/ai-auto-execution/useAiOperationRevert';
+import { AiRecentRevertibleBar } from '../../features/ai-auto-execution/AiRecentRevertibleBar';
 import { FamilyMemoriesModal } from '../../features/family-memories/FamilyMemoriesModal';
 import { useAiConversationStreams } from './useAiConversationStreams';
 import { isPersistedRunStreamError } from './useAiChatStream';
@@ -548,6 +549,7 @@ export function AiWorkspace({
     clearingInaccessibleConversationRef.current = conversationId;
     const inaccessibleRunId = activeStreamRunIdsByConversationKey[conversationId];
     queryClient.removeQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    queryClient.removeQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
     timelineStore.removeConversation(conversationId);
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     clearComposerScope(conversationId);
@@ -648,6 +650,33 @@ export function AiWorkspace({
     queryFn: api.getAiQualityMetrics,
     enabled: isQualityModalOpen,
     staleTime: 60_000,
+  });
+  const canQueryAutoExecutionPreference = typeof api.getAiAutoExecutionPreference === 'function';
+  const autoExecutionPreferenceQuery = useQuery({
+    queryKey: queryKeys.aiAutoExecutionPreference(familyId),
+    queryFn: () => api.getAiAutoExecutionPreference(),
+    enabled: isQualityModalOpen && Boolean(familyId) && canQueryAutoExecutionPreference,
+    staleTime: 60_000,
+  });
+  const [autoExecutionPrefError, setAutoExecutionPrefError] = useState('');
+  const autoExecutionPreferenceMutation = useMutation({
+    mutationFn: (nextEnabled: boolean) => api.updateAiAutoExecutionPreference({ enabled: nextEnabled }),
+    onMutate: () => {
+      setAutoExecutionPrefError('');
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.aiAutoExecutionPreference(familyId), data);
+    },
+    onError: (error) => {
+      setAutoExecutionPrefError(error instanceof Error ? error.message : '保存设置失败，请稍后重试');
+    },
+  });
+  const canQueryRevertibleOps = typeof api.getAiConversationRevertibleOperations === 'function';
+  const recentRevertibleQuery = useQuery({
+    queryKey: queryKeys.aiConversationRevertibleOperations(activeConversationId),
+    queryFn: () => api.getAiConversationRevertibleOperations(activeConversationId as string),
+    enabled: Boolean(activeConversationId) && canQueryRevertibleOps,
+    staleTime: 15_000,
   });
   const activeConversationRecordForRunning = activeConversationId
     ? conversations.find((item) => item.id === activeConversationId) ?? null
@@ -1094,6 +1123,7 @@ export function AiWorkspace({
       clearThinkingTierScope(conversationId);
       await queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
       queryClient.removeQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    queryClient.removeQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
       setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
       setPendingDeleteConversation(null);
     },
@@ -1905,6 +1935,9 @@ export function AiWorkspace({
   const stableReplaceOperationResultCard = useCallback((card: AiResultCard, messageId: string) => {
     bubbleActionsRef.current.replaceOperationResultCard(card, messageId);
   }, []);
+  const stableReplaceBarOperationResultCard = useCallback((card: AiResultCard) => {
+    bubbleActionsRef.current.replaceOperationResultCard(card, '');
+  }, []);
   const stableOnRetryRun = useCallback((runId: string) => {
     void bubbleActionsRef.current.retryAssistantRun(runId);
   }, []);
@@ -2038,6 +2071,17 @@ export function AiWorkspace({
           isRetryDisabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
           onOpenRunDebug={setDebugRunId}
           onNavigate={onNavigate}
+          recentRevertibleBar={
+            activeConversationId && recentRevertibleQuery.data && recentRevertibleQuery.data.items.length > 0 ? (
+              <AiRecentRevertibleBar
+                conversationId={activeConversationId}
+                items={recentRevertibleQuery.data.items}
+                serverNow={recentRevertibleQuery.data.server_now}
+                onResultCard={stableReplaceBarOperationResultCard}
+                compact
+              />
+            ) : null
+          }
         />
       ) : (
         <div className="ai-desktop-view">
@@ -2094,6 +2138,14 @@ export function AiWorkspace({
                 </div>
               </div>
             </div>
+            {activeConversationId && recentRevertibleQuery.data && recentRevertibleQuery.data.items.length > 0 ? (
+              <AiRecentRevertibleBar
+                conversationId={activeConversationId}
+                items={recentRevertibleQuery.data.items}
+                serverNow={recentRevertibleQuery.data.server_now}
+                onResultCard={stableReplaceBarOperationResultCard}
+              />
+            ) : null}
             <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
               {isMessageHistoryLoading ? (
                 <p className="subtle">正在加载消息…</p>
@@ -2337,9 +2389,19 @@ export function AiWorkspace({
           isAiUnavailable={isAiUnavailable}
           supportsVision={Boolean(aiStatusQuery.data?.supports_vision)}
           supportsVoice={aiStatusQuery.data?.capabilities?.stt === 'available'}
+          autoExecutionEnabled={autoExecutionPreferenceQuery.data?.enabled ?? true}
+          autoExecutionLoading={autoExecutionPreferenceQuery.isLoading}
+          autoExecutionUpdating={autoExecutionPreferenceMutation.isPending}
+          autoExecutionError={autoExecutionPrefError}
+          onToggleAutoExecution={canQueryAutoExecutionPreference ? (nextEnabled) => {
+            autoExecutionPreferenceMutation.mutate(nextEnabled);
+          } : undefined}
           onOpenMemories={() => setIsMemoriesModalOpen(true)}
           onRetry={() => void aiQualityMetricsQuery.refetch()}
-          onClose={() => setIsQualityModalOpen(false)}
+          onClose={() => {
+            setAutoExecutionPrefError('');
+            setIsQualityModalOpen(false);
+          }}
         />
       )}
       <FamilyMemoriesModal

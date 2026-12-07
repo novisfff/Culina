@@ -182,6 +182,12 @@ class Membership(AuditMixin, Base):
         server_default=sa.DefaultClause(_EmptyJsonArrayDefault()),
         nullable=False,
     )
+    ai_auto_execution_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=sa.true(),
+        nullable=False,
+    )
 
     family: Mapped["Family"] = relationship(back_populates="memberships")
     user: Mapped["User"] = relationship(back_populates="memberships")

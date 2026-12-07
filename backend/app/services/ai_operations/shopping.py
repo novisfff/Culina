@@ -68,6 +68,11 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         if in_changeset
         else AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits["add_or_restore_items"]
     )
+    max_update = (
+        100
+        if in_changeset
+        else AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits["update_items"]
+    )
     if payload.get("schemaVersion") == "shopping_list.v1":
         items = payload.get("items")
         if (
@@ -105,15 +110,20 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         )
     ):
         return "add"
-    if actions == {"update"} and len(operations) == 1:
-        operation = operations[0]
-        if (
+    if (
+        actions == {"update"}
+        and 1 <= len(operations) <= max_update
+        and all(
             set(operation) == _SHOPPING_MUTATION_OPERATION_FIELDS
             and isinstance(operation.get("before"), dict)
             and isinstance(operation.get("payload"), dict)
             and set(operation["payload"]) == _SHOPPING_ITEM_FIELDS
-        ):
-            return "update"
+            for operation in operations
+        )
+        and len({str(operation.get("targetId") or "") for operation in operations})
+        == len(operations)
+    ):
+        return "update"
     if (
         actions == {"set_done"}
         and all(
@@ -138,9 +148,17 @@ def _shopping_create_identities_are_unique(items: list[dict[str, Any]]) -> bool:
     for item in items:
         ingredient_id = str(item.get("ingredient_id") or "")
         food_id = str(item.get("food_id") or "")
-        if bool(ingredient_id) == bool(food_id):
+        if ingredient_id and food_id:
             return False
-        identities.append(ingredient_id or food_id)
+        if ingredient_id:
+            identities.append(f"ing:{ingredient_id}")
+        elif food_id:
+            identities.append(f"food:{food_id}")
+        else:
+            title = str(item.get("title") or "").strip()
+            if not title:
+                return False
+            identities.append(f"free:{title.lower()}")
     return len(identities) == len(set(identities))
 
 
@@ -529,7 +547,7 @@ def _apply_shopping_item_operations(
                 item.display_label,
             )
             if (
-                bool(item.ingredient_id) != bool(item.food_id)
+                not (item.ingredient_id and item.food_id)
                 and after_identity == before_identity
                 and not item.done
                 and _shopping_safe_values(item) != before

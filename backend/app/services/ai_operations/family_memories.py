@@ -182,6 +182,7 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
 
     try:
         if action == "create":
+            superseded_rows: list[FamilyMemory] = []
             memory = HouseholdMemoryService.create_memory(
                 context.db,
                 family_id=context.family_id,
@@ -195,20 +196,61 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                 source_conversation_id=conv.id if conv is not None else None,
                 source_visibility=source_visibility,
                 enforce_hard_constraint_guard=True,
+                superseded_out=superseded_rows,
             )
             serialized = serialize_family_memory(memory, actor_user_id=context.user_id, is_owner=is_owner)
             return DraftExecutionReceipt(
                 business_entity=serialized,
                 entity_ids=(memory.id,),
                 cache_scopes=("family_memories", "ai_conversation"),
-                revert_adapter_key=None,
-                revert_context=None,
+                revert_adapter_key="family_memory.v1",
+                revert_context={
+                    "schema_version": 1,
+                    "action": "create",
+                    "memory_id": memory.id,
+                    "scope": memory.scope,
+                    "subject_user_id": memory.subject_user_id,
+                    "after_row_version": int(memory.row_version or 1),
+                    "superseded": [
+                        {
+                            "id": row.id,
+                            "after_row_version": int(row.row_version or 1),
+                        }
+                        for row in sorted(superseded_rows, key=lambda item: item.id)
+                    ],
+                },
             )
         if action == "update":
+            target_id = str(payload.get("targetId") or "")
+            existing = context.db.scalar(
+                select(FamilyMemory)
+                .where(
+                    FamilyMemory.family_id == context.family_id,
+                    FamilyMemory.id == target_id,
+                    FamilyMemory.status.in_(("active", "expired")),
+                )
+                .with_for_update()
+            )
+            before_snapshot = (
+                {
+                    "scope": existing.scope,
+                    "subject_user_id": existing.subject_user_id,
+                    "category": existing.category,
+                    "normalized_key": existing.normalized_key,
+                    "content": existing.content,
+                    "expires_at": (
+                        existing.expires_at.isoformat() if existing.expires_at is not None else None
+                    ),
+                    "status": existing.status,
+                }
+                if existing is not None
+                and (existing.scope != "member" or existing.subject_user_id == context.user_id)
+                else None
+            )
             memory = HouseholdMemoryService.update_memory(
                 context.db,
                 family_id=context.family_id,
-                memory_id=str(payload.get("targetId") or ""),
+                memory_id=target_id,
                 actor_user_id=context.user_id,
                 actor_role=actor_role,
                 scope=payload.get("scope"),
@@ -221,20 +263,62 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                 enforce_hard_constraint_guard=True,
             )
             serialized = serialize_family_memory(memory, actor_user_id=context.user_id, is_owner=is_owner)
+            revert_context = (
+                {
+                    "schema_version": 1,
+                    "action": "update",
+                    "memory_id": memory.id,
+                    "before": before_snapshot,
+                    "after_scope": memory.scope,
+                    "after_subject_user_id": memory.subject_user_id,
+                    "after_row_version": int(memory.row_version or 1),
+                }
+                if before_snapshot is not None
+                else None
+            )
             return DraftExecutionReceipt(
                 business_entity=serialized,
                 entity_ids=(memory.id,),
                 cache_scopes=("family_memories", "ai_conversation"),
-                revert_adapter_key=None,
-                revert_context=None,
+                revert_adapter_key="family_memory.v1" if revert_context is not None else None,
+                revert_context=revert_context,
             )
         if action == "delete":
+            target_id = str(payload.get("targetId") or "")
+            existing = context.db.scalar(
+                select(FamilyMemory)
+                .where(
+                    FamilyMemory.family_id == context.family_id,
+                    FamilyMemory.id == target_id,
+                    FamilyMemory.status.in_(("active", "expired")),
+                )
+                .with_for_update()
+            )
+            before_status = (
+                existing.status
+                if existing is not None
+                and (existing.scope != "member" or existing.subject_user_id == context.user_id)
+                else None
+            )
             memory = HouseholdMemoryService.delete_memory(
                 context.db,
                 family_id=context.family_id,
-                memory_id=str(payload.get("targetId") or ""),
+                memory_id=target_id,
                 actor_user_id=context.user_id,
                 expected_row_version=payload.get("expectedRowVersion"),
+            )
+            revert_context = (
+                {
+                    "schema_version": 1,
+                    "action": "delete",
+                    "memory_id": memory.id,
+                    "scope": memory.scope,
+                    "subject_user_id": memory.subject_user_id,
+                    "before_status": before_status,
+                    "after_row_version": int(memory.row_version or 1),
+                }
+                if before_status in {"active", "expired"}
+                else None
             )
             return DraftExecutionReceipt(
                 business_entity={
@@ -245,8 +329,8 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                 },
                 entity_ids=(memory.id,),
                 cache_scopes=("family_memories", "ai_conversation"),
-                revert_adapter_key=None,
-                revert_context=None,
+                revert_adapter_key="family_memory.v1" if revert_context is not None else None,
+                revert_context=revert_context,
             )
         raise ValueError(f"不支持的家庭记忆操作：{action}")
     except FamilyMemoryConflictError as exc:

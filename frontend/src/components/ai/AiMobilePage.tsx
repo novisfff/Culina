@@ -1,4 +1,4 @@
-import { useRef, useEffect, useLayoutEffect, type ClipboardEventHandler, type DragEventHandler, type FormEventHandler, type RefObject } from 'react';
+import { useRef, useEffect, useLayoutEffect, type ClipboardEventHandler, type DragEventHandler, type FormEventHandler, type ReactNode, type RefObject } from 'react';
 import type {
   AiConversation,
   AiConversationVisibility,
@@ -118,6 +118,7 @@ type Props = {
   isRetryDisabled?: boolean;
   onOpenRunDebug?: (runId: string) => void;
   onNavigate?: (target: AppNavigationTarget) => void;
+  recentRevertibleBar?: ReactNode;
 };
 
 function setPixelVariable(element: HTMLElement, name: string, value: number) {
@@ -303,6 +304,8 @@ export function AiMobilePage(props: Props) {
         onChangeVisibility={props.onChangeVisibility}
         onDeleteConversation={props.onDeleteConversation}
       />
+
+      {props.recentRevertibleBar}
 
       <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
         {props.messagesLoading ? (
