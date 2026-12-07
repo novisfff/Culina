@@ -56,12 +56,26 @@ class RecipeCookRevertAdapter:
         except RecipeCookRevertPermissionError as exc:
             raise ai_revert_error("revert_forbidden") from exc
         except RecipeCookRevertNotFoundError as exc:
-            raise AIRevertTargetChanged(exc.message) from exc
+            raise AIRevertTargetChanged(
+                exc.message,
+                domain_code=RECIPE_COOK_TARGET_CHANGED_CODE,
+            ) from exc
         except RecipeCookRevertError as exc:
             if exc.code == RECIPE_COOK_EXPIRED_CODE:
                 raise ai_revert_error("revert_expired") from exc
             if exc.code == RECIPE_COOK_NOT_REVERTIBLE_CODE:
-                raise AIRevertAdapterVersionUnsupported(exc.message) from exc
+                # Missing metadata/snapshots indicate an unsupported legacy shape,
+                # whereas deleted inventory targets from revert_inventory_operation
+                # map to revert_target_changed (matching InventoryOperationRefAdapter).
+                if "元数据" in exc.message or "快照" in exc.message:
+                    raise AIRevertAdapterVersionUnsupported(
+                        exc.message,
+                        domain_code=RECIPE_COOK_NOT_REVERTIBLE_CODE,
+                    ) from exc
+                raise AIRevertTargetChanged(
+                    exc.message,
+                    domain_code=RECIPE_COOK_NOT_REVERTIBLE_CODE,
+                ) from exc
             if exc.code == RECIPE_COOK_RETRYABLE_CONFLICT_CODE:
                 raise AIRevertError(
                     "revert_lock_conflict",
@@ -70,12 +84,24 @@ class RecipeCookRevertAdapter:
                     permanent_block=False,
                 ) from exc
             if exc.code in {RECIPE_COOK_INVENTORY_CHANGED_CODE, RECIPE_COOK_PLAN_CHANGED_CODE}:
-                raise AIRevertDependencyExists(exc.message) from exc
+                raise AIRevertDependencyExists(
+                    exc.message,
+                    domain_code=exc.code,
+                ) from exc
             if exc.code == RECIPE_COOK_TARGET_CHANGED_CODE:
-                raise AIRevertTargetChanged(exc.message) from exc
-            raise AIRevertTargetChanged(exc.message) from exc
+                raise AIRevertTargetChanged(
+                    exc.message,
+                    domain_code=RECIPE_COOK_TARGET_CHANGED_CODE,
+                ) from exc
+            raise AIRevertTargetChanged(
+                exc.message,
+                domain_code=RECIPE_COOK_TARGET_CHANGED_CODE,
+            ) from exc
         except MealLogConflictError as exc:
-            raise AIRevertTargetChanged(exc.message) from exc
+            raise AIRevertTargetChanged(
+                exc.message,
+                domain_code=RECIPE_COOK_TARGET_CHANGED_CODE,
+            ) from exc
         except StaleDataError as exc:
             raise AIRevertError(
                 "revert_lock_conflict",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   AiGeneratedRecipeDraft,
   AiInventoryCardAction,
@@ -545,7 +545,7 @@ function OperationResultCardContent({
     const deadlineMs = projection.revertible_until ? Date.parse(projection.revertible_until) : Number.NaN;
     const effectiveNowMs = clientNowMs + (Number.isFinite(parsedServerNow) ? parsedServerNow - clientNowMs : Number.NaN);
     const remainingMs = deadlineMs - effectiveNowMs;
-    const finalMinuteDelayMs = remainingMs > 60_000 ? remainingMs - 60_000 + 1 : Number.NaN;
+    const finalMinuteDelayMs = remainingMs >= 60_000 ? remainingMs - 60_000 + 1 : Number.NaN;
     const finalMinuteTimer = Number.isFinite(finalMinuteDelayMs) && finalMinuteDelayMs >= 0
       ? window.setTimeout(updateClock, finalMinuteDelayMs)
       : undefined;
@@ -595,6 +595,11 @@ function OperationResultCardContent({
     },
   });
   const [confirmingRevert, setConfirmingRevert] = useState(false);
+  const revertConfirmNoteId = useId();
+  const confirmGroupRef = useRef<HTMLDivElement | null>(null);
+  const revertTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const revertCancelRef = useRef<HTMLButtonElement | null>(null);
+  const restoreTriggerFocusRef = useRef(false);
   useEffect(() => {
     if (revert.resultCard) setCurrentCard(revert.resultCard);
   }, [revert.resultCard]);
@@ -608,17 +613,30 @@ function OperationResultCardContent({
     && Boolean(conversationId),
   );
   useEffect(() => {
-    if (!confirmingRevert) return undefined;
+    if (!confirmingRevert) {
+      if (restoreTriggerFocusRef.current) {
+        restoreTriggerFocusRef.current = false;
+        revertTriggerRef.current?.focus();
+      }
+      return undefined;
+    }
     if (!highImpactRevert || !canConfirmRevert) {
       setConfirmingRevert(false);
       return undefined;
     }
+    // Move focus safely to the non-destructive "取消" button so keyboard Enter
+    // or double-tap on "撤销" never accidentally confirms a high-impact revert.
+    revertCancelRef.current?.focus();
     const resetTimer = window.setTimeout(() => {
+      if (confirmGroupRef.current?.contains(document.activeElement)) {
+        restoreTriggerFocusRef.current = true;
+      }
       setConfirmingRevert(false);
     }, 5_000);
     return () => window.clearTimeout(resetTimer);
   }, [confirmingRevert, highImpactRevert, canConfirmRevert, currentCard.id, projection?.operation_id, changesetId]);
   useEffect(() => {
+    restoreTriggerFocusRef.current = false;
     setConfirmingRevert(false);
   }, [currentCard.id, projection?.operation_id, changesetId]);
   if (!projection || !viewModel) {
@@ -742,14 +760,17 @@ function OperationResultCardContent({
       )}
       {showRevertControl ? (
         <div className="ai-operation-result-actions">
-          <div className="ai-operation-result-action-group">
+          <div className="ai-operation-result-action-group" ref={confirmGroupRef}>
             {confirmingRevert && highImpactRevert && !guardedRevertControl ? (
               <>
                 <button
+                  key="revert-confirm"
                   className="ghost-button ai-operation-revert-button is-confirming-danger"
                   type="button"
+                  aria-describedby={revertConfirmNoteId}
                   disabled={!showRevert || !conversationId || !isOnline}
                   onClick={() => {
+                    restoreTriggerFocusRef.current = false;
                     setConfirmingRevert(false);
                     if (projection.operation_id && isOnline) revert.mutate(projection.operation_id);
                   }}
@@ -757,19 +778,31 @@ function OperationResultCardContent({
                   确认撤销
                 </button>
                 <button
+                  key="revert-cancel"
+                  ref={revertCancelRef}
                   className="ghost-button ai-operation-revert-cancel-button"
                   type="button"
-                  onClick={() => setConfirmingRevert(false)}
+                  onClick={() => {
+                    restoreTriggerFocusRef.current = true;
+                    setConfirmingRevert(false);
+                  }}
                 >
                   取消
                 </button>
-                <div className="ai-operation-result-revert-note tone-warning">
+                <div
+                  id={revertConfirmNoteId}
+                  className="ai-operation-result-revert-note tone-warning"
+                  role="status"
+                  aria-live="polite"
+                >
                   <span>涉及库存或多项变更，确认撤销？</span>
                 </div>
               </>
             ) : (
               <>
                 <button
+                  key="revert-trigger"
+                  ref={revertTriggerRef}
                   className="ghost-button ai-operation-revert-button"
                   type="button"
                   disabled={!guardedRevertControl && (!showRevert || !conversationId || !isOnline)}

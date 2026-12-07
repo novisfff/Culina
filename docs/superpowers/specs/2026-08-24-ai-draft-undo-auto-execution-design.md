@@ -642,7 +642,7 @@ POST /api/ai/operations/{operation_id}/revert
 - `entries[]`：entry ID、旧评分、写入后评分
 - 可选 `clearedCookLogs[]`：做菜记录 ID 与原评分
 
-按现有 MealLog 锁顺序锁定相关 Food、MealLog 与关联 RecipeCookLog；当 `entries` 非空时校验目标 MealLog 存在、目标 entry 归属及当前评分等于写入后值（同餐无关备注或其他菜品修改不阻塞撤销），且关联 RecipeCookLog 未撤销且 `rating is None`；当 `entries` 为空（纯清空 `clearedCookLogs` 场景）时继续严格校验 `MealLog.row_version == afterMealLogRowVersion`，防止删菜或重评后复活幽灵评分；全部恢复后只 bump 一次 MealLog row version。
+按现有 MealLog 锁顺序锁定相关 Food、MealLog 与关联 RecipeCookLog；当不含 `clearedCookLogs` 时校验目标 MealLog 存在、目标 entry 归属及当前评分等于写入后值（同餐无关备注或其他菜品修改不阻塞撤销）；只要存在 `clearedCookLogs`（无论 `entries` 为空或同批混有其他菜品 entry）即继续严格校验 `MealLog.row_version == afterMealLogRowVersion`，且关联 RecipeCookLog 未撤销且 `rating is None`，防止删菜或重评后复活幽灵评分；全部恢复后只 bump 一次 MealLog row version。
 
 ### 15.3 `shopping_list.safe_write.v1`
 

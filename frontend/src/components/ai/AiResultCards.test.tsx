@@ -1231,30 +1231,57 @@ describe('AI query result cards', () => {
     });
     const view = await renderCard(highImpactCard);
 
-    // First click enters inline confirmation without sending request.
+    // First click enters inline confirmation without sending request, moves focus
+    // safely to 取消, and wires aria-describedby to the live warning note.
     const revertBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    revertBtn.focus();
     await act(async () => { revertBtn.click(); });
     expect(apiSpy).not.toHaveBeenCalled();
-    expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')?.textContent).toBe('确认撤销');
-    expect(view.querySelector('.ai-operation-revert-cancel-button')?.textContent).toBe('取消');
-    expect(view.textContent).toContain('涉及库存或多项变更，确认撤销？');
+    const confirmBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-button.is-confirming-danger')!;
+    const cancelBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-cancel-button')!;
+    expect(confirmBtn.textContent).toBe('确认撤销');
+    expect(cancelBtn.textContent).toBe('取消');
+    expect(document.activeElement).toBe(cancelBtn);
+    const describedById = confirmBtn.getAttribute('aria-describedby');
+    expect(describedById).toBeTruthy();
+    const warningNote = describedById ? document.getElementById(describedById) : null;
+    expect(warningNote?.getAttribute('role')).toBe('status');
+    expect(warningNote?.textContent).toContain('涉及库存或多项变更，确认撤销？');
 
-    // Clicking cancel resets immediately without calling API.
-    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-cancel-button')?.click(); });
+    // Clicking cancel resets immediately without calling API and restores focus to 撤销.
+    await act(async () => { cancelBtn.click(); });
     expect(apiSpy).not.toHaveBeenCalled();
-    expect(view.querySelector('.ai-operation-revert-button')?.textContent).toBe('撤销');
+    const restoredBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    expect(restoredBtn.textContent).toBe('撤销');
+    expect(document.activeElement).toBe(restoredBtn);
 
-    // Re-enter inline confirmation and verify 5s auto-reset.
-    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')?.click(); });
+    // Re-enter inline confirmation and verify 5s auto-reset restores focus when inside confirm group.
+    await act(async () => { restoredBtn.click(); });
     expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).not.toBeNull();
+    expect(document.activeElement).toBe(view.querySelector('.ai-operation-revert-cancel-button'));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).toBeNull();
-    expect(view.querySelector('.ai-operation-revert-button')?.textContent).toBe('撤销');
+    const afterTimeoutBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    expect(afterTimeoutBtn.textContent).toBe('撤销');
+    expect(document.activeElement).toBe(afterTimeoutBtn);
 
     // Re-enter and click 确认撤销 -> dispatches API call.
-    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')?.click(); });
+    await act(async () => { afterTimeoutBtn.click(); });
     await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-button.is-confirming-danger')?.click(); });
     expect(apiSpy).toHaveBeenCalledTimes(1);
     expect(view.textContent).toContain('已撤销');
+  });
+
+  it('switches to 不足 1 分钟可撤销 when mounted at exactly 60_000ms remaining', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-24T10:59:00.000+08:00'));
+    const view = await renderCard(operationCard({
+      server_now: '2026-08-24T10:59:00.000+08:00',
+      revertible_until: '2026-08-24T11:00:00.000+08:00',
+    }));
+    expect(view.textContent).toContain('剩余 1 分钟可撤销（至 11:00）');
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.textContent).toContain('不足 1 分钟可撤销（至 11:00）');
   });
 });

@@ -447,3 +447,90 @@ class AIRecipeCookRevertTest(AIAgentInfraTestCase):
             )
         self.assertEqual(forbid_resp.status_code, 403, forbid_resp.text)
         self.assertEqual(forbid_resp.json()["detail"]["code"], "revert_forbidden")
+
+    def test_rest_plan_conflict_and_concurrent_ai_permanent_block_return_exact_domain_codes(self) -> None:
+        # 1. Plan-changed conflict returns exact `recipe_cook_plan_changed` on BOTH initial & replay REST calls.
+        with self.SessionLocal() as db:
+            recipe, plan_item, _ = self._seed_recipe_and_plan(
+                db, suffix="plan-conflict", with_ingredient=False, with_plan=True
+            )
+            assert plan_item is not None
+            payload = self._build_payload(db, recipe=recipe, plan_item=plan_item)
+            _op_plan, cook_plan_id, _ = self._execute_and_persist(db, payload=payload, suffix="plan-conflict")
+            # Bump plan_item so restoring it hits recipe_cook_plan_changed.
+            plan_row = db.get(FoodPlanItem, plan_item.id)
+            assert plan_row is not None
+            plan_row.status = "skipped"
+            plan_row.row_version = int(plan_row.row_version) + 1
+            db.commit()
+
+        with patch("app.api.recipes.utcnow", return_value=NOW + timedelta(minutes=5)):
+            first = self.client.post(f"/api/recipes/cook-logs/{cook_plan_id}/revert")
+            second = self.client.post(f"/api/recipes/cook-logs/{cook_plan_id}/revert")
+        self.assertEqual(first.status_code, 409, first.text)
+        self.assertEqual(first.json()["detail"]["code"], "recipe_cook_plan_changed")
+        self.assertEqual(second.status_code, 409, second.text)
+        self.assertEqual(second.json()["detail"]["code"], "recipe_cook_plan_changed")
+
+        # 2. Concurrent AI permanent block followed by REST revert replays exact domain code
+        # (never leaks AI internal `operation_not_revertible`).
+        with self.SessionLocal() as db:
+            recipe2, plan_item2, _ = self._seed_recipe_and_plan(
+                db, suffix="concurrent-block", with_ingredient=False, with_plan=True
+            )
+            assert plan_item2 is not None
+            payload2 = self._build_payload(db, recipe=recipe2, plan_item=plan_item2)
+            op_conc, cook_conc_id, _ = self._execute_and_persist(db, payload=payload2, suffix="concurrent-block")
+            plan_row2 = db.get(FoodPlanItem, plan_item2.id)
+            assert plan_row2 is not None
+            plan_row2.status = "skipped"
+            plan_row2.row_version = int(plan_row2.row_version) + 1
+            db.commit()
+
+        # AI endpoint triggers permanent block with its own client_request_id.
+        with patch("app.api.ai_auto_execution.utcnow", return_value=NOW + timedelta(minutes=6)):
+            ai_block = self.client.post(
+                f"/api/ai/operations/{op_conc.id}/revert",
+                json={"client_request_id": "ai-client-concurrent-block"},
+            )
+        self.assertEqual(ai_block.status_code, 409, ai_block.text)
+        self.assertEqual(ai_block.json()["detail"]["code"], "revert_dependency_exists")
+
+        # Subsequent REST revert (different default request id) MUST return recipe_cook_plan_changed.
+        with patch("app.api.recipes.utcnow", return_value=NOW + timedelta(minutes=7)):
+            rest_after_ai = self.client.post(f"/api/recipes/cook-logs/{cook_conc_id}/revert")
+        self.assertEqual(rest_after_ai.status_code, 409, rest_after_ai.text)
+        self.assertEqual(rest_after_ai.json()["detail"]["code"], "recipe_cook_plan_changed")
+
+        # 3. Deleted inventory batch (RECIPE_COOK_NOT_REVERTIBLE_CODE without missing metadata)
+        # maps to revert_target_changed on AI endpoint instead of revert_adapter_version_unsupported.
+        with self.SessionLocal() as db:
+            recipe3, _, inv3 = self._seed_recipe_and_plan(
+                db, suffix="deleted-batch", with_ingredient=True, with_plan=False
+            )
+            payload3 = self._build_payload(db, recipe=recipe3, inv_item=inv3)
+            op_del, _, _ = self._execute_and_persist(db, payload=payload3, suffix="deleted-batch")
+            from app.services.recipe_cook_revert import (
+                RECIPE_COOK_NOT_REVERTIBLE_CODE,
+                RecipeCookRevertError,
+            )
+
+            with patch(
+                "app.services.ai_revert.adapters.recipe_cook.revert_recipe_cook_log",
+                side_effect=RecipeCookRevertError(
+                    RECIPE_COOK_NOT_REVERTIBLE_CODE,
+                    "库存批次已被删除，无法撤销",
+                ),
+            ):
+                with self.assertRaises(AIRevertError) as exc_del:
+                    AIRevertCoordinator.revert(
+                        db,
+                        family_id=self.family.id,
+                        actor_user_id=self.user.id,
+                        actor_role=self.membership.role,
+                        operation_id=op_del.id,
+                        client_request_id="req-cook-deleted-batch",
+                        now=NOW + timedelta(minutes=8),
+                    )
+            self.assertEqual(exc_del.exception.code, "revert_target_changed")
+            self.assertEqual(exc_del.exception.domain_code, RECIPE_COOK_NOT_REVERTIBLE_CODE)

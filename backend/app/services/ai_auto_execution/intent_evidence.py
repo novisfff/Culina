@@ -60,11 +60,11 @@ _NEGATION_PREFIX_PATTERN = re.compile(
     r"(?:不要|别|无需|不用|取消|撤销|停止|放弃|不再|不想|不必|不应|不能|不可|不该)"
     r"(?:再|要)?(?:给|把)?[^，,。；;]{0,24}$|不\s*$"
 )
-_CLAUSE_SPLIT_PATTERN = re.compile(r"(?:但是|不过|然后|但)|[，,。；;]")
+_CLAUSE_SPLIT_PATTERN = re.compile(r"(?:但是|不过|然后|但)|[，,。；;！!\r\n]")
 _ITEM_BOUNDARY_DELIMITER_PATTERN = re.compile(
-    r"(?:以及|还有|另外|顺便|同时|加上|或者|和|与|及|或|[、,，。；;])"
+    r"(?:以及|还有|另外|顺便|同时|加上|或者|和|与|及|或|[、,，。；;！!\r\n])"
 )
-_ITEM_TRAILING_BOUNDARY = r"(?:\s*(?:加入|添加到|加到|放进|放到)(?:购物)?清单)?\s*[。.!！?？)）]*$"
+_ITEM_TRAILING_BOUNDARY = r"(?:\s*(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单)?\s*[。.!！?？)）]*$"
 _ITEM_ENTITY_TO_QTY_CONNECTOR = (
     r"(?:\s*(?:再|多|各)?\s*(?:买|购买|要|来|添加|加入|补货|补|改成|调整为|改为|数量改为|数量调为)?)?\s*"
 )
@@ -98,7 +98,7 @@ _RATING_TOKEN_PATTERN = re.compile(
     r"(?<![0-9.+\-＋－﹣−])(?P<number>[0-9]+(?:\.[0-9]+)?)"
     r"(?![0-9.+\-＋－﹣−])\s*分(?![0-9.+\-＋－﹣−])"
 )
-_RATING_ACTION_PATTERN = re.compile(r"(?:打|评分(?:为)?|评为|评)")
+_RATING_ACTION_PATTERN = re.compile(r"(?:打|评分(?:为)?|评为|评(?=\s*[0-9]))")
 _RATING_CANCELLATION_PATTERNS = (
     r"(?:取消|清除|删除|去掉).{0,12}(?:评分|打分)",
     r"(?:评分|打分).{0,8}(?:清空|取消|删除)",
@@ -118,7 +118,7 @@ _ACTION_CONDITION_OR_DEFER_PATTERN = re.compile(
 )
 _ACTION_META_OR_REPORTED_PATTERN = re.compile(
     r"复述|总结|翻译|解释|举例|比如|例如|测试|演示|"
-    r"[「“\"][^」”\"]{1,60}[」”\"]|"
+    r"[「“\"‘'][^」”\"’']+[」”\"’']|"
     r"(?:妈妈|爸爸|老婆|老公|孩子|朋友|同事|他|她|别人|微信|消息|网上|书上).{0,8}(?:说|问|写|发|提到|讲|看到)"
 )
 _ACTION_INTENT_DESCRIPTION_PATTERN = re.compile(
@@ -127,19 +127,22 @@ _ACTION_INTENT_DESCRIPTION_PATTERN = re.compile(
 )
 _ACTION_WANT_TOKEN_PATTERN = re.compile(r"(?:我|我们)想(?:要)?")
 _ACTION_RETROSPECT_OR_HEDGE_WANT_PATTERN = re.compile(
-    r"(?:本来|原本|之前|曾经|一直|其实).{0,6}想|"
+    r"(?:不太|有点|有些|昨天|刚才|本来|原本|之前|曾经|一直|其实|偶尔|突然).{0,4}想|"
+    r"想(?:问|了解|知道|查|看)|"
     r"(?:我|我们).{0,6}想.{0,24}(?:但是|不过|但|先看看|再说|算了|纠结|犹豫|先不)"
 )
 _ACTION_HEDGE_OR_RETROSPECT_PATTERN = re.compile(
-    r"本来|原本|之前|曾经|一直|其实|但是|不过|但|先看看|再说|算了|纠结|犹豫|先不"
+    r"本来|原本|之前|曾经|一直|其实|但是|不过|但|先看看|再说|算了|纠结|犹豫|先不|不太|有点|有些|昨天"
 )
 _ACTION_GLOBAL_CANCEL_PATTERN = re.compile(
     r"算了|先别|别买了|不要买了|不买了|先不|还是别|还是不要|先算了|暂不|"
-    r"不用买了|别记了|不要记了|别安排了|不要安排了|别收藏了|不要收藏了|别打了|不要打了"
+    r"不用买了|不用了|不需要了|别记了|不要记了|别安排了|不要安排了|别收藏了|不要收藏了|"
+    r"别打了|不要打了|别改了|不要改了|不改了|别调了|不要调了|别恢复了|不要恢复了|取消吧|撤回吧|作罢"
 )
 _ACTION_STATE_DESCRIPTION_PATTERN = re.compile(
     r"已经|早已|本来就|原本就|目前|当前|刚刚|刚才|早就|仍然|依然|"
-    r"现在(?:是|已经|还|仍|处于)"
+    r"现在(?:是|已经|还|仍|处于)|"
+    r"还没|还未|没有|没(?:收藏|买|购买|打分|评分|安排|记录|记|改|修改|调整|恢复)|忘了|忘记|差点忘"
 )
 _COMPLETED_ACTION_DESCRIPTION_PATTERN = re.compile(
     r"^(?:(?:收藏|取消收藏|买|购买|记录|记下|安排|制定|修改|调整|恢复|"
@@ -149,22 +152,25 @@ _COMPLETED_ACTION_DESCRIPTION_PATTERN = re.compile(
 )
 # Non-^-anchored completed-aspect guard inside the matched action clause so
 # entity-first statements like "西红柿炒蛋收藏了", "番茄炒蛋打5分了",
-# "早上牛奶买了2盒", "明天晚餐安排番茄炒蛋了" always fail closed.
+# "给番茄炒蛋打了5分", "昨天在盒马买2盒牛奶花了30元", "明天晚餐安排番茄炒蛋了！"
+# always fail closed.
 _COMPLETED_ACTION_IN_CLAUSE_PATTERN = re.compile(
-    r"(?:收藏|取消收藏|移出收藏)\s*(?:了|过|着)(?:吧|啊|呀)?|"
-    r"(?:买了|买过|购买了|购买过|加入了|添加到了|加到了)|"
+    r"(?:收藏|取消收藏|移出收藏)(?:起来|好了|完了)?\s*(?:了|过|着)(?:吧|啊|呀)?|"
+    r"(?:买了|买过|购买了|购买过|加入了|添加到了|加到了|花了|花费了|付了)|"
+    r"昨天.{0,12}(?:买|购买)|"
     r"(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单\s*(?:了|过)|"
-    r"(?:买|购买)[^，,。；;]{1,18}(?:了|过)(?:吧|啊|呀)?$|"
-    r"(?:记录了|记下了|记过了|记下来了|记录下来了)|"
+    r"(?:买|购买)[^，,。；;！!]{1,18}(?:了|过)(?:吧|啊|呀)?$|"
+    r"(?:记录了|记下了|记过了|记下来了|记录下来了|(?:记一笔|记一下|记录一下|记下来|记录下来)\s*(?:了|过))|"
     r"(?:安排了|安排过|制定了|制定过)|"
-    r"(?:安排|制定)[^，,。；;]{1,24}(?:了|过)(?:吧|啊|呀)?$|"
+    r"(?:安排|制定)[^，,。；;！!]{1,24}(?:了|过)(?:吧|啊|呀)?$|"
     r"(?:修改了|修改过|调整了|调整过|改成了|改为了|调成了|调为了|恢复了|恢复过|取消完成了|重新加入了)|"
-    r"(?:修改|调整|改成|改为|调成|调为|恢复)[^，,。；;]{1,16}(?:了|过)(?:吧|啊|呀)?$|"
-    r"(?:打|评为|评分(?:为)?)\s*[0-5](?:\.[0-9]+)?\s*分\s*(?:了|过)|"
+    r"(?:修改|调整|改成|改为|调成|调为|恢复)[^，,。；;！!]{1,16}(?:了|过)(?:吧|啊|呀)?$|"
+    r"(?:打|评为|评分(?:为)?|评)\s*[0-5](?:\.[0-9]+)?\s*分\s*(?:了|过)|"
+    r"(?:打了|评了|评分了|评为了)\s*[0-5](?:\.[0-9]+)?\s*分|"
     r"(?:取消|清除|删除|去掉).{0,12}(?:评分|打分).{0,4}(?:了|过)|"
     r"(?:评分|打分).{0,8}(?:清空|取消|删除).{0,4}(?:了|过)"
 )
-_SENTENCE_CLAUSE_DELIMITER_PATTERN = re.compile(r"[，,。；;]")
+_SENTENCE_CLAUSE_DELIMITER_PATTERN = re.compile(r"[，,。；;！!\r\n]")
 _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN = re.compile(
     r"还剩|剩余|库存|冰箱|买了|购买|购物清单|待买|过期|临期"
 )
@@ -185,7 +191,10 @@ _RELATIVE_WEEKDAY_PATTERN = re.compile(
     r"(?<![上下前每])(?P<prefix>这周|本周|下周)(?P<weekday>[一二三四五六日天])(?!末)"
 )
 _MONTH_DAY_RANGE_PATTERN = re.compile(
-    r"\d{1,2}\s*月\s*\d{1,2}\s*[日号]?\s*[-~～至到、和]\s*\d"
+    r"\d{1,2}\s*月\s*\d{1,2}\s*[日号]?\s*(?:[-~～至到、和/]|或者?)\s*\d"
+)
+_FORBIDDEN_MONTH_DAY_YEAR_PREFIX_PATTERN = re.compile(
+    r"(?:去年|前年|明年|后年|(?<!\d)\d{2}\s*年)\s*\d{1,2}\s*月\s*\d{1,2}\s*[日号]"
 )
 _MONTH_DAY_PATTERN = re.compile(
     r"(?:(?P<year>\d{4})\s*年\s*)?(?P<month>\d{1,2})\s*月\s*(?P<day>\d{1,2})\s*[日号]"
@@ -282,6 +291,7 @@ def validate_intent_evidence(
                 expected_value=requirement.expected_value,
                 quote=normalize_intent_text(quote.get("text")),
                 current_message=message,
+                raw_message=unicodedata.normalize("NFC", str(current_message or "")),
                 family_id=family_id,
                 requirements=requirements,
                 sources=sources,
@@ -655,6 +665,7 @@ def _canonical_from_quote(
     expected_value: Any,
     quote: str,
     current_message: str,
+    raw_message: str | None = None,
     family_id: str,
     requirements: tuple[CriticalEvidenceRequirement, ...],
     sources: list[dict[str, Any]],
@@ -662,11 +673,12 @@ def _canonical_from_quote(
     trusted_sources: dict[str, TrustedResolutionSource] | None = None,
     draft_type: str | None = None,
 ) -> Any:
+    clause_source = raw_message if raw_message is not None else current_message
     if matcher_key == "explicit_action":
         return _explicit_action_value(
             quote,
             str(expected_value),
-            request_context=current_message,
+            request_context=clause_source,
         )
     if matcher_key == "entity_id":
         return _UNVERIFIABLE
@@ -695,16 +707,22 @@ def _canonical_from_quote(
         if expected_value is None:
             return (
                 None
-                if _is_explicit_rating_cancellation(quote, request_context=current_message)
+                if _is_explicit_rating_cancellation(quote, request_context=clause_source)
                 else _UNVERIFIABLE
             )
+        if not _quote_allowed_in_action_clause(
+            quote=quote,
+            current_message=clause_source,
+            requirements=requirements,
+        ):
+            return _UNVERIFIABLE
         parsed_rating = _parse_rating_token(quote)
         return parsed_rating[0] if parsed_rating is not None else _UNVERIFIABLE
     if matcher_key == "quantity":
         if _concrete_item_scope(field) is not None:
             if not _quote_allowed_in_action_clause(
                 quote=quote,
-                current_message=current_message,
+                current_message=clause_source,
                 requirements=requirements,
             ):
                 return _UNVERIFIABLE
@@ -724,7 +742,7 @@ def _canonical_from_quote(
         if _concrete_item_scope(field) is not None:
             if not _quote_allowed_in_action_clause(
                 quote=quote,
-                current_message=current_message,
+                current_message=clause_source,
                 requirements=requirements,
             ):
                 return _UNVERIFIABLE
@@ -744,7 +762,7 @@ def _canonical_from_quote(
         if not _quote_allowed_for_meal_context(
             matcher_key="date",
             quote=quote,
-            current_message=current_message,
+            current_message=clause_source,
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
@@ -755,7 +773,7 @@ def _canonical_from_quote(
         if not _quote_allowed_for_meal_context(
             matcher_key="meal_type",
             quote=quote,
-            current_message=current_message,
+            current_message=clause_source,
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
@@ -766,7 +784,7 @@ def _canonical_from_quote(
         if not _quote_allowed_for_meal_context(
             matcher_key="servings",
             quote=quote,
-            current_message=current_message,
+            current_message=clause_source,
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
@@ -968,8 +986,8 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
         (
             r"(?:再|多)?(?:买|购买|加入(?:购物|待买)?清单|添加到(?:购物|待买)?清单|加到(?:购物|待买)?清单)",
             r"(?:把|将).{1,24}(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
-            r"[^，,。；;:：]{1,20}(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
-            rf"[^，,。；;:：]{{1,12}}(?:买|购买)\s*(?:{_NUMBER_TOKEN_SOURCE})",
+            r"[^\s，,。；;:：！!想没不]{1,20}(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
+            rf"[^\s，,。；;:：！!想没不]{{1,12}}(?:买|购买)\s*(?:{_NUMBER_TOKEN_SOURCE})",
         ),
         (
             r"加入(?:购物|待买)?清单",
@@ -1005,15 +1023,29 @@ _POSITIVE_ACTION_SPECS["create"] = _POSITIVE_ACTION_SPECS["shopping_list.create"
 _POSITIVE_ACTION_SPECS["set_done:false"] = _POSITIVE_ACTION_SPECS["restore"]
 
 
-def _split_message_clauses(text: str) -> list[str]:
-    stripped = text.strip()
-    if not stripped:
+def _split_message_clause_spans(text: str) -> list[tuple[str, int, int]]:
+    if not text or not text.strip():
         return []
-    # Never split on `:` / `：` so colon-wrapped meta instructions or headers
-    # (e.g. "备忘：买牛奶", "请复述：买牛奶") cannot skip the prefix before colon.
-    if ":" in stripped or "：" in stripped:
-        return [stripped]
-    return [part.strip() for part in _SENTENCE_CLAUSE_DELIMITER_PATTERN.split(stripped) if part.strip()]
+    # Split on sentence/clause delimiters including `!`/`！`/newlines, but NEVER
+    # split on `:` / `：` so colon-wrapped headers/meta prompts cannot skip
+    # the prefix before colon.
+    spans: list[tuple[str, int, int]] = []
+    start = 0
+    for delim in _SENTENCE_CLAUSE_DELIMITER_PATTERN.finditer(text):
+        end = delim.start()
+        normalized = normalize_intent_text(text[start:end])
+        if normalized:
+            spans.append((normalized, start, end))
+        start = delim.end()
+    if start < len(text):
+        normalized = normalize_intent_text(text[start:])
+        if normalized:
+            spans.append((normalized, start, len(text)))
+    return spans
+
+
+def _split_message_clauses(text: str) -> list[str]:
+    return [clause for clause, _, _ in _split_message_clause_spans(text)]
 
 
 def _fails_top_level_action_guard(full_message: str) -> bool:
@@ -1062,17 +1094,22 @@ def _clause_matches_imperative(
     stripped = clause.strip()
     if not stripped:
         return False
+    # Never treat colon-bearing clauses (e.g. "备忘：买牛奶", "备注：冰箱还剩2盒牛奶")
+    # as executable imperative clauses.
+    if ":" in stripped or "：" in stripped:
+        return False
     if _ACTION_STATE_DESCRIPTION_PATTERN.search(stripped):
         return False
     body, used_polite_want = _strip_clause_request_prefix(
         stripped,
         allow_polite_want=full_message_has_want,
     )
+    body = body.rstrip("。.!！~～ ")
     if not body:
         return False
     # If the full message used "我想/我想要", only allow it as a leading polite
     # request prefix directly on this action clause (never buried inside a clause).
-    if _ACTION_WANT_TOKEN_PATTERN.search(body):
+    if "想" in body:
         return False
     if full_message_has_want and not used_polite_want and _ACTION_WANT_TOKEN_PATTERN.search(stripped):
         return False
@@ -1124,14 +1161,14 @@ def _matching_action_clause_indices(
     return matched
 
 
-def _resolve_action_clause_indices(
+def _resolve_action_clause_spans(
     *,
     current_message: str,
     requirements: tuple[CriticalEvidenceRequirement, ...],
-) -> tuple[list[str], list[int]]:
-    clauses = _split_message_clauses(current_message)
-    if len(clauses) <= 1:
-        return clauses, [0] if clauses else []
+) -> tuple[list[tuple[str, int, int]], list[int]]:
+    clause_spans = _split_message_clause_spans(current_message)
+    if len(clause_spans) <= 1:
+        return clause_spans, [0] if clause_spans else []
     action_requirements = [req for req in requirements if req.matcher_key == "explicit_action"]
     if action_requirements:
         indices: set[int] = set()
@@ -1145,9 +1182,7 @@ def _resolve_action_clause_indices(
                     imperative_patterns=patterns,
                 )
             )
-        return clauses, sorted(indices)
-    # Standalone quote tests without an explicit_action requirement: detect any
-    # imperative clause that does not read as inventory/shopping background.
+        return clause_spans, sorted(indices)
     all_patterns = (
         _FAVORITE_IMPERATIVE_PATTERNS
         + _RATING_IMPERATIVE_PATTERNS
@@ -1161,7 +1196,7 @@ def _resolve_action_clause_indices(
         full_message=current_message,
         imperative_patterns=all_patterns,
     )
-    return clauses, indices_list
+    return clause_spans, indices_list
 
 
 def _quote_allowed_in_action_clause(
@@ -1170,15 +1205,25 @@ def _quote_allowed_in_action_clause(
     current_message: str,
     requirements: tuple[CriticalEvidenceRequirement, ...],
 ) -> bool:
-    clauses, action_indices = _resolve_action_clause_indices(
+    clause_spans, action_indices = _resolve_action_clause_spans(
         current_message=current_message,
         requirements=requirements,
     )
-    if len(clauses) <= 1:
+    if len(clause_spans) <= 1:
+        if clause_spans and (":" in clause_spans[0][0] or "：" in clause_spans[0][0]):
+            # Do not allow smuggling values from after a colon note/header.
+            colon_pos = min(
+                (pos for sep in (":", "：") if (pos := clause_spans[0][0].find(sep)) >= 0),
+                default=-1,
+            )
+            if colon_pos >= 0 and quote in clause_spans[0][0][colon_pos + 1 :]:
+                prefix_before_colon = clause_spans[0][0][:colon_pos].strip()
+                if not _ACTION_REQUEST_PREFIX_PATTERN.fullmatch(prefix_before_colon):
+                    return False
         return True
     if not action_indices:
         return False
-    return any(quote in clauses[idx] for idx in action_indices)
+    return any(quote in clause_spans[idx][0] for idx in action_indices)
 
 
 def _is_pure_anaphoric_meal_log_clause(clause: str, *, family_id: str) -> bool:
@@ -1200,13 +1245,22 @@ def _quote_allowed_for_meal_context(
     requirements: tuple[CriticalEvidenceRequirement, ...],
     draft_type: str | None,
 ) -> bool:
-    clauses, action_indices = _resolve_action_clause_indices(
+    clause_spans, action_indices = _resolve_action_clause_spans(
         current_message=current_message,
         requirements=requirements,
     )
-    if len(clauses) <= 1:
+    if len(clause_spans) <= 1:
+        if clause_spans and (":" in clause_spans[0][0] or "：" in clause_spans[0][0]):
+            colon_pos = min(
+                (pos for sep in (":", "：") if (pos := clause_spans[0][0].find(sep)) >= 0),
+                default=-1,
+            )
+            if colon_pos >= 0 and quote in clause_spans[0][0][colon_pos + 1 :]:
+                prefix_before_colon = clause_spans[0][0][:colon_pos].strip()
+                if not _ACTION_REQUEST_PREFIX_PATTERN.fullmatch(prefix_before_colon):
+                    return False
         return True
-    if any(quote in clauses[idx] for idx in action_indices):
+    if any(quote in clause_spans[idx][0] for idx in action_indices):
         return True
 
     is_meal_log = draft_type == "meal_log" or any(
@@ -1218,36 +1272,28 @@ def _quote_allowed_for_meal_context(
     action_idx = action_indices[0]
     if action_idx == 0:
         return False
-    action_clause = clauses[action_idx]
-    prev_clause = clauses[action_idx - 1]
+    action_clause, _, action_end = clause_spans[action_idx]
+    prev_clause, prev_start, _ = clause_spans[action_idx - 1]
+    if ":" in prev_clause or "：" in prev_clause:
+        return False
     if not _is_pure_anaphoric_meal_log_clause(action_clause, family_id=family_id):
         return False
     if _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause):
         return False
-    # Quote must come strictly from the immediately preceding meal clause
-    # (or span only that preceding clause + the pure anaphoric action clause).
-    in_prev = quote in prev_clause
-    spans_prev_and_action = (
-        not in_prev
-        and prev_clause in quote
-        and action_clause in quote
-        and all(
-            other not in quote
-            for idx, other in enumerate(clauses)
-            if idx not in {action_idx - 1, action_idx}
-        )
-    )
-    if not (in_prev or spans_prev_and_action):
+    # Quote MUST fall strictly inside the exact character span covering only
+    # the immediately preceding meal clause and the pure anaphoric action clause.
+    allowed_window = normalize_intent_text(current_message[prev_start:action_end])
+    if quote not in allowed_window:
         return False
-    # Reject conflicting dates, meal types, or servings across the full message.
+    normalized_full = normalize_intent_text(current_message)
     if matcher_key == "date":
-        return _date_value(current_message, family_id=family_id) is not _UNVERIFIABLE
+        return _date_value(normalized_full, family_id=family_id) is not _UNVERIFIABLE
     if matcher_key == "meal_type":
-        return _meal_type_value(current_message) is not _UNVERIFIABLE
+        return _meal_type_value(normalized_full) is not _UNVERIFIABLE
     if matcher_key == "servings":
         all_servings = {
             parsed
-            for match in _SERVINGS_PATTERN.finditer(current_message)
+            for match in _SERVINGS_PATTERN.finditer(normalized_full)
             if (parsed := _number_value(match.group("number"))) is not None
         }
         return len(all_servings) == 1
@@ -1435,16 +1481,19 @@ def _is_explicit_rating_cancellation(
 
 
 def _rating_action_span(quote: str, *, rating_span: tuple[int, int]) -> tuple[int, int] | None:
-    prefix = quote[: rating_span[0]]
-    for action_match in reversed(list(_RATING_ACTION_PATTERN.finditer(prefix))):
-        between = prefix[action_match.end() :]
-        if len(between) <= 12 and not re.search(r"[，,。；;]", between):
+    for action_match in reversed(list(_RATING_ACTION_PATTERN.finditer(quote))):
+        if action_match.end() > rating_span[0]:
+            continue
+        between = quote[action_match.end() : rating_span[0]]
+        if len(between) <= 12 and not re.search(r"[，,。；;：:]", between):
             return action_match.start(), rating_span[1]
     return None
 
 
 def _date_value(quote: str, *, family_id: str) -> Any:
     if _MONTH_DAY_RANGE_PATTERN.search(quote):
+        return _UNVERIFIABLE
+    if _FORBIDDEN_MONTH_DAY_YEAR_PREFIX_PATTERN.search(quote):
         return _UNVERIFIABLE
     if _FORBIDDEN_WEEKDAY_PATTERN.search(quote):
         return _UNVERIFIABLE

@@ -251,7 +251,7 @@ class AIRevertCoordinator:
         except AIRevertError as error:
             if not error.permanent_block or error.code not in PERMANENT_REVERT_CODES:
                 raise
-            canonical = ai_revert_error(error.code)
+            canonical = ai_revert_error(error.code, domain_code=error.domain_code)
             cls._record_permanent_conflict(
                 db,
                 operation=operation,
@@ -272,6 +272,7 @@ class AIRevertCoordinator:
             operation.revert_result_json = cls._blocked_result_json(
                 canonical.code,
                 response=response,
+                domain_code=error.domain_code,
             )
             db.flush()
             canonical.response = response
@@ -407,7 +408,17 @@ class AIRevertCoordinator:
         if operation.status == "reverted" and not operation.revert_blocked_code:
             return response
         if operation.revert_blocked_code in PERMANENT_REVERT_CODES:
-            error = ai_revert_error(operation.revert_blocked_code, response=response)
+            stored_domain_code = (
+                operation.revert_result_json.get("domain_code")
+                if isinstance(operation.revert_result_json, dict)
+                and isinstance(operation.revert_result_json.get("domain_code"), str)
+                else None
+            )
+            error = ai_revert_error(
+                operation.revert_blocked_code,
+                response=response,
+                domain_code=stored_domain_code,
+            )
             raise error
         raise ai_revert_error("operation_not_revertible")
 
@@ -600,14 +611,18 @@ class AIRevertCoordinator:
         code: str,
         *,
         response: AIRevertResponse,
+        domain_code: str | None = None,
     ) -> dict[str, Any]:
         del cls
-        return {
+        payload: dict[str, Any] = {
             "status": "blocked",
             "code": code,
             "cache_scopes": list(response.cache_scopes),
             "public_response": AIRevertCoordinator._serialize_public_response(response),
         }
+        if domain_code:
+            payload["domain_code"] = domain_code
+        return payload
 
     @classmethod
     def _serialize_public_response(cls, response: AIRevertResponse) -> dict[str, Any]:

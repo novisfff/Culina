@@ -298,6 +298,8 @@ export async function invalidateAfterRecipeCookReverted(queryClient: QueryClient
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
     queryKeys.activityHighlights,
+    queryKeys.aiConversations,
+    queryKeys.aiMessagesRoot,
   ]);
 }
 

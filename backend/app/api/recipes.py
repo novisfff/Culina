@@ -733,19 +733,37 @@ def _find_linked_ai_cook_operation(
     )
 
 
+_KNOWN_RECIPE_COOK_BLOCK_CODES = frozenset(
+    {
+        RECIPE_COOK_PLAN_CHANGED_CODE,
+        RECIPE_COOK_INVENTORY_CHANGED_CODE,
+        RECIPE_COOK_TARGET_CHANGED_CODE,
+        RECIPE_COOK_NOT_REVERTIBLE_CODE,
+    }
+)
+
+
+def _mapped_cook_permanent_block_code(
+    *,
+    ai_code: str | None,
+    domain_code: str | None,
+) -> str:
+    if domain_code in _KNOWN_RECIPE_COOK_BLOCK_CODES:
+        return domain_code
+    if ai_code == "revert_adapter_version_unsupported":
+        return RECIPE_COOK_NOT_REVERTIBLE_CODE
+    if ai_code == "revert_dependency_exists":
+        return RECIPE_COOK_INVENTORY_CHANGED_CODE
+    return RECIPE_COOK_TARGET_CHANGED_CODE
+
+
 def _raise_mapped_cook_ai_revert_error(db: Session, exc: AIRevertError) -> NoReturn:
     if exc.permanent_block:
         commit_session(db)
-        if exc.code == "revert_adapter_version_unsupported":
-            mapped_code = RECIPE_COOK_NOT_REVERTIBLE_CODE
-        elif exc.code == "revert_dependency_exists":
-            mapped_code = (
-                RECIPE_COOK_PLAN_CHANGED_CODE
-                if "计划" in exc.message
-                else RECIPE_COOK_INVENTORY_CHANGED_CODE
-            )
-        else:
-            mapped_code = RECIPE_COOK_TARGET_CHANGED_CODE
+        mapped_code = _mapped_cook_permanent_block_code(
+            ai_code=exc.code,
+            domain_code=exc.domain_code,
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": mapped_code, "message": exc.message},
@@ -765,6 +783,11 @@ def _raise_mapped_cook_ai_revert_error(db: Session, exc: AIRevertError) -> NoRet
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": RECIPE_COOK_RETRYABLE_CONFLICT_CODE, "message": exc.message},
+        ) from exc
+    if exc.code == "operation_not_revertible":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": RECIPE_COOK_NOT_REVERTIBLE_CODE, "message": exc.message},
         ) from exc
     raise HTTPException(
         status_code=exc.status_code,
@@ -821,10 +844,12 @@ def revert_cook_log(
                 )
                 if (
                     latest_ai_op is not None
-                    and latest_ai_op.status == "reverted"
-                    and not latest_ai_op.revert_blocked_code
                     and latest_ai_op.revert_request_id
                     and latest_ai_op.revert_request_id != revert_request_id
+                    and (
+                        (latest_ai_op.status == "reverted" and not latest_ai_op.revert_blocked_code)
+                        or bool(latest_ai_op.revert_blocked_code)
+                    )
                 ):
                     latest_req_id = latest_ai_op.revert_request_id
                     db.rollback()
@@ -840,6 +865,22 @@ def revert_cook_log(
                         )
                     except AIRevertError as retry_exc:
                         _raise_mapped_cook_ai_revert_error(db, retry_exc)
+                elif latest_ai_op is not None and latest_ai_op.revert_blocked_code:
+                    stored_domain_code = (
+                        latest_ai_op.revert_result_json.get("domain_code")
+                        if isinstance(latest_ai_op.revert_result_json, dict)
+                        and isinstance(latest_ai_op.revert_result_json.get("domain_code"), str)
+                        else None
+                    )
+                    mapped_code = _mapped_cook_permanent_block_code(
+                        ai_code=latest_ai_op.revert_blocked_code,
+                        domain_code=stored_domain_code,
+                    )
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"code": mapped_code, "message": exc.message},
+                    ) from exc
                 else:
                     _raise_mapped_cook_ai_revert_error(db, exc)
             else:

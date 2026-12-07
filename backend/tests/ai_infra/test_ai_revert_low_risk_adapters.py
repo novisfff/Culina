@@ -2893,6 +2893,52 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 self._revert(db, reverted_cook_op, suffix="rating-reverted-cook-guard")
             self.assertEqual(rev_cook_exc.exception.code, "revert_target_changed")
 
+            # Mixed-batch (entries non-empty for dish B + cleared_cook_logs for dish A) MUST
+            # STILL enforce MealLog.row_version so deleting/re-rating dish A cannot resurrect
+            # a ghost RecipeCookLog.rating.
+            cook_log_row.status = RecipeCookLogStatus.APPLIED.value
+            cook_log_row.rating = None
+            entry2_row = db.get(MealLogFood, entry2.id)
+            assert entry2_row is not None
+            entry2_row.rating = Decimal("4")
+            db.flush()
+            mixed_after_ver = int(meal_row.row_version)
+            mixed_receipt = DraftExecutionReceipt(
+                business_entity={"id": meal.id},
+                entity_ids=(meal.id,),
+                cache_scopes=("recipe", "meal_log", "ai_conversation"),
+                revert_adapter_key="meal_log.rating.v1",
+                revert_context={
+                    "schema_version": 1,
+                    "meal_log_id": meal.id,
+                    "after_meal_log_row_version": mixed_after_ver,
+                    "entries": [
+                        {
+                            "meal_log_food_id": entry2.id,
+                            "before_rating": 3.0,
+                            "after_rating": 4.0,
+                        }
+                    ],
+                    "cleared_cook_logs": [{"cook_log_id": cook_log.id, "before_rating": 5}],
+                },
+            )
+            mixed_op = self._persist_receipt_operation(
+                db,
+                draft_type="meal_log",
+                payload=payload,
+                receipt=mixed_receipt,
+                suffix="rating-mixed-cook-guard",
+            )
+            # Simulate dish A deleted or re-rated (bumps MealLog.row_version while entry2 untouched).
+            meal_row.row_version = mixed_after_ver + 1
+            db.commit()
+
+            with self.assertRaises(AIRevertError) as mixed_exc:
+                self._revert(db, mixed_op, suffix="rating-mixed-cook-guard")
+            self.assertEqual(mixed_exc.exception.code, "revert_target_changed")
+            self.assertIsNone(db.get(RecipeCookLog, cook_log.id).rating)
+            self.assertEqual(db.get(MealLogFood, entry2.id).rating, Decimal("4"))
+
 
 if __name__ == "__main__":
     import unittest
