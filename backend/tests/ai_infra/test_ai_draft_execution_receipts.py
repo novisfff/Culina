@@ -250,6 +250,7 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                     "inventoryBoundaries": [],
                 },
                 ("recipe", "meal_log", "ai_conversation"),
+                expected_revert_adapter_key="recipe_cook.v1",
             ),
             RegisteredDraftExecutionFixture(
                 "family_memory",

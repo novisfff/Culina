@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { aiApi } from '../../api/aiApi';
 import { ApiError } from '../../api/request';
 import type { AiOperationResultProjection, AiOperationRevertResponse, AiResultCard } from '../../api/types';
-import { operationResultProjection, operationResultViewModel } from './AiResultCardModel';
+import { isHighImpactRevert, operationResultProjection, operationResultViewModel } from './AiResultCardModel';
 import { ResultCard, targetForAiEntity } from './AiResultCards';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -154,11 +154,15 @@ describe('AI operation result state', () => {
 
   it('keeps the inclusive deadline available and expires immediately just after it', () => {
     const projection = operationProjection();
-    expect(operationResultViewModel(projection, Date.parse('2026-08-24T15:42:00+08:00'))).toMatchObject({
+    expect(operationResultViewModel(projection, Date.parse('2026-08-24T15:00:00+08:00'), { timeZone: 'Asia/Shanghai' })).toMatchObject({
       canRevert: true,
-      deadlineText: '可撤销至 15:42',
+      deadlineText: '剩余 42 分钟可撤销（至 15:42）',
     });
-    expect(operationResultViewModel(projection, Date.parse('2026-08-24T15:42:00.001+08:00'))).toMatchObject({
+    expect(operationResultViewModel(projection, Date.parse('2026-08-24T15:42:00+08:00'), { timeZone: 'Asia/Shanghai' })).toMatchObject({
+      canRevert: true,
+      deadlineText: '不足 1 分钟可撤销（至 15:42）',
+    });
+    expect(operationResultViewModel(projection, Date.parse('2026-08-24T15:42:00.001+08:00'), { timeZone: 'Asia/Shanghai' })).toMatchObject({
       canRevert: false,
       statusText: '撤销时间已过，可前往页面修改',
     });
@@ -189,8 +193,7 @@ describe('AI operation result state', () => {
     const note = actions?.querySelector('.ai-operation-result-revert-note.tone-success');
 
     expect(actions).not.toBeNull();
-    expect(note?.textContent).toContain('可在 1 小时内撤销');
-    expect(note?.textContent).toContain('可撤销至 15:42');
+    expect(note?.textContent).toContain('剩余 42 分钟可撤销（至 15:42）');
     expect(view.querySelector('.ai-operation-result-status')).toBeNull();
   });
 
@@ -336,10 +339,12 @@ describe('AI operation result state', () => {
       server_now: '2026-08-24T10:30:00+08:00',
       revertible_until: '2026-08-24T11:00:00+08:00',
     }));
-    expect(view.textContent).toContain('可撤销至 11:00');
+    expect(view.textContent).toContain('剩余 30 分钟可撤销（至 11:00）');
     expect(Array.from(view.querySelectorAll('button')).some((button) => button.textContent === '撤销')).toBe(true);
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000); });
+    // Advance into the final 60s window and verify exact boundary switch.
+    await act(async () => { await vi.advanceTimersByTimeAsync(29 * 60_000 + 1); });
+    expect(view.textContent).toContain('不足 1 分钟可撤销（至 11:00）');
     expect(Array.from(view.querySelectorAll('button')).some((button) => button.textContent === '撤销')).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(Array.from(view.querySelectorAll('button')).some((button) => button.textContent === '撤销')).toBe(false);
@@ -1188,5 +1193,68 @@ describe('AI query result cards', () => {
     expect(container.querySelector('.ai-operation-result-revert-note.tone-danger')).toBeNull();
     expect(container.querySelector('.ai-operation-result-announcement.tone-danger')).toBeNull();
     expect(container.querySelector('[role="status"]')?.textContent).toBe('操作已撤销');
+  });
+
+  it('classifies high-impact reverts accurately without flagging meal_log.rate_food', () => {
+    const foodFav = operationProjection({ cache_scopes: ['food', 'ai_conversation'] });
+    expect(isHighImpactRevert(operationCard(foodFav), foodFav)).toBe(false);
+
+    const mealRate = operationProjection({
+      cache_scopes: ['recipe', 'meal_log', 'ai_conversation'],
+      entities: [{ id: 'meal-1', label: '番茄炒蛋', operation: 'rate_food', operationLabel: '评分' }],
+    });
+    expect(isHighImpactRevert(operationCard(mealRate), mealRate)).toBe(false);
+
+    const invProj = operationProjection({ cache_scopes: ['inventory', 'ai_conversation'] });
+    expect(isHighImpactRevert(operationCard(invProj), invProj)).toBe(true);
+
+    const cookNoInv = operationProjection({
+      cache_scopes: ['recipe', 'meal_log', 'ai_conversation'],
+      entities: [{ id: 'cook-1', label: '做菜记录', entityType: 'recipe_cook', operation: 'cook' }],
+    });
+    expect(isHighImpactRevert(operationCard(cookNoInv), cookNoInv)).toBe(true);
+
+    const changesetCard: AiResultCard = {
+      ...operationCard(foodFav),
+      data: { ...operationCard(foodFav).data, changesetId: 'cs-1' },
+    };
+    expect(isHighImpactRevert(changesetCard, foodFav)).toBe(true);
+  });
+
+  it('uses lightweight inline 2-step confirmation with 5s auto-reset for high-impact reverts', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-24T15:00:00+08:00'));
+    const apiSpy = vi.spyOn(aiApi, 'revertAiOperation').mockResolvedValue(revertedResponse());
+    const highImpactCard = operationCard({
+      cache_scopes: ['inventory', 'ai_conversation'],
+      entities: [{ id: 'cook-1', label: '番茄炒蛋', entityType: 'recipe_cook', operation: 'cook' }],
+    });
+    const view = await renderCard(highImpactCard);
+
+    // First click enters inline confirmation without sending request.
+    const revertBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
+    await act(async () => { revertBtn.click(); });
+    expect(apiSpy).not.toHaveBeenCalled();
+    expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')?.textContent).toBe('确认撤销');
+    expect(view.querySelector('.ai-operation-revert-cancel-button')?.textContent).toBe('取消');
+    expect(view.textContent).toContain('涉及库存或多项变更，确认撤销？');
+
+    // Clicking cancel resets immediately without calling API.
+    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-cancel-button')?.click(); });
+    expect(apiSpy).not.toHaveBeenCalled();
+    expect(view.querySelector('.ai-operation-revert-button')?.textContent).toBe('撤销');
+
+    // Re-enter inline confirmation and verify 5s auto-reset.
+    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')?.click(); });
+    expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).toBeNull();
+    expect(view.querySelector('.ai-operation-revert-button')?.textContent).toBe('撤销');
+
+    // Re-enter and click 确认撤销 -> dispatches API call.
+    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')?.click(); });
+    await act(async () => { view.querySelector<HTMLButtonElement>('.ai-operation-revert-button.is-confirming-danger')?.click(); });
+    expect(apiSpy).toHaveBeenCalledTimes(1);
+    expect(view.textContent).toContain('已撤销');
   });
 });

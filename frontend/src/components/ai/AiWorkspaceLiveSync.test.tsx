@@ -340,7 +340,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
-    expect(desktopView.textContent).toContain('可撤销至 11:00');
+    expect(desktopView.textContent).toContain('剩余 30 分钟可撤销（至 11:00）');
     expect(Array.from(desktopView.querySelectorAll('button')).some((button) => button.textContent === '撤销')).toBe(true);
     expect(revertSpy).not.toHaveBeenCalled();
     rendered.unmount();

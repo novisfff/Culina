@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-from app.core.enums import ActivityAction
+from app.core.enums import ActivityAction, RecipeCookLogStatus
 from app.models.domain import RecipeCookLog
 from app.services.activity import log_activity
 from app.services.ai_revert.errors import AIRevertAdapterVersionUnsupported, AIRevertTargetChanged
@@ -101,7 +101,15 @@ class MealRatingRevertAdapter:
             raise AIRevertTargetChanged() from exc
         meal_log = locked.meal_log
         entries = {entry.id: entry for entry in meal_log.food_entries}
-        if int(meal_log.row_version) != payload["after_meal_log_row_version"]:
+        # Field-level concurrency check:
+        # - When `entry_records` is non-empty, unrelated MealLog edits (notes,
+        #   other dishes' ratings) do not block reverting the target dish's
+        #   rating as long as every target entry still exists and matches
+        #   `after_rating`.
+        # - When `not entry_records` (cleared_cook_logs-only clear), keep the
+        #   strict `after_meal_log_row_version` guard so deleting or re-rating
+        #   a dish on the meal log can never resurrect a ghost cook rating.
+        if not entry_records and int(meal_log.row_version) != payload["after_meal_log_row_version"]:
             raise AIRevertTargetChanged()
         for entry_id, _before, after in entry_records:
             entry = entries.get(entry_id)
@@ -128,6 +136,7 @@ class MealRatingRevertAdapter:
                 if (
                     cook_log is None
                     or cook_log.meal_log_id != meal_log.id
+                    or cook_log.status == RecipeCookLogStatus.REVERTED.value
                     or cook_log.rating is not None
                 ):
                     raise AIRevertTargetChanged()

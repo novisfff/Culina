@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -107,6 +107,8 @@ def recipe_cook_command_from_ai_payload(
     user_id: str,
     payload: dict[str, Any],
     completion_request_id: str,
+    committed_at: datetime | None = None,
+    revertible_until: datetime | None = None,
 ) -> RecipeCookCompletionCommand:
     recipe_id = str(payload.get("recipeId") or payload.get("recipe_id") or "")
     if not recipe_id:
@@ -215,6 +217,8 @@ def recipe_cook_command_from_ai_payload(
         target_meal_log_id=target_meal_log_id,
         expected_meal_log_row_version=expected_meal_log_row_version,
         emit_highlight=False,
+        committed_at=committed_at,
+        revertible_until=revertible_until,
     )
 
 
@@ -225,6 +229,8 @@ def execute_recipe_cook_draft(
     user_id: str,
     payload: dict[str, Any],
     operation_idempotency_key: str,
+    committed_at: datetime | None = None,
+    revertible_until: datetime | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     schema_version = require_recipe_cook_schema_version(payload)
 
@@ -251,6 +257,8 @@ def execute_recipe_cook_draft(
         user_id=user_id,
         payload=payload,
         completion_request_id=operation_idempotency_key,
+        committed_at=committed_at,
+        revertible_until=revertible_until,
     )
     # Recipes with ingredients must carry non-empty OCC boundaries on AI execute.
     from sqlalchemy import func

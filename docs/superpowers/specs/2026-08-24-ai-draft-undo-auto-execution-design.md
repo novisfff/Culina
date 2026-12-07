@@ -631,7 +631,7 @@ POST /api/ai/operations/{operation_id}/revert
 - `afterFavorite`
 - `afterRowVersion`
 
-撤销时锁 Food，检查家庭、存在性、row version 和当前 favorite 均等于写入后值，再恢复旧值。
+撤销时锁 Food，检查家庭、存在性、未归档且当前 `favorite` 等于写入后值（无关字段编辑引起的 `row_version` 变化不阻塞撤销），再恢复旧值；上下文保留 `afterRowVersion` 字段以兼容历史记录。
 
 ### 15.2 `meal_log.rating.v1`
 
@@ -640,8 +640,9 @@ POST /api/ai/operations/{operation_id}/revert
 - `mealLogId`
 - `afterMealLogRowVersion`
 - `entries[]`：entry ID、旧评分、写入后评分
+- 可选 `clearedCookLogs[]`：做菜记录 ID 与原评分
 
-按现有 MealLog 锁顺序锁定相关 Food 和 MealLog；检查父版本、entry 归属和当前评分；全部恢复后只 bump 一次 MealLog row version。
+按现有 MealLog 锁顺序锁定相关 Food、MealLog 与关联 RecipeCookLog；当 `entries` 非空时校验目标 MealLog 存在、目标 entry 归属及当前评分等于写入后值（同餐无关备注或其他菜品修改不阻塞撤销），且关联 RecipeCookLog 未撤销且 `rating is None`；当 `entries` 为空（纯清空 `clearedCookLogs` 场景）时继续严格校验 `MealLog.row_version == afterMealLogRowVersion`，防止删菜或重评后复活幽灵评分；全部恢复后只 bump 一次 MealLog row version。
 
 ### 15.3 `shopping_list.safe_write.v1`
 

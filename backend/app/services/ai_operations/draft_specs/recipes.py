@@ -210,6 +210,8 @@ def _execute_recipe_cook(context: DraftExecuteContext) -> DraftExecutionReceipt:
         user_id=context.user_id,
         payload=context.payload,
         operation_idempotency_key=context.operation_idempotency_key,
+        committed_at=context.committed_at,
+        revertible_until=context.revertible_until,
     )
     scopes: list[AICacheScope] = ["recipe", "meal_log"]
     if business_entity.get("plan_item_id"):
@@ -217,12 +219,17 @@ def _execute_recipe_cook(context: DraftExecuteContext) -> DraftExecutionReceipt:
     if business_entity.get("consumed_items"):
         scopes.append("inventory")
     scopes.append("ai_conversation")
+    cook_log_id = entity_ids[0] if len(entity_ids) == 1 and str(entity_ids[0]).strip() else None
     return DraftExecutionReceipt(
         business_entity=business_entity,
         entity_ids=tuple(entity_ids),
         cache_scopes=tuple(scopes),
-        revert_adapter_key=None,
-        revert_context=None,
+        revert_adapter_key="recipe_cook.v1" if cook_log_id else None,
+        revert_context=(
+            {"schema_version": 1, "recipe_cook_log_id": cook_log_id}
+            if cook_log_id
+            else None
+        ),
     )
 
 
