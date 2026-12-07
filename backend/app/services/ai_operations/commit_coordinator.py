@@ -1079,15 +1079,6 @@ class DraftCommitCoordinator:
             if transaction is not None and not transaction.is_active:
                 db.rollback()
                 locked_run, locked_draft = cls._relock_after_full_rollback(db, request=request)
-                if request.execution_mode == "policy_auto":
-                    resolve_effective_authorization(
-                        db,
-                        family_id=request.family_id,
-                        actor_user_id=request.actor_user_id,
-                        action_key=str(request.policy_key or ""),
-                        policy_version=str(request.policy_version or ""),
-                        for_update=True,
-                    )
             config = draft_operation_registry.approval_config_for_payload(
                 locked_draft.draft_type,
                 request.committed_payload,

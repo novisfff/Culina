@@ -9,6 +9,9 @@ from sqlalchemy.orm import Session
 from app.core.enums import UserRole
 from app.models.domain import AIOperation, AIRunChangeset, AITaskDraft
 from app.services.ai_auto_execution.policy_types import AICacheScope, normalize_ai_cache_scopes
+from app.services.ai_operations.changeset_commit import _has_overlapping_revert_targets
+from app.services.ai_operations.status import DRAFT_CANCELLED, normalize_draft_status
+from app.services.ai_revert.adapters.family_memory import private_memory_subject_ids
 from app.services.ai_revert.coordinator import AIRevertCoordinator
 
 
@@ -41,30 +44,6 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _private_memory_subject_ids(context: object) -> tuple[bool, set[str]]:
-    if not isinstance(context, dict):
-        return False, set()
-    involves_private = False
-    subjects: set[str] = set()
-    if context.get("scope") == "member":
-        involves_private = True
-        subject = context.get("subject_user_id")
-        if isinstance(subject, str) and subject.strip():
-            subjects.add(subject.strip())
-    if context.get("after_scope") == "member":
-        involves_private = True
-        subject = context.get("after_subject_user_id")
-        if isinstance(subject, str) and subject.strip():
-            subjects.add(subject.strip())
-    before = context.get("before")
-    if isinstance(before, dict) and before.get("scope") == "member":
-        involves_private = True
-        subject = before.get("subject_user_id")
-        if isinstance(subject, str) and subject.strip():
-            subjects.add(subject.strip())
-    return involves_private, subjects
-
-
 def _is_operation_structurally_revertible(operation: AIOperation, *, now: datetime) -> bool:
     if operation.status != "completed":
         return False
@@ -87,7 +66,7 @@ def _can_actor_revert_operation(
     actor_role: UserRole,
 ) -> bool:
     if operation.revert_adapter_key == "family_memory.v1":
-        involves_private, subjects = _private_memory_subject_ids(operation.revert_context_json)
+        involves_private, subjects = private_memory_subject_ids(operation.revert_context_json)
         if involves_private:
             return bool(subjects) and subjects == {actor_user_id}
     return operation.actor_user_id == actor_user_id or actor_role == UserRole.OWNER
@@ -106,7 +85,7 @@ def _extract_operation_cache_scopes(operation: AIOperation) -> tuple[AICacheScop
 def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) -> tuple[str, str]:
     adapter_key = str(operation.revert_adapter_key or "").strip()
     if adapter_key == "family_memory.v1":
-        involves_private, _ = _private_memory_subject_ids(operation.revert_context_json)
+        involves_private, _ = private_memory_subject_ids(operation.revert_context_json)
         action = (
             str(operation.revert_context_json.get("action") or "")
             if isinstance(operation.revert_context_json, dict)
@@ -288,6 +267,13 @@ def list_conversation_revertible_operations(
                 all_valid = True
                 for child_draft in child_drafts:
                     candidates = ops_by_draft_id.get(child_draft.id) or []
+                    if (
+                        normalize_draft_status(child_draft.status) == DRAFT_CANCELLED
+                        and not candidates
+                    ):
+                        # Unchecked child drafts skipped during partial-selection changeset
+                        # commit do not participate in changeset revert.
+                        continue
                     completed_op = next(
                         (op for op in candidates if op.status == "completed"),
                         None,
@@ -305,6 +291,8 @@ def list_conversation_revertible_operations(
                         break
                     child_pairs.append((child_draft, completed_op))
                 if not all_valid or not child_pairs:
+                    continue
+                if _has_overlapping_revert_targets([op for _, op in child_pairs]):
                     continue
                 primary_draft, primary_op = child_pairs[0]
                 earliest_deadline = min(

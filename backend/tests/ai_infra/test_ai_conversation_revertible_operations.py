@@ -254,6 +254,10 @@ class AIConversationRevertibleOperationsTestCase(AIAgentInfraTestCase):
                 changeset_seq=1,
                 adapter_key="meal_plan.simple_create.v1",
                 draft_type="meal_plan",
+                revert_context={
+                    "schema_version": 1,
+                    "items": [{"food_plan_item_id": "plan-item-cs-1"}],
+                },
                 execution_mode="manual_approval",
                 cache_scopes=["meal_plan", "ai_conversation"],
                 revertible_until=now + timedelta(minutes=30),
@@ -268,10 +272,35 @@ class AIConversationRevertibleOperationsTestCase(AIAgentInfraTestCase):
                 changeset_seq=2,
                 adapter_key="shopping_list.safe_write.v1",
                 draft_type="shopping_list",
+                revert_context={
+                    "schema_version": 1,
+                    "mode": "add",
+                    "items": [{"shopping_item_id": "shop-item-cs-2"}],
+                },
                 execution_mode="manual_approval",
                 cache_scopes=["shopping_list", "ai_conversation"],
                 revertible_until=now + timedelta(minutes=40),
                 completed_at=now - timedelta(seconds=5),
+            )
+            # Partial-selection cancelled child draft without AIOperation MUST NOT hide the changeset
+            db.add(
+                AITaskDraft(
+                    id="draft-revbar-cs-child-cancelled",
+                    family_id=self.family.id,
+                    conversation_id=conv_shared.id,
+                    source_run_id=cs_run.id,
+                    draft_type="shopping_list",
+                    schema_version="shopping_list.v1",
+                    status="cancelled",
+                    version=1,
+                    payload={},
+                    payload_hash="hash-revbar-cs-child-cancelled",
+                    idempotency_key="draft-revbar-key-cs-child-cancelled",
+                    changeset_id=cs.id,
+                    changeset_seq=3,
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
             )
             # 8. Changeset where 1 child is blocked -> whole changeset MUST be omitted!
             cs_blocked = AIRunChangeset(
@@ -301,6 +330,48 @@ class AIConversationRevertibleOperationsTestCase(AIAgentInfraTestCase):
                 changeset_id=cs_blocked.id,
                 changeset_seq=2,
                 revert_blocked_code="revert_target_changed",
+            )
+            # 9. Changeset with overlapping revert targets -> MUST be omitted (matches revert_changeset)!
+            cs_overlap = AIRunChangeset(
+                id="cs-revbar-overlap",
+                family_id=self.family.id,
+                conversation_id=conv_shared.id,
+                run_id=cs_run.id,
+                title="重叠目标组合方案",
+                status="committed",
+                idempotency_key="cs-revbar-key-overlap",
+            )
+            db.add(cs_overlap)
+            db.flush()
+            self._seed_operation(
+                db,
+                suffix="cs-ovl-1",
+                conv_id=conv_shared.id,
+                actor_user_id=self.user.id,
+                changeset_id=cs_overlap.id,
+                changeset_seq=1,
+                adapter_key="shopping_list.safe_write.v1",
+                draft_type="shopping_list",
+                revert_context={
+                    "schema_version": 1,
+                    "mode": "update",
+                    "items": [{"shopping_item_id": "shop-shared-overlap"}],
+                },
+            )
+            self._seed_operation(
+                db,
+                suffix="cs-ovl-2",
+                conv_id=conv_shared.id,
+                actor_user_id=self.user.id,
+                changeset_id=cs_overlap.id,
+                changeset_seq=2,
+                adapter_key="shopping_list.safe_write.v1",
+                draft_type="shopping_list",
+                revert_context={
+                    "schema_version": 1,
+                    "mode": "update",
+                    "items": [{"shopping_item_id": "shop-shared-overlap"}],
+                },
             )
             db.commit()
 

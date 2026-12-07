@@ -5,9 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { AiResultCard, AiRevertibleOperationItem } from '../../api/types';
 import { AiRecentRevertibleBar } from './AiRecentRevertibleBar';
 
-const { revertAiOperationMock, revertAiChangesetMock } = vi.hoisted(() => ({
+const { revertAiOperationMock, revertAiChangesetMock, conflictFromErrorMock } = vi.hoisted(() => ({
   revertAiOperationMock: vi.fn(),
   revertAiChangesetMock: vi.fn(),
+  conflictFromErrorMock: vi.fn<() => unknown>(() => null),
 }));
 
 vi.mock('../../api/aiApi', () => ({
@@ -15,7 +16,7 @@ vi.mock('../../api/aiApi', () => ({
     revertAiOperation: revertAiOperationMock,
     revertAiChangeset: revertAiChangesetMock,
   },
-  aiOperationRevertConflictFromError: () => null,
+  aiOperationRevertConflictFromError: conflictFromErrorMock,
 }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,6 +29,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-12-07T04:00:00.000Z'));
   revertAiOperationMock.mockReset();
   revertAiChangesetMock.mockReset();
+  conflictFromErrorMock.mockReset();
+  conflictFromErrorMock.mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -227,5 +230,104 @@ describe('AiRecentRevertibleBar', () => {
       vi.advanceTimersByTime(31_000);
     });
     expect(view.querySelector('.ai-recent-revert-bar')).toBeNull();
+  });
+
+  it('transitions from 1 minute to less-than-1-minute immediately at the exact 60s boundary', () => {
+    const { view } = renderBar([
+      {
+        kind: 'operation',
+        operation_id: 'op-boundary-60s',
+        draft_id: 'draft-boundary-60s',
+        changeset_id: null,
+        title: '边界测试操作',
+        summary: '自动执行',
+        execution_mode: 'policy_auto',
+        completed_at: '2026-12-07T03:01:00.000Z',
+        revertible_until: '2026-12-07T04:01:00.000Z',
+        high_impact: false,
+        item_count: 1,
+        cache_scopes: ['food', 'ai_conversation'],
+      },
+    ]);
+
+    expect(view.textContent).toContain('剩余 1 分钟');
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(view.textContent).toContain('不足 1 分钟');
+  });
+
+  it('retains an inline role="alert" notice on permanent conflict even after items refetch empty until dismissed', async () => {
+    const conflictCard = sampleCard('operation-result:draft-conflict');
+    conflictFromErrorMock.mockReturnValue({
+      code: 'revert_target_changed',
+      message: '原记录已被手动修改，无法自动撤销',
+      result_card: conflictCard,
+      cache_scopes: ['food', 'ai_conversation'],
+    });
+    revertAiOperationMock.mockRejectedValue(new Error('conflict'));
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const onResultCard = vi.fn();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const initialItem: AiRevertibleOperationItem = {
+      kind: 'operation',
+      operation_id: 'op-conflict-1',
+      draft_id: 'draft-conflict',
+      changeset_id: null,
+      title: '收藏「番茄炒蛋」',
+      summary: '自动执行',
+      execution_mode: 'policy_auto',
+      completed_at: '2026-12-07T03:55:00.000Z',
+      revertible_until: '2026-12-07T04:40:00.000Z',
+      high_impact: false,
+      item_count: 1,
+      cache_scopes: ['food', 'ai_conversation'],
+    };
+    act(() => {
+      root?.render(
+        <QueryClientProvider client={queryClient}>
+          <AiRecentRevertibleBar
+            conversationId="conv-1"
+            items={[initialItem]}
+            serverNow="2026-12-07T04:00:00.000Z"
+            onResultCard={onResultCard}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('.ai-recent-revert-btn')?.click();
+    });
+
+    // Simulate server refetch returning empty items after permanent conflict
+    act(() => {
+      root?.render(
+        <QueryClientProvider client={queryClient}>
+          <AiRecentRevertibleBar
+            conversationId="conv-1"
+            items={[]}
+            serverNow="2026-12-07T04:00:01.000Z"
+            onResultCard={onResultCard}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain('原记录已被手动修改，无法自动撤销');
+    expect(onResultCard).toHaveBeenCalledWith(conflictCard);
+
+    // Clicking dismiss hides the alert & unmounts the bar cleanly
+    const dismissBtn = container.querySelector<HTMLButtonElement>('.ai-recent-revert-dismiss-btn');
+    expect(dismissBtn).not.toBeNull();
+    act(() => dismissBtn?.click());
+    expect(container.querySelector('.ai-recent-revert-bar')).toBeNull();
   });
 });

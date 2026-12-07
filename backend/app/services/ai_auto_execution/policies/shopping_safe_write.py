@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+import unicodedata
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -69,6 +70,10 @@ def _require(condition: bool, reason: str = "domain_constraint_failed") -> None:
         raise ShoppingPolicyViolation(reason)
 
 
+def _normalize_catalog_name(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", value).split()).casefold()
+
+
 def _create_target(
     item: dict[str, Any],
     *,
@@ -82,24 +87,26 @@ def _create_target(
         _require(item.get("ingredient_id") is None and item.get("food_id") is None)
         raw_title = item.get("title")
         _require(isinstance(raw_title, str))
-        title = raw_title.strip()
-        _require(bool(title) and len(title) <= 120 and raw_title == title)
-        _require(title.lower() not in targets.existing_catalog_names)
+        normalized_title = " ".join(unicodedata.normalize("NFC", raw_title).split())
+        _require(bool(normalized_title) and len(normalized_title) <= 120 and raw_title == normalized_title)
+        catalog_key = _normalize_catalog_name(normalized_title)
+        _require(catalog_key not in targets.existing_catalog_names)
         _require(item.get("quantity_mode") == IngredientQuantityTrackingMode.TRACK_QUANTITY.value)
         _require(item.get("display_label") is None)
         _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
-        _require(isinstance(item.get("unit"), str) and bool(item.get("unit").strip()))
+        raw_unit = item.get("unit")
+        _require(isinstance(raw_unit, str) and bool(raw_unit.strip()) and raw_unit == raw_unit.strip())
         try:
             validate_shopping_quantity_and_unit(
                 ingredient=None,
                 food=None,
                 quantity=item.get("quantity"),
-                unit=item.get("unit"),
+                unit=raw_unit,
                 quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
             )
         except ShoppingWriteValidationError as exc:
             raise ShoppingPolicyViolation() from exc
-        return "title", f"free:{title.lower()}", True
+        return "title", f"free:{catalog_key}", True
     if ingredient_id:
         ingredient = targets.ingredients.get(ingredient_id)
         _require(ingredient is not None)
@@ -109,7 +116,7 @@ def _create_target(
             _require(item.get("quantity_mode") == IngredientQuantityTrackingMode.TRACK_QUANTITY.value)
             _require(item.get("display_label") is None)
             _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
-            _require(isinstance(item.get("unit"), str) and bool(item.get("unit")))
+            _require(isinstance(item.get("unit"), str) and bool(item.get("unit").strip()) and item.get("unit") == item.get("unit").strip())
             try:
                 validate_shopping_quantity_and_unit(
                     ingredient=ingredient,
@@ -132,7 +139,7 @@ def _create_target(
     _require(item.get("quantity_mode") == IngredientQuantityTrackingMode.TRACK_QUANTITY.value)
     _require(item.get("display_label") is None)
     _require(decimal_value(item.get("quantity")) is not None and decimal_value(item.get("quantity")) > 0)
-    _require(isinstance(item.get("unit"), str) and bool(item.get("unit")))
+    _require(isinstance(item.get("unit"), str) and bool(item.get("unit").strip()) and item.get("unit") == item.get("unit").strip())
     try:
         validate_shopping_quantity_and_unit(
             ingredient=None,
@@ -386,7 +393,7 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
     existing_catalog_names: set[str] = set()
     if has_free_text_create:
         existing_catalog_names.update(
-            name.strip().lower()
+            _normalize_catalog_name(name)
             for name in db.scalars(
                 select(Ingredient.name).where(
                     Ingredient.family_id == family_id,
@@ -395,13 +402,15 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
             )
             if isinstance(name, str) and name.strip()
         )
+        # Food.type is String(32); bind plain strings so PyMySQL does not
+        # serialize Enum instances as 'FoodType.PACKAGED' on production MySQL.
         existing_catalog_names.update(
-            name.strip().lower()
+            _normalize_catalog_name(name)
             for name in db.scalars(
                 select(Food.name).where(
                     Food.family_id == family_id,
                     Food.archived_at.is_(None),
-                    Food.type.in_(tuple(FoodType(value) for value in _READY_FOOD_TYPES)),
+                    Food.type.in_(tuple(_READY_FOOD_TYPES)),
                 )
             )
             if isinstance(name, str) and name.strip()

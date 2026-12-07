@@ -19,6 +19,7 @@ from app.services.family_memories import (
     FAMILY_MEMORY_SCOPES,
     _summary_preview,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
 
 _PRIVATE_MEMORY_LABEL = "个人记忆"
 _BEFORE_FIELDS = {
@@ -47,6 +48,30 @@ def _parse_iso_datetime(value: object) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+def private_memory_subject_ids(context: object) -> tuple[bool, set[str]]:
+    if not isinstance(context, dict):
+        return False, set()
+    involves_private = False
+    subjects: set[str] = set()
+    if context.get("scope") == "member":
+        involves_private = True
+        subject = context.get("subject_user_id")
+        if isinstance(subject, str) and subject.strip():
+            subjects.add(subject.strip())
+    if context.get("after_scope") == "member":
+        involves_private = True
+        subject = context.get("after_subject_user_id")
+        if isinstance(subject, str) and subject.strip():
+            subjects.add(subject.strip())
+    before = context.get("before")
+    if isinstance(before, dict) and before.get("scope") == "member":
+        involves_private = True
+        subject = before.get("subject_user_id")
+        if isinstance(subject, str) and subject.strip():
+            subjects.add(subject.strip())
+    return involves_private, subjects
+
+
 def _require_private_subject_match(
     *,
     scope: str | None,
@@ -65,7 +90,7 @@ def _has_conflicting_active_key(
     normalized_key: str,
     exclude_ids: set[str],
 ) -> bool:
-    stmt = select(FamilyMemory.id).where(
+    id_stmt = select(FamilyMemory.id).where(
         FamilyMemory.family_id == context.family_id,
         FamilyMemory.scope == scope,
         FamilyMemory.normalized_key == normalized_key,
@@ -77,8 +102,45 @@ def _has_conflicting_active_key(
         ),
     )
     if exclude_ids:
-        stmt = stmt.where(FamilyMemory.id.notin_(sorted(exclude_ids)))
-    return context.db.scalar(stmt) is not None
+        id_stmt = id_stmt.where(FamilyMemory.id.notin_(sorted(exclude_ids)))
+
+    probed_ok, probed_ids = probe_committed_mysql_ids(context.db, id_stmt)
+    if probed_ok:
+        candidate_ids = sorted(
+            {
+                *(str(row_id) for row_id in context.db.scalars(id_stmt)),
+                *probed_ids,
+            }
+        )
+        if not candidate_ids:
+            return False
+        current_rows = list(
+            context.db.scalars(
+                select(FamilyMemory)
+                .where(
+                    FamilyMemory.family_id == context.family_id,
+                    FamilyMemory.id.in_(candidate_ids),
+                )
+                .order_by(FamilyMemory.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return any(
+            row.status == "active"
+            and row.scope == scope
+            and row.subject_user_id == subject_user_id
+            and row.normalized_key == normalized_key
+            and row.id not in exclude_ids
+            for row in current_rows
+        )
+
+    return (
+        context.db.scalar(
+            id_stmt.with_for_update(read=True).execution_options(populate_existing=True)
+        )
+        is not None
+    )
 
 
 class FamilyMemoryRevertAdapter:
@@ -174,6 +236,7 @@ class FamilyMemoryRevertAdapter:
                 )
                 .order_by(FamilyMemory.id.asc())
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         rows_by_id = {row.id: row for row in rows}
@@ -327,6 +390,7 @@ class FamilyMemoryRevertAdapter:
                 FamilyMemory.id == memory_id,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if memory is None:
             raise AIRevertTargetChanged()
@@ -430,6 +494,7 @@ class FamilyMemoryRevertAdapter:
                 FamilyMemory.id == memory_id,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if memory is None:
             raise AIRevertTargetChanged()

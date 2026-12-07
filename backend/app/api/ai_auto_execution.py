@@ -146,13 +146,15 @@ def update_auto_execution_preference(
     db: Session = Depends(get_db),
 ) -> AIAutoExecutionPreferenceOut:
     user, membership = auth
+    family_id = membership.family_id
+    user_id = user.id
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
     try:
         enabled, updated_at = update_member_auto_execution_preference(
             db,
-            family_id=membership.family_id,
-            user_id=user.id,
+            family_id=family_id,
+            user_id=user_id,
             enabled=payload.enabled,
         )
     except PermissionError as exc:

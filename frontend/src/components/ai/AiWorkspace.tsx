@@ -861,6 +861,7 @@ export function AiWorkspace({
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
   }, [queryClient]);
   const handleLiveTailStopped = useCallback((conversationId: string) => {
     setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
@@ -868,6 +869,7 @@ export function AiWorkspace({
   const handleVisibilityResync = useCallback((conversationId: string) => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
     void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
   }, [queryClient]);
   const liveTail = useAiConversationLiveTail({
     conversationId: activeConversationId,
@@ -933,6 +935,7 @@ export function AiWorkspace({
     }
     if (!hasLocalPostStreamForActive && !liveTail.isLiveTailStreaming) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(record.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(record.id) });
     }
   }, [activeConversationId, conversations, hasLocalPostStreamForActive, liveTail.isLiveTailStreaming, queryClient]);
 
@@ -2072,11 +2075,11 @@ export function AiWorkspace({
           onOpenRunDebug={setDebugRunId}
           onNavigate={onNavigate}
           recentRevertibleBar={
-            activeConversationId && recentRevertibleQuery.data && recentRevertibleQuery.data.items.length > 0 ? (
+            activeConversationId ? (
               <AiRecentRevertibleBar
                 conversationId={activeConversationId}
-                items={recentRevertibleQuery.data.items}
-                serverNow={recentRevertibleQuery.data.server_now}
+                items={recentRevertibleQuery.data?.items ?? []}
+                serverNow={recentRevertibleQuery.data?.server_now ?? ''}
                 onResultCard={stableReplaceBarOperationResultCard}
                 compact
               />
@@ -2137,15 +2140,15 @@ export function AiWorkspace({
                   </button>
                 </div>
               </div>
+              {activeConversationId ? (
+                <AiRecentRevertibleBar
+                  conversationId={activeConversationId}
+                  items={recentRevertibleQuery.data?.items ?? []}
+                  serverNow={recentRevertibleQuery.data?.server_now ?? ''}
+                  onResultCard={stableReplaceBarOperationResultCard}
+                />
+              ) : null}
             </div>
-            {activeConversationId && recentRevertibleQuery.data && recentRevertibleQuery.data.items.length > 0 ? (
-              <AiRecentRevertibleBar
-                conversationId={activeConversationId}
-                items={recentRevertibleQuery.data.items}
-                serverNow={recentRevertibleQuery.data.server_now}
-                onResultCard={stableReplaceBarOperationResultCard}
-              />
-            ) : null}
             <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
               {isMessageHistoryLoading ? (
                 <p className="subtle">正在加载消息…</p>
@@ -2389,15 +2392,23 @@ export function AiWorkspace({
           isAiUnavailable={isAiUnavailable}
           supportsVision={Boolean(aiStatusQuery.data?.supports_vision)}
           supportsVoice={aiStatusQuery.data?.capabilities?.stt === 'available'}
-          autoExecutionEnabled={autoExecutionPreferenceQuery.data?.enabled ?? true}
-          autoExecutionLoading={autoExecutionPreferenceQuery.isLoading}
+          autoExecutionEnabled={autoExecutionPreferenceQuery.data?.enabled}
+          autoExecutionLoading={autoExecutionPreferenceQuery.isLoading || (autoExecutionPreferenceQuery.isFetching && autoExecutionPreferenceQuery.data === undefined)}
+          autoExecutionIsError={autoExecutionPreferenceQuery.isError}
+          autoExecutionLoadError={autoExecutionPreferenceQuery.error instanceof Error ? autoExecutionPreferenceQuery.error.message : ''}
           autoExecutionUpdating={autoExecutionPreferenceMutation.isPending}
           autoExecutionError={autoExecutionPrefError}
-          onToggleAutoExecution={canQueryAutoExecutionPreference ? (nextEnabled) => {
+          onToggleAutoExecution={canQueryAutoExecutionPreference && Boolean(familyId) ? (nextEnabled) => {
             autoExecutionPreferenceMutation.mutate(nextEnabled);
           } : undefined}
+          onRetryAutoExecution={() => void autoExecutionPreferenceQuery.refetch()}
           onOpenMemories={() => setIsMemoriesModalOpen(true)}
-          onRetry={() => void aiQualityMetricsQuery.refetch()}
+          onRetry={() => {
+            void aiQualityMetricsQuery.refetch();
+            if (autoExecutionPreferenceQuery.isError) {
+              void autoExecutionPreferenceQuery.refetch();
+            }
+          }}
           onClose={() => {
             setAutoExecutionPrefError('');
             setIsQualityModalOpen(false);

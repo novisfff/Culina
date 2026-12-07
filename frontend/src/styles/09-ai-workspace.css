@@ -12916,9 +12916,37 @@ button.ai-clarification-option:focus-visible {
   line-height: 1.45;
 }
 
+.ai-auto-exec-pref-error-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .ai-auto-exec-pref-error {
   color: var(--danger);
   font-weight: 500;
+}
+
+.ai-auto-exec-pref-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--danger);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-auto-exec-pref-retry:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .ai-auto-exec-switch {
@@ -12998,6 +13026,17 @@ button.ai-clarification-option:focus-visible {
   border-radius: var(--radius-md);
   background: var(--surface-warm);
   font-family: var(--font-sans);
+  box-shadow: var(--shadow-sm);
+}
+
+.ai-main-head .ai-recent-revert-bar {
+  pointer-events: auto;
+  max-height: min(44vh, 320px);
+  overflow-y: auto;
+}
+
+.ai-main-panel:has(.ai-recent-revert-bar) .ai-thread-scroll {
+  padding-top: 140px;
 }
 
 .ai-recent-revert-bar.is-compact {
@@ -13065,7 +13104,9 @@ button.ai-clarification-option:focus-visible {
 }
 
 .ai-recent-revert-toggle {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: var(--control-height-compact);
   padding: 0 var(--space-2);
   border: 1px solid var(--line-soft);
@@ -13081,7 +13122,8 @@ button.ai-clarification-option:focus-visible {
 
 .ai-recent-revert-toggle:focus-visible,
 .ai-recent-revert-btn:focus-visible,
-.ai-recent-revert-cancel-btn:focus-visible {
+.ai-recent-revert-cancel-btn:focus-visible,
+.ai-recent-revert-dismiss-btn:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -13091,6 +13133,27 @@ button.ai-clarification-option:focus-visible {
   gap: var(--space-2);
   padding-top: var(--space-2);
   border-top: 1px solid var(--line-soft);
+}
+
+.ai-recent-revert-conflicts {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ai-recent-revert-conflicts.has-divider {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-soft);
+}
+
+.ai-recent-revert-conflict-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
 }
 
 .ai-recent-revert-row {
@@ -13141,8 +13204,11 @@ button.ai-clarification-option:focus-visible {
 }
 
 .ai-recent-revert-btn,
-.ai-recent-revert-cancel-btn {
-  position: relative;
+.ai-recent-revert-cancel-btn,
+.ai-recent-revert-dismiss-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: var(--control-height-compact);
   padding: 0 var(--space-3);
   border: 1px solid var(--line-strong);
@@ -13157,6 +13223,7 @@ button.ai-clarification-option:focus-visible {
 }
 
 .ai-recent-revert-btn.is-confirming-danger {
+  min-height: var(--tap-min);
   border-color: var(--danger-line);
   background: var(--danger-soft);
   color: var(--danger);
@@ -13165,6 +13232,18 @@ button.ai-clarification-option:focus-visible {
 .ai-recent-revert-btn:disabled {
   opacity: 0.56;
   cursor: not-allowed;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .ai-auto-exec-switch,
+  .ai-auto-exec-pref-retry,
+  .ai-recent-revert-btn,
+  .ai-recent-revert-cancel-btn,
+  .ai-recent-revert-toggle,
+  .ai-recent-revert-dismiss-btn {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
 }
 
 @media (max-width: 767px) {
@@ -13177,12 +13256,19 @@ button.ai-clarification-option:focus-visible {
     align-self: flex-start;
   }
 
-  .ai-recent-revert-btn::after,
-  .ai-recent-revert-cancel-btn::after,
-  .ai-recent-revert-toggle::after {
-    content: "";
+  .ai-mobile-page .ai-recent-revert-bar {
     position: absolute;
-    inset: -6px 0;
+    top: calc(var(--ai-mobile-header-height, 56px) + var(--space-2));
+    left: var(--space-3);
+    right: var(--space-3);
+    z-index: calc(var(--z-mobile-topbar) - 1);
+    margin: 0;
+    max-height: min(44vh, 300px);
+    overflow-y: auto;
+  }
+
+  .ai-mobile-page:has(.ai-recent-revert-bar) .ai-thread-scroll {
+    padding-top: calc(var(--ai-mobile-header-height, 56px) + 84px);
   }
 }
 

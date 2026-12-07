@@ -8,6 +8,10 @@ import {
 
 const CONFIRM_RESET_MS = 5_000;
 
+function revertTargetKey(item: Pick<AiRevertibleOperationItem, 'operation_id' | 'changeset_id'>): string {
+  return item.changeset_id ? `changeset:${item.changeset_id}` : item.operation_id;
+}
+
 function formatRelativeRemaining(remainingMs: number): string {
   if (remainingMs < 60_000) return '不足 1 分钟';
   const minutes = Math.ceil(remainingMs / 60_000);
@@ -20,6 +24,7 @@ function RevertibleActionRow({
   conversationId,
   effectiveNowMs,
   onResultCard,
+  onInitiateRevert,
   showMeta = true,
 }: {
   item: AiRevertibleOperationItem;
@@ -27,6 +32,7 @@ function RevertibleActionRow({
   conversationId: string;
   effectiveNowMs: number;
   onResultCard: (card: AiResultCard) => void;
+  onInitiateRevert: (targetKey: string, title: string) => void;
   showMeta?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -86,6 +92,7 @@ function RevertibleActionRow({
       return;
     }
     setConfirming(false);
+    onInitiateRevert(revertTargetKey(item), item.title);
     revert.mutate(item.operation_id);
   };
 
@@ -106,7 +113,11 @@ function RevertibleActionRow({
           </span>
         ) : null}
         {revert.announcement && !confirming ? (
-          <span className="ai-recent-revert-status" role="status" aria-live="polite">
+          <span
+            className={revert.isError ? 'ai-recent-revert-warning' : 'ai-recent-revert-status'}
+            role={revert.isError ? 'alert' : 'status'}
+            aria-live={revert.isError ? undefined : 'polite'}
+          >
             {revert.announcement}
           </span>
         ) : null}
@@ -169,6 +180,8 @@ function AiRecentRevertibleBarInner({
   compact?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [initiatedTitles, setInitiatedTitles] = useState<Record<string, string>>({});
+  const [dismissedConflictKeys, setDismissedConflictKeys] = useState<string[]>([]);
   const [clockOffsetMs, setClockOffsetMs] = useState(() => {
     const parsed = Date.parse(serverNow);
     return Number.isFinite(parsed) ? parsed - Date.now() : 0;
@@ -185,6 +198,8 @@ function AiRecentRevertibleBarInner({
 
   useEffect(() => {
     setExpanded(false);
+    setInitiatedTitles({});
+    setDismissedConflictKeys([]);
   }, [conversationId]);
 
   const effectiveNowMs = nowTickMs + clockOffsetMs;
@@ -195,7 +210,7 @@ function AiRecentRevertibleBarInner({
       if (Number.isFinite(deadlineMs) && effectiveNowMs > deadlineMs) {
         return false;
       }
-      const targetKey = item.changeset_id ? `changeset:${item.changeset_id}` : item.operation_id;
+      const targetKey = revertTargetKey(item);
       const phase = controller.states.get(targetKey)?.phase;
       if (phase === 'succeeded' || phase === 'permanent_conflict') {
         return false;
@@ -203,6 +218,23 @@ function AiRecentRevertibleBarInner({
       return true;
     })
   ), [controller.states, effectiveNowMs, items]);
+
+  const conflictNotices = useMemo(() => {
+    const dismissedSet = new Set(dismissedConflictKeys);
+    const notices: Array<{ targetKey: string; title: string; message: string }> = [];
+    for (const [targetKey, title] of Object.entries(initiatedTitles)) {
+      if (dismissedSet.has(targetKey)) continue;
+      const state = controller.states.get(targetKey);
+      if (state?.phase === 'permanent_conflict') {
+        notices.push({
+          targetKey,
+          title,
+          message: state.announcement || '该操作当前无法撤销',
+        });
+      }
+    }
+    return notices;
+  }, [controller.states, dismissedConflictKeys, initiatedTitles]);
 
   useEffect(() => {
     if (activeItems.length === 0) return undefined;
@@ -215,6 +247,8 @@ function AiRecentRevertibleBarInner({
         nextDelay = Math.min(nextDelay, 50);
       } else if (remaining < 60_000) {
         nextDelay = Math.min(nextDelay, remaining + 50);
+      } else if (remaining === 60_000) {
+        nextDelay = Math.min(nextDelay, 50);
       } else {
         const untilMinuteBoundary = remaining % 60_000;
         const step = untilMinuteBoundary > 0 ? untilMinuteBoundary : 60_000;
@@ -225,9 +259,18 @@ function AiRecentRevertibleBarInner({
     return () => window.clearTimeout(timer);
   }, [activeItems, effectiveNowMs]);
 
-  if (activeItems.length === 0) return null;
+  const handleInitiateRevert = (targetKey: string, title: string) => {
+    setInitiatedTitles((current) => (current[targetKey] === title ? current : { ...current, [targetKey]: title }));
+    setDismissedConflictKeys((current) => current.filter((key) => key !== targetKey));
+  };
 
-  const latest = activeItems[0];
+  const handleDismissConflict = (targetKey: string) => {
+    setDismissedConflictKeys((current) => (current.includes(targetKey) ? current : [...current, targetKey]));
+  };
+
+  if (activeItems.length === 0 && conflictNotices.length === 0) return null;
+
+  const latest = activeItems[0] ?? null;
   const hasMultiple = activeItems.length > 1;
 
   return (
@@ -235,40 +278,43 @@ function AiRecentRevertibleBarInner({
       className={`ai-recent-revert-bar${compact ? ' is-compact' : ''}${expanded ? ' is-expanded' : ''}`}
       aria-label="最近 1 小时可撤销操作"
     >
-      <div className="ai-recent-revert-summary">
-        <span className="ai-recent-revert-badge" aria-hidden="true">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3.5 6.5H10a3 3 0 1 1 0 6H7.5" />
-            <path d="M6 4 3.5 6.5 6 9" />
-          </svg>
-        </span>
-        <span className="ai-recent-revert-heading">最近可撤销</span>
-        <span className="ai-recent-revert-count">{activeItems.length} 项</span>
-        {!hasMultiple ? (
-          <div className="ai-recent-revert-single">
-            <RevertibleActionRow
-              item={latest}
-              controller={controller}
-              conversationId={conversationId}
-              effectiveNowMs={effectiveNowMs}
-              onResultCard={onResultCard}
-              showMeta={false}
-            />
-          </div>
-        ) : (
-          <div className="ai-recent-revert-multi-head">
-            <span className="ai-recent-revert-preview">{latest.title}</span>
-            <button
-              type="button"
-              className="ai-recent-revert-toggle"
-              aria-expanded={expanded}
-              onClick={() => setExpanded((value) => !value)}
-            >
-              {expanded ? '收起' : `查看全部 (${activeItems.length})`}
-            </button>
-          </div>
-        )}
-      </div>
+      {latest ? (
+        <div className="ai-recent-revert-summary">
+          <span className="ai-recent-revert-badge" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3.5 6.5H10a3 3 0 1 1 0 6H7.5" />
+              <path d="M6 4 3.5 6.5 6 9" />
+            </svg>
+          </span>
+          <span className="ai-recent-revert-heading">最近可撤销</span>
+          <span className="ai-recent-revert-count">{activeItems.length} 项</span>
+          {!hasMultiple ? (
+            <div className="ai-recent-revert-single">
+              <RevertibleActionRow
+                item={latest}
+                controller={controller}
+                conversationId={conversationId}
+                effectiveNowMs={effectiveNowMs}
+                onResultCard={onResultCard}
+                onInitiateRevert={handleInitiateRevert}
+                showMeta={false}
+              />
+            </div>
+          ) : (
+            <div className="ai-recent-revert-multi-head">
+              <span className="ai-recent-revert-preview">{latest.title}</span>
+              <button
+                type="button"
+                className="ai-recent-revert-toggle"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((value) => !value)}
+              >
+                {expanded ? '收起' : `查看全部 (${activeItems.length})`}
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
       {hasMultiple && expanded ? (
         <div className="ai-recent-revert-list">
           {activeItems.map((item) => (
@@ -279,7 +325,27 @@ function AiRecentRevertibleBarInner({
               conversationId={conversationId}
               effectiveNowMs={effectiveNowMs}
               onResultCard={onResultCard}
+              onInitiateRevert={handleInitiateRevert}
             />
+          ))}
+        </div>
+      ) : null}
+      {conflictNotices.length > 0 ? (
+        <div className={`ai-recent-revert-conflicts${latest ? ' has-divider' : ''}`}>
+          {conflictNotices.map((notice) => (
+            <div key={notice.targetKey} className="ai-recent-revert-conflict-row" role="alert">
+              <div className="ai-recent-revert-copy">
+                <span className="ai-recent-revert-title">{notice.title}</span>
+                <span className="ai-recent-revert-warning">{notice.message}</span>
+              </div>
+              <button
+                type="button"
+                className="ai-recent-revert-dismiss-btn"
+                onClick={() => handleDismissConflict(notice.targetKey)}
+              >
+                知道了
+              </button>
+            </div>
           ))}
         </div>
       ) : null}
@@ -300,7 +366,7 @@ export function AiRecentRevertibleBar({
   onResultCard: (card: AiResultCard) => void;
   compact?: boolean;
 }) {
-  if (!conversationId || items.length === 0) return null;
+  if (!conversationId) return null;
   return (
     <AiOperationRevertBoundary>
       {(controller) => (

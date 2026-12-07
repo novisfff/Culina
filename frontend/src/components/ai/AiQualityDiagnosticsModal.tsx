@@ -12,9 +12,12 @@ type AiQualityDiagnosticsModalProps = {
   supportsVoice?: boolean;
   autoExecutionEnabled?: boolean;
   autoExecutionLoading?: boolean;
+  autoExecutionIsError?: boolean;
+  autoExecutionLoadError?: string;
   autoExecutionUpdating?: boolean;
   autoExecutionError?: string;
   onToggleAutoExecution?: (nextEnabled: boolean) => void;
+  onRetryAutoExecution?: () => void;
   onOpenMemories?: () => void;
   onRetry: () => void;
   onClose: () => void;
@@ -28,15 +31,31 @@ export function AiQualityDiagnosticsModal({
   isAiUnavailable,
   supportsVision,
   supportsVoice,
-  autoExecutionEnabled = true,
+  autoExecutionEnabled,
   autoExecutionLoading = false,
+  autoExecutionIsError = false,
+  autoExecutionLoadError = '',
   autoExecutionUpdating = false,
   autoExecutionError = '',
   onToggleAutoExecution,
+  onRetryAutoExecution,
   onOpenMemories,
   onRetry,
   onClose,
 }: AiQualityDiagnosticsModalProps) {
+  const isPreferenceReady = typeof autoExecutionEnabled === 'boolean' && !autoExecutionIsError;
+  const resolvedChecked = isPreferenceReady ? autoExecutionEnabled : false;
+  const effectiveAutoExecError = autoExecutionIsError
+    ? (autoExecutionLoadError || '无法读取自动执行设置，请重试')
+    : autoExecutionError;
+  const switchLabel = autoExecutionUpdating
+    ? '保存中…'
+    : autoExecutionLoading
+      ? '读取中…'
+      : autoExecutionIsError || typeof autoExecutionEnabled !== 'boolean'
+        ? '读取失败'
+        : (autoExecutionEnabled ? '已开启' : '已关闭');
+
   return (
     <WorkspaceOverlayFrame rootClassName="ai-quality-modal-root" onClose={onClose}>
       <WorkspaceModal
@@ -55,28 +74,42 @@ export function AiQualityDiagnosticsModal({
               <p id="ai-auto-exec-pref-desc">
                 开启后，明确的收藏、评分、简单记录/计划与购物清单变更将直接执行并在 1 小时内可撤销；关闭后改为每次先确认。
               </p>
-              {autoExecutionError ? (
-                <p className="ai-auto-exec-pref-error" role="alert">
-                  {autoExecutionError}
-                </p>
+              {effectiveAutoExecError ? (
+                <div className="ai-auto-exec-pref-error-row">
+                  <p className="ai-auto-exec-pref-error" role="alert">
+                    {effectiveAutoExecError}
+                  </p>
+                  {autoExecutionIsError && onRetryAutoExecution ? (
+                    <button
+                      type="button"
+                      className="ai-auto-exec-pref-retry"
+                      onClick={onRetryAutoExecution}
+                    >
+                      重试
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
             </div>
             <button
               type="button"
               role="switch"
-              className={`ai-auto-exec-switch${autoExecutionEnabled ? ' is-on' : ''}`}
-              aria-checked={autoExecutionEnabled}
+              className={`ai-auto-exec-switch${resolvedChecked ? ' is-on' : ''}`}
+              aria-checked={resolvedChecked}
               aria-labelledby="ai-auto-exec-pref-label"
               aria-describedby="ai-auto-exec-pref-desc"
-              aria-busy={autoExecutionUpdating || undefined}
-              disabled={autoExecutionLoading || autoExecutionUpdating}
-              onClick={() => onToggleAutoExecution(!autoExecutionEnabled)}
+              aria-busy={autoExecutionUpdating || autoExecutionLoading || undefined}
+              disabled={autoExecutionLoading || autoExecutionUpdating || !isPreferenceReady}
+              onClick={() => {
+                if (!isPreferenceReady) return;
+                onToggleAutoExecution(!autoExecutionEnabled);
+              }}
             >
               <span className="ai-auto-exec-switch-track" aria-hidden="true">
                 <span className="ai-auto-exec-switch-thumb" />
               </span>
               <span className="ai-auto-exec-switch-text">
-                {autoExecutionUpdating ? '保存中…' : autoExecutionLoading ? '读取中…' : (autoExecutionEnabled ? '已开启' : '已关闭')}
+                {switchLabel}
               </span>
             </button>
           </section>

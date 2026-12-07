@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Any
+import unicodedata
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -155,10 +156,10 @@ def _shopping_create_identities_are_unique(items: list[dict[str, Any]]) -> bool:
         elif food_id:
             identities.append(f"food:{food_id}")
         else:
-            title = str(item.get("title") or "").strip()
+            title = " ".join(unicodedata.normalize("NFC", str(item.get("title") or "")).split()).casefold()
             if not title:
                 return False
-            identities.append(f"free:{title.lower()}")
+            identities.append(f"free:{title}")
     return len(identities) == len(set(identities))
 
 
@@ -508,6 +509,19 @@ def _apply_shopping_item_operations(
         )
         before = _shopping_safe_values(existing_item)
         raw_update = dict(operation.get("payload") or {})
+        if relaxed_concurrency:
+            if existing_item.done:
+                raise AIConflictError("购物项已完成，请刷新后重试")
+            existing_mode = getattr(existing_item.quantity_mode, "value", existing_item.quantity_mode)
+            raw_mode = getattr(raw_update.get("quantity_mode"), "value", raw_update.get("quantity_mode"))
+            if (
+                existing_item.ingredient_id != raw_update.get("ingredient_id")
+                or existing_item.food_id != raw_update.get("food_id")
+                or existing_item.title != raw_update.get("title")
+                or existing_mode != raw_mode
+                or existing_item.display_label != raw_update.get("display_label")
+            ):
+                raise AIConflictError("购物项内容已被其他修改更新，请刷新后重试")
         item_in = UpdateShoppingListItemRequest.model_validate(
             {
                 **raw_update,
@@ -538,14 +552,20 @@ def _apply_shopping_item_operations(
         except ShoppingTargetNotFoundError as exc:
             raise _translate_target_not_found(exc) from exc
 
+        after_identity = (
+            item.ingredient_id,
+            item.food_id,
+            item.title,
+            item.quantity_mode,
+            item.display_label,
+        )
+        if relaxed_concurrency and (
+            item.done
+            or after_identity != before_identity
+            or _shopping_safe_values(item) == before
+        ):
+            raise AIConflictError("购物项已被其他修改更新，请刷新后重试")
         if eligible_mode == "update":
-            after_identity = (
-                item.ingredient_id,
-                item.food_id,
-                item.title,
-                item.quantity_mode,
-                item.display_label,
-            )
             if (
                 not (item.ingredient_id and item.food_id)
                 and after_identity == before_identity

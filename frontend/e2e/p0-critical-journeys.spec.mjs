@@ -90,9 +90,51 @@ test('@p0 Owner reverts an AI result and restores it after refresh', async ({ ap
   await expect(page.getByRole('button', { name: 'AI 自动执行设置' })).toHaveCount(0);
   await expect(operationCard(surface, '人工确认结果').locator('.ai-operation-result-revert-note strong'))
     .toHaveText('剩余 30 分钟可撤销（至 19:00）');
+  await test.step('最近可撤销快捷条可见、不被顶栏遮挡且触控热区无重叠', async () => {
+    const viewportWidth = page.viewportSize().width;
+    const isPhone = viewportWidth < 768;
+    const bar = surface.locator('.ai-recent-revert-bar');
+    await expect(bar).toBeVisible();
+    await expect(bar).toContainText('最近可撤销');
+    await expect(bar).toContainText('2 项');
+
+    const header = page.locator(isPhone ? '.ai-mobile-topbar' : '.ai-hero-bar');
+    const [headerBox, barBox] = await Promise.all([header.boundingBox(), bar.boundingBox()]);
+    expect(headerBox).not.toBeNull();
+    expect(barBox).not.toBeNull();
+    expect(barBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
+
+    const toggleBtn = bar.locator('.ai-recent-revert-toggle');
+    await expect(toggleBtn).toBeVisible();
+    const toggleBox = await toggleBtn.boundingBox();
+    expect(toggleBox).not.toBeNull();
+    const hitToggle = await page.evaluate(({ x, y }) => {
+      const el = document.elementFromPoint(x, y);
+      return Boolean(el && el.closest('.ai-recent-revert-toggle'));
+    }, { x: toggleBox.x + toggleBox.width / 2, y: toggleBox.y + toggleBox.height / 2 });
+    expect(hitToggle).toBe(true);
+
+    await toggleBtn.click();
+    const rowBtns = bar.locator('.ai-recent-revert-list .ai-recent-revert-btn');
+    await expect(rowBtns).toHaveCount(2);
+    const [btn0Box, btn1Box] = await Promise.all([rowBtns.nth(0).boundingBox(), rowBtns.nth(1).boundingBox()]);
+    expect(btn0Box).not.toBeNull();
+    expect(btn1Box).not.toBeNull();
+    expect(btn0Box.y + btn0Box.height).toBeLessThanOrEqual(btn1Box.y + 0.5);
+    if (viewportWidth < 1024) {
+      expect(toggleBox.height).toBeGreaterThanOrEqual(44);
+      expect(btn0Box.height).toBeGreaterThanOrEqual(44);
+      expect(btn0Box.width).toBeGreaterThanOrEqual(44);
+      expect(btn1Box.height).toBeGreaterThanOrEqual(44);
+      expect(btn1Box.width).toBeGreaterThanOrEqual(44);
+    }
+    await toggleBtn.click();
+    await expect(bar.locator('.ai-recent-revert-list')).toHaveCount(0);
+  });
   await expectNoHorizontalOverflow(page);
 
   await test.step('撤销由 HTTP 结果替换原卡并保留焦点', () => revertOwnOperation(surface, mocks));
+  await expect(surface.locator('.ai-recent-revert-bar')).toContainText('1 项');
   await test.step('刷新恢复撤销结果与服务端截止时间', async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/ai$/);
@@ -108,6 +150,7 @@ test('@p0 Owner reverts an AI result and restores it after refresh', async ({ ap
     const manual = operationCard(surface, '人工确认结果');
     await expect(manual).toContainText('撤销时间已过，可前往页面修改');
     await expect(manual.getByRole('button', { name: '撤销', exact: true })).toHaveCount(0);
+    await expect(surface.locator('.ai-recent-revert-bar')).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
   });
 });

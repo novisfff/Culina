@@ -230,6 +230,7 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                     FamilyMemory.status.in_(("active", "expired")),
                 )
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
             before_snapshot = (
                 {
@@ -293,6 +294,7 @@ def execute_family_memory_draft_receipt(context: DraftExecuteContext) -> DraftEx
                     FamilyMemory.status.in_(("active", "expired")),
                 )
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
             before_status = (
                 existing.status

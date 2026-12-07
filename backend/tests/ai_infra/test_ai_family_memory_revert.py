@@ -407,3 +407,133 @@ class AIFamilyMemoryRevertTestCase(AIAgentInfraTestCase):
                 )
             self.assertEqual(ctx.exception.code, "revert_target_changed")
             self.assertTrue(ctx.exception.permanent_block)
+
+    def test_owner_always_receives_403_for_expired_or_reverted_member_private_memory(self) -> None:
+        with self.SessionLocal() as db:
+            member = User(
+                id="user-mem-priv-state",
+                username="mem_priv_state",
+                display_name="成员小陈",
+                email="memprivstate@example.com",
+            )
+            db.add(member)
+            db.add(
+                Membership(
+                    family_id=self.family.id,
+                    user_id=member.id,
+                    role=UserRole.MEMBER,
+                    status=MembershipStatus.ACTIVE,
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
+            db.flush()
+            member_id = member.id
+
+            op_id = self._commit_memory_operation(
+                db,
+                suffix="priv-state",
+                actor_user_id=member_id,
+                visibility=AIConversationVisibility.PRIVATE,
+                payload={
+                    "draftType": "family_memory",
+                    "schemaVersion": "family_memory.v1",
+                    "action": "create",
+                    "scope": "member",
+                    "category": "preference",
+                    "content": "绝密口味记录",
+                },
+            )
+            db.commit()
+
+        # Owner on EXPIRED member private memory MUST get 403 revert_forbidden (NOT 409 revert_expired)
+        with self.SessionLocal() as db:
+            with self.assertRaises(AIRevertError) as ctx_exp:
+                AIRevertCoordinator.revert(
+                    db,
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    operation_id=op_id,
+                    client_request_id="req-owner-expired-priv",
+                    now=utcnow() + timedelta(hours=2),
+                )
+            self.assertEqual(ctx_exp.exception.status_code, 403)
+            self.assertEqual(ctx_exp.exception.code, "revert_forbidden")
+            db.rollback()
+
+        # Member reverts cleanly with client_request_id="req-member-reverted-priv"
+        with self.SessionLocal() as db:
+            res = AIRevertCoordinator.revert(
+                db,
+                family_id=self.family.id,
+                actor_user_id=member_id,
+                actor_role=UserRole.MEMBER,
+                operation_id=op_id,
+                client_request_id="req-member-reverted-priv",
+                now=utcnow() + timedelta(minutes=5),
+            )
+            db.commit()
+            self.assertEqual(res.projection.result_status, "reverted")
+
+        # Owner on ALREADY-REVERTED member private memory (even replaying same client_request_id) MUST get 403
+        with self.SessionLocal() as db:
+            with self.assertRaises(AIRevertError) as ctx_rep:
+                AIRevertCoordinator.revert(
+                    db,
+                    family_id=self.family.id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    operation_id=op_id,
+                    client_request_id="req-member-reverted-priv",
+                    now=utcnow() + timedelta(minutes=6),
+                )
+            self.assertEqual(ctx_rep.exception.status_code, 403)
+            self.assertEqual(ctx_rep.exception.code, "revert_forbidden")
+            db.rollback()
+
+    def test_for_update_populate_existing_detects_concurrent_memory_bump_with_cached_session_row(self) -> None:
+        from app.services.family_memories import FamilyMemoryConflictError
+
+        with self.SessionLocal() as db:
+            mem = HouseholdMemoryService.create_memory(
+                db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                scope="family",
+                category="routine",
+                content="初版记忆",
+            )
+            db.commit()
+            mem_id = mem.id
+
+        with self.SessionLocal() as db_stale:
+            # Load row into session identity map BEFORE concurrent write happens
+            cached = db_stale.get(FamilyMemory, mem_id)
+            assert cached is not None
+            self.assertEqual(cached.row_version, 1)
+
+            # Separate session bumps row_version to 2
+            with self.SessionLocal() as db_other:
+                HouseholdMemoryService.update_memory(
+                    db_other,
+                    family_id=self.family.id,
+                    memory_id=mem_id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    content="并发更新后的记忆",
+                )
+                db_other.commit()
+
+            # Stale session MUST refresh via populate_existing=True and reject expected_row_version=1
+            with self.assertRaises(FamilyMemoryConflictError):
+                HouseholdMemoryService.update_memory(
+                    db_stale,
+                    family_id=self.family.id,
+                    memory_id=mem_id,
+                    actor_user_id=self.user.id,
+                    actor_role=UserRole.OWNER,
+                    content="试图覆盖并发修改",
+                    expected_row_version=1,
+                )
+            db_stale.rollback()

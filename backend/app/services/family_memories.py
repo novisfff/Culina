@@ -457,6 +457,7 @@ class HouseholdMemoryService:
             )
             .order_by(FamilyMemory.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         for prior in db.scalars(existing_stmt):
             prior.status = "superseded"
@@ -533,6 +534,7 @@ class HouseholdMemoryService:
                 FamilyMemory.status.in_(("active", "expired")),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if memory is None:
             raise FamilyMemoryNotFoundError("未找到对应的记忆条目。")
@@ -624,6 +626,7 @@ class HouseholdMemoryService:
                 FamilyMemory.status.in_(("active", "expired")),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if memory is None:
             raise FamilyMemoryNotFoundError("未找到对应的记忆条目。")
