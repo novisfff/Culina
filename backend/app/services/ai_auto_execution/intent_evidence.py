@@ -380,7 +380,16 @@ def trusted_sources_from_tool_output(
             else {}
         )
         raw_items = pending_shopping.get("items")
-        if not isinstance(raw_items, list):
+        pending_count = pending_shopping.get("pendingCount")
+        if (
+            not isinstance(raw_items, list)
+            or not isinstance(pending_count, int)
+            or isinstance(pending_count, bool)
+            or pending_count > len(raw_items)
+        ):
+            # Fail closed when pendingShopping is missing count metadata or
+            # truncated by itemLimit so same-title duplicates outside the slice
+            # cannot be mistaken for an unambiguous match.
             return {}
         versions: dict[str, int | str | None] = {}
         values: dict[str, dict[str, Any]] = {}

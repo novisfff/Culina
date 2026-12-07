@@ -1150,4 +1150,43 @@ describe('AI query result cards', () => {
     expect(rows[1]).toContain('菜谱');
     expect(rows[2]).toContain('餐食计划');
   });
+
+  it('clears stale danger tone and error text when card refreshes to reverted after operation_not_revertible', async () => {
+    vi.spyOn(aiApi, 'revertAiOperation').mockRejectedValue(new ApiError({
+      status: 409,
+      detail: '该操作当前不可撤销',
+      path: '/api/ai/operations/operation-1/revert',
+      payload: { detail: { code: 'operation_not_revertible', message: '该操作当前不可撤销' } },
+    }));
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false }, queries: { retry: false } } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const renderWithCard = async (card: AiResultCard) => {
+      await act(async () => {
+        root?.render(
+          <QueryClientProvider client={queryClient}>
+            <ResultCard card={card} conversationId="conversation-1" />
+          </QueryClientProvider>,
+        );
+      });
+    };
+
+    await renderWithCard(operationCard());
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((item) => item.textContent === '撤销') as HTMLButtonElement;
+    await act(async () => {
+      button.click();
+    });
+    expect(container.querySelector('.ai-operation-result-revert-note.tone-danger')?.textContent).toContain('该操作当前不可撤销');
+
+    await renderWithCard(operationCard({
+      result_status: 'reverted',
+      operation_status: 'reverted',
+      revert_availability: 'reverted',
+    }));
+    expect(container.querySelector('.ai-operation-result-revert-note.tone-danger')).toBeNull();
+    expect(container.querySelector('.ai-operation-result-announcement.tone-danger')).toBeNull();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('操作已撤销');
+  });
 });

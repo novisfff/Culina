@@ -313,21 +313,24 @@ describe('AiRunDebugDrawer', () => {
           startedAt: '2026-06-28T00:00:00Z',
           endedAt: '2026-06-28T00:00:00Z',
           inputSummary: { draftType: 'shopping_list', tool: 'shopping.create_draft' },
+          // Simulate MySQL 8.4 JSON key ordering: sorted by (len(key), key), which
+          // places `policyReasonCodes` (length 17) after shorter keys like `messageId`
+          // and `approvalId`. Canonical SUMMARY_KEY_LABELS ordering must keep it visible.
           outputSummary: {
-            routeStatus: 'waiting_approval',
-            executionRoute: 'manual_confirmation',
+            draftId: 'ai_draft-1',
+            messageId: 'ai_msg-1',
             policyKey: 'shopping_list.safe_write',
+            approvalId: 'ai_approval-1',
+            operationId: 'ai_op-1',
+            routeStatus: 'waiting_approval',
             intentClarity: 'explicit_incomplete',
+            executionRoute: 'manual_confirmation',
             policyReasonCodes: [
               'intent_not_explicit',
               'source_quote_mismatch',
               'resolution_source_untrusted',
               'batch_limit_exceeded',
             ],
-            operationId: null,
-            draftId: 'ai_draft-1',
-            approvalId: 'ai_approval-1',
-            messageId: 'ai_msg-1',
           },
           payload: {},
           errorCode: null,

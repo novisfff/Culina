@@ -1813,6 +1813,37 @@ def test_planning_snapshot_only_trusts_pending_shopping_items_for_shopping_list(
     )
     assert "resolution_source_untrusted" in food_validation.reason_codes
 
+    # Truncated pendingShopping slice (pendingCount > len(items)) must fail closed.
+    truncated = trusted_sources_from_tool_output(
+        tool_name="kitchen.read_planning_snapshot",
+        tool_call_id="call-snap-truncated",
+        family_id="family-ai",
+        output={
+            "pendingShopping": {
+                "pendingCount": 25,
+                "items": [
+                    {"id": "shop-milk-1", "title": "牛奶", "rowVersion": 3},
+                ],
+            },
+        },
+    )
+    assert truncated == {}
+
+    # Missing or non-int pendingCount must also fail closed.
+    missing_count = trusted_sources_from_tool_output(
+        tool_name="kitchen.read_planning_snapshot",
+        tool_call_id="call-snap-no-count",
+        family_id="family-ai",
+        output={
+            "pendingShopping": {
+                "items": [
+                    {"id": "shop-milk-1", "title": "牛奶", "rowVersion": 3},
+                ],
+            },
+        },
+    )
+    assert missing_count == {}
+
 
 def test_food_serializer_row_version_is_used_for_tool_provenance() -> None:
     sources = trusted_sources_from_tool_output(

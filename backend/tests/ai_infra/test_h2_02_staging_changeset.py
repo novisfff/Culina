@@ -1774,6 +1774,14 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         self.assertEqual(conflict_detail["result_card"]["data"]["revert_availability"], "blocked")
         self.assertEqual(conflict_detail["result_card"]["data"]["revert_blocked_code"], "revert_target_changed")
         self.assertEqual(conflict_detail["server_now"], conflict_detail["projection"]["server_now"])
+        self.assertEqual(
+            conflict_detail["result_card"]["data"]["server_now"],
+            conflict_detail["projection"]["server_now"],
+        )
+        self.assertEqual(
+            conflict_detail["result_card"]["data"]["revertible_until"],
+            conflict_detail["projection"]["revertible_until"],
+        )
         self.assertEqual(conflict_detail["cache_scopes"], conflict_detail["projection"]["cache_scopes"])
 
         # Verify permanent block metadata persisted on ops AND combined result card!

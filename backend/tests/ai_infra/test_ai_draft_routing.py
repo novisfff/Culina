@@ -2183,9 +2183,11 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 idempotency_key="ai-draft:meal-prefix-hash",
                 revert_adapter_key="meal_log.simple_create.v1",
                 revert_context_json={"schema_version": 1, "meal_log_record_operation_id": "mrec-prefix-1"},
-                created_at=t_created,
-                completed_at=t_applied,
-                revertible_until=t_deadline,
+                created_at=t_created - timedelta(hours=3),
+                # Place timestamps outside the fallback scan windows so only the
+                # `ai:` prefix unique-index fast path can resolve this row.
+                completed_at=t_applied - timedelta(hours=2),
+                revertible_until=t_deadline - timedelta(hours=2),
             )
             meal_rec = MealLogRecordOperation(
                 id="mrec-prefix-1",

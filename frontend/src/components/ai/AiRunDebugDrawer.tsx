@@ -462,8 +462,13 @@ function formatSummaryValue(value: unknown, key?: string): string {
 }
 
 function summaryItems(summary: Record<string, unknown>) {
-  return Object.entries(summary)
-    .filter(([key, value]) => key in SUMMARY_KEY_LABELS && value !== undefined && value !== null && value !== '')
+  // Iterate canonical `SUMMARY_KEY_LABELS` order rather than `Object.entries(summary)`
+  // because MySQL JSON columns reorder object keys by `(len(key), key)`, which would
+  // otherwise push longer policy telemetry keys (e.g. `policyReasonCodes`) past `.slice(0, 6)`.
+  return Object.keys(SUMMARY_KEY_LABELS)
+    .filter((key) => Object.prototype.hasOwnProperty.call(summary, key))
+    .map((key) => [key, summary[key]] as const)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
     .slice(0, 6)
     .map(([key, value]) => ({
       key,
