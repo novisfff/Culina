@@ -932,10 +932,19 @@ def execute_inventory_intake_draft(context: DraftExecuteContext) -> tuple[dict[s
         raise ValueError("全部项目均为 skip，没有可执行的入库行；请拒绝或取消本次确认")
 
     request_items = [_map_executable_service_item(item) for item in executable_items]
+    pure_inventory = is_pure_inventory_intake_payload(payload)
+    # Bind pure-inventory AI intake ledgers to `operation_idempotency_key` at
+    # execution time (keeping draft["clientRequestId"] intact) so REST inventory
+    # revert hits the O(1) unique-index fast path on AIOperation.idempotency_key.
+    effective_client_request_id = (
+        context.operation_idempotency_key
+        if pure_inventory and str(context.operation_idempotency_key or "").strip()
+        else payload.get("clientRequestId")
+    )
 
     request = InventoryIntakeRequest.model_validate(
         {
-            "client_request_id": payload.get("clientRequestId"),
+            "client_request_id": effective_client_request_id,
             "intake_date": payload.get("intakeDate"),
             "items": request_items,
         }
@@ -949,7 +958,6 @@ def execute_inventory_intake_draft(context: DraftExecuteContext) -> tuple[dict[s
         )
     )
     user_role = membership.role if membership is not None else UserRole.MEMBER
-    pure_inventory = is_pure_inventory_intake_payload(payload)
     operation_type = (
         InventoryOperationType.RECONCILIATION
         if pure_inventory and str(payload.get("sourceType") or "") == "reconciliation"

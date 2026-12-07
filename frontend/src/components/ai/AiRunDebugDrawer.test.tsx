@@ -295,4 +295,56 @@ describe('AiRunDebugDrawer', () => {
     expect(forbiddenRendered.container.textContent).not.toContain('ingredient-e5ae6aa95966');
     forbiddenRendered.unmount();
   });
+
+  it('displays localized auto-execution routing and multi-item policyReasonCodes without truncating', async () => {
+    vi.spyOn(api, 'getAiRunTraceTree').mockResolvedValue({
+      ...traceTree,
+      tree: [
+        {
+          id: 'span-draft-publish',
+          runId: 'run-debug-1',
+          traceId: 'trace-debug-1',
+          spanId: 'span-draft-publish',
+          parentSpanId: null,
+          spanType: 'draft_publish',
+          name: 'shopping_list',
+          status: 'waiting',
+          durationMs: 42,
+          startedAt: '2026-06-28T00:00:00Z',
+          endedAt: '2026-06-28T00:00:00Z',
+          inputSummary: { draftType: 'shopping_list', tool: 'shopping.create_draft' },
+          outputSummary: {
+            routeStatus: 'waiting_approval',
+            executionRoute: 'manual_confirmation',
+            policyKey: 'shopping_list.safe_write',
+            intentClarity: 'explicit_incomplete',
+            policyReasonCodes: [
+              'intent_not_explicit',
+              'source_quote_mismatch',
+              'resolution_source_untrusted',
+              'batch_limit_exceeded',
+            ],
+            operationId: null,
+            draftId: 'ai_draft-1',
+            approvalId: 'ai_approval-1',
+            messageId: 'ai_msg-1',
+          },
+          payload: {},
+          errorCode: null,
+          errorMessage: null,
+          children: [],
+        },
+      ],
+    });
+    vi.spyOn(api, 'getAiRunLlmExchanges').mockResolvedValue(llmExchanges);
+
+    const rendered = await renderDrawer();
+    const text = rendered.container.textContent ?? '';
+    expect(text).toContain('等待人工确认');
+    expect(text).toContain('人工确认');
+    expect(text).toContain('购物清单安全操作');
+    expect(text).toContain('明确指令但缺少参数');
+    expect(text).toContain('意图清晰度未达标、原文引用未命中当前消息、实体来源不可信或受限、超出自动执行数量上限');
+    rendered.unmount();
+  });
 });

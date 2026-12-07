@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -114,18 +115,19 @@ def get_active_record_operations(
     )
 
 
-def _ai_op_owns_meal_record_operation(ai_op: AIOperation, operation_id: str) -> bool:
-    ctx = ai_op.revert_context_json
-    if isinstance(ctx, dict) and ctx.get("meal_log_record_operation_id") == operation_id:
-        return True
-    res = ai_op.result_json
-    if isinstance(res, dict):
-        op = res.get("operation")
-        if isinstance(op, dict) and op.get("id") == operation_id:
-            return True
-        if res.get("meal_log_record_operation_id") == operation_id:
-            return True
-    return False
+@dataclass(frozen=True, slots=True)
+class _LinkedAIMealOperationRef:
+    id: str
+    status: str
+    revert_blocked_code: str | None
+    revert_request_id: str | None
+
+
+def _context_owns_meal_record_operation(revert_context_json: object, operation_id: str) -> bool:
+    return (
+        isinstance(revert_context_json, dict)
+        and revert_context_json.get("meal_log_record_operation_id") == operation_id
+    )
 
 
 def _find_linked_ai_meal_operation(
@@ -133,35 +135,95 @@ def _find_linked_ai_meal_operation(
     *,
     family_id: str,
     operation_id: str,
-) -> AIOperation | None:
-    """Unlocked discovery of any AI operation owning this MealLogRecordOperation."""
-    client_request_id = db.scalar(
-        select(MealLogRecordOperation.client_request_id).where(
+) -> _LinkedAIMealOperationRef | None:
+    """Unlocked discovery of any AI operation owning this MealLogRecordOperation.
+
+    Checks both exact `client_request_id` and stripped `ai:` prefix (matching
+    `meal_logs.py`'s `f"ai:{operation_idempotency_key}"`) via the unique index,
+    then falls back to a lightweight scalar-projected window scan.
+    """
+    op_meta = db.execute(
+        select(
+            MealLogRecordOperation.client_request_id,
+            MealLogRecordOperation.applied_at,
+            MealLogRecordOperation.revertible_until,
+        ).where(
             MealLogRecordOperation.family_id == family_id,
             MealLogRecordOperation.id == operation_id,
         )
-    )
+    ).first()
+    if op_meta is None:
+        return None
+    client_request_id, applied_at, revertible_until = op_meta
     if client_request_id:
-        fast = db.scalar(
-            select(AIOperation).where(
+        candidate_keys = (
+            (client_request_id, client_request_id.removeprefix("ai:"))
+            if client_request_id.startswith("ai:")
+            else (client_request_id,)
+        )
+        fast_rows = db.execute(
+            select(
+                AIOperation.id,
+                AIOperation.status,
+                AIOperation.revert_blocked_code,
+                AIOperation.revert_request_id,
+                AIOperation.revert_adapter_key,
+                AIOperation.revert_context_json,
+            ).where(
                 AIOperation.family_id == family_id,
-                AIOperation.idempotency_key == client_request_id,
+                AIOperation.idempotency_key.in_(candidate_keys),
+            )
+        ).all()
+        for fast in fast_rows:
+            if (
+                fast.revert_adapter_key == "meal_log.simple_create.v1"
+                and _context_owns_meal_record_operation(fast.revert_context_json, operation_id)
+            ):
+                return _LinkedAIMealOperationRef(
+                    id=fast.id,
+                    status=fast.status,
+                    revert_blocked_code=fast.revert_blocked_code,
+                    revert_request_id=fast.revert_request_id,
+                )
+
+    time_filters = []
+    if revertible_until is not None:
+        time_filters.append(
+            AIOperation.revertible_until.between(
+                revertible_until - timedelta(seconds=5),
+                revertible_until + timedelta(seconds=5),
             )
         )
-        if fast is not None and _ai_op_owns_meal_record_operation(fast, operation_id):
-            return fast
-
-    candidates = db.scalars(
-        select(AIOperation)
+    if applied_at is not None:
+        time_filters.append(
+            AIOperation.completed_at.between(
+                applied_at - timedelta(minutes=10),
+                applied_at + timedelta(minutes=10),
+            )
+        )
+    fallback_stmt = (
+        select(
+            AIOperation.id,
+            AIOperation.status,
+            AIOperation.revert_blocked_code,
+            AIOperation.revert_request_id,
+            AIOperation.revert_context_json,
+        )
         .where(
             AIOperation.family_id == family_id,
             AIOperation.revert_adapter_key == "meal_log.simple_create.v1",
+            *([or_(*time_filters)] if time_filters else []),
         )
         .order_by(AIOperation.created_at.desc(), AIOperation.id.desc())
     )
-    for ai_op in candidates:
-        if _ai_op_owns_meal_record_operation(ai_op, operation_id):
-            return ai_op
+    for row in db.execute(fallback_stmt):
+        if _context_owns_meal_record_operation(row.revert_context_json, operation_id):
+            return _LinkedAIMealOperationRef(
+                id=row.id,
+                status=row.status,
+                revert_blocked_code=row.revert_blocked_code,
+                revert_request_id=row.revert_request_id,
+            )
     return None
 
 

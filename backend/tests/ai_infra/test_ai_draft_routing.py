@@ -2001,3 +2001,244 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 )
             self.assertEqual(response, expected)
             replay.assert_called_once()
+
+    def test_draft_publish_span_records_route_status_reason_codes_and_error_code(self) -> None:
+        from datetime import timedelta
+
+        from app.api.inventory_operations import _find_linked_ai_operation
+        from app.api.meal_log_recording import _find_linked_ai_meal_operation
+        from app.core.enums import InventoryOperationStatus, InventoryOperationType
+        from app.models.domain import InventoryOperation, MealLogRecordOperation
+        from app.core.utils import utcnow
+
+        finished_spans: list[dict] = []
+
+        class _FakeSpan:
+            def finish(self, **kwargs):
+                finished_spans.append(kwargs)
+
+        class _FakeTracer:
+            def start_span(self, *_args, **_kwargs):
+                return _FakeSpan()
+
+        # 1. auto_executed -> span status="completed" with policy telemetry
+        auto_request, _ = self._seed_route(suffix="span-auto")
+        with self.SessionLocal() as db:
+            service = AIApplicationService(db)
+            publisher = ProgressiveDraftPublisher(
+                db=db,
+                service=service,
+                cancel_requested=lambda _run_id: False,
+                commit_stream_checkpoint=lambda _state, **_kw: (db.commit() or True),
+                optional_stream_writer=lambda: None,
+                persistent_progress_writer=lambda _writer, _state: None,
+                registered_revert_adapters=REGISTERED_ADAPTERS,
+            )
+            publish = publisher.create_publisher(
+                {
+                    "family_id": auto_request.family_id,
+                    "user_id": auto_request.actor_user_id,
+                    "conversation_id": auto_request.conversation_id,
+                    "run_id": auto_request.run_id,
+                    "assistant_message_id": auto_request.message_id,
+                    "message": auto_request.current_message,
+                },
+                tracer=_FakeTracer(),
+            )
+            publish(
+                {
+                    "draft_type": auto_request.draft_type,
+                    "payload": auto_request.payload,
+                    "schema_version": auto_request.schema_version,
+                    "tool": auto_request.tool_name,
+                    "skill_approval_policy": auto_request.skill_approval_policy,
+                    "intent_evidence_input": auto_request.intent_evidence_input,
+                    "trusted_resolution_sources": auto_request.trusted_resolution_sources,
+                    "continuation": auto_request.continuation,
+                }
+            )
+        self.assertEqual(finished_spans[-1]["status"], "completed")
+        self.assertIsNone(finished_spans[-1]["error_code"])
+        auto_summary = finished_spans[-1]["output_summary"]
+        self.assertEqual(auto_summary["routeStatus"], "auto_executed")
+        self.assertEqual(auto_summary["executionRoute"], "policy_auto")
+        self.assertEqual(auto_summary["policyKey"], "food.set_favorite")
+        self.assertEqual(auto_summary["policyReasonCodes"], [])
+        self.assertTrue(auto_summary["operationId"])
+
+        # 2. waiting_approval -> span status="waiting" with policyReasonCodes surfaced first
+        manual_request, _ = self._seed_route(suffix="span-manual")
+        manual_request = replace(manual_request, intent_evidence_input=None)
+        with self.SessionLocal() as db:
+            service = AIApplicationService(db)
+            publisher = ProgressiveDraftPublisher(
+                db=db,
+                service=service,
+                cancel_requested=lambda _run_id: False,
+                commit_stream_checkpoint=lambda _state, **_kw: (db.commit() or True),
+                optional_stream_writer=lambda: None,
+                persistent_progress_writer=lambda _writer, _state: None,
+                registered_revert_adapters=REGISTERED_ADAPTERS,
+            )
+            publish = publisher.create_publisher(
+                {
+                    "family_id": manual_request.family_id,
+                    "user_id": manual_request.actor_user_id,
+                    "conversation_id": manual_request.conversation_id,
+                    "run_id": manual_request.run_id,
+                    "assistant_message_id": manual_request.message_id,
+                    "message": manual_request.current_message,
+                },
+                tracer=_FakeTracer(),
+            )
+            publish(
+                {
+                    "draft_type": manual_request.draft_type,
+                    "payload": manual_request.payload,
+                    "schema_version": manual_request.schema_version,
+                    "tool": manual_request.tool_name,
+                    "skill_approval_policy": manual_request.skill_approval_policy,
+                    "intent_evidence_input": None,
+                    "trusted_resolution_sources": manual_request.trusted_resolution_sources,
+                    "continuation": manual_request.continuation,
+                }
+            )
+        self.assertEqual(finished_spans[-1]["status"], "waiting")
+        manual_summary = finished_spans[-1]["output_summary"]
+        self.assertEqual(manual_summary["routeStatus"], "waiting_approval")
+        self.assertEqual(manual_summary["executionRoute"], "manual_confirmation")
+        self.assertIn("intent_evidence_missing", manual_summary["policyReasonCodes"])
+        self.assertEqual(
+            list(manual_summary.keys())[:5],
+            ["routeStatus", "executionRoute", "policyKey", "intentClarity", "policyReasonCodes"],
+        )
+
+        # 3. execution_failed -> span status="failed" + sanitized error_code
+        with self.SessionLocal() as db:
+            food = db.get(Food, str(auto_request.payload["targetId"]))
+            assert food is not None
+            food.favorite = False
+            db.commit()
+        fail_request, _ = self._seed_route(suffix="span-failed")
+        with self.SessionLocal() as db:
+            service = AIApplicationService(db)
+            publisher = ProgressiveDraftPublisher(
+                db=db,
+                service=service,
+                cancel_requested=lambda _run_id: False,
+                commit_stream_checkpoint=lambda _state, **_kw: (db.commit() or True),
+                optional_stream_writer=lambda: None,
+                persistent_progress_writer=lambda _writer, _state: None,
+                registered_revert_adapters=REGISTERED_ADAPTERS,
+            )
+            publish = publisher.create_publisher(
+                {
+                    "family_id": fail_request.family_id,
+                    "user_id": fail_request.actor_user_id,
+                    "conversation_id": fail_request.conversation_id,
+                    "run_id": fail_request.run_id,
+                    "assistant_message_id": fail_request.message_id,
+                    "message": fail_request.current_message,
+                },
+                tracer=_FakeTracer(),
+            )
+            with patch(
+                "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+                side_effect=RuntimeError("boom-secret"),
+            ):
+                publish(
+                    {
+                        "draft_type": fail_request.draft_type,
+                        "payload": fail_request.payload,
+                        "schema_version": fail_request.schema_version,
+                        "tool": fail_request.tool_name,
+                        "skill_approval_policy": fail_request.skill_approval_policy,
+                        "intent_evidence_input": fail_request.intent_evidence_input,
+                        "trusted_resolution_sources": fail_request.trusted_resolution_sources,
+                        "continuation": fail_request.continuation,
+                    }
+                )
+        self.assertEqual(finished_spans[-1]["status"], "failed")
+        self.assertEqual(finished_spans[-1]["error_code"], "draft_commit_domain_failed")
+
+        # 4. REST linked AIOperation lookup: ai: prefix fast path + delayed retry fallback
+        from app.core.enums import MealLogRecordStatus, MealLogRecordTargetKind
+
+        now = utcnow()
+        t_created = now - timedelta(minutes=25)
+        t_applied = now
+        t_deadline = now + timedelta(hours=1)
+        with self.SessionLocal() as db:
+            meal_ai_op = AIOperation(
+                id="ai_op-meal-prefix-fast",
+                family_id=self.family.id,
+                run_id=auto_request.run_id,
+                draft_id=str(auto_summary["draftId"]),
+                actor_user_id=self.user.id,
+                operation_type="meal_log.create",
+                business_entity_type="MealLog",
+                status="completed",
+                execution_mode="policy_auto",
+                authorization_source="catalog_default",
+                idempotency_key="ai-draft:meal-prefix-hash",
+                revert_adapter_key="meal_log.simple_create.v1",
+                revert_context_json={"schema_version": 1, "meal_log_record_operation_id": "mrec-prefix-1"},
+                created_at=t_created,
+                completed_at=t_applied,
+                revertible_until=t_deadline,
+            )
+            meal_rec = MealLogRecordOperation(
+                id="mrec-prefix-1",
+                family_id=self.family.id,
+                created_by=self.user.id,
+                client_request_id="ai:ai-draft:meal-prefix-hash",
+                request_hash="hash-prefix-1",
+                status=MealLogRecordStatus.APPLIED,
+                target_kind=MealLogRecordTargetKind.NEW,
+                meal_log_id="meal-log-prefix-1",
+                created_entry_ids_json=[],
+                created_food_ids_json=[],
+                result_json={},
+                applied_at=t_applied,
+                revertible_until=t_deadline,
+            )
+            inv_ai_op = AIOperation(
+                id="ai_op-inv-delayed-retry",
+                family_id=self.family.id,
+                run_id=manual_request.run_id,
+                draft_id=str(manual_summary["draftId"]),
+                actor_user_id=self.user.id,
+                operation_type="inventory_intake.create",
+                business_entity_type="InventoryOperation",
+                status="completed",
+                execution_mode="manual_approval",
+                authorization_source="approval_request",
+                idempotency_key="ai-draft:inv-delayed-hash",
+                revert_adapter_key="inventory.operation_ref.v1",
+                revert_context_json={"schema_version": 1, "inventory_operation_id": "inv-op-delayed-1"},
+                created_at=t_created,  # >25m earlier than applied_at (simulates DRAFT_PENDING_RETRY)
+                completed_at=t_applied,
+                revertible_until=t_deadline,
+            )
+            inv_op = InventoryOperation(
+                id="inv-op-delayed-1",
+                family_id=self.family.id,
+                actor_id=self.user.id,
+                operation_type=InventoryOperationType.SHOPPING_INTAKE,
+                status=InventoryOperationStatus.APPLIED,
+                client_request_id="ai-inventory-intake-legacy-client-id",
+                request_hash="hash-inv-delayed-1",
+                summary_json={},
+                applied_at=t_applied,
+                revertible_until=t_deadline,
+            )
+            db.add_all([meal_ai_op, meal_rec, inv_ai_op, inv_op])
+            db.commit()
+
+            found_meal = _find_linked_ai_meal_operation(db, family_id=self.family.id, operation_id="mrec-prefix-1")
+            assert found_meal is not None
+            self.assertEqual(found_meal.id, "ai_op-meal-prefix-fast")
+
+            found_inv = _find_linked_ai_operation(db, family_id=self.family.id, operation_id="inv-op-delayed-1")
+            assert found_inv is not None
+            self.assertEqual(found_inv.id, "ai_op-inv-delayed-retry")

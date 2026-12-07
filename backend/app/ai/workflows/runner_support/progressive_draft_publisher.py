@@ -17,7 +17,14 @@ from app.ai.workflows.runner_support.message_parts import (
 from app.ai.workflows.runner_support.run_status import WAITING_APPROVAL
 from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
 from app.core.utils import utcnow
-from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
+from app.models.domain import (
+    AIAgentRun,
+    AIApprovalRequest,
+    AIConversation,
+    AIMessage,
+    AIOperation,
+    AITaskDraft,
+)
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
     finalize_run_cancellation,
@@ -195,9 +202,28 @@ class ProgressiveDraftPublisher:
                 "published_part_ids": list(outcome.published_part_ids),
             }
             if span is not None:
+                if outcome.status == "waiting_approval":
+                    span_status = "waiting"
+                elif outcome.status == "execution_failed":
+                    span_status = "failed"
+                else:
+                    span_status = "completed"
+                failure_error_code: str | None = None
+                if outcome.status == "execution_failed" and outcome.operation_id:
+                    failed_op = self.db.get(AIOperation, outcome.operation_id)
+                    if failed_op is not None and failed_op.family_id == state["family_id"]:
+                        raw_code = str(failed_op.error_code or "").strip()
+                        failure_error_code = raw_code or None
                 span.finish(
-                    status="waiting",
+                    status=span_status,
+                    error_code=failure_error_code,
                     output_summary={
+                        "routeStatus": outcome.status,
+                        "executionRoute": draft.execution_route,
+                        "policyKey": draft.policy_key,
+                        "intentClarity": draft.intent_clarity,
+                        "policyReasonCodes": list(draft.policy_reason_codes or []),
+                        "operationId": outcome.operation_id,
                         "draftId": draft.id,
                         "approvalId": outcome.approval_id,
                         "messageId": message.id,

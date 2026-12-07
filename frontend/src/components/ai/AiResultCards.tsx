@@ -619,12 +619,14 @@ function OperationResultCardContent({
   const showRevertControl = showRevert || keepAttemptedRevertControl;
   const terminalRevertControl = keepAttemptedRevertControl;
   const guardedRevertControl = revert.isPending || terminalRevertControl;
+  const isAlreadyReverted = projection.result_status === 'reverted' || projection.revert_availability === 'reverted';
+  const showPermanentConflictTone = revert.isPermanentConflict && !isAlreadyReverted;
   const revertLabel = revert.isPending
     ? '撤销中…'
     : keepAttemptedRevertControl
-      ? projection.result_status === 'reverted' || projection.revert_availability === 'reverted' ? '已撤销' : '无法撤销'
+      ? isAlreadyReverted ? '已撤销' : '无法撤销'
       : '撤销';
-  const displayedStatus = revert.isPermanentConflict
+  const displayedStatus = showPermanentConflictTone
     ? (revert.announcement || '无法撤销')
     : (showRevert && !isOnline ? '联网后可重试撤销' : viewModel.statusText);
   const executionExplanation = projection.execution_explanation
@@ -726,9 +728,9 @@ function OperationResultCardContent({
             >
               {revertLabel}
             </button>
-            <div className={`ai-operation-result-revert-note tone-${revert.isPermanentConflict ? 'danger' : viewModel.tone}`}>
+            <div className={`ai-operation-result-revert-note tone-${showPermanentConflictTone ? 'danger' : viewModel.tone}`}>
               <span>{displayedStatus}</span>
-              {!revert.isPermanentConflict && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
+              {!showPermanentConflictTone && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
             </div>
           </div>
           {destinationText && (
@@ -755,12 +757,12 @@ function OperationResultCardContent({
         </div>
       ) : null}
       <div
-        className={`ai-operation-result-announcement ${revert.isError ? 'tone-danger' : 'tone-success'}`}
+        className={`ai-operation-result-announcement ${revert.isError && !isAlreadyReverted ? 'tone-danger' : 'tone-success'}`}
         role="status"
         aria-live="polite"
         aria-atomic="true"
       >
-        {revert.announcement}
+        {revert.isError && isAlreadyReverted ? '操作已撤销' : revert.announcement}
       </div>
     </article>
   );

@@ -99,6 +99,12 @@ const TRACE_SPAN_TYPE_LABELS: Record<string, string> = {
 
 const SUMMARY_KEY_LABELS: Record<string, string> = {
   status: '状态',
+  routeStatus: '处理路由',
+  executionRoute: '执行方式',
+  policyKey: '命中策略',
+  intentClarity: '意图清晰度',
+  policyReasonCodes: '路由原因',
+  operationId: '操作记录',
   agentRounds: '处理轮次',
   injectedSkills: '使用的功能',
   initialInjectedSkills: '初始功能',
@@ -141,6 +147,53 @@ const EXCHANGE_MODE_LABELS: Record<string, string> = {
 const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
   sideEffect: { read: '只读取', write: '会保存', update: '会更新', delete: '会删除' },
   permission: { member: '家庭成员', owner: '家庭主理人', admin: '家庭管理员' },
+  routeStatus: {
+    waiting_approval: '等待人工确认',
+    auto_executed: '自动执行完成',
+    no_change: '已是目标状态',
+    execution_failed: '自动执行失败',
+  },
+  executionRoute: {
+    manual_confirmation: '人工确认',
+    policy_auto: '策略自动执行',
+    policy_no_change: '策略判定无需变更',
+  },
+  intentClarity: {
+    explicit_complete: '指令明确完整',
+    explicit_context_resolved: '明确指令+上下文解析',
+    explicit_incomplete: '明确指令但缺少参数',
+    inferred: '推断意图',
+  },
+  policyKey: {
+    'food.set_favorite': '食物收藏状态',
+    'meal_log.rate_food': '餐食评分',
+    'shopping_list.safe_write': '购物清单安全操作',
+    'meal_log.simple_create': '简单餐食记录',
+    'meal_plan.simple_create': '简单餐食计划',
+  },
+  policyReasonCodes: {
+    action_not_allowed: '动作不在免确认白名单',
+    skill_requires_confirmation: '能力固定需人工确认',
+    intent_not_explicit: '意图清晰度未达标',
+    intent_evidence_missing: '缺少关键意图证据',
+    source_quote_mismatch: '原文引用未命中当前消息',
+    source_value_mismatch: '引用值与草稿字段不一致',
+    source_value_unverifiable: '引用原文无法验证目标值',
+    resolution_source_untrusted: '实体来源不可信或受限',
+    critical_default_used: '关键字段使用了默认值',
+    ambiguity_present: '存在未消解歧义',
+    batch_limit_exceeded: '超出自动执行数量上限',
+    domain_constraint_failed: '未满足领域约束',
+    revert_adapter_missing: '缺少可撤销适配器',
+    continuation_not_allowed: '包含后续续跑步骤',
+    composite_not_allowed: '包含组合变更',
+    auto_execution_already_attempted: '本轮已触发过自动执行',
+    target_already_satisfied: '目标已满足无需变更',
+    target_changed_before_no_change: '加锁复核时目标已变化',
+    no_change_target_lock_unavailable: '无法安全锁定目标复核',
+    policy_commit_conflict_degraded: '提交冲突降级人工确认',
+    policy_commit_validation_degraded: '校验失败降级人工确认',
+  },
   draftType: {
     recipe: '菜谱',
     meal_log: '餐食记录',
@@ -390,9 +443,16 @@ function formatSummaryValue(value: unknown, key?: string): string {
   if (Array.isArray(value)) {
     if (value.length === 0) return '无';
     const simpleItems = value.filter((item) => ['string', 'number', 'boolean'].includes(typeof item));
-    if (simpleItems.length === value.length && simpleItems.length <= 3) {
+    const maxInlineItems = key === 'policyReasonCodes' ? 8 : 3;
+    if (simpleItems.length === value.length && simpleItems.length <= maxInlineItems) {
       return simpleItems
-        .map((item) => (key && LOCALIZABLE_SUMMARY_KEYS.has(key) && typeof item === 'string' ? localizeSkillOrToolName(item) : String(item)))
+        .map((item) => {
+          if (typeof item === 'string' && key) {
+            if (SUMMARY_VALUE_LABELS[key]?.[item]) return SUMMARY_VALUE_LABELS[key][item];
+            if (LOCALIZABLE_SUMMARY_KEYS.has(key)) return localizeSkillOrToolName(item);
+          }
+          return String(item);
+        })
         .join('、');
     }
     return `${value.length} 项`;
