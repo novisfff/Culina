@@ -690,6 +690,11 @@ class AIRevertAPITest(AIRevertCoordinatorTest):
         self.assertEqual(payload["result_card"]["data"]["result_status"], "reverted")
         self.assertEqual(payload["server_now"], "2026-08-24T10:00:05Z")
         self.assertEqual(payload["projection"]["server_now"], "2026-08-24T10:00:05Z")
+        self.assertEqual(payload["result_card"]["data"]["server_now"], payload["projection"]["server_now"])
+        self.assertEqual(
+            payload["result_card"]["data"]["revertible_until"],
+            payload["projection"]["revertible_until"],
+        )
         self.assertEqual(payload["cache_scopes"], ["food", "ai_conversation"])
         self.assertEqual(replay.status_code, 200, replay.text)
         self.assertTrue(replay.json()["replayed"])
@@ -731,6 +736,16 @@ class AIRevertAPITest(AIRevertCoordinatorTest):
         self.assertEqual(first.json()["detail"]["code"], "revert_target_changed")
         self.assertFalse(first.json()["detail"]["replayed"])
         self.assertTrue(second.json()["detail"]["replayed"])
+        for resp_body in (first.json()["detail"], second.json()["detail"]):
+            self.assertEqual(resp_body["server_now"], resp_body["projection"]["server_now"])
+            self.assertEqual(
+                resp_body["result_card"]["data"]["server_now"],
+                resp_body["projection"]["server_now"],
+            )
+            self.assertEqual(
+                resp_body["result_card"]["data"]["revertible_until"],
+                resp_body["projection"]["revertible_until"],
+            )
         with self.SessionLocal() as db:
             stored = db.get(AIOperation, operation.id)
             self.assertEqual(stored.revert_blocked_code, "revert_target_changed")

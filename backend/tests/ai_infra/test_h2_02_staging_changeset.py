@@ -1766,9 +1766,25 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             json={"clientRequestId": "rev-perm-block-1"},
         )
         self.assertEqual(revert_resp.status_code, 409, revert_resp.text)
-        self.assertEqual(revert_resp.json()["detail"]["code"], "revert_target_changed")
+        conflict_detail = revert_resp.json()["detail"]
+        self.assertEqual(conflict_detail["code"], "revert_target_changed")
+        self.assertEqual(conflict_detail["replayed"], False)
+        self.assertEqual(conflict_detail["projection"]["revert_availability"], "blocked")
+        self.assertEqual(conflict_detail["projection"]["revert_blocked_code"], "revert_target_changed")
+        self.assertEqual(conflict_detail["result_card"]["data"]["revert_availability"], "blocked")
+        self.assertEqual(conflict_detail["result_card"]["data"]["revert_blocked_code"], "revert_target_changed")
+        self.assertEqual(conflict_detail["server_now"], conflict_detail["projection"]["server_now"])
+        self.assertEqual(
+            conflict_detail["result_card"]["data"]["server_now"],
+            conflict_detail["projection"]["server_now"],
+        )
+        self.assertEqual(
+            conflict_detail["result_card"]["data"]["revertible_until"],
+            conflict_detail["projection"]["revertible_until"],
+        )
+        self.assertEqual(conflict_detail["cache_scopes"], conflict_detail["projection"]["cache_scopes"])
 
-        # Verify permanent block persisted on ops AND combined result card!
+        # Verify permanent block metadata persisted on ops AND combined result card!
         with self.SessionLocal() as db:
             cs = db.get(AIRunChangeset, approval["changeset_id"])
             assert cs is not None
@@ -1776,6 +1792,8 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             ops = list(db.scalars(select(AIOperation).where(AIOperation.approval_request_id == approval["id"])))
             self.assertTrue(ops)
             self.assertTrue(all(op.revert_blocked_code == "revert_target_changed" for op in ops))
+            self.assertTrue(all(op.revert_blocked_at is not None for op in ops))
+            self.assertTrue(all(bool(op.revert_request_id) for op in ops))
             msg = db.get(AIMessage, cs.message_id) if cs.message_id else None
             assert msg is not None
             result_parts = [
@@ -1785,6 +1803,25 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             self.assertTrue(result_parts)
             self.assertEqual(result_parts[-1]["card"]["data"]["revert_availability"], "blocked")
             self.assertEqual(result_parts[-1]["card"]["data"]["revert_blocked_code"], "revert_target_changed")
+
+        # Same clientRequestId replays the exact permanent conflict with replayed=True.
+        replay_resp = self.client.post(
+            f"/api/ai/changesets/{approval['changeset_id']}/revert",
+            json={"clientRequestId": "rev-perm-block-1"},
+        )
+        self.assertEqual(replay_resp.status_code, 409, replay_resp.text)
+        replay_detail = replay_resp.json()["detail"]
+        self.assertEqual(replay_detail["code"], "revert_target_changed")
+        self.assertEqual(replay_detail["replayed"], True)
+        self.assertEqual(replay_detail["result_card"]["data"]["revert_availability"], "blocked")
+
+        # A brand-new clientRequestId against an already-blocked changeset gets operation_not_revertible.
+        other_resp = self.client.post(
+            f"/api/ai/changesets/{approval['changeset_id']}/revert",
+            json={"clientRequestId": "rev-perm-block-other"},
+        )
+        self.assertEqual(other_resp.status_code, 409, other_resp.text)
+        self.assertEqual(other_resp.json()["detail"]["code"], "operation_not_revertible")
 
     def test_non_streaming_changeset_rejection_completes_run_and_strict_selected_boolean_validation(self) -> None:
         """Regression for R2 P2 #4 & #5: non-string selected boolean + non-stream reject completes run."""

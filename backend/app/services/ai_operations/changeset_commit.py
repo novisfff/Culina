@@ -30,7 +30,7 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.enums import MembershipStatus, UserRole
@@ -52,7 +52,10 @@ from app.models.domain import (
     Recipe,
     ShoppingListItem,
 )
-from app.repos.ai_operations import find_ai_operation_by_revert_request_id
+from app.repos.ai_operations import (
+    find_ai_operation_by_revert_request_id,
+    find_ai_operation_by_revert_request_id_for_update,
+)
 from app.services.ai_auto_execution.policy_types import (
     AICacheScope,
     AIOperationResultProjection,
@@ -103,8 +106,9 @@ from app.services.ai_operations.status import (
     normalize_draft_status,
     normalize_operation_status,
 )
-from app.services.ai_revert.coordinator import AIRevertCoordinator
+from app.services.ai_revert.coordinator import AIRevertCoordinator, PERMANENT_REVERT_CODES
 from app.services.ai_revert.errors import AIRevertError, ai_revert_error
+from app.services.ai_revert.types import AIRevertResponse
 from app.services.ai_timeline import AITimelineService
 from app.services.serializers import (
     serialize_ai_approval_request,
@@ -1849,6 +1853,69 @@ def revert_changeset(
     if changeset.status != "committed":
         raise ai_revert_error("operation_not_revertible", status_code=409, message="该组合方案单当前不可撤销")
 
+    # Idempotent replay if a prior revert attempt with this exact client_request_id
+    # already recorded a permanent block across the changeset's child operations.
+    expected_block_ids = {
+        _operation_revert_request_id(
+            client_request_id,
+            operation_id=op.id,
+            primary_operation_id=primary_op_id,
+        )
+        for op in operations
+    }
+    actual_block_ids = {str(op.revert_request_id or "") for op in operations}
+    blocked_codes = {str(op.revert_blocked_code or "") for op in operations}
+    if (
+        actual_block_ids == expected_block_ids
+        and len(blocked_codes) == 1
+        and next(iter(blocked_codes)) in PERMANENT_REVERT_CODES
+    ):
+        blocked_code = next(iter(blocked_codes))
+        approval_for_replay = (
+            db.get(AIApprovalRequest, changeset.approval_request_id)
+            if changeset.approval_request_id
+            else None
+        )
+        replay_ops_with_drafts = [
+            (draft_by_id[op.draft_id], op)
+            for op in operations
+            if op.draft_id and op.draft_id in draft_by_id
+        ]
+        replayed_blocked_response: AIRevertResponse | None = None
+        if approval_for_replay is not None and replay_ops_with_drafts:
+            replay_blocked_pairs = [
+                (
+                    draft,
+                    op,
+                    DraftCommitCoordinator._replay_result(
+                        db,
+                        operation=op,
+                        draft=draft,
+                        persist_message_result=False,
+                    ),
+                )
+                for draft, op in sorted(
+                    replay_ops_with_drafts,
+                    key=lambda pair: (pair[0].changeset_seq or 0, pair[0].id),
+                )
+            ]
+            blocked_projection, blocked_card = _build_combined_result_projection_and_card(
+                changeset=changeset,
+                approval=approval_for_replay,
+                committed_pairs=replay_blocked_pairs,
+                server_now=now_utc,
+                reverted=False,
+                revert_blocked_code=blocked_code,
+            )
+            replayed_blocked_response = AIRevertResponse(
+                projection=blocked_projection,
+                result_card=blocked_card,
+                cache_scopes=blocked_projection.cache_scopes,
+                server_now=now_utc,
+                replayed=True,
+            )
+        raise ai_revert_error(blocked_code, response=replayed_blocked_response)
+
     # All-or-nothing pre-check before touching any business table.
     if _has_overlapping_revert_targets(operations):
         raise ai_revert_error(
@@ -1939,21 +2006,42 @@ def revert_changeset(
         if exc.permanent_block:
             # Outer savepoint rolled back all partial child reverts cleanly.
             # Persist permanent block markers across the bundle + combined result card
-            # so reloading the page does not re-enable a broken revert button.
+            # so reloading the page does not re-enable a broken revert button and
+            # same-client_request_id retries can replay the exact permanent conflict.
             db.expire(changeset)
             for op in operations:
                 db.expire(op)
             for draft in drafts:
                 db.expire(draft)
-            for op in operations:
-                if not op.revert_blocked_code:
-                    op.revert_blocked_code = exc.code
-            db.flush()
+            try:
+                with db.begin_nested():
+                    for op in operations:
+                        if not op.revert_blocked_code:
+                            op.revert_blocked_code = exc.code
+                        if op.revert_blocked_at is None:
+                            op.revert_blocked_at = now_utc
+                        if not op.revert_request_id:
+                            op.revert_request_id = _operation_revert_request_id(
+                                client_request_id,
+                                operation_id=op.id,
+                                primary_operation_id=primary_op_id,
+                            )
+                        op.reverted_by = None
+                    db.flush()
+            except IntegrityError:
+                claimed = find_ai_operation_by_revert_request_id_for_update(
+                    db,
+                    client_request_id=client_request_id,
+                )
+                if claimed is not None and claimed.id not in own_operation_ids:
+                    raise ai_revert_error("revert_request_id_reused") from None
+                raise
             approval_for_block = (
                 db.get(AIApprovalRequest, changeset.approval_request_id)
                 if changeset.approval_request_id
                 else None
             )
+            blocked_response: AIRevertResponse | None = None
             if approval_for_block is not None and ops_with_drafts:
                 blocked_pairs = [
                     (
@@ -1968,7 +2056,7 @@ def revert_changeset(
                     )
                     for draft, op in sorted(ops_with_drafts, key=lambda pair: (pair[0].changeset_seq or 0, pair[0].id))
                 ]
-                _, blocked_card = _build_combined_result_projection_and_card(
+                blocked_projection, blocked_card = _build_combined_result_projection_and_card(
                     changeset=changeset,
                     approval=approval_for_block,
                     committed_pairs=blocked_pairs,
@@ -1983,11 +2071,19 @@ def revert_changeset(
                     user_id=actor_user_id,
                 )
                 db.flush()
+                blocked_response = AIRevertResponse(
+                    projection=blocked_projection,
+                    result_card=blocked_card,
+                    cache_scopes=blocked_projection.cache_scopes,
+                    server_now=now_utc,
+                    replayed=False,
+                )
             raise AIRevertError(
                 exc.code,
                 exc.message,
                 status_code=exc.status_code,
                 permanent_block=True,
+                response=blocked_response,
             ) from None
         raise
 

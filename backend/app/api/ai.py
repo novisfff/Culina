@@ -74,6 +74,8 @@ from app.ai.draft_contracts import (
     recipe_cook_contracts_probe,
 )
 from app.ai.errors import AIConflictError, ChangesetCommitConflictError
+from app.api.ai_auto_execution import permanent_revert_conflict_exception
+from app.services.ai_revert.coordinator import AIRevertCoordinator
 from app.services.ai_revert.errors import AIRevertError
 from app.ai.skills import build_workspace_skill_registry
 from app.ai.tools import build_workspace_tool_registry
@@ -1920,6 +1922,12 @@ def revert_ai_changeset(
     except AIRevertError as exc:
         if exc.permanent_block:
             commit_session(db)
+            if exc.response is not None:
+                exc.response = AIRevertCoordinator.hydrate_response(
+                    exc.response,
+                    server_now=utcnow(),
+                )
+                raise permanent_revert_conflict_exception(exc) from exc
         else:
             db.rollback()
         raise HTTPException(

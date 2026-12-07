@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -8,6 +10,7 @@ from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.schemas.ai_auto_execution import (
+    AIOperationResultProjectionOut,
     AIRevertConflictDetailDTO,
     AIRevertRequest,
     AIRevertResponseDTO,
@@ -22,16 +25,27 @@ router = APIRouter(tags=["ai-auto-execution"])
 
 
 def _revert_response_dto(response: AIRevertResponse) -> AIRevertResponseDTO:
+    projection_out = AIOperationResultProjectionOut.model_validate(
+        serialize_ai_operation_result_projection(response.projection)
+    )
+    # Keep embedded result_card.data UTC timestamps strictly byte-identical to
+    # Pydantic's canonical JSON serialization (`Z` suffix) so fail-closed
+    # frontend contract checks match `projection` and `result_card.data`.
+    projection_json = projection_out.model_dump(mode="json")
+    result_card = copy.deepcopy(response.result_card)
+    if isinstance(result_card, dict) and isinstance(result_card.get("data"), dict):
+        result_card["data"]["server_now"] = projection_json["server_now"]
+        result_card["data"]["revertible_until"] = projection_json["revertible_until"]
     return AIRevertResponseDTO(
-        projection=serialize_ai_operation_result_projection(response.projection),
-        result_card=response.result_card,
+        projection=projection_out,
+        result_card=result_card,
         cache_scopes=list(response.cache_scopes),
         server_now=response.server_now,
         replayed=response.replayed,
     )
 
 
-def _permanent_revert_conflict(exc: AIRevertError) -> HTTPException:
+def permanent_revert_conflict_exception(exc: AIRevertError) -> HTTPException:
     if exc.response is None:
         raise RuntimeError("permanent AI revert conflict is missing its public response")
     response = _revert_response_dto(exc.response)
@@ -41,6 +55,10 @@ def _permanent_revert_conflict(exc: AIRevertError) -> HTTPException:
         message=exc.message,
     )
     return HTTPException(status_code=exc.status_code, detail=detail.model_dump(mode="json"))
+
+
+def _permanent_revert_conflict(exc: AIRevertError) -> HTTPException:
+    return permanent_revert_conflict_exception(exc)
 
 
 @router.post(

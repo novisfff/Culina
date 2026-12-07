@@ -22,25 +22,52 @@ function revertTargetKey(operationId: string, changesetId?: string | null) {
   return changesetId ? `changeset:${changesetId}` : operationId;
 }
 
-function extractChangesetRevertError(error: unknown): { permanent: boolean; message: string } | null {
-  if (!isApiError(error) || error.status !== 409) return null;
+type NonCardRevertErrorAction = {
+  kind: 'forbidden' | 'terminal_sync' | 'reused_request_id' | 'temporary_message';
+  message: string;
+};
+
+function extractNonCardRevertError(error: unknown): NonCardRevertErrorAction | null {
+  if (!isApiError(error)) return null;
   const payload = error.payload;
   const detail = payload && typeof payload === 'object' && !Array.isArray(payload) && 'detail' in payload
     ? (payload as { detail?: unknown }).detail
     : payload;
-  if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-    const record = detail as { code?: unknown; message?: unknown };
-    const code = typeof record.code === 'string' ? record.code : '';
-    const message = typeof record.message === 'string' && record.message.trim() ? record.message.trim() : '';
-    if (message) {
-      const permanent = code === 'revert_expired'
-        || code === 'operation_not_revertible'
-        || code === 'revert_target_changed'
-        || code === 'revert_dependency_exists'
-        || code === 'revert_adapter_version_unsupported';
-      return { permanent, message };
-    }
+  const record = detail && typeof detail === 'object' && !Array.isArray(detail)
+    ? (detail as { code?: unknown; message?: unknown })
+    : null;
+  const code = typeof record?.code === 'string' ? record.code : '';
+  const message = typeof record?.message === 'string' && record.message.trim() ? record.message.trim() : '';
+
+  if (error.status === 403 || code === 'revert_forbidden') {
+    return {
+      kind: 'forbidden',
+      message: message || '只有原执行人或当前家庭管理员可以撤销',
+    };
   }
+  if (error.status !== 409) return null;
+  if (code === 'revert_expired' || code === 'operation_not_revertible') {
+    return {
+      kind: 'terminal_sync',
+      message: message || (code === 'revert_expired' ? '该操作的撤销期限已过' : '该操作当前不可撤销'),
+    };
+  }
+  if (code === 'revert_request_id_reused') {
+    return {
+      kind: 'reused_request_id',
+      message: message || '撤销请求标识冲突，请重试',
+    };
+  }
+  if (code === 'revert_lock_conflict' && message) {
+    return {
+      kind: 'temporary_message',
+      message,
+    };
+  }
+  // 3 permanent persistence conflict codes (`revert_target_changed`,
+  // `revert_dependency_exists`, `revert_adapter_version_unsupported`) MUST ONLY
+  // be accepted via `aiOperationRevertConflictFromError` with a complete,
+  // server-persisted projection + result_card (fail-closed contract).
   return null;
 }
 
@@ -100,19 +127,43 @@ function useAiOperationRevertController(): AiOperationRevertController {
       pendingOperations.current.delete(targetKey);
       const conflict = aiOperationRevertConflictFromError(error);
       if (!conflict) {
-        const changesetError = input.changesetId ? extractChangesetRevertError(error) : null;
-        if (changesetError?.permanent) {
+        const nonCard = extractNonCardRevertError(error);
+        if (nonCard?.kind === 'forbidden') {
           requestIds.current.delete(targetKey);
           setStates((current) => new Map(current).set(targetKey, {
             phase: 'permanent_conflict',
-            announcement: changesetError.message,
+            announcement: nonCard.message,
+            resultCard: current.get(targetKey)?.resultCard ?? null,
+          }));
+          return;
+        }
+        if (nonCard?.kind === 'terminal_sync') {
+          requestIds.current.delete(targetKey);
+          setStates((current) => new Map(current).set(targetKey, {
+            phase: 'permanent_conflict',
+            announcement: nonCard.message,
+            resultCard: current.get(targetKey)?.resultCard ?? null,
+          }));
+          if (input.conversationId) {
+            await invalidateAfterAiOperationSettled(queryClient, {
+              conversationId: input.conversationId,
+              cacheScopes: ['ai_conversation'],
+            });
+          }
+          return;
+        }
+        if (nonCard?.kind === 'reused_request_id') {
+          requestIds.current.delete(targetKey);
+          setStates((current) => new Map(current).set(targetKey, {
+            phase: 'temporary_error',
+            announcement: nonCard.message,
             resultCard: current.get(targetKey)?.resultCard ?? null,
           }));
           return;
         }
         setStates((current) => new Map(current).set(targetKey, {
           phase: 'temporary_error',
-          announcement: changesetError?.message || '撤销失败，请重试',
+          announcement: nonCard?.message || '撤销失败，请重试',
           resultCard: current.get(targetKey)?.resultCard ?? null,
         }));
         return;

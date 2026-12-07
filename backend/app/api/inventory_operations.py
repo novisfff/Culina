@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -103,17 +106,19 @@ def get_inventory_operation(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
-def _ai_op_owns_inventory_operation(ai_op: AIOperation, operation_id: str) -> bool:
-    ctx = ai_op.revert_context_json
-    if isinstance(ctx, dict) and ctx.get("inventory_operation_id") == operation_id:
-        return True
-    res = ai_op.result_json
-    if isinstance(res, dict) and (
-        res.get("operation_id") == operation_id
-        or res.get("inventory_operation_id") == operation_id
-    ):
-        return True
-    return False
+@dataclass(frozen=True, slots=True)
+class _LinkedAIOperationRef:
+    id: str
+    status: str
+    revert_blocked_code: str | None
+    revert_request_id: str | None
+
+
+def _context_owns_inventory_operation(revert_context_json: object, operation_id: str) -> bool:
+    return (
+        isinstance(revert_context_json, dict)
+        and revert_context_json.get("inventory_operation_id") == operation_id
+    )
 
 
 def _find_linked_ai_operation(
@@ -121,41 +126,93 @@ def _find_linked_ai_operation(
     *,
     family_id: str,
     operation_id: str,
-) -> AIOperation | None:
+) -> _LinkedAIOperationRef | None:
     """Unlocked discovery of any AI operation owning this InventoryOperation.
 
     Matches both direct inventory commits (idempotency_key == client_request_id)
-    and AI inventory intake commits (client_request_id == 'ai-inventory-intake-*')
+    and legacy AI inventory intake commits (client_request_id == 'ai-inventory-intake-*')
     as well as already-reverted or permanently blocked AI operations so REST
     inventory revert can never bypass AIRevertCoordinator or diverge ledgers.
+    Uses lightweight scalar projection + aligned time windows to avoid scanning
+    historical big-JSON columns on non-AI manual reverts.
     """
-    client_request_id = db.scalar(
-        select(InventoryOperation.client_request_id).where(
+    op_meta = db.execute(
+        select(
+            InventoryOperation.client_request_id,
+            InventoryOperation.applied_at,
+            InventoryOperation.revertible_until,
+        ).where(
             InventoryOperation.family_id == family_id,
             InventoryOperation.id == operation_id,
         )
-    )
+    ).first()
+    if op_meta is None:
+        return None
+    client_request_id, applied_at, revertible_until = op_meta
     if client_request_id:
-        fast = db.scalar(
-            select(AIOperation).where(
+        fast = db.execute(
+            select(
+                AIOperation.id,
+                AIOperation.status,
+                AIOperation.revert_blocked_code,
+                AIOperation.revert_request_id,
+                AIOperation.revert_adapter_key,
+                AIOperation.revert_context_json,
+            ).where(
                 AIOperation.family_id == family_id,
                 AIOperation.idempotency_key == client_request_id,
             )
-        )
-        if fast is not None and _ai_op_owns_inventory_operation(fast, operation_id):
-            return fast
+        ).first()
+        if (
+            fast is not None
+            and fast.revert_adapter_key == "inventory.operation_ref.v1"
+            and _context_owns_inventory_operation(fast.revert_context_json, operation_id)
+        ):
+            return _LinkedAIOperationRef(
+                id=fast.id,
+                status=fast.status,
+                revert_blocked_code=fast.revert_blocked_code,
+                revert_request_id=fast.revert_request_id,
+            )
 
-    candidates = db.scalars(
-        select(AIOperation)
+    time_filters = []
+    if revertible_until is not None:
+        time_filters.append(
+            AIOperation.revertible_until.between(
+                revertible_until - timedelta(seconds=5),
+                revertible_until + timedelta(seconds=5),
+            )
+        )
+    if applied_at is not None:
+        time_filters.append(
+            AIOperation.completed_at.between(
+                applied_at - timedelta(minutes=10),
+                applied_at + timedelta(minutes=10),
+            )
+        )
+    fallback_stmt = (
+        select(
+            AIOperation.id,
+            AIOperation.status,
+            AIOperation.revert_blocked_code,
+            AIOperation.revert_request_id,
+            AIOperation.revert_context_json,
+        )
         .where(
             AIOperation.family_id == family_id,
             AIOperation.revert_adapter_key == "inventory.operation_ref.v1",
+            *([or_(*time_filters)] if time_filters else []),
         )
         .order_by(AIOperation.created_at.desc(), AIOperation.id.desc())
     )
-    for ai_op in candidates:
-        if _ai_op_owns_inventory_operation(ai_op, operation_id):
-            return ai_op
+    for row in db.execute(fallback_stmt):
+        if _context_owns_inventory_operation(row.revert_context_json, operation_id):
+            return _LinkedAIOperationRef(
+                id=row.id,
+                status=row.status,
+                revert_blocked_code=row.revert_blocked_code,
+                revert_request_id=row.revert_request_id,
+            )
     return None
 
 

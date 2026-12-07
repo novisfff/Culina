@@ -30,29 +30,25 @@ _READ_TOOL_NAMES = {
     "ingredient.search",
     "ingredient.read_by_id",
     "inventory.read",
-    "inventory.read_available_items",
-    "inventory.read_low_stock_items",
     "meal_log.read_recent",
-    "meal_log.read_by_id",
     "meal_plan.read_existing",
-    "meal_plan.read_by_id",
     "shopping.read",
-    "shopping.read_pending",
-    "shopping.read_by_id",
 }
 _RESOLUTION_TOOL_NAMES = {
     "catalog.resolve",
-    "ingredient.resolve_candidates",
-    "ingredient.batch_resolve",
-    "food.batch_resolve",
-    "purchasable.resolve_candidates",
 }
 _PURCHASABLE_DRAFT_TYPES: frozenset[str] = frozenset({"shopping_list"})
 _IDENTITY_ONLY_TOOL_NAMES = {
     "inventory.read",
-    "inventory.read_available_items",
-    "inventory.read_low_stock_items",
 }
+_ARTIFACT_READ_TOOL_NAME = "workspace.read_artifact"
+_PLANNING_SNAPSHOT_TOOL_NAME = "kitchen.read_planning_snapshot"
+TRUSTED_EVIDENCE_TOOL_NAMES: frozenset[str] = frozenset(
+    _READ_TOOL_NAMES
+    | _RESOLUTION_TOOL_NAMES
+    | _IDENTITY_ONLY_TOOL_NAMES
+    | {_ARTIFACT_READ_TOOL_NAME, _PLANNING_SNAPSHOT_TOOL_NAME}
+)
 _NEGATIVE_FAVORITE_PATTERNS = (
     r"(?:取消|不要|别|不再|不)\s*收藏",
     r"移出收藏",
@@ -350,7 +346,7 @@ def trusted_sources_from_tool_output(
     output: dict[str, Any],
     family_id: str,
 ) -> dict[str, TrustedResolutionSource]:
-    if tool_name == "workspace.read_artifact":
+    if tool_name == _ARTIFACT_READ_TOOL_NAME:
         artifact = output.get("artifact") if isinstance(output.get("artifact"), dict) else None
         if artifact is None:
             return {}
@@ -374,15 +370,61 @@ def trusted_sources_from_tool_output(
 
     if not tool_call_id:
         return {}
+    if tool_name == _PLANNING_SNAPSHOT_TOOL_NAME:
+        # Strictly scope snapshot provenance to pending shopping items only so
+        # narrow-window food/meal/plan slices cannot bypass catalog.resolve
+        # disambiguation or leak historical meal dates into auto-execution.
+        pending_shopping = (
+            output.get("pendingShopping")
+            if isinstance(output.get("pendingShopping"), dict)
+            else {}
+        )
+        raw_items = pending_shopping.get("items")
+        pending_count = pending_shopping.get("pendingCount")
+        if (
+            not isinstance(raw_items, list)
+            or not isinstance(pending_count, int)
+            or isinstance(pending_count, bool)
+            or pending_count > len(raw_items)
+        ):
+            # Fail closed when pendingShopping is missing count metadata or
+            # truncated by itemLimit so same-title duplicates outside the slice
+            # cannot be mistaken for an unambiguous match.
+            return {}
+        versions: dict[str, int | str | None] = {}
+        values: dict[str, dict[str, Any]] = {}
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            entity_id = str(item.get("id") or "").strip()
+            if not entity_id:
+                continue
+            if "rowVersion" in item:
+                version = item.get("rowVersion")
+            elif "row_version" in item:
+                version = item.get("row_version")
+            else:
+                version = None
+            versions[entity_id] = version
+            title = normalize_intent_text(item.get("title"))
+            values[entity_id] = {
+                "entity_id": entity_id,
+                **({"text": title} if title else {}),
+            }
+        return _trusted_tool_source(
+            reference_id=str(tool_call_id),
+            family_id=family_id,
+            versions=versions,
+            values=values,
+            allowed_draft_types=_PURCHASABLE_DRAFT_TYPES,
+        )
     if tool_name in _RESOLUTION_TOOL_NAMES:
         # Fail closed: narrowed `foodTypes` filters are model-chosen and cannot
         # disambiguate ambiguous same-name foods on behalf of the user.
         if output.get("filteredByFoodTypes") is True:
             return {}
         allowed_draft_types: frozenset[str] | None = None
-        if tool_name == "purchasable.resolve_candidates":
-            allowed_draft_types = _PURCHASABLE_DRAFT_TYPES
-        elif tool_name == "catalog.resolve":
+        if tool_name == "catalog.resolve":
             resolve_kind = output.get("kind")
             if resolve_kind == "purchasable":
                 # Fail closed: `purchasable` implicitly subsets Foods to

@@ -212,4 +212,70 @@ describe('useAiOperationRevert', () => {
     expect(rendered.container.querySelector('[role="status"]')?.textContent).toBe('撤销失败，请重试');
     rendered.unmount();
   });
+
+  it('surfaces exact 403 revert_forbidden and 409 revert_expired messages without retrying blindly', async () => {
+    const cards: AiResultCard[] = [];
+    vi.spyOn(aiApi, 'revertAiOperation').mockRejectedValueOnce(new ApiError({
+      status: 403,
+      detail: 'forbidden',
+      path: '/api/ai/operations/operation-1/revert',
+      payload: { detail: { code: 'revert_forbidden', message: '只有原执行人或当前家庭管理员可以撤销' } },
+    }));
+    const forbiddenRendered = await renderHarness((card) => cards.push(card));
+    const forbiddenInvalidationSpy = vi.spyOn(forbiddenRendered.queryClient, 'invalidateQueries');
+
+    await act(async () => { forbiddenRendered.container.querySelector<HTMLButtonElement>('button')?.click(); });
+
+    expect(cards).toEqual([]);
+    expect(forbiddenRendered.container.querySelector('[role="status"]')?.textContent).toBe('只有原执行人或当前家庭管理员可以撤销');
+    expect(forbiddenInvalidationSpy).not.toHaveBeenCalled();
+    forbiddenRendered.unmount();
+
+    vi.spyOn(aiApi, 'revertAiOperation').mockRejectedValueOnce(new ApiError({
+      status: 409,
+      detail: 'expired',
+      path: '/api/ai/operations/operation-1/revert',
+      payload: { detail: { code: 'revert_expired', message: '该操作的撤销期限已过' } },
+    }));
+    const expiredRendered = await renderHarness((card) => cards.push(card));
+    const expiredInvalidationSpy = vi.spyOn(expiredRendered.queryClient, 'invalidateQueries');
+
+    await act(async () => { expiredRendered.container.querySelector<HTMLButtonElement>('button')?.click(); });
+
+    expect(cards).toEqual([]);
+    expect(expiredRendered.container.querySelector('[role="status"]')?.textContent).toBe('该操作的撤销期限已过');
+    const invalidatedKeys = expiredInvalidationSpy.mock.calls.map(([filters]) => filters?.queryKey);
+    expect(invalidatedKeys).toContainEqual(queryKeys.aiMessages('conversation-1'));
+    expiredRendered.unmount();
+  });
+
+  it('rotates client_request_id after 409 revert_request_id_reused so retry can succeed', async () => {
+    const requestIds: string[] = [];
+    vi.spyOn(aiApi, 'revertAiOperation')
+      .mockImplementationOnce(async (_opId, payload) => {
+        requestIds.push(payload.client_request_id);
+        throw new ApiError({
+          status: 409,
+          detail: 'reused',
+          path: '/api/ai/operations/operation-1/revert',
+          payload: { detail: { code: 'revert_request_id_reused', message: '请求 ID 已用于其他操作' } },
+        });
+      })
+      .mockImplementationOnce(async (_opId, payload) => {
+        requestIds.push(payload.client_request_id);
+        return response();
+      });
+    const cards: AiResultCard[] = [];
+    const rendered = await renderHarness((card) => cards.push(card));
+    const button = rendered.container.querySelector<HTMLButtonElement>('button')!;
+
+    await act(async () => { button.click(); });
+    expect(rendered.container.querySelector('[role="status"]')?.textContent).toBe('请求 ID 已用于其他操作');
+
+    await act(async () => { button.click(); });
+    expect(requestIds).toHaveLength(2);
+    expect(requestIds[1]).not.toBe(requestIds[0]);
+    expect(cards.at(-1)?.data.result_status).toBe('reverted');
+    rendered.unmount();
+  });
 });

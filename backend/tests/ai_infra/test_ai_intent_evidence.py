@@ -1566,10 +1566,11 @@ def test_evidence_schema_rejects_over_limit_arrays_and_text(evidence: dict) -> N
 
 def test_purchasable_resolution_candidate_becomes_allowlisted_trusted_identity() -> None:
     sources = trusted_sources_from_tool_output(
-        tool_name="purchasable.resolve_candidates",
+        tool_name="catalog.resolve",
         tool_call_id="call-purchasable-1",
         family_id="family-ai",
         output={
+            "kind": "purchasable",
             "results": [
                 {
                     "clientKey": "tomato",
@@ -1587,10 +1588,11 @@ def test_purchasable_resolution_candidate_becomes_allowlisted_trusted_identity()
                         }
                     ],
                 }
-            ]
+            ],
         },
     )
 
+    assert sources["call-purchasable-1"].allowed_draft_types == frozenset({"shopping_list"})
     assert sources["call-purchasable-1"].entity_versions == {"ingredient-tomato": None}
     assert sources["call-purchasable-1"].entity_values == {
         "ingredient-tomato": {"entity_id": "ingredient-tomato", "text": "番茄"}
@@ -1598,20 +1600,23 @@ def test_purchasable_resolution_candidate_becomes_allowlisted_trusted_identity()
 
 
 @pytest.mark.parametrize(
-    "tool_name",
+    ("resolve_kind", "expected_draft_types"),
     [
-        "ingredient.batch_resolve",
-        "food.batch_resolve",
-        "ingredient.resolve_candidates",
-        "purchasable.resolve_candidates",
+        ("ingredient", None),
+        ("food", None),
+        ("purchasable", frozenset({"shopping_list"})),
     ],
 )
-def test_resolution_tools_only_trust_unambiguous_single_exact_match(tool_name: str) -> None:
+def test_resolution_tools_only_trust_unambiguous_single_exact_match(
+    resolve_kind: str,
+    expected_draft_types: frozenset[str] | None,
+) -> None:
     sources = trusted_sources_from_tool_output(
-        tool_name=tool_name,
+        tool_name="catalog.resolve",
         tool_call_id="call-res-filter",
         family_id="family-ai",
         output={
+            "kind": resolve_kind,
             "results": [
                 {
                     "name": "鸡蛋",
@@ -1643,38 +1648,62 @@ def test_resolution_tools_only_trust_unambiguous_single_exact_match(tool_name: s
                         {"id": "food-bad-2", "name": "伪造", "matchType": "exact", "rowVersion": 1},
                     ],
                 },
-            ]
+            ],
         },
     )
 
+    assert sources["call-res-filter"].allowed_draft_types == expected_draft_types
     assert set(sources["call-res-filter"].entity_versions.keys()) == {"ing-egg"}
     assert sources["call-res-filter"].entity_versions["ing-egg"] == 4
 
 
 def test_resolution_rejects_missing_match_type_and_filtered_food_types() -> None:
+    # Control check: valid exact catalog.resolve(kind="food") is trusted so the
+    # rejections below genuinely exercise matchType / filteredByFoodTypes guards.
+    valid = trusted_sources_from_tool_output(
+        tool_name="catalog.resolve",
+        tool_call_id="call-valid-food",
+        family_id="family-ai",
+        output={
+            "kind": "food",
+            "results": [
+                {
+                    "name": "酸奶",
+                    "status": "exact",
+                    "candidates": [
+                        {"id": "food-yogurt", "name": "酸奶", "matchType": "exact", "rowVersion": 1}
+                    ],
+                }
+            ],
+        },
+    )
+    assert set(valid["call-valid-food"].entity_versions) == {"food-yogurt"}
+
     # Missing matchType must fail closed
     missing_mt = trusted_sources_from_tool_output(
-        tool_name="food.batch_resolve",
+        tool_name="catalog.resolve",
         tool_call_id="call-no-mt",
         family_id="family-ai",
         output={
+            "kind": "food",
             "results": [
                 {
                     "name": "酸奶",
                     "status": "exact",
                     "candidates": [{"id": "food-yogurt", "name": "酸奶", "rowVersion": 1}],
                 }
-            ]
+            ],
         },
     )
     assert missing_mt == {}
 
     # Model-narrowed foodTypes filter cannot auto-trust ambiguous same-name foods
     filtered = trusted_sources_from_tool_output(
-        tool_name="food.batch_resolve",
+        tool_name="catalog.resolve",
         tool_call_id="call-filtered-types",
         family_id="family-ai",
         output={
+            "kind": "food",
             "filteredByFoodTypes": True,
             "results": [
                 {
@@ -1688,6 +1717,132 @@ def test_resolution_rejects_missing_match_type_and_filtered_food_types() -> None
         },
     )
     assert filtered == {}
+
+
+def test_planning_snapshot_only_trusts_pending_shopping_items_for_shopping_list() -> None:
+    sources = trusted_sources_from_tool_output(
+        tool_name="kitchen.read_planning_snapshot",
+        tool_call_id="call-snap-1",
+        family_id="family-ai",
+        output={
+            "pendingShopping": {
+                "pendingCount": 1,
+                "items": [
+                    {
+                        "id": "shop-milk-1",
+                        "title": "牛奶",
+                        "quantity": 2,
+                        "unit": "盒",
+                        "ingredientId": "ing-milk-1",
+                        "foodId": "food-milk-1",
+                        "rowVersion": 3,
+                    }
+                ],
+            },
+            "upcomingPlans": [
+                {
+                    "id": "plan-1",
+                    "date": "2026-12-08",
+                    "mealType": "dinner",
+                    "title": "番茄炒蛋",
+                    "foodId": "food-egg-1",
+                    "recipeId": "recipe-egg-1",
+                    "rowVersion": 2,
+                }
+            ],
+            "recentMeals": [
+                {
+                    "id": "meal-1",
+                    "date": "2026-12-06",
+                    "mealType": "lunch",
+                    "foods": [{"foodId": "food-egg-1", "foodName": "番茄炒蛋", "rating": 5}],
+                }
+            ],
+        },
+    )
+    source = sources["call-snap-1"]
+    assert source.allowed_draft_types == frozenset({"shopping_list"})
+    assert source.entity_versions == {"shop-milk-1": 3}
+    assert source.entity_values == {"shop-milk-1": {"entity_id": "shop-milk-1", "text": "牛奶"}}
+    # Must NOT leak food/ingredient/plan/meal identities from narrow snapshot slices.
+    for excluded_id in ("ing-milk-1", "food-milk-1", "plan-1", "food-egg-1", "recipe-egg-1", "meal-1"):
+        assert excluded_id not in source.entity_versions
+
+    # Trusted for shopping_list drafts, rejected for food_profile drafts.
+    shopping_validation = validate_intent_evidence(
+        evidence={
+            "intentClarity": "explicit_context_resolved",
+            "sourceQuotes": [],
+            "resolutionSources": [
+                {
+                    "kind": "tool_result",
+                    "referenceId": "call-snap-1",
+                    "entityId": "shop-milk-1",
+                    "rowVersion": 3,
+                    "fields": ["operations[0].targetId"],
+                }
+            ],
+        },
+        current_message="把牛奶改成3盒",
+        family_id="family-ai",
+        requirements=(CriticalEvidenceRequirement("operations[0].targetId", "shop-milk-1", "entity_id"),),
+        trusted_sources=sources,
+        draft_type="shopping_list",
+    )
+    assert "operations[0].targetId" in shopping_validation.verified_fields
+
+    food_validation = validate_intent_evidence(
+        evidence={
+            "intentClarity": "explicit_context_resolved",
+            "sourceQuotes": [],
+            "resolutionSources": [
+                {
+                    "kind": "tool_result",
+                    "referenceId": "call-snap-1",
+                    "entityId": "shop-milk-1",
+                    "rowVersion": 3,
+                    "fields": ["targetId"],
+                }
+            ],
+        },
+        current_message="收藏牛奶",
+        family_id="family-ai",
+        requirements=(CriticalEvidenceRequirement("targetId", "shop-milk-1", "entity_id"),),
+        trusted_sources=sources,
+        draft_type="food_profile",
+    )
+    assert "resolution_source_untrusted" in food_validation.reason_codes
+
+    # Truncated pendingShopping slice (pendingCount > len(items)) must fail closed.
+    truncated = trusted_sources_from_tool_output(
+        tool_name="kitchen.read_planning_snapshot",
+        tool_call_id="call-snap-truncated",
+        family_id="family-ai",
+        output={
+            "pendingShopping": {
+                "pendingCount": 25,
+                "items": [
+                    {"id": "shop-milk-1", "title": "牛奶", "rowVersion": 3},
+                ],
+            },
+        },
+    )
+    assert truncated == {}
+
+    # Missing or non-int pendingCount must also fail closed.
+    missing_count = trusted_sources_from_tool_output(
+        tool_name="kitchen.read_planning_snapshot",
+        tool_call_id="call-snap-no-count",
+        family_id="family-ai",
+        output={
+            "pendingShopping": {
+                "items": [
+                    {"id": "shop-milk-1", "title": "牛奶", "rowVersion": 3},
+                ],
+            },
+        },
+    )
+    assert missing_count == {}
 
 
 def test_food_serializer_row_version_is_used_for_tool_provenance() -> None:

@@ -831,11 +831,18 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             f"Found deprecated tool/script references in skills catalog: {deprecated_hits}",
         )
 
-        # 4.3 Consolidated tool names present in runtime allowlists
+        # 4.3 Consolidated tool names present in runtime allowlists & zero retired drift
         self.assertTrue({"inventory.read", "shopping.read"}.issubset(_IMAGE_PRESERVING_PREREAD_TOOLS))
         self.assertTrue({"inventory.read", "shopping.read"}.issubset(intent_evidence._READ_TOOL_NAMES))
         self.assertIn("inventory.read", intent_evidence._IDENTITY_ONLY_TOOL_NAMES)
         self.assertIn("catalog.resolve", intent_evidence._RESOLUTION_TOOL_NAMES)
+        self.assertIn("kitchen.read_planning_snapshot", intent_evidence.TRUSTED_EVIDENCE_TOOL_NAMES)
+        stale_evidence_tools = sorted(intent_evidence.TRUSTED_EVIDENCE_TOOL_NAMES - registered_tools)
+        self.assertEqual(
+            stale_evidence_tools,
+            [],
+            f"intent_evidence references unregistered/retired tools: {stale_evidence_tools}",
+        )
 
         # 4.4 visible_tools() continuation mounting across all 11 handoffs
         injection_manager = SkillInjectionManager(skill_registry)
