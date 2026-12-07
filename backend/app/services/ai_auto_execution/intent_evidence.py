@@ -57,7 +57,7 @@ _NEGATIVE_FAVORITE_PATTERNS = (
 _MEAL_LOG_ACTION_PHRASES = ("记录这餐", "记录一下", "记下这餐", "记一笔", "新增餐食记录", "添加餐食记录")
 _MEAL_PLAN_ACTION_PHRASES = ("安排到计划", "加入计划", "加到计划", "添加到计划", "制定计划", "安排这餐")
 _NEGATION_PREFIX_PATTERN = re.compile(
-    r"(?:不要|别|无需|不用|取消|撤销|停止|放弃|不再|不想|不必|不应|不能|不可|不该)"
+    r"(?:不要|别|无需|不用|取消|撤销|停止|放弃|不再|不想|不必|不应|不能|不可|不该|不给|不把)"
     r"(?:再|要)?(?:给|把)?[^，,。；;]{0,24}$|不\s*$"
 )
 _CLAUSE_SPLIT_PATTERN = re.compile(r"(?:但是|不过|然后|但)|[，,。；;！!\r\n]")
@@ -118,7 +118,7 @@ _ACTION_CONDITION_OR_DEFER_PATTERN = re.compile(
 )
 _ACTION_META_OR_REPORTED_PATTERN = re.compile(
     r"复述|总结|翻译|解释|举例|比如|例如|测试|演示|"
-    r"[「“\"‘'][^」”\"’']+[」”\"’']|"
+    r"[「『“\"‘'][^」』”\"’']+[」』”\"’']|"
     r"(?:妈妈|爸爸|老婆|老公|孩子|朋友|同事|他|她|别人|微信|消息|网上|书上).{0,8}(?:说|问|写|发|提到|讲|看到)"
 )
 _ACTION_INTENT_DESCRIPTION_PATTERN = re.compile(
@@ -132,17 +132,18 @@ _ACTION_RETROSPECT_OR_HEDGE_WANT_PATTERN = re.compile(
     r"(?:我|我们).{0,6}想.{0,24}(?:但是|不过|但|先看看|再说|算了|纠结|犹豫|先不)"
 )
 _ACTION_HEDGE_OR_RETROSPECT_PATTERN = re.compile(
-    r"本来|原本|之前|曾经|一直|其实|但是|不过|但|先看看|再说|算了|纠结|犹豫|先不|不太|有点|有些|昨天"
+    r"本来|原本|之前|曾经|一直|其实|但是|不过|但|先看看|再说|算了|纠结|犹豫|先不|不太|有点|有些"
 )
 _ACTION_GLOBAL_CANCEL_PATTERN = re.compile(
     r"算了|先别|别买了|不要买了|不买了|先不|还是别|还是不要|先算了|暂不|"
     r"不用买了|不用了|不需要了|别记了|不要记了|别安排了|不要安排了|别收藏了|不要收藏了|"
-    r"别打了|不要打了|别改了|不要改了|不改了|别调了|不要调了|别恢复了|不要恢复了|取消吧|撤回吧|作罢"
+    r"别打了|不要打了|别评了|不要评了|不评了|别改了|不要改了|不改了|别调了|不要调了|别恢复了|不要恢复了|取消吧|撤回吧|作罢"
 )
 _ACTION_STATE_DESCRIPTION_PATTERN = re.compile(
     r"已经|早已|本来就|原本就|目前|当前|刚刚|刚才|早就|仍然|依然|"
+    r"上次|平时|一般|每次|通常|经常|以前|过去|"
     r"现在(?:是|已经|还|仍|处于)|"
-    r"还没|还未|没有|没(?:收藏|买|购买|打分|评分|安排|记录|记|改|修改|调整|恢复)|忘了|忘记|差点忘"
+    r"还没|还未|没有|没\s*(?:把|将|给|打|评|收藏|买|购买|打分|评分|安排|记录|记|改|修改|调整|恢复)|忘了|忘记|差点忘"
 )
 _COMPLETED_ACTION_DESCRIPTION_PATTERN = re.compile(
     r"^(?:(?:收藏|取消收藏|买|购买|记录|记下|安排|制定|修改|调整|恢复|"
@@ -151,11 +152,11 @@ _COMPLETED_ACTION_DESCRIPTION_PATTERN = re.compile(
     r".{0,32}(?:了|过|着)(?:吧|啊|呀)?$"
 )
 # Non-^-anchored completed-aspect guard inside the matched action clause so
-# entity-first statements like "西红柿炒蛋收藏了", "番茄炒蛋打5分了",
-# "给番茄炒蛋打了5分", "昨天在盒马买2盒牛奶花了30元", "明天晚餐安排番茄炒蛋了！"
-# always fail closed.
+# entity-first statements like "西红柿炒蛋收藏了", "番茄炒蛋收藏好了",
+# "番茄炒蛋打5分了", "给番茄炒蛋打了5分", "昨天在盒马买2盒牛奶花了30元",
+# "明天晚餐安排番茄炒蛋了！" always fail closed.
 _COMPLETED_ACTION_IN_CLAUSE_PATTERN = re.compile(
-    r"(?:收藏|取消收藏|移出收藏)(?:起来|好了|完了)?\s*(?:了|过|着)(?:吧|啊|呀)?|"
+    r"(?:收藏|取消收藏|移出收藏)(?:好了|完了|起来\s*(?:了|过)|\s*(?:了|过|着))(?:吧|啊|呀)?|"
     r"(?:买了|买过|购买了|购买过|加入了|添加到了|加到了|花了|花费了|付了)|"
     r"昨天.{0,12}(?:买|购买)|"
     r"(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单\s*(?:了|过)|"
@@ -170,7 +171,7 @@ _COMPLETED_ACTION_IN_CLAUSE_PATTERN = re.compile(
     r"(?:取消|清除|删除|去掉).{0,12}(?:评分|打分).{0,4}(?:了|过)|"
     r"(?:评分|打分).{0,8}(?:清空|取消|删除).{0,4}(?:了|过)"
 )
-_SENTENCE_CLAUSE_DELIMITER_PATTERN = re.compile(r"[，,。；;！!\r\n]")
+_SENTENCE_CLAUSE_DELIMITER_PATTERN = re.compile(r"(?:但是|不过|然后|但)|[，,。；;！!\r\n]")
 _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN = re.compile(
     r"还剩|剩余|库存|冰箱|买了|购买|购物清单|待买|过期|临期"
 )
@@ -759,18 +760,30 @@ def _canonical_from_quote(
         matches = {_normalize_unit(value) for value in _UNIT_PATTERN.findall(quote)}
         return next(iter(matches)) if len(matches) == 1 else _UNVERIFIABLE
     if matcher_key == "date":
-        if not _quote_allowed_for_meal_context(
+        allowed_clauses = _allowed_clauses_for_meal_context(
             matcher_key="date",
             quote=quote,
             current_message=clause_source,
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
-        ):
+        )
+        if not allowed_clauses:
             return _UNVERIFIABLE
-        return _date_value(quote, family_id=family_id)
+        quote_date = _date_value(quote, family_id=family_id)
+        if quote_date is _UNVERIFIABLE:
+            return _UNVERIFIABLE
+        for clause in allowed_clauses:
+            clause_candidates = _date_candidates(clause, family_id=family_id)
+            if (
+                clause_candidates is None
+                or quote_date not in clause_candidates
+                or not _date_quote_has_unwrapped_occurrence(quote, clause)
+            ):
+                return _UNVERIFIABLE
+        return quote_date
     if matcher_key == "meal_type":
-        if not _quote_allowed_for_meal_context(
+        if not _allowed_clauses_for_meal_context(
             matcher_key="meal_type",
             quote=quote,
             current_message=clause_source,
@@ -781,7 +794,7 @@ def _canonical_from_quote(
             return _UNVERIFIABLE
         return _meal_type_value(quote)
     if matcher_key == "servings":
-        if not _quote_allowed_for_meal_context(
+        if not _allowed_clauses_for_meal_context(
             matcher_key="servings",
             quote=quote,
             current_message=clause_source,
@@ -902,7 +915,8 @@ def _bound_item_quantity_unit(
     for other_name in other_trusted_names:
         if other_name and other_name not in canonical_name and other_name in quote:
             return None
-    if _ITEM_BOUNDARY_DELIMITER_PATTERN.search(quote.replace(canonical_name, " ")):
+    cleaned_quote = _strip_trailing_sentence_punct(quote)
+    if _ITEM_BOUNDARY_DELIMITER_PATTERN.search(cleaned_quote.replace(canonical_name, " ")):
         return None
     pairs = _extract_quantity_unit_pairs(quote)
     if len(pairs) != 1:
@@ -938,23 +952,23 @@ _FAVORITE_IMPERATIVE_PATTERNS: tuple[str, ...] = (
     r"(?:取消|不要|别|不再|不)\s*收藏",
     r"移出收藏",
     r"从.{0,8}收藏.{0,8}移出",
-    r"(?:把|将).{1,24}(?:收藏|移出收藏)",
-    r"[^，,。；;:：]{1,24}(?:收藏(?:一下|起来)?|加入收藏|添加到收藏|取消收藏|移出收藏|不要收藏|别收藏|不再收藏)",
+    r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:收藏|移出收藏)",
+    r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:收藏(?:一下|起来)?|加入收藏|添加到收藏|取消收藏|移出收藏|不要收藏|别收藏|不再收藏)",
 )
 _RATING_IMPERATIVE_PATTERNS: tuple[str, ...] = (
-    r"给.{1,24}(?:打|评分|评为|评)",
-    r"(?:打分|评分|评为)",
-    r"[^，,。；;:：想]{0,24}(?:打|评分(?:为)?|评为|评)\s*[0-5](?:\.[0-9]+)?\s*分",
+    r"给[^\s，,。；;:：！!想没不]{1,20}\s*(?:打分|评分(?:为)?|评为|(?:打|评)\s*[0-5](?:\.[0-9]+)?\s*分)",
+    r"(?:打分|评分(?:为)?|评为)",
+    r"[^\s，,。；;:：！!想没不]{0,20}\s*(?:打|评分(?:为)?|评为|评)\s*[0-5](?:\.[0-9]+)?\s*分",
     *_RATING_CANCELLATION_PATTERNS,
-    r"(?:把|将)?[^，,。；;:：想]{1,24}(?:取消|清除|删除|去掉).{0,12}(?:评分|打分)",
-    r"(?:把|将)?[^，,。；;:：想]{1,24}(?:评分|打分).{0,8}(?:清空|取消|删除)",
+    r"(?:把|将)?[^\s，,。；;:：！!想没不]{1,20}\s*(?:取消|清除|删除|去掉).{0,12}(?:评分|打分)",
+    r"(?:把|将)?[^\s，,。；;:：！!想没不]{1,20}\s*(?:评分|打分).{0,8}(?:清空|取消|删除)",
 )
 _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = {
     "meal_log.simple_create": (
         (
             r"(?:记录|记下|记一笔|记一下|添加餐食记录|新增餐食记录)",
-            r"(?:把|将).{1,24}(?:记录下来|记下来|记下|记一下|记一笔|记到餐食记录|添加到餐食记录)",
-            r"[^，,。；;:：]{1,24}(?:记录一下|记一下|记一笔|记录下来|记下来)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:记录下来|记下来|记下|记一下|记一笔|记到餐食记录|添加到餐食记录)",
+            r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:记录一下|记一下|记一笔|记录下来|记下来)",
         ),
         (
             *(re.escape(phrase) for phrase in _MEAL_LOG_ACTION_PHRASES),
@@ -969,9 +983,9 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
     "meal_plan.simple_create": (
         (
             r"(?:安排|制定)",
-            r"(?:把|将).{1,24}(?:安排到计划|安排到|安排在|加入计划|加到计划|添加到计划)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:安排到计划|安排到|安排在|加入计划|加到计划|添加到计划)",
             rf"(?:{_PLAN_TIME_PREFIX_SOURCE}\s*{_PLAN_MEAL_PREFIX_SOURCE}?|{_PLAN_MEAL_PREFIX_SOURCE})\s*(?:安排|制定|加入计划|加到计划|添加到计划)",
-            r"[^，,。；;:：]{1,24}(?:安排到计划|加入(?:餐食|菜单)?计划|加到(?:餐食|菜单)?计划|添加到(?:餐食|菜单)?计划)",
+            r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:安排到计划|加入(?:餐食|菜单)?计划|加到(?:餐食|菜单)?计划|添加到(?:餐食|菜单)?计划)",
         ),
         (
             *(re.escape(phrase) for phrase in _MEAL_PLAN_ACTION_PHRASES),
@@ -985,9 +999,9 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
     "shopping_list.create": (
         (
             r"(?:再|多)?(?:买|购买|加入(?:购物|待买)?清单|添加到(?:购物|待买)?清单|加到(?:购物|待买)?清单)",
-            r"(?:把|将).{1,24}(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
-            r"[^\s，,。；;:：！!想没不]{1,20}(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
-            rf"[^\s，,。；;:：！!想没不]{{1,12}}(?:买|购买)\s*(?:{_NUMBER_TOKEN_SOURCE})",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
+            r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:加入|添加到|加到|放进|放到)(?:购物|待买)?清单",
+            rf"[^\s，,。；;:：！!想没不]{{1,12}}\s*(?:买|购买)\s*(?:{_NUMBER_TOKEN_SOURCE})",
         ),
         (
             r"加入(?:购物|待买)?清单",
@@ -1003,8 +1017,8 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
     "update": (
         (
             r"(?:修改|调整|改成|改为|调成|调为)",
-            r"(?:把|将).{1,24}(?:修改|调整|改成|改为|调成|调为)",
-            r"[^，,。；;:：]{1,24}(?:数量)?(?:修改为|修改成|修改|调整为|调整成|调整|改成|改为|调成|调为)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:修改|调整|改成|改为|调成|调为)",
+            r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:数量)?(?:修改为|修改成|修改|调整为|调整成|调整|改成|改为|调成|调为)",
         ),
         (r"修改", r"改成", r"改为", r"调整", r"调成", r"调为"),
         (r"(?:取消|撤销)(?:修改|调整)",),
@@ -1012,8 +1026,8 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
     "restore": (
         (
             r"(?:恢复|取消完成|重新加入|设为未完成)",
-            r"(?:把|将).{1,24}(?:恢复|取消完成|重新加入|设为未完成)",
-            r"[^，,。；;:：]{1,24}(?:恢复(?:待买|未完成)?|取消完成|重新加入(?:购物|待买)?清单|设为未完成)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,24}(?:恢复|取消完成|重新加入|设为未完成)",
+            r"[^\s，,。；;:：！!想没不]{1,20}\s*(?:恢复(?:待买|未完成)?|取消完成|重新加入(?:购物|待买)?清单|设为未完成)",
         ),
         (r"恢复", r"取消完成", r"重新加入", r"设为未完成"),
         (),
@@ -1199,6 +1213,37 @@ def _resolve_action_clause_spans(
     return clause_spans, indices_list
 
 
+def _strip_trailing_sentence_punct(text: str) -> str:
+    return text.rstrip("。.!！ ")
+
+
+def _quote_in_clause(quote: str, clause: str) -> bool:
+    cleaned = _strip_trailing_sentence_punct(quote)
+    return bool(cleaned) and cleaned in clause
+
+
+def _date_quote_has_unwrapped_occurrence(quote: str, clause: str) -> bool:
+    cleaned = _strip_trailing_sentence_punct(quote)
+    if not cleaned:
+        return False
+    starts_with_digit = cleaned[0].isdigit()
+    starts_with_houtian = cleaned.startswith("后天")
+    starts_with_week = cleaned.startswith(("周", "这周", "本周", "下周"))
+    for match in re.finditer(re.escape(cleaned), clause):
+        prefix = clause[: match.start()]
+        suffix = clause[match.end() :]
+        if starts_with_digit and re.search(r"(?:[0-9]|年\s*)$", prefix):
+            continue
+        if starts_with_houtian and prefix.endswith("大"):
+            continue
+        if starts_with_week and re.search(r"[上下前每]\s*$", prefix):
+            continue
+        if re.match(r"^[0-9日号]", suffix):
+            continue
+        return True
+    return False
+
+
 def _quote_allowed_in_action_clause(
     *,
     quote: str,
@@ -1216,14 +1261,14 @@ def _quote_allowed_in_action_clause(
                 (pos for sep in (":", "：") if (pos := clause_spans[0][0].find(sep)) >= 0),
                 default=-1,
             )
-            if colon_pos >= 0 and quote in clause_spans[0][0][colon_pos + 1 :]:
+            if colon_pos >= 0 and _quote_in_clause(quote, clause_spans[0][0][colon_pos + 1 :]):
                 prefix_before_colon = clause_spans[0][0][:colon_pos].strip()
                 if not _ACTION_REQUEST_PREFIX_PATTERN.fullmatch(prefix_before_colon):
                     return False
         return True
     if not action_indices:
         return False
-    return any(quote in clause_spans[idx][0] for idx in action_indices)
+    return any(_quote_in_clause(quote, clause_spans[idx][0]) for idx in action_indices)
 
 
 def _is_pure_anaphoric_meal_log_clause(clause: str, *, family_id: str) -> bool:
@@ -1236,7 +1281,7 @@ def _is_pure_anaphoric_meal_log_clause(clause: str, *, family_id: str) -> bool:
     return True
 
 
-def _quote_allowed_for_meal_context(
+def _allowed_clauses_for_meal_context(
     *,
     matcher_key: str,
     quote: str,
@@ -1244,7 +1289,7 @@ def _quote_allowed_for_meal_context(
     family_id: str,
     requirements: tuple[CriticalEvidenceRequirement, ...],
     draft_type: str | None,
-) -> bool:
+) -> tuple[str, ...]:
     clause_spans, action_indices = _resolve_action_clause_spans(
         current_message=current_message,
         requirements=requirements,
@@ -1255,49 +1300,58 @@ def _quote_allowed_for_meal_context(
                 (pos for sep in (":", "：") if (pos := clause_spans[0][0].find(sep)) >= 0),
                 default=-1,
             )
-            if colon_pos >= 0 and quote in clause_spans[0][0][colon_pos + 1 :]:
+            if colon_pos >= 0 and _quote_in_clause(quote, clause_spans[0][0][colon_pos + 1 :]):
                 prefix_before_colon = clause_spans[0][0][:colon_pos].strip()
                 if not _ACTION_REQUEST_PREFIX_PATTERN.fullmatch(prefix_before_colon):
-                    return False
-        return True
-    if any(quote in clause_spans[idx][0] for idx in action_indices):
-        return True
+                    return ()
+        return (clause_spans[0][0],) if clause_spans else (quote,)
+    matching_action_clauses = tuple(
+        clause_spans[idx][0]
+        for idx in action_indices
+        if _quote_in_clause(quote, clause_spans[idx][0])
+    )
+    if matching_action_clauses:
+        return matching_action_clauses
 
     is_meal_log = draft_type == "meal_log" or any(
         req.matcher_key == "explicit_action" and str(req.expected_value) == "meal_log.simple_create"
         for req in requirements
     )
     if not is_meal_log or len(action_indices) != 1:
-        return False
+        return ()
     action_idx = action_indices[0]
     if action_idx == 0:
-        return False
+        return ()
     action_clause, _, action_end = clause_spans[action_idx]
     prev_clause, prev_start, _ = clause_spans[action_idx - 1]
     if ":" in prev_clause or "：" in prev_clause:
-        return False
+        return ()
     if not _is_pure_anaphoric_meal_log_clause(action_clause, family_id=family_id):
-        return False
+        return ()
     if _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause):
-        return False
+        return ()
     # Quote MUST fall strictly inside the exact character span covering only
     # the immediately preceding meal clause and the pure anaphoric action clause.
     allowed_window = normalize_intent_text(current_message[prev_start:action_end])
-    if quote not in allowed_window:
-        return False
+    if not _quote_in_clause(quote, allowed_window):
+        return ()
     normalized_full = normalize_intent_text(current_message)
     if matcher_key == "date":
-        return _date_value(normalized_full, family_id=family_id) is not _UNVERIFIABLE
+        if _date_value(normalized_full, family_id=family_id) is _UNVERIFIABLE:
+            return ()
+        return (prev_clause,)
     if matcher_key == "meal_type":
-        return _meal_type_value(normalized_full) is not _UNVERIFIABLE
+        if _meal_type_value(normalized_full) is _UNVERIFIABLE:
+            return ()
+        return (prev_clause,)
     if matcher_key == "servings":
         all_servings = {
             parsed
             for match in _SERVINGS_PATTERN.finditer(normalized_full)
             if (parsed := _number_value(match.group("number"))) is not None
         }
-        return len(all_servings) == 1
-    return False
+        return (prev_clause,) if len(all_servings) == 1 else ()
+    return ()
 
 
 def _explicit_action_value(
@@ -1490,20 +1544,20 @@ def _rating_action_span(quote: str, *, rating_span: tuple[int, int]) -> tuple[in
     return None
 
 
-def _date_value(quote: str, *, family_id: str) -> Any:
+def _date_candidates(quote: str, *, family_id: str) -> set[str] | None:
     if _MONTH_DAY_RANGE_PATTERN.search(quote):
-        return _UNVERIFIABLE
+        return None
     if _FORBIDDEN_MONTH_DAY_YEAR_PREFIX_PATTERN.search(quote):
-        return _UNVERIFIABLE
+        return None
     if _FORBIDDEN_WEEKDAY_PATTERN.search(quote):
-        return _UNVERIFIABLE
+        return None
 
     candidates: set[str] = set()
     for direct in re.findall(r"\b(\d{4}-\d{2}-\d{2})\b", quote):
         try:
             candidates.add(date.fromisoformat(direct).isoformat())
         except ValueError:
-            return _UNVERIFIABLE
+            return None
     today = today_for_family(family_id)
     if "大后天" in quote:
         candidates.add((today + timedelta(days=3)).isoformat())
@@ -1526,7 +1580,7 @@ def _date_value(quote: str, *, family_id: str) -> Any:
             try:
                 parsed_date = date(int(raw_year), month, day)
             except ValueError:
-                return _UNVERIFIABLE
+                return None
             candidates.add(parsed_date.isoformat())
         else:
             matched_dates: list[date] = []
@@ -1538,7 +1592,7 @@ def _date_value(quote: str, *, family_id: str) -> Any:
                 if window_start <= candidate_date <= window_end:
                     matched_dates.append(candidate_date)
             if len(matched_dates) != 1:
-                return _UNVERIFIABLE
+                return None
             candidates.add(matched_dates[0].isoformat())
 
     monday = today - timedelta(days=today.weekday())
@@ -1547,7 +1601,12 @@ def _date_value(quote: str, *, family_id: str) -> Any:
         offset = 7 + target_wd if wd_match.group("prefix") == "下周" else target_wd
         candidates.add((monday + timedelta(days=offset)).isoformat())
 
-    return next(iter(candidates)) if len(candidates) == 1 else _UNVERIFIABLE
+    return candidates
+
+
+def _date_value(quote: str, *, family_id: str) -> Any:
+    candidates = _date_candidates(quote, family_id=family_id)
+    return next(iter(candidates)) if candidates is not None and len(candidates) == 1 else _UNVERIFIABLE
 
 
 def _meal_type_value(quote: str) -> Any:
