@@ -29,13 +29,16 @@ from app.services.inventory_operation_locking import (
 from app.services.inventory_versions import InventoryConflictError
 from app.services.serializers import serialize_shopping_item
 from app.services.shopping_writes import (
+    READY_LIKE_FOOD_TYPES,
     ShoppingItemNotFoundError,
     ShoppingTargetNotFoundError,
     ShoppingWriteResult,
+    ShoppingWriteValidationError,
     create_or_merge_shopping_item,
     delete_shopping_item as delete_shopping_item_record,
     set_shopping_item_done as set_shopping_item_done_record,
     update_shopping_item as update_shopping_item_record,
+    validate_shopping_quantity_and_unit,
 )
 
 
@@ -431,7 +434,9 @@ def _apply_shopping_item_operations(
         relaxed_concurrency = (
             action == "update" and concurrency_strategy == "field_patch"
         ) or (
-            action == "set_done" and concurrency_strategy == "idempotent_set"
+            action == "set_done"
+            and concurrency_strategy == "idempotent_set"
+            and bool((operation.get("payload") or {}).get("done")) is False
         )
         expected_row_version = (
             None
@@ -462,6 +467,7 @@ def _apply_shopping_item_operations(
                     and not row.done
                     and not (row.ingredient_id and row.food_id)
                     and row.id not in referenced_delete_ids
+                    and _shopping_delete_row_is_revertible(row, locked_targets=locked_targets)
                 ):
                     delete_before_snapshot = _shopping_delete_snapshot(row)
 
@@ -508,6 +514,13 @@ def _apply_shopping_item_operations(
             def _check_before_set_done(row: ShoppingListItem) -> None:
                 nonlocal before_sync_state
                 _check_row_version(row)
+                if done and (row.ingredient_id is not None or row.food_id is not None):
+                    raise AIConflictError(
+                        "完成采购并入库请改由 inventory_analysis 处理，使用统一入库草稿同时更新购物状态和库存"
+                    )
+                if relaxed_concurrency:
+                    if bool(row.done) is done or (row.ingredient_id and row.food_id):
+                        raise AIConflictError("购物项已被其他修改更新，请刷新后重试")
                 before_sync_state = (
                     row.quantity_mode,
                     Decimal(str(row.quantity)),
@@ -561,6 +574,8 @@ def _apply_shopping_item_operations(
                     not resynced_fields
                     and item.ingredient_id is None
                     and item.food_id is None
+                    and item.quantity_mode == IngredientQuantityTrackingMode.TRACK_QUANTITY
+                    and item.display_label is None
                     and not before_done
                     and done
                 ):
@@ -592,6 +607,13 @@ def _apply_shopping_item_operations(
         )
         before = _shopping_safe_values(existing_item)
         raw_update = dict(operation.get("payload") or {})
+        if existing_item.done and (
+            raw_update.get("ingredient_id") is not None
+            or raw_update.get("food_id") is not None
+        ) and existing_item.ingredient_id is None and existing_item.food_id is None:
+            raise AIConflictError(
+                "完成采购并入库请改由 inventory_analysis 处理，使用统一入库草稿同时更新购物状态和库存"
+            )
         if relaxed_concurrency:
             if existing_item.done:
                 raise AIConflictError("购物项已完成，请刷新后重试")
@@ -769,6 +791,91 @@ def _shopping_safe_values(item: ShoppingListItem) -> dict[str, Any]:
         "unit": item.unit,
         "notes": item.reason,
     }
+
+
+def _shopping_delete_row_is_revertible(
+    row: ShoppingListItem,
+    *,
+    locked_targets: LockedInventoryTargets | None,
+) -> bool:
+    if (
+        not isinstance(row.title, str)
+        or not row.title.strip()
+        or not isinstance(row.unit, str)
+        or not row.unit.strip()
+        or not isinstance(row.reason, str)
+        or Decimal(str(row.quantity)) <= 0
+    ):
+        return False
+    mode = (
+        row.quantity_mode
+        if isinstance(row.quantity_mode, IngredientQuantityTrackingMode)
+        else IngredientQuantityTrackingMode(str(row.quantity_mode))
+    )
+    if row.ingredient_id is not None:
+        ingredient = (
+            locked_targets.ingredients.get(row.ingredient_id)
+            if locked_targets is not None
+            else None
+        )
+        if ingredient is None or ingredient.archived_at is not None:
+            return False
+        if ingredient.quantity_tracking_mode != mode:
+            return False
+        if mode == IngredientQuantityTrackingMode.TRACK_QUANTITY:
+            try:
+                validate_shopping_quantity_and_unit(
+                    ingredient=ingredient,
+                    food=None,
+                    quantity=row.quantity,
+                    unit=row.unit,
+                    quantity_mode=mode,
+                )
+            except ShoppingWriteValidationError:
+                return False
+        return True
+    if row.food_id is not None:
+        food = (
+            locked_targets.foods.get(row.food_id)
+            if locked_targets is not None
+            else None
+        )
+        food_type = (
+            food.type.value
+            if (food is not None and hasattr(food.type, "value"))
+            else (str(food.type) if food is not None else "")
+        )
+        if (
+            food is None
+            or food.archived_at is not None
+            or food_type not in READY_LIKE_FOOD_TYPES
+            or mode != IngredientQuantityTrackingMode.TRACK_QUANTITY
+        ):
+            return False
+        try:
+            validate_shopping_quantity_and_unit(
+                ingredient=None,
+                food=food,
+                quantity=row.quantity,
+                unit=row.unit,
+                quantity_mode=mode,
+            )
+        except ShoppingWriteValidationError:
+            return False
+        return True
+    if mode != IngredientQuantityTrackingMode.TRACK_QUANTITY:
+        return False
+    try:
+        validate_shopping_quantity_and_unit(
+            ingredient=None,
+            food=None,
+            quantity=row.quantity,
+            unit=row.unit,
+            quantity_mode=mode,
+        )
+    except ShoppingWriteValidationError:
+        return False
+    return True
 
 
 def _shopping_delete_snapshot(item: ShoppingListItem) -> dict[str, Any]:

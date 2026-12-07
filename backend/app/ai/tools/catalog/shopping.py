@@ -145,9 +145,10 @@ def shopping_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[s
 
 def shopping_list_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
+    raw_operations = raw_draft.get("operations") or []
     done_true_ops = [
         operation
-        for operation in raw_draft.get("operations") or []
+        for operation in raw_operations
         if isinstance(operation, dict)
         and operation.get("action") == "set_done"
         and isinstance(operation.get("payload"), dict)
@@ -172,6 +173,18 @@ def shopping_list_create_draft(context: ToolContext, payload: dict[str, Any]) ->
             if done_target_ids
             else {}
         )
+        bound_in_batch = {
+            str(operation.get("targetId") or operation.get("target_id") or "").strip()
+            for operation in raw_operations
+            if isinstance(operation, dict)
+            and str(operation.get("action") or "") == "update"
+            and isinstance(operation.get("payload"), dict)
+            and any(
+                str(operation["payload"].get(key) or "").strip()
+                for key in ("ingredient_id", "ingredientId", "food_id", "foodId")
+            )
+        }
+        bound_in_batch.discard("")
         for operation in done_true_ops:
             target_id = str(operation.get("targetId") or operation.get("target_id") or "").strip()
             target_item = items_by_id.get(target_id)
@@ -179,6 +192,7 @@ def shopping_list_create_draft(context: ToolContext, payload: dict[str, Any]) ->
                 target_item is None
                 or target_item.ingredient_id is not None
                 or target_item.food_id is not None
+                or target_id in bound_in_batch
             ):
                 raise ValueError(
                     "完成采购并入库请改由 inventory_analysis 处理，使用统一入库草稿同时更新购物状态和库存"

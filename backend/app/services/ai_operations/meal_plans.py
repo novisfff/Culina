@@ -14,7 +14,6 @@ from app.services.ai_contracts.errors import AIConflictError
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.food_plan_locking import (
     FoodPlanConflict,
-    FoodPlanWriteIntent,
     LockedFoodPlanTargets,
     discover_food_plan_write_intents,
     lock_food_plan_write_intents,
@@ -331,38 +330,13 @@ def _apply_meal_plan_operations(
 ) -> tuple[dict[str, Any], list[str]]:
     operations = list(payload.get("operations") or [])
     eligible_mode = _meal_plan_operation_safe_mode(payload, in_changeset=in_changeset)
-    relaxed_set_status = (
-        concurrency_strategy == "idempotent_set"
-        and bool(operations)
-        and all(
-            isinstance(op, dict) and str(op.get("action") or "") == "set_status"
-            for op in operations
-        )
-    )
     try:
-        if relaxed_set_status:
-            base_intents = [
-                FoodPlanWriteIntent(
-                    action="set_status",
-                    item_id=str(op.get("targetId") or op.get("target_id") or "").strip() or None,
-                    target_food_id=None,
-                    expected_row_version=None,
-                )
-                for op in operations
-            ]
-            intents = discover_food_plan_write_intents(
-                db,
-                family_id=family_id,
-                user_id=user_id,
-                intents=base_intents,
-            )
-        else:
-            intents = discover_food_plan_write_intents(
-                db,
-                family_id=family_id,
-                user_id=user_id,
-                operations=operations,
-            )
+        intents = discover_food_plan_write_intents(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            operations=operations,
+        )
         locked = lock_food_plan_write_intents(
             db,
             family_id=family_id,
@@ -404,8 +378,19 @@ def _apply_meal_plan_operations(
                 before_update_snap = _plan_update_snapshot(existing_row)
         elif eligible_mode == "set_status":
             existing_row = locked.items_by_id.get(item_id)
+            before_dict = operation.get("before") if isinstance(operation.get("before"), dict) else {}
+            before_identity_matches = (
+                existing_row is not None
+                and (not before_dict.get("foodId") or str(before_dict.get("foodId")) == existing_row.food_id)
+                and (not before_dict.get("date") or str(before_dict.get("date")) == existing_row.plan_date.isoformat())
+                and (
+                    not before_dict.get("mealType")
+                    or str(before_dict.get("mealType")) == _meal_type_str(existing_row.meal_type)
+                )
+            )
             if (
                 existing_row is not None
+                and before_identity_matches
                 and existing_row.meal_log_id is None
                 and existing_row.status in _ALLOWED_STATUSES
             ):
@@ -471,8 +456,6 @@ def _apply_meal_plan_operations(
         elif eligible_mode == "set_status":
             if persisted_item is not None and before_status is not None:
                 if persisted_item.status == before_status:
-                    if relaxed_set_status:
-                        raise AIConflictError("菜单计划已被其他修改更新，请刷新后重试")
                     eligible_mode = None
                     captured_items.clear()
                 else:
@@ -485,8 +468,6 @@ def _apply_meal_plan_operations(
                         }
                     )
             else:
-                if relaxed_set_status:
-                    raise AIConflictError("菜单计划已被其他修改更新，请刷新后重试")
                 eligible_mode = None
                 captured_items.clear()
         elif eligible_mode == "delete":
@@ -514,7 +495,7 @@ def _apply_meal_plan_operations(
     ):
         revert_capture.update(
             {
-                "schema_version": 2,
+                "schema_version": 1,
                 "mode": eligible_mode,
                 "items": sorted(captured_items, key=lambda record: record["food_plan_item_id"]),
             }

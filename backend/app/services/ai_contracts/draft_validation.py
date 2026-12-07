@@ -268,6 +268,18 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
         if isinstance(operation, dict) and str(operation.get("action") or "") in {"update", "set_done", "delete"}
     )
     shopping_by_id = _load_by_id(db, ShoppingListItem, family_id=family_id, ids=target_ids, label="购物项")
+    bound_in_batch = {
+        str(operation.get("targetId") or operation.get("target_id") or "").strip()
+        for operation in operations
+        if isinstance(operation, dict)
+        and str(operation.get("action") or "") == "update"
+        and isinstance(operation.get("payload"), dict)
+        and any(
+            str(operation["payload"].get(key) or "").strip()
+            for key in ("ingredient_id", "ingredientId", "food_id", "foodId")
+        )
+    }
+    bound_in_batch.discard("")
     catalog_completed_count = 0
     for operation in operations:
         if (
@@ -276,8 +288,12 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
             and isinstance(operation.get("payload"), dict)
             and operation["payload"].get("done") is True
         ):
-            tid = str(operation.get("targetId") or operation.get("target_id") or "")
+            tid = str(operation.get("targetId") or operation.get("target_id") or "").strip()
             target = shopping_by_id.get(tid)
+            if tid in bound_in_batch:
+                raise ValueError(
+                    "完成采购并入库请改由 inventory_analysis 处理，使用统一入库草稿同时更新购物状态和库存"
+                )
             if target is not None and (target.ingredient_id is not None or target.food_id is not None):
                 catalog_completed_count += 1
     if catalog_completed_count > 1:
@@ -311,11 +327,16 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
         if target is None:
             raise ValueError("购物清单操作必须引用真实购物项")
         supplied_version = _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
-        # Low-risk patch/set actions may omit the concurrency fact because the
+        # Low-risk patch and restore actions may omit the concurrency fact because the
         # server can bind the initial draft to the current target.  Preserve an
         # explicitly supplied value so manual approval still detects a stale
         # draft instead of silently refreshing its baseline.
-        if action in {"update", "set_done"} and phase == "proposal" and supplied_version is None:
+        is_restore_set_done = (
+            action == "set_done"
+            and isinstance(operation.get("payload"), dict)
+            and operation["payload"].get("done") is False
+        )
+        if (action == "update" or is_restore_set_done) and phase == "proposal" and supplied_version is None:
             expected_row_version = int(target.row_version)
         else:
             expected_row_version = _normalize_expected_row_version(supplied_version)
@@ -462,10 +483,7 @@ def _normalize_meal_plan_operation_draft(
         if target is None:
             raise ValueError("餐食计划操作必须引用当前家庭真实计划项")
         supplied_version = _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
-        if action == "set_status" and phase == "proposal" and supplied_version is None:
-            expected_row_version = int(target.row_version)
-        else:
-            expected_row_version = _normalize_expected_row_version(supplied_version)
+        expected_row_version = _normalize_expected_row_version(supplied_version)
         normalized_record: dict[str, Any] = {
             "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
             "action": action,

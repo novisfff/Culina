@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.enums import ActivityAction, MealType
@@ -12,6 +13,7 @@ from app.services.activity import log_activity
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
+    AIRevertError,
     AIRevertTargetChanged,
 )
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
@@ -21,7 +23,11 @@ from app.services.food_plan_writes import (
     _find_duplicate_planned_item_id,
 )
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
-from app.services.search.jobs import enqueue_search_document_deletion_job, enqueue_search_index_job
+from app.services.search.jobs import (
+    clear_search_document_deletion_fence,
+    enqueue_search_document_deletion_job,
+    enqueue_search_index_job,
+)
 
 
 _UPDATE_SNAPSHOT_FIELDS = {"food_id", "plan_date", "meal_type", "note", "status"}
@@ -40,6 +46,17 @@ _ALLOWED_STATUSES = {"planned", "skipped"}
 
 def _meal_type_str(value: Any) -> str:
     return value.value if hasattr(value, "value") else str(value or "")
+
+
+def _raise_plan_conflict_as_revert_error(exc: FoodPlanConflict) -> None:
+    if exc.code == "food_plan_targets_changed":
+        raise AIRevertError(
+            "operation_not_revertible",
+            exc.message,
+            status_code=409,
+            permanent_block=False,
+        ) from exc
+    raise AIRevertTargetChanged() from exc
 
 
 def _parse_created_at(value: object) -> datetime | None:
@@ -122,21 +139,19 @@ class SimplePlanRevertAdapter:
 
     def revert(self, context: AIRevertContext) -> AIRevertResult:
         payload = context.operation.revert_context_json
-        if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int:
+        if (
+            not isinstance(payload, dict)
+            or type(payload.get("schema_version")) is not int
+            or payload["schema_version"] != self.schema_version
+        ):
             raise AIRevertAdapterVersionUnsupported()
-        version = payload["schema_version"]
-        if version == 1:
-            if (
-                set(payload) != {"schema_version", "items"}
-                or not isinstance(payload.get("items"), list)
-                or not payload["items"]
-            ):
+        if set(payload) == {"schema_version", "items"}:
+            if not isinstance(payload.get("items"), list) or not payload["items"]:
                 raise AIRevertAdapterVersionUnsupported()
             return self._revert_add(context, raw_items=payload["items"])
-        if version == 2:
+        if set(payload) == {"schema_version", "mode", "items"}:
             if (
-                set(payload) != {"schema_version", "mode", "items"}
-                or payload.get("mode") not in {"add", "update", "set_status", "delete"}
+                payload.get("mode") not in {"add", "update", "set_status", "delete"}
                 or not isinstance(payload.get("items"), list)
                 or not payload["items"]
             ):
@@ -352,7 +367,7 @@ class SimplePlanRevertAdapter:
                             exclude_item_id=item.id,
                         )
                     except FoodPlanConflict as exc:
-                        raise AIRevertTargetChanged() from exc
+                        _raise_plan_conflict_as_revert_error(exc)
                     if duplicate_id is not None and duplicate_id not in item_id_set:
                         raise AIRevertTargetChanged()
 
@@ -462,7 +477,7 @@ class SimplePlanRevertAdapter:
                         exclude_item_id=item.id,
                     )
                 except FoodPlanConflict as exc:
-                    raise AIRevertTargetChanged() from exc
+                    _raise_plan_conflict_as_revert_error(exc)
 
         entities = tuple(
             {
@@ -541,7 +556,6 @@ class SimplePlanRevertAdapter:
                 .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(FoodPlanItem.id.in_(item_ids))
                 .order_by(FoodPlanItem.id.asc())
-                .with_for_update()
             )
         )
         if existing_ids:
@@ -568,7 +582,7 @@ class SimplePlanRevertAdapter:
                         food=food,
                     )
                 except FoodPlanConflict as exc:
-                    raise AIRevertTargetChanged() from exc
+                    _raise_plan_conflict_as_revert_error(exc)
 
         candidate_user_ids = sorted({snap["user_id"] for _, snap in parsed if snap["user_id"]})
         valid_user_ids = (
@@ -585,35 +599,49 @@ class SimplePlanRevertAdapter:
             }
             for item_id, snap in parsed
         )
+        try:
+            with context.db.begin_nested():
+                for item_id, snap in parsed:
+                    food = locked_foods[snap["food_id"]]
+                    restored_user_id = snap["user_id"] if snap["user_id"] in valid_user_ids else None
+                    restored = FoodPlanItem(
+                        id=item_id,
+                        family_id=context.family_id,
+                        user_id=restored_user_id,
+                        food_id=food.id,
+                        plan_date=snap["plan_date"],
+                        meal_type=snap["meal_type"],
+                        note=snap["note"],
+                        status=snap["status"],
+                        completed_at=None,
+                        meal_log_id=None,
+                        created_by=snap["created_by"] or context.actor_user_id,
+                        updated_by=context.actor_user_id,
+                    )
+                    if snap["created_at"] is not None:
+                        restored.created_at = snap["created_at"]
+                    restored.food = food
+                    context.db.add(restored)
+                context.db.flush()
+        except IntegrityError as exc:
+            raise AIRevertTargetChanged() from exc
+
         for item_id, snap in parsed:
             food = locked_foods[snap["food_id"]]
-            restored_user_id = snap["user_id"] if snap["user_id"] in valid_user_ids else None
-            restored = FoodPlanItem(
-                id=item_id,
-                family_id=context.family_id,
-                user_id=restored_user_id,
-                food_id=food.id,
-                plan_date=snap["plan_date"],
-                meal_type=snap["meal_type"],
-                note=snap["note"],
-                status=snap["status"],
-                completed_at=None,
-                meal_log_id=None,
-                created_by=snap["created_by"] or context.actor_user_id,
-                updated_by=context.actor_user_id,
-            )
-            if snap["created_at"] is not None:
-                restored.created_at = snap["created_at"]
-            restored.food = food
-            context.db.add(restored)
-            enqueue_search_index_job(
+            if not clear_search_document_deletion_fence(
                 context.db,
                 family_id=context.family_id,
-                user_id=context.actor_user_id,
                 entity_type="meal_plan",
                 entity_id=item_id,
-                target_name=food.name,
-            )
+            ):
+                enqueue_search_index_job(
+                    context.db,
+                    family_id=context.family_id,
+                    user_id=context.actor_user_id,
+                    entity_type="meal_plan",
+                    entity_id=item_id,
+                    target_name=food.name,
+                )
             log_activity(
                 context.db,
                 family_id=context.family_id,

@@ -6,8 +6,9 @@ from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
-from app.models.domain import Food, FoodPlanItem
+from app.models.domain import Food, FoodPlanItem, Recipe
 from app.services.inventory_operation_locking import InventoryTargetNotFoundError, lock_inventory_targets
 
 FoodPlanAction = Literal["create", "update", "delete", "set_status"]
@@ -255,6 +256,26 @@ def lock_food_plan_write_intents(
     except InventoryTargetNotFoundError as exc:
         raise FoodPlanConflict("food_plan_food_not_found", "草稿包含不属于当前家庭的食物") from exc
 
+    if foods_by_id:
+        recipe_ids = sorted({food.recipe_id for food in foods_by_id.values() if food.recipe_id})
+        recipes_by_id: dict[str, Recipe] = {}
+        if recipe_ids:
+            recipes_by_id = {
+                recipe.id: recipe
+                for recipe in db.scalars(
+                    select(Recipe).where(
+                        Recipe.family_id == family_id,
+                        Recipe.id.in_(recipe_ids),
+                    )
+                )
+            }
+        for food in foods_by_id.values():
+            set_committed_value(
+                food,
+                "recipe",
+                recipes_by_id.get(food.recipe_id) if food.recipe_id else None,
+            )
+
     items_by_id: dict[str, FoodPlanItem] = {}
     if item_ids:
         locked_items = list(
@@ -264,7 +285,6 @@ def lock_food_plan_write_intents(
                     FoodPlanItem.family_id == family_id,
                     FoodPlanItem.id.in_(item_ids),
                 )
-                .options(selectinload(FoodPlanItem.food).selectinload(Food.recipe))
                 .order_by(FoodPlanItem.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
@@ -272,6 +292,13 @@ def lock_food_plan_write_intents(
         )
         if len(locked_items) != len(item_ids):
             raise FoodPlanConflict("food_plan_targets_changed", "菜单计划目标已变化，请刷新后重试")
+        # Attach already-locked Food rows directly instead of selectinload:
+        # SQLAlchemy propagates populate_existing=True to non-locking selectinload
+        # SELECTs, which would overwrite locked Food rows with a stale snapshot under
+        # MySQL REPEATABLE READ.
+        for item in locked_items:
+            if item.food_id in foods_by_id:
+                set_committed_value(item, "food", foods_by_id[item.food_id])
         items_by_id = {item.id: item for item in locked_items}
 
     for intent in intents:
@@ -352,7 +379,6 @@ def lock_plan_item_after_food(
             FoodPlanItem.family_id == family_id,
             FoodPlanItem.id == item_id,
         )
-        .options(selectinload(FoodPlanItem.food))
         .with_for_update()
         .execution_options(populate_existing=True)
     )

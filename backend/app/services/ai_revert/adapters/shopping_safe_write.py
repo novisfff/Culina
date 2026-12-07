@@ -5,6 +5,8 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.core.enums import (
     ActivityAction,
@@ -17,6 +19,7 @@ from app.services.activity import log_activity
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
+    AIRevertError,
     AIRevertTargetChanged,
 )
 from app.services.ai_revert.types import AIRevertContext, AIRevertResult
@@ -24,7 +27,8 @@ from app.services.inventory_operation_locking import InventoryTargetNotFoundErro
 from app.services.shopping_writes import (
     READY_LIKE_FOOD_TYPES,
     ShoppingWriteValidationError,
-    find_open_untracked_merge_candidate_id,
+    _open_merge_candidate_stmt,
+    _probe_committed_mysql_row,
     validate_shopping_quantity_and_unit,
 )
 
@@ -122,6 +126,73 @@ def _safe_values(record: object) -> tuple[Decimal, str, str]:
     if not isinstance(record.get("unit"), str) or not isinstance(record.get("notes"), str):
         raise AIRevertAdapterVersionUnsupported()
     return _decimal(record["quantity"]), record["unit"], record["notes"]
+
+
+def _is_mysql_session(db: Session) -> bool:
+    bind = db.get_bind()
+    engine = getattr(bind, "engine", bind)
+    dialect = getattr(engine, "dialect", None)
+    return getattr(dialect, "name", None) == "mysql"
+
+
+def _has_open_untracked_shopping_item(
+    db: Session,
+    *,
+    family_id: str,
+    ingredient_id: str,
+) -> bool:
+    """Detect any active open NOT_TRACK_QUANTITY shopping item under a held Ingredient lock.
+
+    Checks the current session first (respecting uncommitted same-transaction deletions in
+    changeset reverts). On MySQL, also probes committed state on a spare connection and
+    re-verifies any candidate via PK FOR UPDATE in the current transaction; fails closed
+    with a transient retryable error if the connection pool has no spare capacity.
+    """
+    is_mysql = _is_mysql_session(db)
+    tried_ids: set[str] = set()
+    while True:
+        ordered_stmt = _open_merge_candidate_stmt(
+            family_id=family_id,
+            ingredient_id=ingredient_id,
+            food_id=None,
+            unit=None,
+            quantity_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+            exclude_ids=tried_ids,
+        )
+        candidate_id = db.scalar(ordered_stmt)
+        if candidate_id is None and is_mysql:
+            probed, probed_row = _probe_committed_mysql_row(db, ordered_stmt)
+            if not probed:
+                raise AIRevertError(
+                    "operation_not_revertible",
+                    "当前请求繁忙，暂时无法核验最新购物清单状态，请稍后重试",
+                    status_code=409,
+                    permanent_block=False,
+                )
+            if probed_row is not None:
+                candidate_id = str(probed_row[0])
+        if candidate_id is None:
+            return False
+        candidate_id = str(candidate_id)
+        tried_ids.add(candidate_id)
+
+        locked_candidate = db.scalar(
+            select(ShoppingListItem)
+            .where(
+                ShoppingListItem.family_id == family_id,
+                ShoppingListItem.id == candidate_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            locked_candidate is not None
+            and not locked_candidate.done
+            and locked_candidate.ingredient_id == ingredient_id
+            and locked_candidate.food_id is None
+            and locked_candidate.quantity_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY
+        ):
+            return True
 
 
 class ShoppingSafeWriteRevertAdapter:
@@ -329,7 +400,6 @@ class ShoppingSafeWriteRevertAdapter:
                 .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
                 .where(ShoppingListItem.id.in_(item_ids))
                 .order_by(ShoppingListItem.id.asc())
-                .with_for_update()
             )
         )
         if existing_ids:
@@ -350,13 +420,10 @@ class ShoppingSafeWriteRevertAdapter:
                     if ingredient_id in seen_untracked_ingredients:
                         raise AIRevertTargetChanged()
                     seen_untracked_ingredients.add(ingredient_id)
-                    if (
-                        find_open_untracked_merge_candidate_id(
-                            context.db,
-                            family_id=context.family_id,
-                            ingredient_id=ingredient_id,
-                        )
-                        is not None
+                    if _has_open_untracked_shopping_item(
+                        context.db,
+                        family_id=context.family_id,
+                        ingredient_id=ingredient_id,
                     ):
                         raise AIRevertTargetChanged()
                 else:
@@ -412,30 +479,37 @@ class ShoppingSafeWriteRevertAdapter:
             }
             for item_id, snap in parsed_records
         )
-        for item_id, snap in parsed_records:
-            restored_title = snap["title"]
-            if snap["ingredient_id"] is not None:
-                restored_title = locked_ingredients[snap["ingredient_id"]].name
-            elif snap["food_id"] is not None:
-                restored_title = locked_foods[snap["food_id"]].name
-            restored = ShoppingListItem(
-                id=item_id,
-                family_id=context.family_id,
-                ingredient_id=snap["ingredient_id"],
-                food_id=snap["food_id"],
-                title=restored_title,
-                quantity=snap["quantity"],
-                unit=snap["unit"],
-                quantity_mode=snap["quantity_mode"],
-                display_label=snap["display_label"],
-                reason=snap["reason"],
-                done=False,
-                created_by=snap["created_by"] or context.actor_user_id,
-                updated_by=context.actor_user_id,
-            )
-            if snap["created_at"] is not None:
-                restored.created_at = snap["created_at"]
-            context.db.add(restored)
+        try:
+            with context.db.begin_nested():
+                for item_id, snap in parsed_records:
+                    restored_title = snap["title"]
+                    if snap["ingredient_id"] is not None:
+                        restored_title = locked_ingredients[snap["ingredient_id"]].name
+                    elif snap["food_id"] is not None:
+                        restored_title = locked_foods[snap["food_id"]].name
+                    restored = ShoppingListItem(
+                        id=item_id,
+                        family_id=context.family_id,
+                        ingredient_id=snap["ingredient_id"],
+                        food_id=snap["food_id"],
+                        title=restored_title,
+                        quantity=snap["quantity"],
+                        unit=snap["unit"],
+                        quantity_mode=snap["quantity_mode"],
+                        display_label=snap["display_label"],
+                        reason=snap["reason"],
+                        done=False,
+                        created_by=snap["created_by"] or context.actor_user_id,
+                        updated_by=context.actor_user_id,
+                    )
+                    if snap["created_at"] is not None:
+                        restored.created_at = snap["created_at"]
+                    context.db.add(restored)
+                context.db.flush()
+        except IntegrityError as exc:
+            raise AIRevertTargetChanged() from exc
+
+        for item_id, _ in parsed_records:
             log_activity(
                 context.db,
                 family_id=context.family_id,

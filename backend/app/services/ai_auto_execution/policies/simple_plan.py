@@ -92,7 +92,7 @@ def _validate_item_payload(
     food_id = str(item.get("foodId") or "")
     _require(bool(food_id))
     food = targets.foods.get(food_id)
-    _require(food is not None)
+    _require(food is not None and food.archived_at is None)
     _require(item.get("title") == food.name)
     recipe_id = str(item.get("recipeId") or "") or None
     _require(recipe_id == food.recipe_id)
@@ -322,6 +322,8 @@ def plan_critical_requirements(
                 and target.meal_log_id is None
                 and target.status in _ALLOWED_STATUSES
             )
+            expected_rv = operation.get("expectedRowVersion")
+            _require(type(expected_rv) is int and int(expected_rv) == int(target.row_version))
             target_ids.add(target_id)
             item = operation.get("payload")
             _require(isinstance(item, dict) and set(item) == {"status", "reason"})
@@ -330,7 +332,8 @@ def plan_critical_requirements(
             target_statuses.add(str(next_status))
             _require(len(target_statuses) == 1)
             if next_status == "planned":
-                _require(target.food_id in server_targets.foods)
+                target_food = server_targets.foods.get(target.food_id)
+                _require(target_food is not None and target_food.archived_at is None)
                 slot = (target.plan_date, enum_value(target.meal_type), target.food_id)
                 _require(slot not in restored_planned_slots)
                 restored_planned_slots.add(slot)
@@ -365,6 +368,8 @@ def plan_critical_requirements(
             )
             expected_rv = operation.get("expectedRowVersion")
             _require(type(expected_rv) is int and int(expected_rv) == int(target.row_version))
+            target_food = server_targets.foods.get(target.food_id)
+            _require(target_food is not None and target_food.archived_at is None)
             item = operation.get("payload")
             _require(
                 isinstance(item, dict)
@@ -436,8 +441,6 @@ class SimplePlanPolicy:
         actions = {str(item.get("action") or "") for item in operations if isinstance(item, dict)}
         if actions == {"create"}:
             return "insert"
-        if actions == {"set_status"}:
-            return "idempotent_set"
         return "entity_version"
 
     def evidence_requirements(

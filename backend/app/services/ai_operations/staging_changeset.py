@@ -388,6 +388,18 @@ def _dry_run_shopping_list(
     diagnostics: list[dict[str, Any]] = []
     operations = payload.get("operations")
     if isinstance(operations, list):
+        bound_in_batch = {
+            str(op.get("targetId") or op.get("target_id") or "").strip()
+            for op in operations
+            if isinstance(op, dict)
+            and str(op.get("action") or "").strip() == "update"
+            and isinstance(op.get("payload"), dict)
+            and any(
+                str(op["payload"].get(key) or "").strip()
+                for key in ("ingredient_id", "ingredientId", "food_id", "foodId")
+            )
+        }
+        bound_in_batch.discard("")
         for op in operations:
             if not isinstance(op, dict):
                 continue
@@ -438,7 +450,9 @@ def _dry_run_shopping_list(
             if action == "set_done":
                 op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
                 if op_payload.get("done") is True and (
-                    item_row.ingredient_id is not None or item_row.food_id is not None
+                    item_row.ingredient_id is not None
+                    or item_row.food_id is not None
+                    or target_id in bound_in_batch
                 ):
                     diagnostics.append(
                         _diagnostic(

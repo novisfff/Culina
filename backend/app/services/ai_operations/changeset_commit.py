@@ -542,16 +542,31 @@ def _prelock_revert_domain_rows_m1_order(
 
     for op in operations:
         ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+        ctx_mode = ctx.get("mode")
         items = ctx.get("items") if isinstance(ctx.get("items"), list) else []
         for rec in items:
             if not isinstance(rec, dict):
                 continue
             sid = rec.get("shopping_item_id")
-            if isinstance(sid, str) and sid:
+            if isinstance(sid, str) and sid and ctx_mode != "delete":
                 shopping_item_ids.add(sid)
             pid = rec.get("food_plan_item_id")
-            if isinstance(pid, str) and pid:
+            if isinstance(pid, str) and pid and ctx_mode != "delete":
                 food_plan_item_ids.add(pid)
+            for snap in (rec.get("before"), rec.get("after")):
+                if not isinstance(snap, dict):
+                    continue
+                ing_id = snap.get("ingredient_id")
+                if isinstance(ing_id, str) and ing_id:
+                    ingredient_ids.add(ing_id)
+                f_id = snap.get("food_id")
+                if isinstance(f_id, str) and f_id:
+                    food_ids.add(f_id)
+        completed_plan_ids = ctx.get("completed_plan_item_ids")
+        if isinstance(completed_plan_ids, list):
+            for pid in completed_plan_ids:
+                if isinstance(pid, str) and pid:
+                    food_plan_item_ids.add(pid)
         fid = ctx.get("food_id")
         if isinstance(fid, str) and fid:
             food_ids.add(fid)
