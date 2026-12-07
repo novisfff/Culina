@@ -1,17 +1,19 @@
 import { isAiCacheScope } from '../../api/aiCacheScopes';
 import type { AiCacheScope, AiChatResponse, AiConversationSnapshot, AiMessage, AiMessagePart, AiResultCard, AiRunEvent } from '../../api/types';
 
-export function updateAiConversationSnapshot(
-  snapshot: AiConversationSnapshot | undefined,
+export function updateAiConversationSnapshot<T extends AiConversationSnapshot | AiMessage[] | undefined>(
+  snapshot: T,
   updateMessages: (messages: AiMessage[]) => AiMessage[],
-): AiConversationSnapshot | undefined {
+): T {
   if (!snapshot) return snapshot;
+  if (Array.isArray(snapshot)) return updateMessages(snapshot) as T;
+  if (!Array.isArray(snapshot.messages)) return snapshot;
   const messages = updateMessages(snapshot.messages);
   const snapshotSequence = Math.max(
     Number(snapshot.snapshot_sequence || 0),
     ...messages.map((message) => Number(message.snapshot_sequence ?? 0)),
   );
-  return { ...snapshot, snapshot_sequence: snapshotSequence, messages };
+  return { ...snapshot, snapshot_sequence: snapshotSequence, messages } as T;
 }
 
 /**

@@ -7,6 +7,7 @@ const FAMILY_SEGMENT_ROOTS = new Set([
   'family-model-settings',
   'family-memories',
   'ai-status',
+  'ai-auto-execution-preference',
   'activity-logs',
 ]);
 
@@ -183,12 +184,16 @@ export const queryKeys = {
   activityHighlightList: (limit = 5) =>
     ['activity-highlights', 'list', limit] as const,
   aiStatus: (familyId: string) => ['ai-status', familyId] as const,
+  aiAutoExecutionPreference: (familyId: string) => ['ai-auto-execution-preference', familyId] as const,
   aiImageJobs: ['ai-image-jobs'] as const,
   searchIndexJobs: ['search-index-jobs'] as const,
   aiQualityMetrics: ['ai-quality-metrics'] as const,
   aiConversations: ['ai-conversations'] as const,
   aiMessagesRoot: ['ai-messages'] as const,
   aiMessages: (conversationId: string | null) => ['ai-messages', conversationId] as const,
+  aiConversationRevertibleOperationsRoot: ['ai-conversation-revertible-operations'] as const,
+  aiConversationRevertibleOperations: (conversationId: string | null) =>
+    ['ai-conversation-revertible-operations', conversationId] as const,
   aiRunTrace: (runId: string | null) => ['ai-run-trace', runId] as const,
   aiRunTraceTree: (runId: string | null) => ['ai-run-trace-tree', runId] as const,
   aiRunLlmExchanges: (runId: string | null, includePayload = true) => ['ai-run-llm-exchanges', runId, includePayload] as const,

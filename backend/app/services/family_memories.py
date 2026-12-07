@@ -425,6 +425,7 @@ class HouseholdMemoryService:
         source_visibility: str | None = None,
         confidence: float = 1.0,
         enforce_hard_constraint_guard: bool = False,
+        superseded_out: list[FamilyMemory] | None = None,
     ) -> FamilyMemory:
         clean_scope = _validate_scope(scope)
         clean_category = _validate_category(category)
@@ -456,12 +457,15 @@ class HouseholdMemoryService:
             )
             .order_by(FamilyMemory.id.asc())
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         for prior in db.scalars(existing_stmt):
             prior.status = "superseded"
             prior.row_version = int(prior.row_version or 1) + 1
             prior.updated_at = now
             prior.updated_by = actor_user_id
+            if superseded_out is not None:
+                superseded_out.append(prior)
 
         clean_visibility = (
             str(source_visibility).strip().lower()
@@ -530,6 +534,7 @@ class HouseholdMemoryService:
                 FamilyMemory.status.in_(("active", "expired")),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if memory is None:
             raise FamilyMemoryNotFoundError("未找到对应的记忆条目。")
@@ -621,6 +626,7 @@ class HouseholdMemoryService:
                 FamilyMemory.status.in_(("active", "expired")),
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if memory is None:
             raise FamilyMemoryNotFoundError("未找到对应的记忆条目。")

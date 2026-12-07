@@ -509,6 +509,7 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
             build_ai_revert_adapter_registry().keys,
             frozenset(
                 {
+                    "family_memory.v1",
                     "food.favorite.v1",
                     "meal_log.rating.v1",
                     "recipe_cook.v1",

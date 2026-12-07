@@ -263,7 +263,7 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                     "content": "家里没有烤箱，只有空气炸锅",
                 },
                 ("family_memories", "ai_conversation"),
-                expected_revert_adapter_key=None,
+                expected_revert_adapter_key="family_memory.v1",
             ),
             RegisteredDraftExecutionFixture(
                 "shopping_list",

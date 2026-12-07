@@ -212,6 +212,65 @@ export async function installAiAutoExecutionMocks(routingContext, unexpectedRequ
       return;
     }
 
+    if (method === 'GET' && url.pathname === `/api/ai/conversations/${AI_CONVERSATION_ID}/revertible-operations`) {
+      const stillOpen = Date.parse(hydratedServerNow) <= Date.parse(AI_AVAILABLE_DEADLINE);
+      const items = [];
+      if (stillOpen) {
+        if (!reverted) {
+          items.push({
+            kind: 'operation',
+            operation_id: AI_AUTO_OPERATION_ID,
+            draft_id: 'draft-auto',
+            changeset_id: null,
+            title: '收藏「番茄炒蛋」',
+            summary: '自动执行',
+            execution_mode: 'policy_auto',
+            completed_at: '2026-08-24T10:00:00.000Z',
+            revertible_until: AI_AVAILABLE_DEADLINE,
+            high_impact: false,
+            item_count: 1,
+            cache_scopes: ['food', 'ai_conversation'],
+          });
+        }
+        items.push({
+          kind: 'operation',
+          operation_id: 'operation-draft-manual',
+          draft_id: 'draft-manual',
+          changeset_id: null,
+          title: '收藏「红烧排骨」',
+          summary: '手动确认',
+          execution_mode: 'manual_approval',
+          completed_at: '2026-08-24T10:01:00.000Z',
+          revertible_until: AI_AVAILABLE_DEADLINE,
+          high_impact: false,
+          item_count: 1,
+          cache_scopes: ['food', 'ai_conversation'],
+        });
+      }
+      await fulfillAiJson(route, {
+        items,
+        server_now: hydratedServerNow,
+      });
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/api/ai/auto-execution/preference') {
+      await fulfillAiJson(route, {
+        enabled: true,
+        updated_at: hydratedServerNow,
+      });
+      return;
+    }
+
+    if (method === 'PUT' && url.pathname === '/api/ai/auto-execution/preference') {
+      const body = request.postDataJSON();
+      await fulfillAiJson(route, {
+        enabled: Boolean(body?.enabled),
+        updated_at: hydratedServerNow,
+      });
+      return;
+    }
+
     if (method === 'POST' && url.pathname === `/api/ai/operations/${AI_AUTO_OPERATION_ID}/revert`) {
       const body = request.postDataJSON();
       revertRequestBodies.push(body);

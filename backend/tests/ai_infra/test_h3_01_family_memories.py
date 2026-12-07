@@ -95,7 +95,8 @@ class PRH301FamilyMemoriesTestCase(AIAgentInfraTestCase):
         alembic_cfg = AlembicConfig(str(backend_dir / "alembic.ini"))
         alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
         script = ScriptDirectory.from_config(alembic_cfg)
-        self.assertEqual(script.get_heads(), ["s1a2b3c4d5e6"])
+        self.assertEqual(len(script.get_heads()), 1)
+        self.assertIsNotNone(script.get_revision("s1a2b3c4d5e6"))
 
         migration_path = backend_dir / "alembic/versions/s1a2b3c4d5e6_add_family_memories.py"
         spec = spec_from_file_location("h3_01_migration", migration_path)

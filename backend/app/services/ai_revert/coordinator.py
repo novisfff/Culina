@@ -37,6 +37,7 @@ from app.services.ai_operations.result_projection import (
     upsert_message_operation_result,
 )
 from app.services.ai_operations.status import DRAFT_REVERTED, is_operation_completed
+from app.services.ai_revert.adapters.family_memory import private_memory_subject_ids
 from app.services.ai_revert.errors import AIRevertError, ai_revert_error
 from app.services.ai_revert.registry import (
     AIRevertAdapterRegistry,
@@ -317,6 +318,14 @@ class AIRevertCoordinator:
         )
         if membership is None:
             raise ai_revert_error("revert_forbidden")
+        if operation.revert_adapter_key == "family_memory.v1":
+            involves_private, subjects = private_memory_subject_ids(operation.revert_context_json)
+            if involves_private:
+                if subjects:
+                    if subjects != {actor_user_id}:
+                        raise ai_revert_error("revert_forbidden")
+                elif operation.actor_user_id != actor_user_id:
+                    raise ai_revert_error("revert_forbidden")
         if operation.actor_user_id != actor_user_id and membership.role != UserRole.OWNER:
             raise ai_revert_error("revert_forbidden")
         return membership.role

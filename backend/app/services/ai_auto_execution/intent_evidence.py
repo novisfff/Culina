@@ -38,16 +38,28 @@ _RESOLUTION_TOOL_NAMES = {
     "catalog.resolve",
 }
 _PURCHASABLE_DRAFT_TYPES: frozenset[str] = frozenset({"shopping_list"})
+_MEAL_LOG_DRAFT_TYPES: frozenset[str] = frozenset({"meal_log"})
 _IDENTITY_ONLY_TOOL_NAMES = {
     "inventory.read",
 }
 _ARTIFACT_READ_TOOL_NAME = "workspace.read_artifact"
 _PLANNING_SNAPSHOT_TOOL_NAME = "kitchen.read_planning_snapshot"
+_FAMILY_CONTEXT_TOOL_NAME = "family.read_context"
 TRUSTED_EVIDENCE_TOOL_NAMES: frozenset[str] = frozenset(
     _READ_TOOL_NAMES
     | _RESOLUTION_TOOL_NAMES
     | _IDENTITY_ONLY_TOOL_NAMES
-    | {_ARTIFACT_READ_TOOL_NAME, _PLANNING_SNAPSHOT_TOOL_NAME}
+    | {_ARTIFACT_READ_TOOL_NAME, _PLANNING_SNAPSHOT_TOOL_NAME, _FAMILY_CONTEXT_TOOL_NAME}
+)
+_COLLECTIVE_PARTICIPANT_PATTERN = re.compile(r"全家(?:人)?|一家人|大家都|全员")
+_SOLO_PARTICIPANT_PATTERN = re.compile(r"我自己|我一个人|一个人吃|独自|就我一个|只有我|仅我")
+_PARTICIPANT_EXCLUSION_PATTERN = re.compile(
+    r"除了|不含|不算|不包括|没吃|没有吃|没来|没有来|没参加|没一起|不在家|不在这|不在场|不在一起|没在家|出差|缺席|"
+    r"不记|别记|不要记|不用记|不用算|别算|不要算|不参加|去掉|排除|除外"
+)
+_PARTICIPANT_POST_NEGATION_PATTERN = re.compile(
+    r"^\s*(?:今天|昨天|前天|早上|中午|晚上|刚才|这顿|这餐|这次)?\s*"
+    r"(?:不|别|没|不用|无需|不必|不在家|出差|缺席|没来|没吃)"
 )
 _NEGATIVE_FAVORITE_PATTERNS = (
     r"(?:取消|不要|别|不再|不)\s*收藏",
@@ -80,7 +92,7 @@ _UNIT_ALIASES = {
     "l": "l",
 }
 _NUMBER_TOKEN_SOURCE = r"[0-9]+(?:\.\d+)?|[零〇一二两三四五六七八九十半]+"
-_UNIT_TOKEN_SOURCE = r"公斤|千克|毫升|kg|ml|盒|个|袋|瓶|包|斤|克|升|份|碗|罐|条|棵|颗|块|片"
+_UNIT_TOKEN_SOURCE = r"公斤|千克|毫升|kg|ml|盒|个|袋|瓶|包|斤|克|升|份|碗|罐|条|棵|颗|块|片|卷|提|抽|支|把|套|双|只|桶|张|根"
 _UNIT_PATTERN = re.compile(rf"({_UNIT_TOKEN_SOURCE})", re.IGNORECASE)
 _QUANTITY_UNIT_PAIR_PATTERN = re.compile(
     rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?P<unit>{_UNIT_TOKEN_SOURCE})",
@@ -324,6 +336,22 @@ def validate_intent_evidence(
             if not _canonical_values_equal(requirement.matcher_key, canonical, requirement.expected_value):
                 _append_reason(reason_codes, "source_value_mismatch")
                 continue
+            if (
+                requirement.matcher_key == "entity_id"
+                and requirement.field.startswith("participantUserIds[")
+            ):
+                display_name = normalize_intent_text(
+                    (trusted.entity_values.get(str(canonical)) or {}).get("text")
+                )
+                if not participant_mentioned_in_message(
+                    raw_message=unicodedata.normalize("NFC", str(current_message or "")),
+                    display_name=display_name,
+                    family_id=family_id,
+                    requirements=requirements,
+                    draft_type=draft_type,
+                ):
+                    _append_reason(reason_codes, "source_value_unverifiable")
+                    continue
             verified = True
 
         if verified:
@@ -501,12 +529,38 @@ def trusted_sources_from_tool_output(
             values=values,
             allowed_draft_types=_PURCHASABLE_DRAFT_TYPES,
         )
+    if tool_name == _FAMILY_CONTEXT_TOOL_NAME:
+        raw_members = output.get("members")
+        if not isinstance(raw_members, list):
+            return {}
+        versions: dict[str, int | str | None] = {}
+        values: dict[str, dict[str, Any]] = {}
+        for member in raw_members:
+            if not isinstance(member, dict):
+                continue
+            member_user_id = str(member.get("userId") or "").strip()
+            if not member_user_id:
+                continue
+            display_name = normalize_intent_text(member.get("displayName"))
+            versions[member_user_id] = None
+            values[member_user_id] = {
+                "entity_id": member_user_id,
+                **({"text": display_name} if display_name else {}),
+            }
+        return _trusted_tool_source(
+            reference_id=str(tool_call_id),
+            family_id=family_id,
+            versions=versions,
+            values=values,
+            allowed_draft_types=_MEAL_LOG_DRAFT_TYPES,
+        )
     if tool_name in _RESOLUTION_TOOL_NAMES:
         # Fail closed: narrowed `foodTypes` filters are model-chosen and cannot
         # disambiguate ambiguous same-name foods on behalf of the user.
         if output.get("filteredByFoodTypes") is True:
             return {}
         allowed_draft_types: frozenset[str] | None = None
+        is_purchasable_resolve = False
         if tool_name == "catalog.resolve":
             resolve_kind = output.get("kind")
             if resolve_kind == "purchasable":
@@ -514,17 +568,27 @@ def trusted_sources_from_tool_output(
                 # PURCHASABLE_FOOD_TYPES and must not disambiguate non-shopping
                 # food drafts (e.g. food_profile, meal_log, meal_plan).
                 allowed_draft_types = _PURCHASABLE_DRAFT_TYPES
+                is_purchasable_resolve = True
             elif resolve_kind not in {"ingredient", "food"}:
                 return {}
         versions: dict[str, int | str | None] = {}
         values: dict[str, dict[str, Any]] = {}
+        missing_names: set[str] = set()
         for result in output.get("results") or []:
             if not isinstance(result, dict):
+                continue
+            status = result.get("status")
+            if is_purchasable_resolve and status == "missing":
+                raw_candidates = result.get("candidates")
+                if not raw_candidates:
+                    missing_name = normalize_intent_text(result.get("name"))
+                    if missing_name:
+                        missing_names.add(missing_name)
                 continue
             # Fail closed: only unambiguous single exact matches may become
             # trusted auto-execution identities; semantic/ambiguous candidates
             # must require explicit user confirmation.
-            if result.get("status") != "exact":
+            if status != "exact":
                 continue
             candidates = [
                 candidate
@@ -556,6 +620,7 @@ def trusted_sources_from_tool_output(
             versions=versions,
             values=values,
             allowed_draft_types=allowed_draft_types,
+            missing_names=frozenset(missing_names),
         )
     if tool_name not in _READ_TOOL_NAMES:
         return {}
@@ -645,7 +710,7 @@ def _canonical_from_resolution_source(
         if trusted.kind == "conversation_artifact":
             return facts.get(field, _UNVERIFIABLE)
         return entity_id
-    if matcher_key == "explicit_action":
+    if matcher_key in {"explicit_action", "missing_purchasable"}:
         return _UNVERIFIABLE
     if field in facts:
         return facts[field]
@@ -683,6 +748,36 @@ def _canonical_from_quote(
         )
     if matcher_key == "entity_id":
         return _UNVERIFIABLE
+    if matcher_key == "missing_purchasable":
+        if not _quote_allowed_in_action_clause(
+            quote=quote,
+            current_message=clause_source,
+            requirements=requirements,
+        ):
+            return _UNVERIFIABLE
+        expected_name = normalize_intent_text(expected_value)
+        if not expected_name or expected_name not in quote:
+            return _UNVERIFIABLE
+        all_trusted = [
+            trusted
+            for trusted in (trusted_sources or {}).values()
+            if trusted is not None and trusted.family_id == family_id
+        ]
+        if not any(expected_name in trusted.missing_names for trusted in all_trusted):
+            return _UNVERIFIABLE
+        if any(
+            normalize_intent_text(facts.get("text")) == expected_name
+            for trusted in all_trusted
+            for facts in trusted.entity_values.values()
+        ):
+            return _UNVERIFIABLE
+        cleaned_quote = _strip_trailing_sentence_punct(quote)
+        if _ITEM_BOUNDARY_DELIMITER_PATTERN.search(cleaned_quote.replace(expected_name, " ")):
+            return _UNVERIFIABLE
+        name_index = quote.find(expected_name)
+        if name_index >= 0 and _NEGATION_PREFIX_PATTERN.search(quote[:name_index]):
+            return _UNVERIFIABLE
+        return expected_name
     if matcher_key == "boolean_direction":
         if _ACTION_GLOBAL_CANCEL_PATTERN.search(current_message):
             return _UNVERIFIABLE
@@ -810,8 +905,180 @@ def _canonical_from_quote(
         }
         return next(iter(matches)) if len(matches) == 1 else _UNVERIFIABLE
     if matcher_key == "text":
+        if not _quote_allowed_in_action_clause(
+            quote=quote,
+            current_message=clause_source,
+            requirements=requirements,
+        ):
+            return _UNVERIFIABLE
+        scope = _concrete_item_scope(field)
+        if scope is not None and any(
+            req.matcher_key in {"entity_id", "missing_purchasable"} and _concrete_item_scope(req.field) == scope
+            for req in requirements
+        ):
+            return _canonical_from_bound_item_text(
+                field=field,
+                quote=quote,
+                family_id=family_id,
+                requirements=requirements,
+                sources=sources,
+                source_trust=source_trust,
+                trusted_sources=trusted_sources,
+            )
         return _text_value(quote)
     return _UNVERIFIABLE
+
+
+def _resolve_bound_item_names(
+    *,
+    field: str,
+    family_id: str,
+    requirements: tuple[CriticalEvidenceRequirement, ...],
+    sources: list[dict[str, Any]],
+    source_trust: dict[int, TrustedResolutionSource | None],
+    trusted_sources: dict[str, TrustedResolutionSource] | None = None,
+) -> tuple[str, set[str]] | None:
+    scope = _concrete_item_scope(field)
+    if scope is None:
+        return None
+    all_trusted_sources: list[TrustedResolutionSource] = [
+        trusted
+        for trusted in (trusted_sources or {}).values()
+        if trusted is not None and trusted.family_id == family_id
+    ]
+    seen_trusted_ids = {id(trusted) for trusted in all_trusted_sources}
+    for trusted in source_trust.values():
+        if trusted is not None and trusted.family_id == family_id and id(trusted) not in seen_trusted_ids:
+            all_trusted_sources.append(trusted)
+            seen_trusted_ids.add(id(trusted))
+
+    identity_requirements = [
+        requirement
+        for requirement in requirements
+        if requirement.matcher_key == "entity_id" and _concrete_item_scope(requirement.field) == scope
+    ]
+    missing_requirements = [
+        requirement
+        for requirement in requirements
+        if requirement.matcher_key == "missing_purchasable" and _concrete_item_scope(requirement.field) == scope
+    ]
+    if identity_requirements and missing_requirements:
+        return None
+
+    if missing_requirements:
+        if len(missing_requirements) != 1:
+            return None
+        canonical_name = normalize_intent_text(missing_requirements[0].expected_value)
+        if not canonical_name:
+            return None
+        if not any(canonical_name in trusted.missing_names for trusted in all_trusted_sources):
+            return None
+        if any(
+            normalize_intent_text(facts.get("text")) == canonical_name
+            for trusted in all_trusted_sources
+            for facts in trusted.entity_values.values()
+        ):
+            return None
+        other_trusted_names = {
+            name
+            for trusted in all_trusted_sources
+            for facts in trusted.entity_values.values()
+            if (name := normalize_intent_text(facts.get("text"))) and name != canonical_name
+        } | {
+            other_missing
+            for trusted in all_trusted_sources
+            for other_missing in trusted.missing_names
+            if other_missing != canonical_name
+        }
+        return canonical_name, other_trusted_names
+
+    entity_ids = {str(requirement.expected_value) for requirement in identity_requirements}
+    if len(identity_requirements) != 1 or len(entity_ids) != 1:
+        return None
+    identity_field = identity_requirements[0].field
+    entity_id = next(iter(entity_ids))
+    canonical_names: set[str] = set()
+    for source in sources:
+        if identity_field not in _claimed_fields(source) or str(source.get("entityId") or "") != entity_id:
+            continue
+        trusted = source_trust.get(id(source))
+        if trusted is None:
+            continue
+        name = normalize_intent_text((trusted.entity_values.get(entity_id) or {}).get("text"))
+        if name:
+            canonical_names.add(name)
+    if len(canonical_names) != 1:
+        return None
+    canonical_name = next(iter(canonical_names))
+    matching_entity_ids = {
+        candidate_id
+        for trusted in all_trusted_sources
+        for candidate_id, facts in trusted.entity_values.items()
+        if normalize_intent_text(facts.get("text")) == canonical_name
+    }
+    if matching_entity_ids != {entity_id}:
+        return None
+    other_trusted_names = {
+        name
+        for trusted in all_trusted_sources
+        for candidate_id, facts in trusted.entity_values.items()
+        if candidate_id != entity_id
+        and (name := normalize_intent_text(facts.get("text")))
+        and name != canonical_name
+    } | {
+        other_missing
+        for trusted in all_trusted_sources
+        for other_missing in trusted.missing_names
+        if other_missing != canonical_name
+    }
+    return canonical_name, other_trusted_names
+
+
+def _canonical_from_bound_item_text(
+    *,
+    field: str,
+    quote: str,
+    family_id: str,
+    requirements: tuple[CriticalEvidenceRequirement, ...],
+    sources: list[dict[str, Any]],
+    source_trust: dict[int, TrustedResolutionSource | None],
+    trusted_sources: dict[str, TrustedResolutionSource] | None = None,
+) -> Any:
+    resolved = _resolve_bound_item_names(
+        field=field,
+        family_id=family_id,
+        requirements=requirements,
+        sources=sources,
+        source_trust=source_trust,
+        trusted_sources=trusted_sources,
+    )
+    if resolved is None:
+        return _UNVERIFIABLE
+    canonical_name, other_trusted_names = resolved
+    if not canonical_name or canonical_name not in quote:
+        return _UNVERIFIABLE
+    for other_name in other_trusted_names:
+        if other_name and other_name not in canonical_name and other_name in quote:
+            return _UNVERIFIABLE
+    cleaned_quote = _strip_trailing_sentence_punct(quote)
+    if _ITEM_BOUNDARY_DELIMITER_PATTERN.search(cleaned_quote.replace(canonical_name, " ")):
+        return _UNVERIFIABLE
+    name_index = cleaned_quote.find(canonical_name)
+    if name_index >= 0 and _NEGATION_PREFIX_PATTERN.search(cleaned_quote[:name_index]):
+        return _UNVERIFIABLE
+    escaped_name = re.escape(canonical_name)
+    bound_field_match = re.fullmatch(
+        rf"(?:请帮(?:我|忙)|请(?:你|您)?|帮(?:我|忙)|麻烦(?:你|您)?|劳驾|给我)?\s*"
+        rf"(?:把|将|给)?\s*{escaped_name}\s*(?:的)?\s*(?:名称|标题|备注|原因)\s*"
+        rf"(?:修改为|改成|改为|调整为|设为|是|为)\s*(.+)",
+        cleaned_quote,
+    )
+    if bound_field_match is None:
+        return _UNVERIFIABLE
+    raw_value = bound_field_match.group(1).strip()
+    if not raw_value or _NEGATION_PREFIX_PATTERN.search(cleaned_quote[: bound_field_match.start(1)]):
+        return _UNVERIFIABLE
+    return _text_value(raw_value)
 
 
 def _canonical_from_bound_item_tuple(
@@ -826,13 +1093,70 @@ def _canonical_from_bound_item_tuple(
     trusted_sources: dict[str, TrustedResolutionSource] | None = None,
 ) -> Any:
     scope = _concrete_item_scope(field)
+    if scope is None:
+        return _UNVERIFIABLE
+    all_trusted_sources: list[TrustedResolutionSource] = [
+        trusted
+        for trusted in (trusted_sources or {}).values()
+        if trusted is not None and trusted.family_id == family_id
+    ]
+    seen_trusted_ids = {id(trusted) for trusted in all_trusted_sources}
+    for trusted in source_trust.values():
+        if trusted is not None and trusted.family_id == family_id and id(trusted) not in seen_trusted_ids:
+            all_trusted_sources.append(trusted)
+            seen_trusted_ids.add(id(trusted))
+
     identity_requirements = [
         requirement
         for requirement in requirements
         if requirement.matcher_key == "entity_id" and _concrete_item_scope(requirement.field) == scope
     ]
+    missing_requirements = [
+        requirement
+        for requirement in requirements
+        if requirement.matcher_key == "missing_purchasable" and _concrete_item_scope(requirement.field) == scope
+    ]
+
+    if identity_requirements and missing_requirements:
+        return _UNVERIFIABLE
+
+    if missing_requirements:
+        if len(missing_requirements) != 1:
+            return _UNVERIFIABLE
+        canonical_name = normalize_intent_text(missing_requirements[0].expected_value)
+        if not canonical_name:
+            return _UNVERIFIABLE
+        if not any(canonical_name in trusted.missing_names for trusted in all_trusted_sources):
+            return _UNVERIFIABLE
+        if any(
+            normalize_intent_text(facts.get("text")) == canonical_name
+            for trusted in all_trusted_sources
+            for facts in trusted.entity_values.values()
+        ):
+            return _UNVERIFIABLE
+        other_trusted_names = {
+            name
+            for trusted in all_trusted_sources
+            for facts in trusted.entity_values.values()
+            if (name := normalize_intent_text(facts.get("text"))) and name != canonical_name
+        } | {
+            other_missing
+            for trusted in all_trusted_sources
+            for other_missing in trusted.missing_names
+            if other_missing != canonical_name
+        }
+        bound = _bound_item_quantity_unit(
+            quote,
+            canonical_name=canonical_name,
+            other_trusted_names=other_trusted_names,
+        )
+        if bound is None:
+            return _UNVERIFIABLE
+        quantity, unit = bound
+        return quantity if matcher_key == "quantity" else unit
+
     entity_ids = {str(requirement.expected_value) for requirement in identity_requirements}
-    if scope is None or len(identity_requirements) != 1 or len(entity_ids) != 1:
+    if len(identity_requirements) != 1 or len(entity_ids) != 1:
         return _UNVERIFIABLE
 
     identity_field = identity_requirements[0].field
@@ -851,17 +1175,6 @@ def _canonical_from_bound_item_tuple(
         return _UNVERIFIABLE
 
     canonical_name = next(iter(canonical_names))
-    all_trusted_sources: list[TrustedResolutionSource] = [
-        trusted
-        for trusted in (trusted_sources or {}).values()
-        if trusted is not None and trusted.family_id == family_id
-    ]
-    seen_trusted_ids = {id(trusted) for trusted in all_trusted_sources}
-    for trusted in source_trust.values():
-        if trusted is not None and trusted.family_id == family_id and id(trusted) not in seen_trusted_ids:
-            all_trusted_sources.append(trusted)
-            seen_trusted_ids.add(id(trusted))
-
     matching_entity_ids = {
         candidate_id
         for trusted in all_trusted_sources
@@ -878,6 +1191,11 @@ def _canonical_from_bound_item_tuple(
         if candidate_id != entity_id
         and (name := normalize_intent_text(facts.get("text")))
         and name != canonical_name
+    } | {
+        other_missing
+        for trusted in all_trusted_sources
+        for other_missing in trusted.missing_names
+        if other_missing != canonical_name
     }
     bound = _bound_item_quantity_unit(
         quote,
@@ -1339,18 +1657,18 @@ def _allowed_clauses_for_meal_context(
     if matcher_key == "date":
         if _date_value(normalized_full, family_id=family_id) is _UNVERIFIABLE:
             return ()
-        return (prev_clause,)
+        return (allowed_window,)
     if matcher_key == "meal_type":
         if _meal_type_value(normalized_full) is _UNVERIFIABLE:
             return ()
-        return (prev_clause,)
+        return (allowed_window,)
     if matcher_key == "servings":
         all_servings = {
             parsed
             for match in _SERVINGS_PATTERN.finditer(normalized_full)
             if (parsed := _number_value(match.group("number"))) is not None
         }
-        return (prev_clause,) if len(all_servings) == 1 else ()
+        return (allowed_window,) if len(all_servings) == 1 else ()
     return ()
 
 
@@ -1632,7 +1950,7 @@ def _canonical_values_equal(matcher_key: str, actual: Any, expected: Any) -> boo
             return False
     if matcher_key == "unit":
         return _normalize_unit(str(actual)) == _normalize_unit(str(expected))
-    if matcher_key == "text":
+    if matcher_key in {"text", "missing_purchasable"}:
         return normalize_intent_text(actual) == normalize_intent_text(expected)
     return actual == expected
 
@@ -1727,6 +2045,106 @@ def _collect_tool_item_facts(
                         food_values[key] = entry[key]
 
 
+def _allowed_meal_participant_clauses(
+    *,
+    raw_message: str,
+    family_id: str,
+    requirements: tuple[CriticalEvidenceRequirement, ...],
+    draft_type: str | None,
+) -> tuple[str, ...]:
+    clause_spans, action_indices = _resolve_action_clause_spans(
+        current_message=raw_message,
+        requirements=requirements,
+    )
+
+    def _strip_disallowed_colon(clause: str) -> str | None:
+        if ":" not in clause and "：" not in clause:
+            return clause
+        colon_pos = min(
+            (pos for sep in (":", "：") if (pos := clause.find(sep)) >= 0),
+            default=-1,
+        )
+        if colon_pos >= 0:
+            prefix_before_colon = clause[:colon_pos].strip()
+            if not _ACTION_REQUEST_PREFIX_PATTERN.fullmatch(prefix_before_colon):
+                return None
+        return clause
+
+    if len(clause_spans) <= 1:
+        clause = clause_spans[0][0] if clause_spans else normalize_intent_text(raw_message)
+        cleaned = _strip_disallowed_colon(clause)
+        return (cleaned,) if cleaned else ()
+
+    if not action_indices:
+        return ()
+
+    is_meal_log = draft_type == "meal_log" or any(
+        req.matcher_key == "explicit_action" and str(req.expected_value) == "meal_log.simple_create"
+        for req in requirements
+    )
+    allowed: list[str] = []
+    if is_meal_log and len(action_indices) == 1:
+        action_idx = action_indices[0]
+        action_clause = clause_spans[action_idx][0]
+        if action_idx > 0 and _is_pure_anaphoric_meal_log_clause(action_clause, family_id=family_id):
+            prev_clause = clause_spans[action_idx - 1][0]
+            if (
+                ":" not in prev_clause
+                and "：" not in prev_clause
+                and not _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause)
+            ):
+                allowed.append(prev_clause)
+    for idx in action_indices:
+        cleaned = _strip_disallowed_colon(clause_spans[idx][0])
+        if cleaned:
+            allowed.append(cleaned)
+    return tuple(allowed)
+
+
+def participant_mentioned_in_message(
+    current_message: str | None = None,
+    *,
+    display_name: str,
+    raw_message: str | None = None,
+    family_id: str = "",
+    requirements: tuple[CriticalEvidenceRequirement, ...] = (),
+    draft_type: str | None = "meal_log",
+) -> bool:
+    """Verify a non-actor meal participant is explicitly mentioned in the meal clause without exclusion."""
+    source_text = raw_message if raw_message is not None else str(current_message or "")
+    normalized_message = normalize_intent_text(source_text)
+    if not normalized_message:
+        return False
+    if _PARTICIPANT_EXCLUSION_PATTERN.search(normalized_message):
+        return False
+    normalized_name = normalize_intent_text(display_name)
+    if normalized_name:
+        for match in re.finditer(re.escape(normalized_name), normalized_message):
+            if _NEGATION_PREFIX_PATTERN.search(normalized_message[: match.start()]):
+                return False
+            if _PARTICIPANT_POST_NEGATION_PATTERN.match(normalized_message[match.end() :]):
+                return False
+
+    if requirements:
+        allowed_clauses = _allowed_meal_participant_clauses(
+            raw_message=source_text,
+            family_id=family_id,
+            requirements=requirements,
+            draft_type=draft_type,
+        )
+    else:
+        allowed_clauses = (normalized_message,)
+
+    if not allowed_clauses:
+        return False
+    if _SOLO_PARTICIPANT_PATTERN.search(normalized_message):
+        return False
+
+    if normalized_name and any(normalized_name in clause for clause in allowed_clauses):
+        return True
+    return any(_COLLECTIVE_PARTICIPANT_PATTERN.search(clause) for clause in allowed_clauses)
+
+
 def _trusted_tool_source(
     *,
     reference_id: str,
@@ -1734,8 +2152,9 @@ def _trusted_tool_source(
     versions: dict[str, int | str | None],
     values: dict[str, dict[str, Any]],
     allowed_draft_types: frozenset[str] | None = None,
+    missing_names: frozenset[str] = frozenset(),
 ) -> dict[str, TrustedResolutionSource]:
-    if not versions:
+    if not versions and not missing_names:
         return {}
     return {
         reference_id: TrustedResolutionSource(
@@ -1745,6 +2164,7 @@ def _trusted_tool_source(
             entity_versions=versions,
             entity_values=values,
             allowed_draft_types=allowed_draft_types,
+            missing_names=missing_names,
         )
     }
 

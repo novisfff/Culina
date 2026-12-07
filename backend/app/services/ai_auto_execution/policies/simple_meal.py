@@ -7,7 +7,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.domain import Food
+from app.core.enums import MembershipStatus
+from app.models.domain import Food, Membership
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policies._common import (
     active_actor,
@@ -26,12 +27,29 @@ from app.services.ai_auto_execution.policy_types import (
 
 
 _MEAL_TYPES = {"breakfast", "lunch", "dinner", "snack"}
+_MAX_PARTICIPANTS = 20
 _TOP_LEVEL_FIELDS = {
     "draftType", "schemaVersion", "date", "mealType", "participantUserIds", "foods",
     "notes", "mood", "mediaIds", "planItemId", "expectedPlanItemRowVersion",
 }
 _FOOD_REQUIRED_FIELDS = {"foodId", "name", "foodType", "servings", "note", "rating", "deductStock"}
 _FOOD_ALLOWED_FIELDS = _FOOD_REQUIRED_FIELDS | {"stockCurrentQuantity", "stockUnit"}
+
+
+def _validated_participant_ids(raw: object) -> list[str] | None:
+    if not isinstance(raw, list) or not raw or len(raw) > _MAX_PARTICIPANTS:
+        return None
+    participant_ids: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            return None
+        uid = item.strip()
+        if not uid or uid in seen:
+            return None
+        seen.add(uid)
+        participant_ids.append(uid)
+    return participant_ids
 
 
 class SimpleMealPolicy:
@@ -65,7 +83,7 @@ class SimpleMealPolicy:
         actor_user_id: str,
         payload: dict[str, Any],
     ) -> tuple[CriticalEvidenceRequirement, ...]:
-        del db, family_id, actor_user_id
+        del db, family_id
         requirements = [
             CriticalEvidenceRequirement("action", self.key, "explicit_action"),
             CriticalEvidenceRequirement("date", payload.get("date"), "date"),
@@ -78,12 +96,20 @@ class SimpleMealPolicy:
                 CriticalEvidenceRequirement(f"foods[{index}].foodId", record.get("foodId"), "entity_id"),
                 CriticalEvidenceRequirement(f"foods[{index}].servings", record.get("servings"), "servings"),
             ))
+        participant_ids = _validated_participant_ids(payload.get("participantUserIds"))
+        if participant_ids is not None and participant_ids != [actor_user_id]:
+            for index, uid in enumerate(participant_ids):
+                if uid != actor_user_id:
+                    requirements.append(
+                        CriticalEvidenceRequirement(f"participantUserIds[{index}]", uid, "entity_id")
+                    )
         return tuple(requirements)
 
     def evaluate(self, context: AutoExecutionPolicyContext) -> ActionPolicyEvaluation:
         payload = context.payload
         foods = payload.get("foods")
         limit = AUTO_EXECUTION_CATALOG[self.key].limits["foods"]
+        participant_ids = _validated_participant_ids(payload.get("participantUserIds"))
         if (
             set(payload) != _TOP_LEVEL_FIELDS
             or payload.get("draftType") != "meal_log"
@@ -91,7 +117,7 @@ class SimpleMealPolicy:
             or not isinstance(foods, list)
             or not foods
             or len(foods) > limit
-            or payload.get("participantUserIds") != [context.actor_user_id]
+            or participant_ids is None
             or payload.get("mediaIds") != []
             or payload.get("planItemId") is not None
             or payload.get("expectedPlanItemRowVersion") is not None
@@ -104,6 +130,17 @@ class SimpleMealPolicy:
                 else "domain_constraint_failed"
             )
             return denied(reason)
+        active_member_ids = set(
+            context.db.scalars(
+                select(Membership.user_id).where(
+                    Membership.family_id == context.family_id,
+                    Membership.user_id.in_(participant_ids),
+                    Membership.status == MembershipStatus.ACTIVE,
+                )
+            )
+        )
+        if active_member_ids != set(participant_ids):
+            return denied()
         try:
             date.fromisoformat(str(payload.get("date")))
         except (TypeError, ValueError):

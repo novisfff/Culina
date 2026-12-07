@@ -66,6 +66,7 @@ class TrustedResolutionSource:
     entity_versions: dict[str, int | str | None]
     entity_values: dict[str, dict[str, Any]] = field(default_factory=dict)
     allowed_draft_types: frozenset[str] | None = None
+    missing_names: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +85,7 @@ class CriticalEvidenceRequirement:
     matcher_key: Literal[
         "explicit_action",
         "entity_id",
+        "missing_purchasable",
         "boolean_direction",
         "rating",
         "quantity",

@@ -193,6 +193,8 @@ const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
     no_change_target_lock_unavailable: '无法安全锁定目标复核',
     policy_commit_conflict_degraded: '提交冲突降级人工确认',
     policy_commit_validation_degraded: '校验失败降级人工确认',
+    member_auto_execution_disabled: '已关闭低风险操作自动执行',
+    member_inactive: '当前成员不可用',
   },
   draftType: {
     recipe: '菜谱',
