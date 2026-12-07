@@ -197,7 +197,7 @@ _COMPLETED_ACTION_IN_CLAUSE_PATTERN = re.compile(
     r"(?:修改了|修改过|调整了|调整过|改成了|改为了|调成了|调为了|改到了|调到了|改回了|设为了|"
     r"重新启用了|重新恢复了|重新开启了|恢复了|恢复过|取消完成了|重新加入了|"
     r"划掉了|勾掉了|勾选了|标记完成了|标记为?已完成了|标为?已完成了|标成已完成了|标记为完成了|标为完成了|标成完成了|"
-    r"标记为已买了|标为已买了|标成已买了|设为完成了|设为已完成了|"
+    r"标记为?已买了|标为?已买了|标成已买了|标记为?已买过|标为?已买过|标成已买过|设为完成了|设为已完成了|"
     r"删掉了|删除了|移除了|移出了|去掉了|跳过了|略过了|挪到了|换到了|换成了|取消了|"
     r"改到过|调到过|改回过|设为过|划掉过|勾掉过|勾选过|删掉过|删除过|移除过|移出过|去掉过|"
     r"跳过过|略过过|挪到过|换到过|换成过|取消过)|"
@@ -246,8 +246,11 @@ _PLAN_MEAL_PREFIX_SOURCE = r"(?:早餐|早饭|早上|午餐|午饭|中午|晚餐
 _PLAN_UPDATE_DIRECTION_SPLIT_PATTERN = re.compile(
     r"(?:修改为|修改成|修改到|调整为|调整成|调整到|改到|挪到|调到|换到|换成|改成|改为)"
 )
+_PLAN_UPDATE_DEST_AMBIGUITY_PATTERN = re.compile(
+    r"或者|(?<![A-Za-z])或(?![A-Za-z])|不是|不要|而非|(?:^|[，,、\s])别"
+)
 _TARGET_LOCAL_KEEP_PATTERN = re.compile(
-    r"留着|保留|别动|不要动|不动|还没买|还要买|正常吃|"
+    r"留着|保留|别动|不要动|不动|还没买|还要买|没买|没有买|未买|正常吃|"
     r"不删|别删|不要删|不用删|不划|别划|不要划|不勾|别勾|不要勾|不跳|别跳|不要跳|别改|不要改|不改|别挪|不要挪|不挪"
 )
 _TARGET_ITEM_SPLIT_PATTERN = re.compile(r"(?:以及|还有|另外|或者|和|与|及|、)")
@@ -1031,10 +1034,10 @@ def _canonical_from_quote(
             quote_date = _date_value(quote, family_id=family_id)
             if quote_date is _UNVERIFIABLE:
                 return _UNVERIFIABLE
-            dest_candidates = _date_candidates(dest_side, family_id=family_id)
+            dest_date = _date_value(dest_side, family_id=family_id)
             if (
-                dest_candidates is None
-                or quote_date not in dest_candidates
+                dest_date is _UNVERIFIABLE
+                or dest_date != quote_date
                 or not _date_quote_has_unwrapped_occurrence(quote, dest_side)
             ):
                 return _UNVERIFIABLE
@@ -1652,14 +1655,18 @@ _POSITIVE_ACTION_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[
     "meal_plan.delete": (
         (
             r"(?:删除|删掉|移除|移出|去掉)",
-            r"取消[^，,。；;:：！!\r\n]{0,20}(?:餐食|菜单)?计划",
-            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:删除|删掉|移除|移出|去掉|取消)",
+            r"取消(?!\s*(?:跳过|略过|备注|原因|收藏|评分|打分|完成|修改|调整|删除|删掉))[^，,。；;:：！!\r\n]{0,20}(?:餐食|菜单)?计划",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}(?:删除|删掉|移除|移出|去掉)",
+            r"(?:把|将)[^，,。；;:：！!\r\n]{1,28}取消(?:(?:餐食|菜单)?计划)?(?:吧|啊|呀)?$",
             r"[^\s，,。；;:：！!想没不]{1,24}\s*(?:从(?:菜单|餐食)?计划(?:里|中)?)?(?:删除|删掉|移除|移出|去掉)",
-            r"[^\s，,。；;:：！!想没不]{1,24}(?:餐食|菜单)?计划\s*取消",
-            r"[^\s，,。；;:：！!想没不]{1,24}\s*取消(?:餐食|菜单)?计划",
+            r"[^\s，,。；;:：！!想没不]{1,24}(?:餐食|菜单)?计划\s*取消(?:吧|啊|呀)?$",
+            r"[^\s，,。；;:：！!想没不]{1,24}\s*取消(?:餐食|菜单)?计划(?:吧|啊|呀)?$",
         ),
         (r"删除", r"删掉", r"移除", r"移出", r"去掉", r"取消"),
-        (r"(?:恢复|保留|别删|不要删|不用删)",),
+        (
+            r"(?:恢复|保留|别删|不要删|不用删)",
+            r"取消\s*(?:跳过|略过|备注|原因|收藏|评分|打分|完成|修改|调整|删除|删掉)",
+        ),
     ),
 }
 _POSITIVE_ACTION_SPECS["create"] = _POSITIVE_ACTION_SPECS["shopping_list.create"]
@@ -2389,8 +2396,18 @@ def _meal_plan_target_grounded_in_text(
             if sub_dates is None:
                 return False
             sub_meals = _meal_type_candidates(sub)
-            effective_dates = sub_dates if sub_dates else text_dates
-            effective_meals = sub_meals if sub_meals else text_meals
+            if sub_dates:
+                effective_dates = sub_dates
+            elif len(text_dates) <= 1:
+                effective_dates = text_dates
+            else:
+                continue
+            if sub_meals:
+                effective_meals = sub_meals
+            elif len(text_meals) <= 1:
+                effective_meals = text_meals
+            else:
+                continue
             if effective_dates and (not target_date or target_date not in effective_dates):
                 continue
             if effective_meals and (not target_meal_type or target_meal_type not in effective_meals):
@@ -2398,17 +2415,17 @@ def _meal_plan_target_grounded_in_text(
             return True
 
     # Slot-only grounding (when user specifies slot without naming any dish, e.g. "把明天午餐的计划删掉"):
-    # require a generic plan slot phrase containing a single unambiguous (date, mealType) pair.
+    # require EVERY sub-phrase of `text` to be a generic plan slot phrase (so dish-named clauses
+    # like "把明天午餐和后天晚餐的番茄炒蛋删掉" never leak into slot-only grounding for another dish)
+    # and require a single unambiguous (date, mealType) pair inside one sub-phrase.
     negation_pattern = (
         _DELETE_TARGET_NEGATION_PREFIX_PATTERN
         if allow_cancel_verb
         else _NEGATION_PREFIX_PATTERN
     )
-    if target_date and target_meal_type:
+    if target_date and target_meal_type and all(_is_generic_plan_slot_phrase(sub) for sub in sub_phrases):
         for sub in sub_phrases:
             if _TARGET_LOCAL_KEEP_PATTERN.search(sub) or negation_pattern.search(sub):
-                continue
-            if not _is_generic_plan_slot_phrase(sub):
                 continue
             sub_dates = _date_candidates(sub, family_id=family_id)
             if sub_dates is None:
@@ -2487,7 +2504,7 @@ def _resolve_meal_plan_update_split(
         match = matches[0]
         source_side = clause[: match.start()].strip()
         dest_side = clause[match.end() :].strip()
-        if not source_side or not dest_side:
+        if not source_side or not dest_side or _PLAN_UPDATE_DEST_AMBIGUITY_PATTERN.search(dest_side):
             return None
         splits.append((clause, source_side, dest_side))
 
@@ -2556,13 +2573,38 @@ def _meal_plan_update_food_grounded_in_dest(
         trusted_sources=trusted_sources,
         extra_trusted=trusted,
     )
-    return bool(
-        _find_grounded_entity_spans(
-            dest_side,
-            target_name=food_name,
-            longer_names=longer_names,
+    if not _find_grounded_entity_spans(
+        dest_side,
+        target_name=food_name,
+        longer_names=longer_names,
+    ):
+        return False
+    # Fail closed if any competing trusted entity is also grounded in dest_side.
+    competing_names: set[str] = set()
+    sources_to_scan = list(trusted_sources.values())
+    if all(id(src) != id(trusted) for src in sources_to_scan):
+        sources_to_scan.append(trusted)
+    for src in sources_to_scan:
+        for other_id, other_facts in src.entity_values.items():
+            if other_id == entity_id:
+                continue
+            other_name = normalize_intent_text(other_facts.get("text"))
+            if other_name and other_name != food_name and other_name not in food_name:
+                competing_names.add(other_name)
+    for other_name in competing_names:
+        other_longer = _collect_longer_entity_names(
+            target_name=other_name,
+            entity_id=None,
+            trusted_sources=trusted_sources,
+            extra_trusted=trusted,
         )
-    )
+        if _find_grounded_entity_spans(
+            dest_side,
+            target_name=other_name,
+            longer_names=other_longer,
+        ):
+            return False
+    return True
 
 
 def _target_id_grounded_in_message(

@@ -263,6 +263,8 @@ def plan_critical_requirements(
             )
             expected_rv = operation.get("expectedRowVersion")
             _require(type(expected_rv) is int and int(expected_rv) == int(target.row_version))
+            orig_food = server_targets.foods.get(target.food_id)
+            _require(orig_food is not None and orig_food.archived_at is None)
             target_ids.add(target_id)
 
             item = operation.get("payload")
@@ -324,6 +326,8 @@ def plan_critical_requirements(
             )
             expected_rv = operation.get("expectedRowVersion")
             _require(type(expected_rv) is int and int(expected_rv) == int(target.row_version))
+            orig_food = server_targets.foods.get(target.food_id)
+            _require(orig_food is not None and orig_food.archived_at is None)
             target_ids.add(target_id)
             item = operation.get("payload")
             _require(isinstance(item, dict) and set(item) == {"status", "reason"})
@@ -332,8 +336,6 @@ def plan_critical_requirements(
             target_statuses.add(str(next_status))
             _require(len(target_statuses) == 1)
             if next_status == "planned":
-                target_food = server_targets.foods.get(target.food_id)
-                _require(target_food is not None and target_food.archived_at is None)
                 slot = (target.plan_date, enum_value(target.meal_type), target.food_id)
                 _require(slot not in restored_planned_slots)
                 restored_planned_slots.add(slot)

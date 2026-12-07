@@ -78,6 +78,7 @@ RECORD_OPERATION_TARGET_CHANGED_CODE = "meal_record_target_changed"
 RECORD_OPERATION_TARGET_CHANGED_MESSAGE = "餐食记录已变化，无法撤销"
 RECORD_OPERATION_DEPENDENCY_EXISTS_CODE = "meal_record_dependency_exists"
 RECORD_OPERATION_DEPENDENCY_EXISTS_MESSAGE = "餐食记录已有后续依赖，无法撤销"
+RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE = "meal_record_plan_probe_unavailable"
 
 
 class MealRecordHistoryError(ValueError):
@@ -1085,8 +1086,13 @@ def revert_record_operation(
                 foods_by_id=locked_foods,
             )
         except FoodPlanConflict as exc:
+            error_code = (
+                RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE
+                if exc.code == "food_plan_targets_changed"
+                else "meal_record_plan_changed"
+            )
             raise MealRecordHistoryError(
-                "meal_record_plan_changed",
+                error_code,
                 exc.message,
                 status_code=409,
             ) from exc

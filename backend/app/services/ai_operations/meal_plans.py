@@ -368,12 +368,17 @@ def _apply_meal_plan_operations(
         before_update_snap: dict[str, Any] | None = None
         before_status: str | None = None
         before_delete_snap: dict[str, Any] | None = None
+        def _row_food_is_active(row: FoodPlanItem) -> bool:
+            food = locked.foods_by_id.get(row.food_id)
+            return food is not None and food.archived_at is None
+
         if eligible_mode == "update":
             existing_row = locked.items_by_id.get(item_id)
             if (
                 existing_row is not None
                 and existing_row.meal_log_id is None
                 and existing_row.status == "planned"
+                and _row_food_is_active(existing_row)
             ):
                 before_update_snap = _plan_update_snapshot(existing_row)
         elif eligible_mode == "set_status":
@@ -393,6 +398,7 @@ def _apply_meal_plan_operations(
                 and before_identity_matches
                 and existing_row.meal_log_id is None
                 and existing_row.status in _ALLOWED_STATUSES
+                and (existing_row.status != "planned" or _row_food_is_active(existing_row))
             ):
                 before_status = existing_row.status
         elif eligible_mode == "delete":
@@ -402,6 +408,7 @@ def _apply_meal_plan_operations(
                 and existing_row.meal_log_id is None
                 and existing_row.status in _ALLOWED_STATUSES
                 and existing_row.id not in cook_referenced_plan_ids
+                and (existing_row.status != "planned" or _row_food_is_active(existing_row))
             ):
                 before_delete_snap = _plan_delete_snapshot(existing_row)
 

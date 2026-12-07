@@ -31,6 +31,7 @@ from app.services.ai_operations.draft_specs.common import (
     _validate_operation_list_value,
     _validate_single_target_operation_value,
     _version_identity,
+    validate_shopping_list_set_done_no_flip,
 )
 
 
@@ -118,20 +119,7 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
 
 def _validate_shopping_list_approval_value(original: Any, submitted: Any) -> None:
     _validate_operation_list_value(original, submitted)
-    if (
-        isinstance(original, dict)
-        and isinstance(submitted, dict)
-        and isinstance(original.get("operations"), list)
-        and isinstance(submitted.get("operations"), list)
-    ):
-        for orig_op, sub_op in zip(original["operations"], submitted["operations"], strict=False):
-            if not isinstance(orig_op, dict) or not isinstance(sub_op, dict):
-                continue
-            if orig_op.get("action") == "set_done" and sub_op.get("action") == "set_done":
-                orig_payload = orig_op.get("payload") if isinstance(orig_op.get("payload"), dict) else {}
-                sub_payload = sub_op.get("payload") if isinstance(sub_op.get("payload"), dict) else {}
-                if orig_payload.get("done") is False and sub_payload.get("done") is True:
-                    raise ValueError("确认阶段不能将恢复待买修改为标记已买")
+    validate_shopping_list_set_done_no_flip(original, submitted)
 
 
 def _approval_config_for_meal_plan(payload: dict[str, Any]) -> dict[str, str]:

@@ -7,6 +7,7 @@ from app.services.ai_auto_execution.policy_types import AICacheScope
 from app.services.ai_revert.errors import (
     AIRevertAdapterVersionUnsupported,
     AIRevertDependencyExists,
+    AIRevertError,
     AIRevertTargetChanged,
     ai_revert_error,
 )
@@ -14,6 +15,7 @@ from app.services.ai_revert.types import AIRevertContext, AIRevertResult
 from app.services.meal_log_record_history import (
     RECORD_OPERATION_DEPENDENCY_EXISTS_CODE,
     RECORD_OPERATION_EXPIRED_CODE,
+    RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE,
     RECORD_OPERATION_TARGET_CHANGED_CODE,
     MealRecordHistoryError,
     MealRecordHistoryNotFoundError,
@@ -74,6 +76,13 @@ class SimpleMealRevertAdapter:
                 raise ai_revert_error("revert_expired") from exc
             if exc.code == RECORD_OPERATION_DEPENDENCY_EXISTS_CODE:
                 raise AIRevertDependencyExists() from exc
+            if exc.code == RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE:
+                raise AIRevertError(
+                    "operation_not_revertible",
+                    exc.message,
+                    status_code=409,
+                    permanent_block=False,
+                ) from exc
             if exc.code == RECORD_OPERATION_TARGET_CHANGED_CODE:
                 raise AIRevertTargetChanged() from exc
             raise AIRevertTargetChanged() from exc

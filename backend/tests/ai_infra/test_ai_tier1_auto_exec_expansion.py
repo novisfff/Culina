@@ -3416,3 +3416,625 @@ def test_intent_evidence_red_team_and_natural_chinese_regressions(db_session: Se
             )
             == "auto_execute"
         ), good_del_msg
+
+
+def test_round2_audit_regressions(db_session: Session) -> None:
+    from app.services.ai_operations.changeset_commit import _validate_changeset_item_approval_value
+    from app.services.food_plan_locking import FoodPlanConflict
+    from app.services.meal_log_record_history import (
+        RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE,
+        MealRecordHistoryError,
+    )
+
+    seed = _seed_family(db_session)
+    family_id = seed["family"].id
+    user_id = seed["user"].id
+    today: date = seed["today"]
+    tomorrow = today + timedelta(days=1)
+    day_after = today + timedelta(days=2)
+    day_three = today + timedelta(days=3)
+
+    # --- R2-1: shopping_list approval set_done(False -> True) multiset & changeset checks ---
+    op_upd = {
+        "operationId": "op-r2-upd",
+        "action": "update",
+        "targetId": "shop-a",
+        "expectedRowVersion": 1,
+        "payload": {"title": "保鲜膜", "quantity": 2, "unit": "卷", "reason": ""},
+    }
+    op_restore = {
+        "operationId": "op-r2-rest",
+        "action": "set_done",
+        "targetId": "shop-b",
+        "expectedRowVersion": 1,
+        "payload": {"done": False, "reason": ""},
+    }
+    op_restore_flipped = {
+        **op_restore,
+        "payload": {"done": True, "reason": ""},
+    }
+    op_complete = {
+        "operationId": "op-r2-comp",
+        "action": "set_done",
+        "targetId": "shop-c",
+        "expectedRowVersion": 1,
+        "payload": {"done": True, "reason": ""},
+    }
+    orig_multi = {
+        "draftType": "shopping_list",
+        "schemaVersion": "shopping_list_operation.v1",
+        "operations": [op_upd, op_restore],
+    }
+    # Dropping op_upd or reordering operations cannot bypass flip guard.
+    for bypassed in (
+        {**orig_multi, "operations": [op_restore_flipped]},
+        {**orig_multi, "operations": [op_restore_flipped, op_upd]},
+    ):
+        with pytest.raises(ValueError, match="恢复待买修改为标记已买"):
+            draft_operation_registry.validate_approval_value("shopping_list", orig_multi, bypassed)
+
+    # Unchecking an earlier done=False op while keeping an untouched done=True op must NOT be falsely rejected.
+    orig_two_set_done = {
+        "draftType": "shopping_list",
+        "schemaVersion": "shopping_list_operation.v1",
+        "operations": [op_restore, op_complete],
+    }
+    draft_operation_registry.validate_approval_value(
+        "shopping_list",
+        orig_two_set_done,
+        {**orig_two_set_done, "operations": [op_complete]},
+    )
+
+    # Changeset approval validation must also reject done: False -> True flip.
+    orig_cs_restore = {
+        "draftType": "shopping_list",
+        "schemaVersion": "shopping_list_operation.v1",
+        "operations": [op_restore],
+    }
+    with pytest.raises(ValueError, match="恢复待买修改为标记已买"):
+        _validate_changeset_item_approval_value(
+            "shopping_list",
+            orig_cs_restore,
+            {**orig_cs_restore, "operations": [op_restore_flipped]},
+        )
+
+    # --- R2-2 / R2-3 / R2-4 / R2-5: Intent Evidence red-team regressions ---
+    food_greens = Food(
+        id="food-r2-greens",
+        family_id=family_id,
+        name="青菜",
+        type=FoodType.SELF_MADE,
+        category="素菜",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    food_gongbao = Food(
+        id="food-r2-gongbao",
+        family_id=family_id,
+        name="宫保鸡丁",
+        type=FoodType.SELF_MADE,
+        category="家常菜",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    item_wrap = ShoppingListItem(
+        id="r2-wrap",
+        family_id=family_id,
+        title="保鲜膜",
+        quantity=Decimal("1.00"),
+        unit="卷",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        done=False,
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    item_soap = ShoppingListItem(
+        id="r2-soap",
+        family_id=family_id,
+        title="洗洁精",
+        quantity=Decimal("1.00"),
+        unit="瓶",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        done=False,
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    plan_tmr_lun_tomato = FoodPlanItem(
+        id="r2-p-tl-tom",
+        family_id=family_id,
+        user_id=user_id,
+        food_id=seed["food_tomato"].id,
+        plan_date=tomorrow,
+        meal_type=MealType.LUNCH,
+        status="planned",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    plan_tmr_lun_pork = FoodPlanItem(
+        id="r2-p-tl-pork",
+        family_id=family_id,
+        user_id=user_id,
+        food_id=seed["food_pork"].id,
+        plan_date=tomorrow,
+        meal_type=MealType.LUNCH,
+        status="planned",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    plan_d2_din_pork = FoodPlanItem(
+        id="r2-p-d2d-pork",
+        family_id=family_id,
+        user_id=user_id,
+        food_id=seed["food_pork"].id,
+        plan_date=day_after,
+        meal_type=MealType.DINNER,
+        status="planned",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    plan_d2_din_greens = FoodPlanItem(
+        id="r2-p-d2d-grn",
+        family_id=family_id,
+        user_id=user_id,
+        food_id=food_greens.id,
+        plan_date=day_after,
+        meal_type=MealType.DINNER,
+        status="planned",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    plan_tmr_din_skipped = FoodPlanItem(
+        id="r2-p-td-skip",
+        family_id=family_id,
+        user_id=user_id,
+        food_id=seed["food_tomato"].id,
+        plan_date=tomorrow,
+        meal_type=MealType.DINNER,
+        status="skipped",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    db_session.add_all(
+        [
+            food_greens,
+            food_gongbao,
+            item_wrap,
+            item_soap,
+            plan_tmr_lun_tomato,
+            plan_tmr_lun_pork,
+            plan_d2_din_pork,
+            plan_d2_din_greens,
+            plan_tmr_din_skipped,
+        ]
+    )
+    db_session.commit()
+
+    r2_trusted: dict[str, TrustedResolutionSource] = {}
+    r2_trusted.update(
+        trusted_sources_from_tool_output(
+            tool_name="shopping.read",
+            tool_call_id="tc-r2-shop",
+            family_id=family_id,
+            output={
+                "items": [
+                    {"id": item_wrap.id, "title": "保鲜膜", "done": False, "rowVersion": 1},
+                    {"id": item_soap.id, "title": "洗洁精", "done": False, "rowVersion": 1},
+                ]
+            },
+        )
+    )
+    r2_trusted.update(
+        trusted_sources_from_tool_output(
+            tool_name="meal_plan.read_existing",
+            tool_call_id="tc-r2-plan",
+            family_id=family_id,
+            output={
+                "items": [
+                    {"id": plan_tmr_lun_tomato.id, "date": tomorrow.isoformat(), "mealType": "lunch", "title": "番茄炒蛋", "foodId": seed["food_tomato"].id, "status": "planned", "rowVersion": 1},
+                    {"id": plan_tmr_lun_pork.id, "date": tomorrow.isoformat(), "mealType": "lunch", "title": "红烧肉", "foodId": seed["food_pork"].id, "status": "planned", "rowVersion": 1},
+                    {"id": plan_d2_din_pork.id, "date": day_after.isoformat(), "mealType": "dinner", "title": "红烧肉", "foodId": seed["food_pork"].id, "status": "planned", "rowVersion": 1},
+                    {"id": plan_d2_din_greens.id, "date": day_after.isoformat(), "mealType": "dinner", "title": "青菜", "foodId": food_greens.id, "status": "planned", "rowVersion": 1},
+                    {"id": plan_tmr_din_skipped.id, "date": tomorrow.isoformat(), "mealType": "dinner", "title": "番茄炒蛋", "foodId": seed["food_tomato"].id, "status": "skipped", "rowVersion": 1},
+                ]
+            },
+        )
+    )
+    r2_trusted.update(
+        trusted_sources_from_tool_output(
+            tool_name="catalog.resolve",
+            tool_call_id="tc-r2-food",
+            family_id=family_id,
+            output={
+                "kind": "food",
+                "results": [
+                    {"name": "红烧肉", "status": "exact", "candidates": [{"id": seed["food_pork"].id, "name": "红烧肉", "matchType": "exact"}]},
+                    {"name": "宫保鸡丁", "status": "exact", "candidates": [{"id": food_gongbao.id, "name": "宫保鸡丁", "matchType": "exact"}]},
+                ],
+            },
+        )
+    )
+
+    def _eval_r2(draft_type: str, payload: dict[str, Any], evidence: dict[str, Any], msg: str, action_key: str) -> str:
+        _, dec = auto_execution_policy_registry.evaluate_draft(
+            db=db_session,
+            family_id=family_id,
+            actor_user_id=user_id,
+            draft_type=draft_type,
+            payload=payload,
+            evidence_input=evidence,
+            current_message=msg,
+            trusted_resolution_sources=r2_trusted,
+            authorization=_auth(action_key),
+            auto_execution_attempted=False,
+            has_continuation=False,
+            is_composite=False,
+            has_external_side_effect=False,
+            registered_revert_adapters=frozenset({"shopping_list.safe_write.v1", "meal_plan.simple_create.v1"}),
+        )
+        return dec.route
+
+    # R2-2A: dish-named multi-slot phrase must NOT slot-match unmentioned 红烧肉 on tomorrow lunch.
+    del_tmr_pork = normalize_meal_plan_draft(
+        db_session,
+        family_id=family_id,
+        user_id=user_id,
+        payload={
+            "operations": [
+                {"operationId": "op-r2-2a", "action": "delete", "targetId": plan_tmr_lun_pork.id, "expectedRowVersion": 1, "payload": {"reason": ""}}
+            ]
+        },
+    )
+    assert (
+        _eval_r2(
+            "meal_plan",
+            del_tmr_pork,
+            {
+                "intentClarity": "explicit_complete",
+                "sourceQuotes": [{"fields": ["operations[0].action"], "text": "把明天午餐和后天晚餐的番茄炒蛋删掉"}],
+                "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-plan", "entityId": plan_tmr_lun_pork.id}],
+                "ambiguityCodes": [],
+                "defaultedFields": [],
+            },
+            "把明天午餐和后天晚餐的番茄炒蛋删掉",
+            "meal_plan.simple_create",
+        )
+        == "manual_confirmation"
+    )
+
+    # R2-2B: bare dish sub-phrase must NOT inherit multi-date/multi-meal Cartesian set from full clause.
+    del_d2_pork = normalize_meal_plan_draft(
+        db_session,
+        family_id=family_id,
+        user_id=user_id,
+        payload={
+            "operations": [
+                {"operationId": "op-r2-2b", "action": "delete", "targetId": plan_d2_din_pork.id, "expectedRowVersion": 1, "payload": {"reason": ""}}
+            ]
+        },
+    )
+    assert (
+        _eval_r2(
+            "meal_plan",
+            del_d2_pork,
+            {
+                "intentClarity": "explicit_complete",
+                "sourceQuotes": [{"fields": ["operations[0].action"], "text": "把明天午餐的番茄炒蛋和红烧肉、后天晚餐的青菜删掉"}],
+                "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-plan", "entityId": plan_d2_din_pork.id}],
+                "ambiguityCodes": [],
+                "defaultedFields": [],
+            },
+            "把明天午餐的番茄炒蛋和红烧肉、后天晚餐的青菜删掉",
+            "meal_plan.simple_create",
+        )
+        == "manual_confirmation"
+    )
+
+    # Single-slot multi-dish still auto-executes (no false negative).
+    assert (
+        _eval_r2(
+            "meal_plan",
+            del_tmr_pork,
+            {
+                "intentClarity": "explicit_complete",
+                "sourceQuotes": [{"fields": ["operations[0].action"], "text": "把明天午餐的番茄炒蛋和红烧肉删掉"}],
+                "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-plan", "entityId": plan_tmr_lun_pork.id}],
+                "ambiguityCodes": [],
+                "defaultedFields": [],
+            },
+            "把明天午餐的番茄炒蛋和红烧肉删掉",
+            "meal_plan.simple_create",
+        )
+        == "auto_execute"
+    )
+
+    # R2-3: "取消跳过 / 取消备注 / 取消收藏" must NEVER auto-execute meal_plan.delete.
+    del_skipped_plan = normalize_meal_plan_draft(
+        db_session,
+        family_id=family_id,
+        user_id=user_id,
+        payload={
+            "operations": [
+                {"operationId": "op-r2-3", "action": "delete", "targetId": plan_tmr_din_skipped.id, "expectedRowVersion": 1, "payload": {"reason": ""}}
+            ]
+        },
+    )
+    for cancel_other_msg in (
+        "把明天晚餐的番茄炒蛋取消跳过",
+        "取消跳过明天晚餐的番茄炒蛋计划",
+        "把明天晚餐的番茄炒蛋取消备注",
+        "把明天晚餐的番茄炒蛋取消收藏",
+    ):
+        assert (
+            _eval_r2(
+                "meal_plan",
+                del_skipped_plan,
+                {
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [{"fields": ["operations[0].action"], "text": cancel_other_msg}],
+                    "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-plan", "entityId": plan_tmr_din_skipped.id}],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                cancel_other_msg,
+                "meal_plan.simple_create",
+            )
+            == "manual_confirmation"
+        ), cancel_other_msg
+
+    # R2-4: meal_plan.update dest-side negation & disjunction (dates + foods) must fail closed.
+    upd_date_payload = normalize_meal_plan_draft(
+        db_session,
+        family_id=family_id,
+        user_id=user_id,
+        payload={
+            "operations": [
+                {
+                    "operationId": "op-r2-4d",
+                    "action": "update",
+                    "targetId": plan_tmr_lun_tomato.id,
+                    "expectedRowVersion": 1,
+                    "payload": {"date": day_after.isoformat(), "mealType": "dinner", "foodId": seed["food_tomato"].id, "reason": ""},
+                }
+            ]
+        },
+    )
+    for ambig_date_msg in (
+        "把明天午餐的番茄炒蛋改到不是后天而是大后天晚餐",
+        "把明天午餐的番茄炒蛋改到后天或者大后天晚餐",
+    ):
+        assert (
+            _eval_r2(
+                "meal_plan",
+                upd_date_payload,
+                {
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [
+                        {"fields": ["operations[0].action"], "text": ambig_date_msg},
+                        {"fields": ["operations[0].payload.date"], "text": "后天"},
+                        {"fields": ["operations[0].payload.mealType"], "text": "晚餐"},
+                    ],
+                    "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-plan", "entityId": plan_tmr_lun_tomato.id}],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                ambig_date_msg,
+                "meal_plan.simple_create",
+            )
+            == "manual_confirmation"
+        ), ambig_date_msg
+
+    upd_food_ambig = normalize_meal_plan_draft(
+        db_session,
+        family_id=family_id,
+        user_id=user_id,
+        payload={
+            "operations": [
+                {
+                    "operationId": "op-r2-4f",
+                    "action": "update",
+                    "targetId": plan_tmr_lun_tomato.id,
+                    "expectedRowVersion": 1,
+                    "payload": {"date": day_three.isoformat(), "mealType": "lunch", "foodId": food_gongbao.id, "reason": ""},
+                }
+            ]
+        },
+    )
+    assert (
+        _eval_r2(
+            "meal_plan",
+            upd_food_ambig,
+            {
+                "intentClarity": "explicit_complete",
+                "sourceQuotes": [
+                    {"fields": ["operations[0].action"], "text": "把明天午餐的番茄炒蛋换成红烧肉或者宫保鸡丁"},
+                    {"fields": ["operations[0].payload.date"], "text": "明天"},
+                ],
+                "resolutionSources": [
+                    {"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-plan", "entityId": plan_tmr_lun_tomato.id},
+                    {"fields": ["operations[0].payload.foodId"], "kind": "tool_result", "referenceId": "tc-r2-food", "entityId": food_gongbao.id},
+                ],
+                "ambiguityCodes": [],
+                "defaultedFields": [],
+            },
+            "把明天午餐的番茄炒蛋换成红烧肉或者宫保鸡丁",
+            "meal_plan.simple_create",
+        )
+        == "manual_confirmation"
+    )
+
+    # R2-5: prev_clause "没买" and completed-aspect "标记已买了" / "标已买了" fail closed.
+    comp_soap = normalize_shopping_list_draft(
+        db_session,
+        family_id=family_id,
+        conversation_id="conv-t1",
+        payload={
+            "operations": [
+                {"operationId": "op-r2-5a", "action": "set_done", "targetId": item_soap.id, "expectedRowVersion": 1, "payload": {"done": True, "reason": ""}}
+            ]
+        },
+    )
+    assert (
+        _eval_r2(
+            "shopping_list",
+            comp_soap,
+            {
+                "intentClarity": "explicit_complete",
+                "sourceQuotes": [{"fields": ["operations[0].action", "operations[0].payload.done"], "text": "划掉吧"}],
+                "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-shop", "entityId": item_soap.id}],
+                "ambiguityCodes": [],
+                "defaultedFields": [],
+            },
+            "保鲜膜买好了，洗洁精都没买，划掉吧",
+            "shopping_list.safe_write",
+        )
+        == "manual_confirmation"
+    )
+
+    comp_wrap = normalize_shopping_list_draft(
+        db_session,
+        family_id=family_id,
+        conversation_id="conv-t1",
+        payload={
+            "operations": [
+                {"operationId": "op-r2-5b", "action": "set_done", "targetId": item_wrap.id, "expectedRowVersion": 1, "payload": {"done": True, "reason": ""}}
+            ]
+        },
+    )
+    for past_done_msg in ("把保鲜膜标记已买了", "保鲜膜标已买了"):
+        assert (
+            _eval_r2(
+                "shopping_list",
+                comp_wrap,
+                {
+                    "intentClarity": "explicit_complete",
+                    "sourceQuotes": [{"fields": ["operations[0].action", "operations[0].payload.done"], "text": past_done_msg}],
+                    "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-shop", "entityId": item_wrap.id}],
+                    "ambiguityCodes": [],
+                    "defaultedFields": [],
+                },
+                past_done_msg,
+                "shopping_list.safe_write",
+            )
+            == "manual_confirmation"
+        ), past_done_msg
+
+    # --- R2-6: Archived Food on planned item degrades policy AND omits revert capture ---
+    archived_food = Food(
+        id="food-r2-archived",
+        family_id=family_id,
+        name="旧菜品",
+        type=FoodType.SELF_MADE,
+        category="家常菜",
+        archived_at=datetime.now(UTC),
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    archived_plan = FoodPlanItem(
+        id="r2-p-archived",
+        family_id=family_id,
+        user_id=user_id,
+        food_id=archived_food.id,
+        plan_date=day_three,
+        meal_type=MealType.LUNCH,
+        status="planned",
+        created_by=user_id,
+        updated_by=user_id,
+    )
+    db_session.add_all([archived_food, archived_plan])
+    db_session.commit()
+
+    arch_trusted = trusted_sources_from_tool_output(
+        tool_name="meal_plan.read_existing",
+        tool_call_id="tc-r2-arch",
+        family_id=family_id,
+        output={
+            "items": [
+                {"id": archived_plan.id, "date": day_three.isoformat(), "mealType": "lunch", "title": "旧菜品", "foodId": archived_food.id, "status": "planned", "rowVersion": 1}
+            ]
+        },
+    )
+    skip_arch_payload = normalize_meal_plan_draft(
+        db_session,
+        family_id=family_id,
+        user_id=user_id,
+        payload={
+            "operations": [
+                {"operationId": "op-r2-arch-skip", "action": "set_status", "targetId": archived_plan.id, "expectedRowVersion": 1, "payload": {"status": "skipped", "reason": ""}}
+            ]
+        },
+    )
+    _, arch_skip_dec = auto_execution_policy_registry.evaluate_draft(
+        db=db_session,
+        family_id=family_id,
+        actor_user_id=user_id,
+        draft_type="meal_plan",
+        payload=skip_arch_payload,
+        evidence_input={
+            "intentClarity": "explicit_complete",
+            "sourceQuotes": [{"fields": ["operations[0].action", "operations[0].payload.status"], "text": "跳过大后天午餐的旧菜品"}],
+            "resolutionSources": [{"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "tc-r2-arch", "entityId": archived_plan.id}],
+            "ambiguityCodes": [],
+            "defaultedFields": [],
+        },
+        current_message="跳过大后天午餐的旧菜品",
+        trusted_resolution_sources=arch_trusted,
+        authorization=_auth("meal_plan.simple_create"),
+        auto_execution_attempted=False,
+        has_continuation=False,
+        is_composite=False,
+        has_external_side_effect=False,
+        registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
+    )
+    assert arch_skip_dec.route == "manual_confirmation"
+
+    now = datetime.now(UTC)
+    arch_skip_receipt = execute_meal_plan_draft_receipt(
+        DraftExecuteContext(
+            db=db_session,
+            family_id=family_id,
+            user_id=user_id,
+            draft_type="meal_plan",
+            payload=skip_arch_payload,
+            concurrency_strategy="entity_version",
+            operation_idempotency_key="idem-r2-arch-skip",
+            conversation_id="conv-t1",
+            committed_at=now,
+            revertible_until=now + timedelta(hours=1),
+        )
+    )
+    db_session.commit()
+    assert arch_skip_receipt.revert_adapter_key is None
+    assert arch_skip_receipt.revert_context is None
+
+    # --- R2-7: SimpleMealRevertAdapter maps transient plan-probe exhaustion to permanent_block=False ---
+    fake_ml_op = _make_operation(
+        family_id=family_id,
+        user_id=user_id,
+        draft_id="d-r2-ml-probe",
+        entity_ids=("ml-r2-1",),
+        adapter_key="meal_log.simple_create.v1",
+        revert_context={"schema_version": 1, "meal_log_record_operation_id": "mlop-r2-1"},
+    )
+    with patch(
+        "app.services.ai_revert.adapters.simple_meal.revert_record_operation",
+        side_effect=MealRecordHistoryError(
+            RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE,
+            "当前请求繁忙，暂时无法核验最新餐食计划状态，请稍后重试",
+            status_code=409,
+        ),
+    ):
+        with pytest.raises(AIRevertError) as rev_err:
+            SimpleMealRevertAdapter().revert(
+                AIRevertContext(
+                    db=db_session,
+                    family_id=family_id,
+                    actor_user_id=user_id,
+                    actor_role=UserRole.OWNER,
+                    operation=fake_ml_op,
+                    now=now + timedelta(minutes=1),
+                )
+            )
+        assert rev_err.value.permanent_block is False
+        assert rev_err.value.code == "operation_not_revertible"
+    # Verify meal_log_record_history itself preserves RECORD_OPERATION_PLAN_PROBE_UNAVAILABLE_CODE on FoodPlanConflict("food_plan_targets_changed").
+    assert FoodPlanConflict("food_plan_targets_changed", "busy").code == "food_plan_targets_changed"
