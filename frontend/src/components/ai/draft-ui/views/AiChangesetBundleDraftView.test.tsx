@@ -412,8 +412,17 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     const revertBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button');
     expect(revertBtn).toBeTruthy();
 
+    // Changeset revert is high-impact: first click enters inline confirmation.
     await act(async () => {
       revertBtn?.click();
+      await waitForAsync(10);
+    });
+    expect(revertChangesetSpy).not.toHaveBeenCalled();
+    const confirmBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button.is-confirming-danger');
+    expect(confirmBtn?.textContent).toBe('确认撤销');
+
+    await act(async () => {
+      confirmBtn?.click();
       await waitForAsync(30);
     });
 
@@ -751,6 +760,13 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
 
     await act(async () => {
       revertBtn.click();
+      await waitForAsync(10);
+    });
+    const confirmBtn = rendered.container.querySelector<HTMLButtonElement>('.ai-operation-revert-button.is-confirming-danger')!;
+    expect(confirmBtn.textContent).toBe('确认撤销');
+
+    await act(async () => {
+      confirmBtn.click();
       await waitForAsync(30);
     });
 

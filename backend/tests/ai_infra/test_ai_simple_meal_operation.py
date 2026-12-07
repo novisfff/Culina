@@ -511,6 +511,7 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                 {
                     "food.favorite.v1",
                     "meal_log.rating.v1",
+                    "recipe_cook.v1",
                     "shopping_list.safe_write.v1",
                     "meal_plan.simple_create.v1",
                     "meal_log.simple_create.v1",

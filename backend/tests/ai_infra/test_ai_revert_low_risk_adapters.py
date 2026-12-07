@@ -103,6 +103,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     "food.favorite.v1",
                     "inventory.operation_ref.v1",
                     "meal_log.rating.v1",
+                    "recipe_cook.v1",
                     "shopping_list.safe_write.v1",
                     "meal_plan.simple_create.v1",
                     "meal_log.simple_create.v1",
@@ -2649,6 +2650,294 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                     revert_actor_id=self.user.id,
                 )
         self.assertEqual(membership.role, UserRole.MEMBER)
+
+    def test_favorite_revert_allows_unrelated_row_version_bump_but_blocks_favorite_or_archive(self) -> None:
+        with self.SessionLocal() as db:
+            food = db.get(Food, "food-tomato")
+            assert food is not None
+            food.favorite = False
+            db.commit()
+
+            payload = {
+                "draftType": "food_profile",
+                "schemaVersion": "food_profile_operation.v1",
+                "action": "set_favorite",
+                "targetId": food.id,
+                "expectedRowVersion": int(food.row_version),
+                "before": {"favorite": False},
+                "payload": {"favorite": True},
+            }
+            receipt = self._execute_receipt(
+                db,
+                draft_type="food_profile",
+                payload=payload,
+                suffix="fav-unrelated-bump",
+            )
+            operation = self._persist_receipt_operation(
+                db,
+                draft_type="food_profile",
+                payload=payload,
+                receipt=receipt,
+                suffix="fav-unrelated-bump",
+            )
+            # Simulate unrelated edit (e.g. cover photo or notes update) bumping row_version.
+            locked_food = db.get(Food, food.id)
+            assert locked_food is not None
+            locked_food.notes = "updated cover & notes"
+            locked_food.row_version = int(locked_food.row_version) + 2
+            db.commit()
+
+            response = self._revert(db, operation, suffix="fav-unrelated-bump")
+            self.assertEqual(response.projection.result_status, "reverted")
+            self.assertFalse(db.get(Food, food.id).favorite)
+
+            # Archived food must still block revert with revert_target_changed.
+            food_after_revert = db.get(Food, food.id)
+            assert food_after_revert is not None
+            payload2 = {
+                **payload,
+                "expectedRowVersion": int(food_after_revert.row_version),
+            }
+            receipt2 = self._execute_receipt(
+                db,
+                draft_type="food_profile",
+                payload=payload2,
+                suffix="fav-archived-block",
+            )
+            operation2 = self._persist_receipt_operation(
+                db,
+                draft_type="food_profile",
+                payload=payload2,
+                receipt=receipt2,
+                suffix="fav-archived-block",
+            )
+            locked_food2 = db.get(Food, food.id)
+            assert locked_food2 is not None
+            locked_food2.archived_at = NOW + timedelta(minutes=1)
+            db.commit()
+
+            with self.assertRaises(AIRevertError) as exc_info:
+                self._revert(db, operation2, suffix="fav-archived-block")
+            self.assertEqual(exc_info.exception.code, "revert_target_changed")
+
+    def test_rating_revert_allows_unrelated_meal_edit_but_guards_cleared_cook_logs_only(self) -> None:
+        with self.SessionLocal() as db:
+            food1 = db.get(Food, "food-tomato")
+            assert food1 is not None
+            food2 = Food(
+                id="food-side-dish-pr2",
+                family_id=self.family.id,
+                name="清炒时蔬",
+                type="selfMade",
+                category="家常菜",
+                favorite=False,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(food2)
+            meal = MealLog(
+                id="meal-pr2-field-rating",
+                family_id=self.family.id,
+                date=date(2026, 8, 24),
+                meal_type=MealType.DINNER,
+                notes="原始备注",
+                mood="",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(meal)
+            db.flush()
+            entry1 = MealLogFood(
+                id="mlf-pr2-1",
+                meal_log_id=meal.id,
+                food_id=food1.id,
+                servings=Decimal("1"),
+                rating=None,
+            )
+            entry2 = MealLogFood(
+                id="mlf-pr2-2",
+                meal_log_id=meal.id,
+                food_id=food2.id,
+                servings=Decimal("1"),
+                rating=None,
+            )
+            db.add_all([entry1, entry2])
+            db.commit()
+
+            payload = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "rate_food",
+                "targetId": meal.id,
+                "expectedRowVersion": int(meal.row_version),
+                "before": {},
+                "payload": {"foodEntryRatings": [{"id": entry1.id, "rating": 5}]},
+            }
+            receipt = self._execute_receipt(
+                db,
+                draft_type="meal_log",
+                payload=payload,
+                suffix="rating-unrelated-meal-edit",
+            )
+            operation = self._persist_receipt_operation(
+                db,
+                draft_type="meal_log",
+                payload=payload,
+                receipt=receipt,
+                suffix="rating-unrelated-meal-edit",
+            )
+            # Edit meal notes & rate a DIFFERENT dish (bumps MealLog.row_version).
+            meal_row = db.get(MealLog, meal.id)
+            other_entry = db.get(MealLogFood, entry2.id)
+            assert meal_row is not None and other_entry is not None
+            meal_row.notes = "补充了新备注"
+            other_entry.rating = Decimal("4")
+            meal_row.row_version = int(meal_row.row_version) + 1
+            db.commit()
+
+            response = self._revert(db, operation, suffix="rating-unrelated-meal-edit")
+            self.assertEqual(response.projection.result_status, "reverted")
+            self.assertIsNone(db.get(MealLogFood, entry1.id).rating)
+            self.assertEqual(db.get(MealLogFood, entry2.id).rating, Decimal("4"))
+
+            # Cleared-cook-logs-only (entries == []) MUST still require exact MealLog.row_version
+            # so a deleted/re-rated dish cannot resurrect a ghost RecipeCookLog.rating.
+            from app.core.enums import Difficulty, RecipeCookLogStatus
+            from app.models.domain import Recipe, RecipeCookLog
+            from app.services.ai_auto_execution.policy_types import DraftExecutionReceipt
+
+            recipe = Recipe(
+                id="recipe-pr2-ghost-guard",
+                family_id=self.family.id,
+                title="番茄小炒",
+                difficulty=Difficulty.EASY,
+                servings=2,
+                prep_minutes=15,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(recipe)
+            db.flush()
+            cook_log = RecipeCookLog(
+                id="cook-log-pr2-ghost-guard",
+                family_id=self.family.id,
+                recipe_id=recipe.id,
+                meal_log_id=meal.id,
+                cook_date=date(2026, 8, 24),
+                meal_type=MealType.DINNER,
+                servings=Decimal("1"),
+                rating=None,
+                status=RecipeCookLogStatus.APPLIED.value,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(cook_log)
+            db.flush()
+            meal_row = db.get(MealLog, meal.id)
+            assert meal_row is not None
+            after_ver = int(meal_row.row_version)
+            ghost_receipt = DraftExecutionReceipt(
+                business_entity={"id": meal.id},
+                entity_ids=(meal.id,),
+                cache_scopes=("recipe", "meal_log", "ai_conversation"),
+                revert_adapter_key="meal_log.rating.v1",
+                revert_context={
+                    "schema_version": 1,
+                    "meal_log_id": meal.id,
+                    "after_meal_log_row_version": after_ver,
+                    "entries": [],
+                    "cleared_cook_logs": [{"cook_log_id": cook_log.id, "before_rating": 5}],
+                },
+            )
+            ghost_op = self._persist_receipt_operation(
+                db,
+                draft_type="meal_log",
+                payload=payload,
+                receipt=ghost_receipt,
+                suffix="rating-ghost-cook-guard",
+            )
+            # Bump MealLog.row_version (simulates deleting dish / editing meal).
+            meal_row.row_version = after_ver + 1
+            db.commit()
+
+            with self.assertRaises(AIRevertError) as ghost_exc:
+                self._revert(db, ghost_op, suffix="rating-ghost-cook-guard")
+            self.assertEqual(ghost_exc.exception.code, "revert_target_changed")
+            self.assertIsNone(db.get(RecipeCookLog, cook_log.id).rating)
+
+            # Even when row_version matches, a REVERTED cook_log must block rating restore.
+            cook_log_row = db.get(RecipeCookLog, cook_log.id)
+            assert cook_log_row is not None
+            cook_log_row.status = RecipeCookLogStatus.REVERTED.value
+            reverted_cook_receipt = DraftExecutionReceipt(
+                business_entity={"id": meal.id},
+                entity_ids=(meal.id,),
+                cache_scopes=("recipe", "meal_log", "ai_conversation"),
+                revert_adapter_key="meal_log.rating.v1",
+                revert_context={
+                    "schema_version": 1,
+                    "meal_log_id": meal.id,
+                    "after_meal_log_row_version": int(meal_row.row_version),
+                    "entries": [],
+                    "cleared_cook_logs": [{"cook_log_id": cook_log.id, "before_rating": 5}],
+                },
+            )
+            reverted_cook_op = self._persist_receipt_operation(
+                db,
+                draft_type="meal_log",
+                payload=payload,
+                receipt=reverted_cook_receipt,
+                suffix="rating-reverted-cook-guard",
+            )
+            with self.assertRaises(AIRevertError) as rev_cook_exc:
+                self._revert(db, reverted_cook_op, suffix="rating-reverted-cook-guard")
+            self.assertEqual(rev_cook_exc.exception.code, "revert_target_changed")
+
+            # Mixed-batch (entries non-empty for dish B + cleared_cook_logs for dish A) MUST
+            # STILL enforce MealLog.row_version so deleting/re-rating dish A cannot resurrect
+            # a ghost RecipeCookLog.rating.
+            cook_log_row.status = RecipeCookLogStatus.APPLIED.value
+            cook_log_row.rating = None
+            entry2_row = db.get(MealLogFood, entry2.id)
+            assert entry2_row is not None
+            entry2_row.rating = Decimal("4")
+            db.flush()
+            mixed_after_ver = int(meal_row.row_version)
+            mixed_receipt = DraftExecutionReceipt(
+                business_entity={"id": meal.id},
+                entity_ids=(meal.id,),
+                cache_scopes=("recipe", "meal_log", "ai_conversation"),
+                revert_adapter_key="meal_log.rating.v1",
+                revert_context={
+                    "schema_version": 1,
+                    "meal_log_id": meal.id,
+                    "after_meal_log_row_version": mixed_after_ver,
+                    "entries": [
+                        {
+                            "meal_log_food_id": entry2.id,
+                            "before_rating": 3.0,
+                            "after_rating": 4.0,
+                        }
+                    ],
+                    "cleared_cook_logs": [{"cook_log_id": cook_log.id, "before_rating": 5}],
+                },
+            )
+            mixed_op = self._persist_receipt_operation(
+                db,
+                draft_type="meal_log",
+                payload=payload,
+                receipt=mixed_receipt,
+                suffix="rating-mixed-cook-guard",
+            )
+            # Simulate dish A deleted or re-rated (bumps MealLog.row_version while entry2 untouched).
+            meal_row.row_version = mixed_after_ver + 1
+            db.commit()
+
+            with self.assertRaises(AIRevertError) as mixed_exc:
+                self._revert(db, mixed_op, suffix="rating-mixed-cook-guard")
+            self.assertEqual(mixed_exc.exception.code, "revert_target_changed")
+            self.assertIsNone(db.get(RecipeCookLog, cook_log.id).rating)
+            self.assertEqual(db.get(MealLogFood, entry2.id).rating, Decimal("4"))
 
 
 if __name__ == "__main__":

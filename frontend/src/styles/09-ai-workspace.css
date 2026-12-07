@@ -8976,6 +8976,12 @@ div.ai-recipe-danger-impact p {
   color: var(--danger);
 }
 
+.ai-operation-result-revert-note.tone-warning {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .ai-operation-result-revert-note.tone-neutral {
   padding: 0;
   border: 0;
@@ -9026,6 +9032,22 @@ div.ai-recipe-danger-impact p {
   border-color: var(--accent);
   background: var(--surface-warm);
   color: var(--accent-strong);
+}
+
+.ai-operation-result-actions .ghost-button.ai-operation-revert-button.is-confirming-danger {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ai-operation-result-actions .ghost-button.ai-operation-revert-button.is-confirming-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ai-operation-result-actions .ghost-button.ai-operation-revert-cancel-button {
+  color: var(--text-soft);
 }
 
 .ai-operation-result-actions .ai-operation-revert-button[aria-disabled='true'],
@@ -12471,7 +12493,8 @@ button.ai-clarification-option:focus-visible {
   .ai-query-inventory-actions .ghost-button,
   .ai-query-plan-added,
   .ai-recommendation-plan-button,
-  .ai-operation-result-actions .ghost-button.ai-operation-revert-button {
+  .ai-operation-result-actions .ghost-button.ai-operation-revert-button,
+  .ai-operation-result-actions .ghost-button.ai-operation-revert-cancel-button {
     position: relative;
     width: auto;
     min-height: 32px;
@@ -12485,6 +12508,13 @@ button.ai-clarification-option:focus-visible {
     content: '';
     position: absolute;
     inset: -6px -4px;
+  }
+
+  .ai-operation-result-actions .ghost-button.ai-operation-revert-button.is-confirming-danger::after,
+  .ai-operation-result-actions .ghost-button.ai-operation-revert-cancel-button::after {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
   }
 
   .ai-approval-actions .ghost-button::after,

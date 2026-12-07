@@ -89,7 +89,7 @@ test('@p0 Owner reverts an AI result and restores it after refresh', async ({ ap
   const surface = await openAiConversation(page);
   await expect(page.getByRole('button', { name: 'AI 自动执行设置' })).toHaveCount(0);
   await expect(operationCard(surface, '人工确认结果').locator('.ai-operation-result-revert-note strong'))
-    .toHaveText('可撤销至 19:00');
+    .toHaveText('剩余 30 分钟可撤销（至 19:00）');
   await expectNoHorizontalOverflow(page);
 
   await test.step('撤销由 HTTP 结果替换原卡并保留焦点', () => revertOwnOperation(surface, mocks));
@@ -99,7 +99,7 @@ test('@p0 Owner reverts an AI result and restores it after refresh', async ({ ap
     await expect(surface).toBeVisible();
     await expect(operationCard(surface, '自动收藏结果').locator('.ai-query-card-eyebrow')).toHaveText('已撤销');
     await expect(operationCard(surface, '人工确认结果').locator('.ai-operation-result-revert-note strong'))
-      .toHaveText('可撤销至 19:00');
+      .toHaveText('剩余 30 分钟可撤销（至 19:00）');
     expect(mocks.messagesRequestCount).toBeGreaterThanOrEqual(2);
   });
   await test.step('跨过撤销期限后关闭撤销入口', async () => {

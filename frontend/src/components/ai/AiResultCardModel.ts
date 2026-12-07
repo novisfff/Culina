@@ -130,14 +130,41 @@ const OPERATION_RESULT_EYEBROWS = {
   policy_no_change: '已是目标状态',
 } as const;
 
-function absoluteRevertDeadline(value: string | null) {
-  if (!value || Number.isNaN(Date.parse(value))) return null;
-  return `可撤销至 ${new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
+export function isHighImpactRevert(
+  card: AiResultCard,
+  projection: AiOperationResultProjection,
+): boolean {
+  const rawChangesetId = typeof card.data.changesetId === 'string'
+    ? card.data.changesetId.trim()
+    : typeof card.data.changeset_id === 'string'
+      ? card.data.changeset_id.trim()
+      : '';
+  if (rawChangesetId) return true;
+  if (projection.cache_scopes.includes('inventory')) return true;
+  return projection.entities.some(
+    (entity) => entity.operation === 'cook' || entity.entityType === 'recipe_cook',
+  );
+}
+
+function relativeRevertDeadline(
+  value: string | null,
+  effectiveNowMs: number,
+  timeZone = 'Asia/Shanghai',
+) {
+  const deadlineMs = parsedFiniteTime(value);
+  if (deadlineMs === null || !Number.isFinite(effectiveNowMs)) return null;
+  const hhmm = new Intl.DateTimeFormat('zh-CN', {
+    timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-  }).format(new Date(value))}`;
+  }).format(new Date(deadlineMs));
+  const remainingMs = Math.max(0, deadlineMs - effectiveNowMs);
+  if (remainingMs < 60_000) {
+    return `不足 1 分钟可撤销（至 ${hhmm}）`;
+  }
+  const remainingMinutes = Math.ceil(remainingMs / 60_000);
+  return `剩余 ${remainingMinutes} 分钟可撤销（至 ${hhmm}）`;
 }
 
 function revertStatusText(projection: AiOperationResultProjection, locallyExpired: boolean) {
@@ -149,12 +176,13 @@ function revertStatusText(projection: AiOperationResultProjection, locallyExpire
     if (projection.revert_blocked_code === 'revert_dependency_exists') return '该内容已被后续操作使用';
     return '当前无法安全撤销';
   }
-  return '可在 1 小时内撤销';
+  return '';
 }
 
 export function operationResultViewModel(
   projection: AiOperationResultProjection,
   effectiveNowMs: number,
+  options?: { timeZone?: string },
 ): AiOperationResultViewModel {
   if (projection.result_status === 'no_change') {
     return {
@@ -224,7 +252,7 @@ export function operationResultViewModel(
       && !locallyExpired,
     statusText: revertStatusText(projection, locallyExpired),
     deadlineText: !locallyExpired && projection.revert_availability === 'available'
-      ? absoluteRevertDeadline(projection.revertible_until)
+      ? relativeRevertDeadline(projection.revertible_until, effectiveNowMs, options?.timeZone)
       : null,
     locallyExpired,
     tone,

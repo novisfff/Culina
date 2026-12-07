@@ -36,6 +36,7 @@ class AIRevertError(ValueError):
         status_code: int = 409,
         permanent_block: bool = False,
         response: AIRevertResponse | None = None,
+        domain_code: str | None = None,
     ) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
@@ -43,10 +44,17 @@ class AIRevertError(ValueError):
         self.status_code = status_code
         self.permanent_block = permanent_block
         self.response = response
+        self.domain_code = domain_code
 
 
 class AIRevertTargetChanged(AIRevertError):
-    def __init__(self, message: str | None = None, *, response: AIRevertResponse | None = None) -> None:
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        response: AIRevertResponse | None = None,
+        domain_code: str | None = None,
+    ) -> None:
         status_code, permanent = ERRORS["revert_target_changed"]
         super().__init__(
             "revert_target_changed",
@@ -54,11 +62,18 @@ class AIRevertTargetChanged(AIRevertError):
             status_code=status_code,
             permanent_block=permanent,
             response=response,
+            domain_code=domain_code,
         )
 
 
 class AIRevertDependencyExists(AIRevertError):
-    def __init__(self, message: str | None = None, *, response: AIRevertResponse | None = None) -> None:
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        response: AIRevertResponse | None = None,
+        domain_code: str | None = None,
+    ) -> None:
         status_code, permanent = ERRORS["revert_dependency_exists"]
         super().__init__(
             "revert_dependency_exists",
@@ -66,11 +81,18 @@ class AIRevertDependencyExists(AIRevertError):
             status_code=status_code,
             permanent_block=permanent,
             response=response,
+            domain_code=domain_code,
         )
 
 
 class AIRevertAdapterVersionUnsupported(AIRevertError):
-    def __init__(self, message: str | None = None, *, response: AIRevertResponse | None = None) -> None:
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        response: AIRevertResponse | None = None,
+        domain_code: str | None = None,
+    ) -> None:
         status_code, permanent = ERRORS["revert_adapter_version_unsupported"]
         super().__init__(
             "revert_adapter_version_unsupported",
@@ -78,6 +100,7 @@ class AIRevertAdapterVersionUnsupported(AIRevertError):
             status_code=status_code,
             permanent_block=permanent,
             response=response,
+            domain_code=domain_code,
         )
 
 
@@ -94,15 +117,17 @@ def ai_revert_error(
     message: str | None = None,
     status_code: int | None = None,
     response: AIRevertResponse | None = None,
+    domain_code: str | None = None,
 ) -> AIRevertError:
     configured_status, permanent = ERRORS[code]
     error_type = PERMANENT_ERROR_TYPES.get(code)
     if error_type is not None and status_code is None:
-        return error_type(message, response=response)
+        return error_type(message, response=response, domain_code=domain_code)
     return AIRevertError(
         code,
         message or ERROR_MESSAGES[code],
         status_code=status_code or configured_status,
         permanent_block=permanent,
         response=response,
+        domain_code=domain_code,
     )

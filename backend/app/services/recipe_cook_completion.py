@@ -152,6 +152,8 @@ class RecipeCookCompletionCommand:
     target_meal_log_id: str | None = None
     expected_meal_log_row_version: int | None = None
     emit_highlight: bool = True
+    committed_at: datetime | None = None
+    revertible_until: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1268,8 +1270,18 @@ def complete_recipe_cook(db: Session, command: RecipeCookCompletionCommand) -> C
             recipe=recipe,
             locked_foods=locked_foods,
         )
-    effective_now = utcnow().replace(microsecond=0)
-    revertible_until = (effective_now + DOMAIN_REVERT_WINDOW).replace(microsecond=0)
+    effective_now = (
+        _as_utc(command.committed_at)
+        if command.committed_at is not None
+        else utcnow().replace(microsecond=0)
+    )
+    assert effective_now is not None
+    revertible_until = (
+        _as_utc(command.revertible_until)
+        if command.revertible_until is not None
+        else (effective_now + DOMAIN_REVERT_WINDOW).replace(microsecond=0)
+    )
+    assert revertible_until is not None
     consumed_items = apply_locked_inventory_plan(
         db,
         plan=plan,

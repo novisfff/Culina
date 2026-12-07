@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import NoReturn
@@ -15,7 +16,9 @@ from app.core.enums import Difficulty, MealType
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
-from app.models.domain import Recipe
+from app.models.domain import AIOperation, Recipe, RecipeCookLog
+from app.services.ai_revert.coordinator import AIRevertCoordinator
+from app.services.ai_revert.errors import AIRevertError
 from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.schemas.recipes import (
@@ -44,6 +47,13 @@ from app.services.recipe_cook_completion import (
     complete_recipe_cook,
 )
 from app.services.recipe_cook_revert import (
+    RECIPE_COOK_EXPIRED_CODE,
+    RECIPE_COOK_FORBIDDEN_CODE,
+    RECIPE_COOK_INVENTORY_CHANGED_CODE,
+    RECIPE_COOK_NOT_REVERTIBLE_CODE,
+    RECIPE_COOK_PLAN_CHANGED_CODE,
+    RECIPE_COOK_RETRYABLE_CONFLICT_CODE,
+    RECIPE_COOK_TARGET_CHANGED_CODE,
     RecipeCookRevertError,
     RecipeCookRevertNotFoundError,
     RecipeCookRevertPermissionError,
@@ -666,6 +676,125 @@ def cook_recipe(
     return result.model_dump(mode="json")
 
 
+@dataclass(frozen=True, slots=True)
+class _LinkedAICookOperationRef:
+    id: str
+    status: str
+    revert_blocked_code: str | None
+    revert_request_id: str | None
+
+
+def _find_linked_ai_cook_operation(
+    db: Session,
+    *,
+    family_id: str,
+    cook_log_id: str,
+) -> _LinkedAICookOperationRef | None:
+    """O(1) lookup of an AI operation owning this RecipeCookLog via completion_request_id.
+
+    Only delegates to AIRevertCoordinator when the operation carries the
+    `recipe_cook.v1` revert adapter and its revert context explicitly owns
+    `cook_log_id`, leaving pre-deploy, continuation, and non-AI cook logs on
+    the direct domain revert path.
+    """
+    completion_request_id = db.scalar(
+        select(RecipeCookLog.completion_request_id).where(
+            RecipeCookLog.family_id == family_id,
+            RecipeCookLog.id == cook_log_id,
+        )
+    )
+    if not completion_request_id:
+        return None
+    row = db.execute(
+        select(
+            AIOperation.id,
+            AIOperation.status,
+            AIOperation.revert_blocked_code,
+            AIOperation.revert_request_id,
+            AIOperation.revert_adapter_key,
+            AIOperation.revert_context_json,
+        ).where(
+            AIOperation.family_id == family_id,
+            AIOperation.idempotency_key == completion_request_id,
+        )
+    ).first()
+    if (
+        row is None
+        or row.revert_adapter_key != "recipe_cook.v1"
+        or not isinstance(row.revert_context_json, dict)
+        or row.revert_context_json.get("recipe_cook_log_id") != cook_log_id
+    ):
+        return None
+    return _LinkedAICookOperationRef(
+        id=row.id,
+        status=row.status,
+        revert_blocked_code=row.revert_blocked_code,
+        revert_request_id=row.revert_request_id,
+    )
+
+
+_KNOWN_RECIPE_COOK_BLOCK_CODES = frozenset(
+    {
+        RECIPE_COOK_PLAN_CHANGED_CODE,
+        RECIPE_COOK_INVENTORY_CHANGED_CODE,
+        RECIPE_COOK_TARGET_CHANGED_CODE,
+        RECIPE_COOK_NOT_REVERTIBLE_CODE,
+    }
+)
+
+
+def _mapped_cook_permanent_block_code(
+    *,
+    ai_code: str | None,
+    domain_code: str | None,
+) -> str:
+    if domain_code in _KNOWN_RECIPE_COOK_BLOCK_CODES:
+        return domain_code
+    if ai_code == "revert_adapter_version_unsupported":
+        return RECIPE_COOK_NOT_REVERTIBLE_CODE
+    if ai_code == "revert_dependency_exists":
+        return RECIPE_COOK_INVENTORY_CHANGED_CODE
+    return RECIPE_COOK_TARGET_CHANGED_CODE
+
+
+def _raise_mapped_cook_ai_revert_error(db: Session, exc: AIRevertError) -> NoReturn:
+    if exc.permanent_block:
+        commit_session(db)
+        mapped_code = _mapped_cook_permanent_block_code(
+            ai_code=exc.code,
+            domain_code=exc.domain_code,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": mapped_code, "message": exc.message},
+        ) from exc
+    db.rollback()
+    if exc.code == "revert_forbidden":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": RECIPE_COOK_FORBIDDEN_CODE, "message": "只有操作者或家庭管理员可以撤销"},
+        ) from exc
+    if exc.code == "revert_expired":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": RECIPE_COOK_EXPIRED_CODE, "message": "撤销时限已过，无法撤销"},
+        ) from exc
+    if exc.code == "revert_lock_conflict":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": RECIPE_COOK_RETRYABLE_CONFLICT_CODE, "message": exc.message},
+        ) from exc
+    if exc.code == "operation_not_revertible":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": RECIPE_COOK_NOT_REVERTIBLE_CODE, "message": exc.message},
+        ) from exc
+    raise HTTPException(
+        status_code=exc.status_code,
+        detail={"code": exc.code, "message": exc.message},
+    ) from exc
+
+
 @router.post("/api/recipes/cook-logs/{cook_log_id}/revert", response_model=RevertRecipeCookLogResponse)
 def revert_cook_log(
     cook_log_id: str,
@@ -678,6 +807,106 @@ def revert_cook_log(
     user_role = membership.role
     if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
         db.rollback()
+    now = utcnow()
+    linked_ai_op = _find_linked_ai_cook_operation(
+        db,
+        family_id=family_id,
+        cook_log_id=cook_log_id,
+    )
+    if linked_ai_op is not None:
+        linked_ai_op_id = linked_ai_op.id
+        revert_request_id = (
+            linked_ai_op.revert_request_id
+            if (linked_ai_op.status == "reverted" or linked_ai_op.revert_blocked_code)
+            and linked_ai_op.revert_request_id
+            else f"recipe-cook-revert:{cook_log_id}"
+        )
+        if db.in_transaction() and not db.new and not db.dirty and not db.deleted:
+            db.rollback()
+        try:
+            revert_response = AIRevertCoordinator.revert(
+                db,
+                family_id=family_id,
+                actor_user_id=user_id,
+                actor_role=user_role,
+                operation_id=linked_ai_op_id,
+                client_request_id=revert_request_id,
+                now=now,
+            )
+        except AIRevertError as exc:
+            if exc.code == "operation_not_revertible" and not exc.permanent_block:
+                db.rollback()
+                latest_ai_op = db.scalar(
+                    select(AIOperation).where(
+                        AIOperation.family_id == family_id,
+                        AIOperation.id == linked_ai_op_id,
+                    )
+                )
+                if (
+                    latest_ai_op is not None
+                    and latest_ai_op.revert_request_id
+                    and latest_ai_op.revert_request_id != revert_request_id
+                    and (
+                        (latest_ai_op.status == "reverted" and not latest_ai_op.revert_blocked_code)
+                        or bool(latest_ai_op.revert_blocked_code)
+                    )
+                ):
+                    latest_req_id = latest_ai_op.revert_request_id
+                    db.rollback()
+                    try:
+                        revert_response = AIRevertCoordinator.revert(
+                            db,
+                            family_id=family_id,
+                            actor_user_id=user_id,
+                            actor_role=user_role,
+                            operation_id=linked_ai_op_id,
+                            client_request_id=latest_req_id,
+                            now=now,
+                        )
+                    except AIRevertError as retry_exc:
+                        _raise_mapped_cook_ai_revert_error(db, retry_exc)
+                elif latest_ai_op is not None and latest_ai_op.revert_blocked_code:
+                    stored_domain_code = (
+                        latest_ai_op.revert_result_json.get("domain_code")
+                        if isinstance(latest_ai_op.revert_result_json, dict)
+                        and isinstance(latest_ai_op.revert_result_json.get("domain_code"), str)
+                        else None
+                    )
+                    mapped_code = _mapped_cook_permanent_block_code(
+                        ai_code=latest_ai_op.revert_blocked_code,
+                        domain_code=stored_domain_code,
+                    )
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"code": mapped_code, "message": exc.message},
+                    ) from exc
+                else:
+                    _raise_mapped_cook_ai_revert_error(db, exc)
+            else:
+                _raise_mapped_cook_ai_revert_error(db, exc)
+
+        commit_session(db)
+        committed_ai_op = db.scalar(
+            select(AIOperation).where(
+                AIOperation.family_id == family_id,
+                AIOperation.id == linked_ai_op_id,
+            )
+        )
+        stored_revert = (
+            (committed_ai_op.revert_result_json or {}).get("result_json")
+            if committed_ai_op is not None
+            else None
+        )
+        if isinstance(stored_revert, dict):
+            return RevertRecipeCookLogResponse.model_validate(stored_revert).model_copy(
+                update={"replayed": revert_response.replayed}
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": RECIPE_COOK_NOT_REVERTIBLE_CODE, "message": "做菜撤销结果不可用"},
+        )
+
     try:
         result = revert_recipe_cook_log(
             db,
@@ -685,7 +914,7 @@ def revert_cook_log(
             actor_user_id=user_id,
             user_role=user_role,
             cook_log_id=cook_log_id,
-            now=utcnow(),
+            now=now,
         )
         commit_session(db)
         return result

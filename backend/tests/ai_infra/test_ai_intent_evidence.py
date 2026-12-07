@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 import json
 
@@ -2107,3 +2107,780 @@ def test_server_owned_record_uses_normalized_clarity_not_an_invalid_model_label(
 
     assert validation.clarity == "inferred"
     assert intent_evidence_validation_record(validation)["clarity"] == "inferred"
+
+
+@pytest.mark.parametrize(
+    ("message", "quote", "expected_action"),
+    [
+        # Background fact + imperative clause
+        ("牛奶喝完了，帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("冰箱里已经没有牛奶了，帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("今天中午吃了1份番茄炒蛋，帮我记一下", "帮我记一下", "meal_log.simple_create"),
+        ("晚上刚吃过牛肉面，记一笔", "记一笔", "meal_log.simple_create"),
+        ("这周菜还没排，明天晚餐安排番茄炒蛋", "明天晚餐安排番茄炒蛋", "meal_plan.simple_create"),
+        # Entity-first / time-first natural speech
+        ("西红柿炒蛋收藏一下", "西红柿炒蛋收藏一下", "set_favorite:true"),
+        ("把番茄炒蛋加入收藏", "把番茄炒蛋加入收藏", "set_favorite:true"),
+        ("西红柿炒蛋取消收藏", "西红柿炒蛋取消收藏", "set_favorite:false"),
+        ("番茄炒蛋打5分", "番茄炒蛋打5分", "meal_log.rate_food"),
+        ("番茄炒蛋评4.5分", "番茄炒蛋评4.5分", "meal_log.rate_food"),
+        ("把番茄炒蛋的评分取消", "把番茄炒蛋的评分取消", "meal_log.rate_food"),
+        ("明天晚餐安排番茄炒蛋", "明天晚餐安排番茄炒蛋", "meal_plan.simple_create"),
+        ("下周三晚饭安排番茄炒蛋", "下周三晚饭安排番茄炒蛋", "meal_plan.simple_create"),
+        ("大后天中午安排番茄炒蛋", "大后天中午安排番茄炒蛋", "meal_plan.simple_create"),
+        ("把番茄炒蛋安排到明天晚餐", "把番茄炒蛋安排到明天晚餐", "meal_plan.simple_create"),
+        ("牛奶买2盒", "牛奶买2盒", "shopping_list.create"),
+        ("牛奶加入待买清单", "牛奶加入待买清单", "shopping_list.create"),
+        ("牛奶改成3盒", "牛奶改成3盒", "update"),
+        ("把牛奶恢复待买", "把牛奶恢复待买", "set_done:false"),
+        # Polite "我想/我想要 + immediate imperative" at clause head without hedge/retrospect
+        ("我想买2盒牛奶", "我想买2盒牛奶", "shopping_list.create"),
+        ("我想要把番茄炒蛋收藏一下", "我想要把番茄炒蛋收藏一下", "set_favorite:true"),
+        ("我想给番茄炒蛋打5分", "我想给番茄炒蛋打5分", "meal_log.rate_food"),
+    ],
+)
+def test_pr2_natural_chinese_explicit_actions_succeed(
+    message: str,
+    quote: str,
+    expected_action: str,
+) -> None:
+    validation = validate_intent_evidence(
+        evidence=_evidence(quotes=[{"fields": ["action"], "text": quote}]),
+        current_message=message,
+        family_id="family-ai",
+        requirements=(CriticalEvidenceRequirement("action", expected_action, "explicit_action"),),
+        trusted_sources={},
+    )
+
+    assert validation.reason_codes == ()
+    assert validation.verified_values == {"action": expected_action}
+
+
+@pytest.mark.parametrize(
+    ("message", "quote", "expected_action"),
+    [
+        # Choice / hesitant questions
+        ("买2盒牛奶还是3盒", "买2盒牛奶", "shopping_list.create"),
+        ("收藏番茄炒蛋好不好", "收藏番茄炒蛋", "set_favorite:true"),
+        ("明天晚餐安排番茄炒蛋行不行", "明天晚餐安排番茄炒蛋", "meal_plan.simple_create"),
+        ("牛奶要买多少", "买", "shopping_list.create"),
+        # Condition / hypothesis / deferral
+        ("如果明天有空，帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("要是牛奶喝完了的话帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("冰箱没牛奶的话帮我买2盒", "帮我买2盒", "shopping_list.create"),
+        ("等回家再买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("看情况安排明天晚餐吃番茄炒蛋", "安排明天晚餐吃番茄炒蛋", "meal_plan.simple_create"),
+        ("有空再收藏番茄炒蛋", "收藏番茄炒蛋", "set_favorite:true"),
+        # Colon prefix MUST NOT be skipped; meta / quoted / reported speech blocked
+        ("备忘：帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("举例：给番茄炒蛋打5分", "给番茄炒蛋打5分", "meal_log.rate_food"),
+        ("演示一下，帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("妈妈说帮我买2盒牛奶", "帮我买2盒牛奶", "shopping_list.create"),
+        ("朋友微信发消息说收藏番茄炒蛋", "收藏番茄炒蛋", "set_favorite:true"),
+        ("「收藏番茄炒蛋」这句话很自然", "收藏番茄炒蛋", "set_favorite:true"),
+        ('不要执行"帮我买2盒牛奶"', "帮我买2盒牛奶", "shopping_list.create"),
+        # Polite "我想" with retrospect / hedge / contrast MUST fail closed
+        ("我本来想买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("我想买2盒牛奶，不过先看看", "我想买2盒牛奶", "shopping_list.create"),
+        ("我一直想给番茄炒蛋打5分", "给番茄炒蛋打5分", "meal_log.rate_food"),
+        # Full-message polarity conflict / cancellation MUST fail closed even when quote cherry-picks clause 0
+        ("帮我买2盒牛奶，算了先别买了", "帮我买2盒牛奶", "shopping_list.create"),
+        ("买牛奶，但别买鸡蛋", "买牛奶", "shopping_list.create"),
+        ("把番茄炒蛋收藏一下，算了别收藏了", "把番茄炒蛋收藏一下", "set_favorite:true"),
+        ("番茄炒蛋打5分，算了别打了", "番茄炒蛋打5分", "meal_log.rate_food"),
+        # Entity-first completed aspect MUST fail closed
+        ("西红柿炒蛋收藏了", "西红柿炒蛋收藏了", "set_favorite:true"),
+        ("番茄炒蛋打5分了", "番茄炒蛋打5分了", "meal_log.rate_food"),
+        ("早上牛奶买了2盒", "早上牛奶买了2盒", "shopping_list.create"),
+        ("明天晚餐安排番茄炒蛋了", "明天晚餐安排番茄炒蛋了", "meal_plan.simple_create"),
+        ("牛奶改成3盒了", "牛奶改成3盒了", "update"),
+        # Bogus action quote without an action verb MUST fail closed
+        ("牛奶喝完了，帮我买2盒牛奶", "牛奶", "shopping_list.create"),
+    ],
+)
+def test_pr2_red_team_adversarial_explicit_actions_fail_closed(
+    message: str,
+    quote: str,
+    expected_action: str,
+) -> None:
+    validation = validate_intent_evidence(
+        evidence=_evidence(quotes=[{"fields": ["action"], "text": quote}]),
+        current_message=message,
+        family_id="family-ai",
+        requirements=(CriticalEvidenceRequirement("action", expected_action, "explicit_action"),),
+        trusted_sources={},
+    )
+
+    assert "source_value_unverifiable" in validation.reason_codes
+    assert validation.verified_fields == frozenset()
+
+
+def test_pr2_cross_clause_quantity_unit_smuggling_is_blocked() -> None:
+    trusted = {
+        "call-resolve": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-resolve",
+            family_id="family-ai",
+            entity_versions={"ing-milk": 1},
+            entity_values={"ing-milk": {"entity_id": "ing-milk", "text": "牛奶"}},
+            allowed_draft_types=frozenset({"shopping_list"}),
+        )
+    }
+    # Background clause mentions "2盒牛奶", action clause only asks to buy eggs -> MUST reject smuggling.
+    smuggled = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我买鸡蛋"},
+                {"fields": ["items[0].quantity", "items[0].unit"], "text": "2盒牛奶"},
+            ],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-resolve",
+                    "entityId": "ing-milk",
+                    "rowVersion": 1,
+                }
+            ],
+        ),
+        current_message="冰箱还剩2盒牛奶，帮我买鸡蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ing-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", Decimal("2"), "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted,
+        draft_type="shopping_list",
+    )
+    assert "items[0].quantity" not in smuggled.verified_fields
+    assert "items[0].unit" not in smuggled.verified_fields
+
+    # Same quantity/unit inside the actual action clause succeeds.
+    legit = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我买2盒牛奶"},
+                {"fields": ["items[0].quantity", "items[0].unit"], "text": "2盒牛奶"},
+            ],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-resolve",
+                    "entityId": "ing-milk",
+                    "rowVersion": 1,
+                }
+            ],
+        ),
+        current_message="牛奶喝完了，帮我买2盒牛奶",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ing-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", Decimal("2"), "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted,
+        draft_type="shopping_list",
+    )
+    assert legit.reason_codes == ()
+    assert legit.verified_values["items[0].quantity"] == Decimal("2")
+    assert legit.verified_values["items[0].unit"] == "盒"
+
+
+def test_pr2_meal_log_anaphoric_background_allowed_while_smuggling_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "app.services.ai_auto_execution.intent_evidence.today_for_family",
+        lambda _family_id: date(2026, 12, 7),
+    )
+    # Allowed: pure anaphoric meal_log imperative referencing immediately preceding meal clause.
+    allowed = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我记一下"},
+                {"fields": ["date", "mealType", "foods[0].servings"], "text": "今天中午吃了1份番茄炒蛋"},
+            ]
+        ),
+        current_message="今天中午吃了1份番茄炒蛋，帮我记一下",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("date", "2026-12-07", "date"),
+            CriticalEvidenceRequirement("mealType", "lunch", "meal_type"),
+            CriticalEvidenceRequirement("foods[0].servings", Decimal("1"), "servings"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert allowed.reason_codes == ()
+    assert allowed.verified_values["date"] == "2026-12-07"
+    assert allowed.verified_values["mealType"] == "lunch"
+    assert allowed.verified_values["foods[0].servings"] == Decimal("1")
+
+    # Blocked: preceding clause contains shopping/inventory background ("买了").
+    shopping_bg = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我记一下"},
+                {"fields": ["date"], "text": "昨天买了牛奶"},
+            ]
+        ),
+        current_message="昨天买了牛奶，帮我记一下",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("date", "2026-12-06", "date"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert "date" not in shopping_bg.verified_fields
+
+    # Blocked: meal_plan must NOT smuggle a date from a preceding background clause.
+    plan_smuggle = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "晚餐安排番茄炒蛋"},
+                {"fields": ["date"], "text": "昨天吃了排骨"},
+            ]
+        ),
+        current_message="昨天吃了排骨，晚餐安排番茄炒蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_plan.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("date", "2026-12-06", "date"),
+        ),
+        trusted_sources={},
+        draft_type="meal_plan",
+    )
+    assert "date" not in plan_smuggle.verified_fields
+
+
+def test_pr2_date_and_meal_type_extensions_and_fail_closed_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 2026-12-28 is a Monday (ISO weekday 0), crossing year boundary within +30d.
+    monkeypatch.setattr(
+        "app.services.ai_auto_execution.intent_evidence.today_for_family",
+        lambda _family_id: date(2026, 12, 28),
+    )
+
+    date_cases: list[tuple[str, str | None]] = [
+        ("大后天晚餐", "2026-12-31"),
+        ("后天晚餐", "2026-12-30"),
+        ("今早", "2026-12-28"),
+        ("明早", "2026-12-29"),
+        ("昨午", "2026-12-27"),
+        ("1月5日", "2027-01-05"),  # cross-year within +30d
+        ("12月20号", "2026-12-20"),  # within -14d
+        ("这周三", "2026-12-30"),
+        ("本周日", "2027-01-03"),
+        ("下周一", "2027-01-04"),
+        ("下周天", "2027-01-10"),
+        # Fail-closed boundaries:
+        ("8月1日", None),  # outside [-14d, +30d]
+        ("1月5-6日", None),  # range
+        ("1月5日到6日", None),  # range
+        ("2月30日", None),  # invalid calendar date
+        ("上周三", None),
+        ("下下周三", None),
+        ("每周三", None),
+        ("这周末", None),
+        ("周三", None),  # bare weekday
+    ]
+    for quote, expected_iso in date_cases:
+        validation = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["date"], "text": quote}]),
+            current_message=quote,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("date", expected_iso or "2026-12-28", "date"),),
+            trusted_sources={},
+        )
+        if expected_iso is not None:
+            assert validation.reason_codes == (), f"Expected {quote} -> {expected_iso}, got {validation}"
+            assert validation.verified_values["date"] == expected_iso
+        else:
+            assert "date" not in validation.verified_fields, f"Expected {quote} to fail closed"
+
+    meal_cases: list[tuple[str, str]] = [
+        ("今早", "breakfast"),
+        ("明早", "breakfast"),
+        ("昨早", "breakfast"),
+        ("今午", "lunch"),
+        ("明午", "lunch"),
+        ("昨午", "lunch"),
+    ]
+    for quote, expected_meal in meal_cases:
+        validation = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["mealType"], "text": quote}]),
+            current_message=quote,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("mealType", expected_meal, "meal_type"),),
+            trusted_sources={},
+        )
+        assert validation.reason_codes == (), f"Expected {quote} -> {expected_meal}"
+        assert validation.verified_values["mealType"] == expected_meal
+
+
+def test_pr2_r1_red_team_smuggling_completed_unfulfilled_and_date_hardening(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "app.services.ai_auto_execution.intent_evidence.today_for_family",
+        lambda _family_id: date(2026, 12, 28),
+    )
+
+    # 1. Additional completed-aspect, unfulfilled/negated, modified-想, cancel-tail, and quote attacks
+    for message, quote, expected_action in (
+        ("番茄炒蛋评4.5分了", "番茄炒蛋评4.5分了", "meal_log.rate_food"),
+        ("给番茄炒蛋打了5分", "给番茄炒蛋打了5分", "meal_log.rate_food"),
+        ("西红柿炒蛋收藏起来了", "西红柿炒蛋收藏起来了", "set_favorite:true"),
+        ("今天午餐记一笔了", "今天午餐记一笔了", "meal_log.simple_create"),
+        ("明天晚餐安排番茄炒蛋了！", "明天晚餐安排番茄炒蛋了！", "meal_plan.simple_create"),
+        ("昨天在盒马买2盒牛奶花了30元", "买2盒牛奶", "shopping_list.create"),
+        ("还没买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("没收藏番茄炒蛋", "收藏番茄炒蛋", "set_favorite:true"),
+        ("忘了买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("不太想买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("我有点想买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("我昨天想买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("我想问一下买2盒牛奶", "买2盒牛奶", "shopping_list.create"),
+        ("帮我买2盒牛奶，不用了", "帮我买2盒牛奶", "shopping_list.create"),
+        ("把牛奶改成3盒，别改了", "把牛奶改成3盒", "update"),
+        ("不要执行'帮我买2盒牛奶'", "帮我买2盒牛奶", "shopping_list.create"),
+        (f'"{("这是一段超过六十个字的引用内容" * 5)}帮我买2盒牛奶"', "帮我买2盒牛奶", "shopping_list.create"),
+    ):
+        v = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action"], "text": quote}]),
+            current_message=message,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("action", expected_action, "explicit_action"),),
+            trusted_sources={},
+        )
+        assert v.verified_fields == frozenset(), f"Expected red-team fail-closed for {message!r}, got {v}"
+
+    # 2. Colon, `!`, newline cross-clause smuggling blocked for shopping quantity/unit & meal_plan date
+    trusted_milk = {
+        "call-resolve": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-resolve",
+            family_id="family-ai",
+            entity_versions={"ing-milk": 1},
+            entity_values={"ing-milk": {"entity_id": "ing-milk", "text": "牛奶"}},
+            allowed_draft_types=frozenset({"shopping_list"}),
+        )
+    }
+    for msg in (
+        "帮我买1盒鸡蛋，备注：冰箱还剩2盒牛奶",
+        "冰箱还剩2盒牛奶！帮我买1盒鸡蛋",
+        "冰箱还剩2盒牛奶\n帮我买1盒鸡蛋",
+    ):
+        smug = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["action"], "text": "帮我买1盒鸡蛋"},
+                    {"fields": ["items[0].quantity", "items[0].unit"], "text": "2盒牛奶"},
+                ],
+                sources=[
+                    {
+                        "fields": ["items[0].ingredient_id"],
+                        "kind": "tool_result",
+                        "referenceId": "call-resolve",
+                        "entityId": "ing-milk",
+                        "rowVersion": 1,
+                    }
+                ],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+                CriticalEvidenceRequirement("items[0].ingredient_id", "ing-milk", "entity_id"),
+                CriticalEvidenceRequirement("items[0].quantity", Decimal("2"), "quantity"),
+                CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+            ),
+            trusted_sources=trusted_milk,
+            draft_type="shopping_list",
+        )
+        assert "items[0].quantity" not in smug.verified_fields, f"Smuggled qty in {msg!r}"
+        assert "items[0].unit" not in smug.verified_fields, f"Smuggled unit in {msg!r}"
+
+    # 3. meal_plan colon-note date smuggling blocked
+    plan_colon = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "晚餐安排番茄炒蛋"},
+                {"fields": ["date"], "text": "昨天吃了排骨"},
+            ]
+        ),
+        current_message="晚餐安排番茄炒蛋，备忘：昨天吃了排骨",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_plan.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("date", "2026-12-27", "date"),
+        ),
+        trusted_sources={},
+        draft_type="meal_plan",
+    )
+    assert "date" not in plan_colon.verified_fields
+
+    # 4. meal_log cropped first-char earlier clause smuggling blocked
+    meal_crop = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我记一下"},
+                {"fields": ["foods[0].servings"], "text": "天吃了2份排骨，今天中午吃了番茄炒蛋，帮我记一下"},
+            ]
+        ),
+        current_message="昨天吃了2份排骨，今天中午吃了番茄炒蛋，帮我记一下",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("foods[0].servings", Decimal("2"), "servings"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert "foods[0].servings" not in meal_crop.verified_fields
+
+    # 5. Cross-clause rating smuggling blocked
+    rating_smug = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "今天给鸡蛋汤打5分"},
+                {"fields": ["payload.foodEntryRatings[0].rating"], "text": "3分"},
+            ]
+        ),
+        current_message="上次番茄炒蛋已经打3分了，今天给鸡蛋汤打5分",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("3"), "rating"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert "payload.foodEntryRatings[0].rating" not in rating_smug.verified_fields
+
+    # 6. Date range `或`/`或者`/`/` and relative/2-digit year prefixes fail closed
+    for bad_date in ("1月5日或6日", "1月5日或者6日", "1月5/6日", "去年12月28日", "明年12月28日", "25年12月30日"):
+        v = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["date"], "text": bad_date}]),
+            current_message=bad_date,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("date", "2026-12-28", "date"),),
+            trusted_sources={},
+        )
+        assert "date" not in v.verified_fields, f"Expected fail-closed for {bad_date!r}"
+
+    # 7. Minor #5 positive regressions: "评价写错了，把番茄炒蛋的评分取消" & "把2盒牛奶加入待买清单"
+    cancel_rating = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": "把番茄炒蛋的评分取消"},
+            ]
+        ),
+        current_message="评价写错了，把番茄炒蛋的评分取消",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", None, "rating"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert cancel_rating.reason_codes == ()
+
+    shopping_pending_list = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action", "items[0].quantity", "items[0].unit"], "text": "把2盒牛奶加入待买清单"},
+            ],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-resolve",
+                    "entityId": "ing-milk",
+                    "rowVersion": 1,
+                }
+            ],
+        ),
+        current_message="把2盒牛奶加入待买清单",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ing-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", Decimal("2"), "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted_milk,
+        draft_type="shopping_list",
+    )
+    assert shopping_pending_list.reason_codes == ()
+
+
+def test_pr2_round2_scope_a_regressions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Guard all Round 2 Scope A red-team bypasses and legitimate Chinese regressions."""
+    monkeypatch.setattr(
+        "app.services.ai_auto_execution.intent_evidence.today_for_family",
+        lambda _family_id: date(2026, 12, 28),
+    )
+    trusted_milk = {
+        "call-resolve": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-resolve",
+            family_id="family-ai",
+            entity_versions={"ing-milk": 1, "ing-egg": 1},
+            entity_values={
+                "ing-milk": {"entity_id": "ing-milk", "text": "牛奶"},
+                "ing-egg": {"entity_id": "ing-egg", "text": "鸡蛋"},
+            },
+        )
+    }
+    trusted_shop_milk = {
+        "call-resolve": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-resolve",
+            family_id="family-ai",
+            entity_versions={"shop-milk": 1},
+            entity_values={"shop-milk": {"entity_id": "shop-milk", "text": "牛奶"}},
+        )
+    }
+
+    # 1. Blocker: cropped date-substring bypasses MUST fail closed
+    cropped_date_cases = [
+        ("安排去年12月28日晚餐吃番茄炒蛋", "12月28日", "2026-12-28"),
+        ("安排25年12月30日晚餐吃番茄炒蛋", "12月30日", "2026-12-30"),
+        ("安排2026年1月5日晚餐吃番茄炒蛋", "1月5日", "2027-01-05"),
+        ("安排1月5日或6日晚餐吃番茄炒蛋", "1月5日", "2027-01-05"),
+        ("安排1月5日/6日晚餐吃番茄炒蛋", "1月5日", "2027-01-05"),
+        ("安排下下周一晚餐吃番茄炒蛋", "下周一", "2027-01-04"),
+        ("安排大后天晚餐吃番茄炒蛋", "后天", "2026-12-30"),
+    ]
+    for msg, cropped_quote, expected_iso in cropped_date_cases:
+        v = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["action"], "text": msg},
+                    {"fields": ["date"], "text": cropped_quote},
+                ]
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_plan.simple_create", "explicit_action"),
+                CriticalEvidenceRequirement("date", expected_iso, "date"),
+            ),
+            trusted_sources={},
+            draft_type="meal_plan",
+        )
+        assert "date" not in v.verified_fields, f"Cropped date bypassed on {msg!r} with {cropped_quote!r}"
+
+    # 2. Important #1a: legitimate exclamation/period shopping quotes MUST succeed
+    for msg, quote_text in (
+        ("帮我买2盒牛奶！", "帮我买2盒牛奶！"),
+        ("冰箱空了，帮我买2盒牛奶！", "帮我买2盒牛奶！"),
+        ("冰箱空了，帮我买2盒牛奶。", "帮我买2盒牛奶。"),
+    ):
+        ok = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[{"fields": ["action", "items[0].quantity", "items[0].unit"], "text": quote_text}],
+                sources=[
+                    {
+                        "fields": ["items[0].ingredient_id"],
+                        "kind": "tool_result",
+                        "referenceId": "call-resolve",
+                        "entityId": "ing-milk",
+                        "rowVersion": 1,
+                    }
+                ],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+                CriticalEvidenceRequirement("items[0].ingredient_id", "ing-milk", "entity_id"),
+                CriticalEvidenceRequirement("items[0].quantity", Decimal("2"), "quantity"),
+                CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+            ),
+            trusted_sources=trusted_milk,
+            draft_type="shopping_list",
+        )
+        assert ok.reason_codes == (), f"Expected pass for {msg!r}, got {ok.reason_codes}"
+
+    # 3. Important #1b: polite "我想..." referencing yesterday's meal/rating MUST succeed
+    want_yesterday_meal = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["action", "date", "mealType", "foods[0].servings"], "text": "我想记录昨天晚餐吃了1份番茄炒蛋"}]
+        ),
+        current_message="我想记录昨天晚餐吃了1份番茄炒蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("date", "2026-12-27", "date"),
+            CriticalEvidenceRequirement("mealType", "dinner", "meal_type"),
+            CriticalEvidenceRequirement("foods[0].servings", Decimal("1"), "servings"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert want_yesterday_meal.reason_codes == ()
+
+    want_yesterday_rating = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": "我想给昨天吃的番茄炒蛋打5分"}]
+        ),
+        current_message="我想给昨天吃的番茄炒蛋打5分",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("5"), "rating"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert want_yesterday_rating.reason_codes == ()
+
+    # 4. Important #2a: space & `然后` cross-clause smuggling MUST fail closed
+    space_update = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["operations[0].action"], "text": "牛奶数量改成3盒"},
+                {"fields": ["operations[0].payload.quantity", "operations[0].payload.unit"], "text": "2盒牛奶"},
+            ],
+            sources=[
+                {
+                    "fields": ["operations[0].targetId"],
+                    "kind": "tool_result",
+                    "referenceId": "call-resolve",
+                    "entityId": "shop-milk",
+                    "rowVersion": 1,
+                }
+            ],
+        ),
+        current_message="冰箱还剩2盒牛奶 牛奶数量改成3盒",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("operations[0].action", "update", "explicit_action"),
+            CriticalEvidenceRequirement("operations[0].targetId", "shop-milk", "entity_id"),
+            CriticalEvidenceRequirement("operations[0].payload.quantity", Decimal("2"), "quantity"),
+            CriticalEvidenceRequirement("operations[0].payload.unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted_shop_milk,
+        draft_type="shopping_list",
+    )
+    assert space_update.reason_codes != ()
+
+    ranhou_smug = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我买1盒鸡蛋"},
+                {"fields": ["items[0].quantity", "items[0].unit"], "text": "2盒牛奶"},
+            ],
+            sources=[
+                {
+                    "fields": ["items[0].ingredient_id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-resolve",
+                    "entityId": "ing-milk",
+                    "rowVersion": 1,
+                }
+            ],
+        ),
+        current_message="冰箱还剩2盒牛奶然后帮我买1盒鸡蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "shopping_list.create", "explicit_action"),
+            CriticalEvidenceRequirement("items[0].ingredient_id", "ing-milk", "entity_id"),
+            CriticalEvidenceRequirement("items[0].quantity", Decimal("2"), "quantity"),
+            CriticalEvidenceRequirement("items[0].unit", "盒", "unit"),
+        ),
+        trusted_sources=trusted_milk,
+        draft_type="shopping_list",
+    )
+    assert "items[0].quantity" not in ranhou_smug.verified_fields
+
+    space_plan = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "明天晚餐把番茄炒蛋安排到计划"},
+                {"fields": ["date"], "text": "昨天"},
+            ]
+        ),
+        current_message="昨天吃了排骨 明天晚餐把番茄炒蛋安排到计划",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_plan.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("date", "2026-12-27", "date"),
+        ),
+        trusted_sources={},
+        draft_type="meal_plan",
+    )
+    assert space_plan.reason_codes != ()
+
+    space_rating = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "今天给鸡蛋汤打5分"},
+                {"fields": ["payload.foodEntryRatings[0].rating"], "text": "3分"},
+            ]
+        ),
+        current_message="上次番茄炒蛋打3分 今天给鸡蛋汤打5分",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("3"), "rating"),
+        ),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert space_rating.reason_codes != ()
+
+    # 5. Important #2b: "评价3分" & "打底用了3分钟" must not turn clause 0 into a rating action clause
+    for msg in (
+        "给番茄炒蛋评价3分太低了，今天给鸡蛋汤打5分",
+        "给番茄炒蛋打底用了3分钟，今天给鸡蛋汤打5分",
+    ):
+        v = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["action"], "text": "今天给鸡蛋汤打5分"},
+                    {"fields": ["payload.foodEntryRatings[0].rating"], "text": "3分"},
+                ]
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+                CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("3"), "rating"),
+            ),
+            trusted_sources={},
+            draft_type="meal_log",
+        )
+        assert "payload.foodEntryRatings[0].rating" not in v.verified_fields, f"Rating smuggled in {msg!r}"
+
+    # 6. Important #3: completed "收藏好了", cancel tail "别评了", corner brackets "『...』", negated & habitual statements
+    rejected_statements = [
+        ("番茄炒蛋收藏好了", "set_favorite:true"),
+        ("番茄炒蛋打5分，别评了", "meal_log.rate_food"),
+        ("『收藏番茄炒蛋』", "set_favorite:true"),
+        ("没给番茄炒蛋打5分", "meal_log.rate_food"),
+        ("番茄炒蛋没打5分", "meal_log.rate_food"),
+        ("不给番茄炒蛋打5分", "meal_log.rate_food"),
+        ("没把牛奶改成3盒", "update"),
+        ("平时买2盒牛奶就够喝", "shopping_list.create"),
+    ]
+    for msg, expected_action in rejected_statements:
+        v = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("action", expected_action, "explicit_action"),),
+            trusted_sources={},
+        )
+        assert v.reason_codes != (), f"Expected fail-closed rejection for {msg!r} ({expected_action})"

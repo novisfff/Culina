@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   AiGeneratedRecipeDraft,
   AiInventoryCardAction,
@@ -32,6 +32,7 @@ import {
   inventoryExpiryText,
   inventoryItems,
   inventoryStatusText,
+  isHighImpactRevert,
   localizeDifficultyLabel,
   localizeInventoryOperationText,
   localizeOperationResultText,
@@ -543,12 +544,18 @@ function OperationResultCardContent({
     const minuteTimer = window.setInterval(updateClock, 60_000);
     const deadlineMs = projection.revertible_until ? Date.parse(projection.revertible_until) : Number.NaN;
     const effectiveNowMs = clientNowMs + (Number.isFinite(parsedServerNow) ? parsedServerNow - clientNowMs : Number.NaN);
-    const deadlineDelayMs = deadlineMs - effectiveNowMs + 1;
+    const remainingMs = deadlineMs - effectiveNowMs;
+    const finalMinuteDelayMs = remainingMs >= 60_000 ? remainingMs - 60_000 + 1 : Number.NaN;
+    const finalMinuteTimer = Number.isFinite(finalMinuteDelayMs) && finalMinuteDelayMs >= 0
+      ? window.setTimeout(updateClock, finalMinuteDelayMs)
+      : undefined;
+    const deadlineDelayMs = remainingMs + 1;
     const deadlineTimer = Number.isFinite(deadlineDelayMs) && deadlineDelayMs >= 0
       ? window.setTimeout(updateClock, deadlineDelayMs)
       : undefined;
     return () => {
       window.clearInterval(minuteTimer);
+      if (finalMinuteTimer !== undefined) window.clearTimeout(finalMinuteTimer);
       if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
     };
   }, [projection?.revertible_until, projection?.server_now]);
@@ -587,9 +594,51 @@ function OperationResultCardContent({
       onResultCard?.(nextCard);
     },
   });
+  const [confirmingRevert, setConfirmingRevert] = useState(false);
+  const revertConfirmNoteId = useId();
+  const confirmGroupRef = useRef<HTMLDivElement | null>(null);
+  const revertTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const revertCancelRef = useRef<HTMLButtonElement | null>(null);
+  const restoreTriggerFocusRef = useRef(false);
   useEffect(() => {
     if (revert.resultCard) setCurrentCard(revert.resultCard);
   }, [revert.resultCard]);
+  const highImpactRevert = projection ? isHighImpactRevert(currentCard, projection) : false;
+  const canConfirmRevert = Boolean(
+    projection
+    && viewModel?.canRevert
+    && !revert.isPermanentConflict
+    && !revert.isPending
+    && isOnline
+    && Boolean(conversationId),
+  );
+  useEffect(() => {
+    if (!confirmingRevert) {
+      if (restoreTriggerFocusRef.current) {
+        restoreTriggerFocusRef.current = false;
+        revertTriggerRef.current?.focus();
+      }
+      return undefined;
+    }
+    if (!highImpactRevert || !canConfirmRevert) {
+      setConfirmingRevert(false);
+      return undefined;
+    }
+    // Move focus safely to the non-destructive "取消" button so keyboard Enter
+    // or double-tap on "撤销" never accidentally confirms a high-impact revert.
+    revertCancelRef.current?.focus();
+    const resetTimer = window.setTimeout(() => {
+      if (confirmGroupRef.current?.contains(document.activeElement)) {
+        restoreTriggerFocusRef.current = true;
+      }
+      setConfirmingRevert(false);
+    }, 5_000);
+    return () => window.clearTimeout(resetTimer);
+  }, [confirmingRevert, highImpactRevert, canConfirmRevert, currentCard.id, projection?.operation_id, changesetId]);
+  useEffect(() => {
+    restoreTriggerFocusRef.current = false;
+    setConfirmingRevert(false);
+  }, [currentCard.id, projection?.operation_id, changesetId]);
   if (!projection || !viewModel) {
     return (
       <article className="ai-result-card ai-query-result-card ai-operation-result-card">
@@ -711,27 +760,74 @@ function OperationResultCardContent({
       )}
       {showRevertControl ? (
         <div className="ai-operation-result-actions">
-          <div className="ai-operation-result-action-group">
-            <button
-              className="ghost-button ai-operation-revert-button"
-              type="button"
-              disabled={!guardedRevertControl && (!showRevert || !conversationId || !isOnline)}
-              aria-disabled={guardedRevertControl || undefined}
-              aria-busy={revert.isPending}
-              onKeyDown={(event) => {
-                if (guardedRevertControl && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
-              }}
-              onClick={() => {
-                if (guardedRevertControl) return;
-                if (projection.operation_id && isOnline) revert.mutate(projection.operation_id);
-              }}
-            >
-              {revertLabel}
-            </button>
-            <div className={`ai-operation-result-revert-note tone-${showPermanentConflictTone ? 'danger' : viewModel.tone}`}>
-              <span>{displayedStatus}</span>
-              {!showPermanentConflictTone && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
-            </div>
+          <div className="ai-operation-result-action-group" ref={confirmGroupRef}>
+            {confirmingRevert && highImpactRevert && !guardedRevertControl ? (
+              <>
+                <button
+                  key="revert-confirm"
+                  className="ghost-button ai-operation-revert-button is-confirming-danger"
+                  type="button"
+                  aria-describedby={revertConfirmNoteId}
+                  disabled={!showRevert || !conversationId || !isOnline}
+                  onClick={() => {
+                    restoreTriggerFocusRef.current = false;
+                    setConfirmingRevert(false);
+                    if (projection.operation_id && isOnline) revert.mutate(projection.operation_id);
+                  }}
+                >
+                  确认撤销
+                </button>
+                <button
+                  key="revert-cancel"
+                  ref={revertCancelRef}
+                  className="ghost-button ai-operation-revert-cancel-button"
+                  type="button"
+                  onClick={() => {
+                    restoreTriggerFocusRef.current = true;
+                    setConfirmingRevert(false);
+                  }}
+                >
+                  取消
+                </button>
+                <div
+                  id={revertConfirmNoteId}
+                  className="ai-operation-result-revert-note tone-warning"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span>涉及库存或多项变更，确认撤销？</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  key="revert-trigger"
+                  ref={revertTriggerRef}
+                  className="ghost-button ai-operation-revert-button"
+                  type="button"
+                  disabled={!guardedRevertControl && (!showRevert || !conversationId || !isOnline)}
+                  aria-disabled={guardedRevertControl || undefined}
+                  aria-busy={revert.isPending}
+                  onKeyDown={(event) => {
+                    if (guardedRevertControl && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+                  }}
+                  onClick={() => {
+                    if (guardedRevertControl) return;
+                    if (highImpactRevert) {
+                      if (projection.operation_id && isOnline) setConfirmingRevert(true);
+                      return;
+                    }
+                    if (projection.operation_id && isOnline) revert.mutate(projection.operation_id);
+                  }}
+                >
+                  {revertLabel}
+                </button>
+                <div className={`ai-operation-result-revert-note tone-${showPermanentConflictTone ? 'danger' : viewModel.tone}`}>
+                  {displayedStatus ? <span>{displayedStatus}</span> : null}
+                  {!showPermanentConflictTone && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
+                </div>
+              </>
+            )}
           </div>
           {destinationText && (
             <div className="ai-operation-result-footer" aria-label="查看提示">
@@ -744,7 +840,7 @@ function OperationResultCardContent({
       ) : (destinationText || displayedStatus) ? (
         <div className="ai-operation-result-meta">
           <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
-            <span>{displayedStatus}</span>
+            {displayedStatus ? <span>{displayedStatus}</span> : null}
             {viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
           </div>
           {destinationText && (

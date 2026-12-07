@@ -422,14 +422,14 @@ Script 约束：
 | `operation_not_revertible` | 409；目标不存在时 404 | 状态、上下文或 adapter 不满足撤销条件 |
 | `revert_expired` | 409 | 已越过一小时 inclusive 边界 |
 | `revert_forbidden` | 403 | 不是原执行人或当前 Owner |
-| `revert_target_changed` | 409，永久 | 目标值或版本后来变化 |
+| `revert_target_changed` | 409，永久 | 目标字段或版本后来变化（单字段撤销按目标字段检查，结构/整行撤销按版本检查） |
 | `revert_dependency_exists` | 409，永久 | 已存在后续依赖，补偿会破坏数据 |
 | `revert_adapter_version_unsupported` | 409，永久 | 持久化 context schema 与 adapter 版本不兼容 |
 | `revert_request_id_reused` | 409 | 幂等请求 ID 已被其他 Operation 使用 |
 
-注册表当前只允许六个 adapter key：`food.favorite.v1`、`meal_log.rating.v1`、`shopping_list.safe_write.v1`、`meal_log.simple_create.v1`、`meal_plan.simple_create.v1`、`inventory.operation_ref.v1`。adapter 必须在同一事务内重新校验目标、版本和依赖，返回安全 entities 与 cache scopes；未注册 key 失败关闭，不能按字符串动态导入。
+注册表当前只允许七个 adapter key：`food.favorite.v1`、`meal_log.rating.v1`、`shopping_list.safe_write.v1`、`meal_log.simple_create.v1`、`meal_plan.simple_create.v1`、`inventory.operation_ref.v1`、`recipe_cook.v1`。adapter 必须在同一事务内重新校验目标、字段/版本和依赖，返回安全 entities 与 cache scopes；未注册 key 失败关闭，不能按字符串动态导入。
 
-做菜、删除、媒体绑定/生成、Composite 与 Continuation 不提供统一一小时撤销；它们始终人工确认，并使用各领域既有修正或补偿流程。缺少 adapter/context/deadline 的 Operation 显示 `unsupported`，过期显示 `expired`，依赖或目标冲突显示 `blocked`，已经撤销显示 `reverted`。
+做菜完成始终人工确认，提交成功后复用 `recipe_cook.v1` 提供一小时统一撤销并与菜谱页 REST 撤销双向同步；删除、媒体绑定/生成与 Continuation 不提供统一一小时撤销，始终人工确认并使用各领域既有修正或补偿流程。缺少 adapter/context/deadline 的 Operation 显示 `unsupported`，过期显示 `expired`，依赖或目标冲突显示 `blocked`，已经撤销显示 `reverted`。
 
 ### Typed continuation 与审批恢复
 

@@ -33,10 +33,12 @@ class FoodFavoriteRevertAdapter:
             raise AIRevertAdapterVersionUnsupported()
 
         def _check_revert_target(food: Food) -> None:
-            if (
-                int(food.row_version) != payload["after_row_version"]
-                or bool(food.favorite) is not payload["after_favorite"]
-            ):
+            # Field-level concurrency check: set_food_favorite already locks the
+            # row and verifies existence & non-archived status. Unrelated edits
+            # (e.g. cover photo or tag updates bumping row_version) must not
+            # block reverting the favorite toggle as long as favorite still
+            # equals `after_favorite`.
+            if bool(food.favorite) is not payload["after_favorite"]:
                 raise AIRevertTargetChanged()
 
         try:

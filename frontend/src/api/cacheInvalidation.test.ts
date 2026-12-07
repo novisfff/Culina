@@ -115,6 +115,8 @@ describe('cacheInvalidation', () => {
       ['search-index-jobs'],
       ['activity-logs'],
       ['activity-highlights'],
+      ['ai-conversations'],
+      ['ai-messages'],
     ]);
   });
 
