@@ -31,6 +31,7 @@ from app.services.ai_operations.draft_specs.common import (
     _validate_operation_list_value,
     _validate_single_target_operation_value,
     _version_identity,
+    validate_shopping_list_set_done_no_flip,
 )
 
 
@@ -114,6 +115,11 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
         original_media_ids=_meal_log_media_ids(original),
         submitted_media_ids=_meal_log_media_ids(submitted),
     )
+
+
+def _validate_shopping_list_approval_value(original: Any, submitted: Any) -> None:
+    _validate_operation_list_value(original, submitted)
+    validate_shopping_list_set_done_no_flip(original, submitted)
 
 
 def _approval_config_for_meal_plan(payload: dict[str, Any]) -> dict[str, str]:
@@ -359,7 +365,7 @@ def planning_operation_specs() -> list[DraftOperationSpec]:
             execute=execute_shopping_list_draft_receipt,
             approval_config=_approval_config_for_shopping_list,
             preview_summary=_preview_shopping_list,
-            validate_approval_value=_validate_operation_list_value,
+            validate_approval_value=_validate_shopping_list_approval_value,
             result_metadata=DraftResultMetadata(
                 workspace_label="购物清单",
                 count_noun="项采购",

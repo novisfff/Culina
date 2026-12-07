@@ -1255,8 +1255,9 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                     ],
                 }
             }
-            # PR 3 schema gate rejects done=True early before handler execution...
-            with self.assertRaisesRegex(ValueError, "must be one of: False, None"):
+            # Catalog-bound set_done(done=True) is rejected pointing to inventory_analysis
+            # (pure free-text daily goods are allowed through the schema).
+            with self.assertRaisesRegex(ValueError, "inventory_analysis"):
                 executor.call("shopping.create_draft", bad_payload)
             # ...and the handler itself keeps defense-in-depth rejection pointing to inventory_analysis.
             from app.ai.tools.catalog.shopping import shopping_list_create_draft

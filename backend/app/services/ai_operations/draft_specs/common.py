@@ -192,6 +192,38 @@ def _validate_operation_list_value(original: Any, submitted: Any) -> None:
         raise ValueError("确认阶段不能修改操作标识、类型、目标或版本基线")
 
 
+def validate_shopping_list_set_done_no_flip(original: Any, submitted: Any) -> None:
+    """Forbid flipping any originally ``done=False`` shopping ``set_done`` op to ``done=True``.
+
+    Compares multisets keyed by ``(operationId, targetId)`` rather than list index so
+    subset selection and reordering of multi-operation drafts neither falsely reject
+    untouched ``done=True`` items nor allow bypassing the flip guard.
+    """
+    if (
+        not isinstance(original, dict)
+        or not isinstance(submitted, dict)
+        or not isinstance(original.get("operations"), list)
+        or not isinstance(submitted.get("operations"), list)
+    ):
+        return
+
+    def _set_done_true_counts(operations: list[Any]) -> Counter[tuple[str, str]]:
+        counts: Counter[tuple[str, str]] = Counter()
+        for op in operations:
+            if not isinstance(op, dict) or op.get("action") != "set_done":
+                continue
+            op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+            if op_payload.get("done") is True:
+                key = (str(op.get("operationId") or ""), str(op.get("targetId") or ""))
+                counts[key] += 1
+        return counts
+
+    orig_true = _set_done_true_counts(original["operations"])
+    sub_true = _set_done_true_counts(submitted["operations"])
+    if any(count > orig_true.get(key, 0) for key, count in sub_true.items()):
+        raise ValueError("确认阶段不能将恢复待买修改为标记已买")
+
+
 def _validate_single_target_operation_value(original: Any, submitted: Any) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("操作草稿格式不正确")

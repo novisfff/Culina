@@ -145,14 +145,58 @@ def shopping_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[s
 
 def shopping_list_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     raw_draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
-    if any(
-        isinstance(operation, dict)
+    raw_operations = raw_draft.get("operations") or []
+    done_true_ops = [
+        operation
+        for operation in raw_operations
+        if isinstance(operation, dict)
         and operation.get("action") == "set_done"
         and isinstance(operation.get("payload"), dict)
         and operation["payload"].get("done") is True
-        for operation in raw_draft.get("operations") or []
-    ):
-        raise ValueError("完成采购并入库请改由 inventory_analysis 处理，使用统一入库草稿同时更新购物状态和库存")
+    ]
+    if done_true_ops:
+        done_target_ids = {
+            str(operation.get("targetId") or operation.get("target_id") or "").strip()
+            for operation in done_true_ops
+        }
+        done_target_ids.discard("")
+        items_by_id = (
+            {
+                item.id: item
+                for item in context.db.scalars(
+                    select(ShoppingListItem).where(
+                        ShoppingListItem.family_id == context.family_id,
+                        ShoppingListItem.id.in_(done_target_ids),
+                    )
+                )
+            }
+            if done_target_ids
+            else {}
+        )
+        bound_in_batch = {
+            str(operation.get("targetId") or operation.get("target_id") or "").strip()
+            for operation in raw_operations
+            if isinstance(operation, dict)
+            and str(operation.get("action") or "") == "update"
+            and isinstance(operation.get("payload"), dict)
+            and any(
+                str(operation["payload"].get(key) or "").strip()
+                for key in ("ingredient_id", "ingredientId", "food_id", "foodId")
+            )
+        }
+        bound_in_batch.discard("")
+        for operation in done_true_ops:
+            target_id = str(operation.get("targetId") or operation.get("target_id") or "").strip()
+            target_item = items_by_id.get(target_id)
+            if (
+                target_item is None
+                or target_item.ingredient_id is not None
+                or target_item.food_id is not None
+                or target_id in bound_in_batch
+            ):
+                raise ValueError(
+                    "完成采购并入库请改由 inventory_analysis 处理，使用统一入库草稿同时更新购物状态和库存"
+                )
     normalized = normalize_shopping_list_draft(
         context.db,
         family_id=context.family_id,
@@ -205,8 +249,8 @@ def register_shopping_tools(registry: ToolRegistry) -> None:
         display_name="购物清单确认表单",
         description=(
             "生成购物清单可编辑草稿，不直接写入业务表。"
-            "纯新增填 draft.items；修改、删除或恢复未完成（action='set_done' 且 done=false）填 draft.operations（必填 targetId 与 expectedRowVersion）。"
-            "严禁用于标记「已买到/采购入库」（请改用 inventory.create_intake_draft）。"
+            "纯新增填 draft.items；修改、删除、恢复未完成（action='set_done' 且 done=false）或划掉纯自由文本杂项（done=true）填 draft.operations（必填 targetId 与 expectedRowVersion）。"
+            "目录食材或成品食物的「已买到/采购入库」严禁使用本工具，请改用 inventory.create_intake_draft。"
             "已有食材或成品食物先通过 catalog.resolve(kind='purchasable') 获取真实 ingredientId/foodId，draftType/schemaVersion 可省略。"
         ),
         side_effect="draft",

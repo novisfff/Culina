@@ -388,6 +388,18 @@ def _dry_run_shopping_list(
     diagnostics: list[dict[str, Any]] = []
     operations = payload.get("operations")
     if isinstance(operations, list):
+        bound_in_batch = {
+            str(op.get("targetId") or op.get("target_id") or "").strip()
+            for op in operations
+            if isinstance(op, dict)
+            and str(op.get("action") or "").strip() == "update"
+            and isinstance(op.get("payload"), dict)
+            and any(
+                str(op["payload"].get(key) or "").strip()
+                for key in ("ingredient_id", "ingredientId", "food_id", "foodId")
+            )
+        }
+        bound_in_batch.discard("")
         for op in operations:
             if not isinstance(op, dict):
                 continue
@@ -404,20 +416,6 @@ def _dry_run_shopping_list(
                     locked=locked,
                 )
                 continue
-            if action == "set_done":
-                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
-                if op_payload.get("done") is True:
-                    diagnostics.append(
-                        _diagnostic(
-                            severity="error",
-                            code="shopping_completion_requires_inventory_intake",
-                            message="完成采购并入库请改由统一入库草稿处理，不能通过购物清单草稿直接标记买到。",
-                            recovery_hint="请取消勾选此项，或改用统一入库流程更新采购状态和库存。",
-                            target_id=str(op.get("targetId") or op.get("target_id") or "").strip() or None,
-                            operation_id=op_id,
-                        )
-                    )
-                    continue
             target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
             if not target_id:
                 diagnostics.append(
@@ -449,6 +447,24 @@ def _dry_run_shopping_list(
                     )
                 )
                 continue
+            if action == "set_done":
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                if op_payload.get("done") is True and (
+                    item_row.ingredient_id is not None
+                    or item_row.food_id is not None
+                    or target_id in bound_in_batch
+                ):
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code="shopping_completion_requires_inventory_intake",
+                            message="完成采购并入库请改由统一入库草稿处理，不能通过购物清单草稿直接标记买到。",
+                            recovery_hint="请取消勾选此项，或改用统一入库流程更新采购状态和库存。",
+                            target_id=target_id,
+                            operation_id=op_id,
+                        )
+                    )
+                    continue
             expected_rv, rv_error = _parse_optional_row_version(op)
             if rv_error is not None:
                 diagnostics.append(

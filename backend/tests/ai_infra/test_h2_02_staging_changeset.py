@@ -1317,16 +1317,38 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             self.assertEqual(float(updated_shop.quantity), 8.0)
 
     def test_changeset_update_item_rejects_shopping_set_done_true(self) -> None:
-        """Regression for Codex P1: shopping set_done(done=True) cannot bypass intake via changeset.update_item."""
-        from app.models.domain import AIConversation
+        """Regression for Codex P1: catalog-bound shopping set_done(done=True) cannot bypass intake via changeset.update_item."""
+        from app.models.domain import AIConversation, Ingredient
 
         with self.SessionLocal() as db:
+            milk_ing = Ingredient(
+                id="ing-set-done-1",
+                family_id=self.family.id,
+                name="牛奶",
+                category="乳制品",
+                default_unit="盒",
+                default_storage="冷藏",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
             shop_item = ShoppingListItem(
                 id="shop-set-done-1",
                 family_id=self.family.id,
+                ingredient_id=milk_ing.id,
                 title="牛奶",
                 quantity=1,
                 unit="盒",
+                done=False,
+                row_version=1,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            free_item = ShoppingListItem(
+                id="shop-set-done-free-1",
+                family_id=self.family.id,
+                title="保鲜膜",
+                quantity=1,
+                unit="卷",
                 done=False,
                 row_version=1,
                 created_by=self.user.id,
@@ -1353,7 +1375,7 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
                 model="test",
                 created_by=self.user.id,
             )
-            db.add_all([shop_item, conv, run])
+            db.add_all([milk_ing, shop_item, free_item, conv, run])
             db.flush()
             staged = StagingChangesetService.stage_draft_item(
                 db,
@@ -1396,6 +1418,27 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             self.assertTrue(
                 any(d.get("code") == "shopping_completion_requires_inventory_intake" for d in update_res["diagnostics"])
             )
+            free_update_res = StagingChangesetService.update_staged_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                run_id=run.id,
+                item_draft_id=staged["itemDraftId"],
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-done-free-1",
+                            "action": "set_done",
+                            "targetId": "shop-set-done-free-1",
+                            "expectedRowVersion": 1,
+                            "payload": {"done": True},
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(free_update_res["dryRunStatus"], "valid")
 
     def test_crash_recovery_on_staged_draft_does_not_raise_approval_required(self) -> None:
         """Regression for Codex P1: recovering a staged draft must NOT trigger ApprovalRequired."""

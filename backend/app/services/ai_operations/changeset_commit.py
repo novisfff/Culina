@@ -85,6 +85,9 @@ from app.services.ai_operations.recovery import (
     extract_failed_operation_id,
     load_operation_current_value,
 )
+from app.services.ai_operations.draft_specs.common import (
+    validate_shopping_list_set_done_no_flip,
+)
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.result_projection import (
     serialize_ai_operation_result_projection,
@@ -163,6 +166,11 @@ def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
         inv_op_id = ctx.get("inventory_operation_id")
         if isinstance(inv_op_id, str) and inv_op_id:
             op_targets.add(("inventory_operation", inv_op_id))
+        completed_plan_ids = ctx.get("completed_plan_item_ids")
+        if isinstance(completed_plan_ids, list):
+            for pid in completed_plan_ids:
+                if isinstance(pid, str) and pid:
+                    op_targets.add(("food_plan_item", pid))
         if seen_targets & op_targets:
             return True
         seen_targets |= op_targets
@@ -272,6 +280,8 @@ def _validate_changeset_item_approval_value(
                 raw_rv = op.get("expectedRowVersion") if "expectedRowVersion" in op else op.get("expected_row_version")
                 if raw_rv is None or isinstance(raw_rv, bool) or not isinstance(raw_rv, int) or raw_rv < 1:
                     raise ValueError("确认阶段不能移除或非法篡改版本基线")
+        if draft_type == "shopping_list":
+            validate_shopping_list_set_done_no_flip(original, submitted)
         if draft_type in {"ingredient_profile", "food_profile", "recipe"}:
             validate_submitted_attachment_subset(
                 original_media_ids=_extract_all_draft_media_ids(original),
@@ -537,16 +547,31 @@ def _prelock_revert_domain_rows_m1_order(
 
     for op in operations:
         ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+        ctx_mode = ctx.get("mode")
         items = ctx.get("items") if isinstance(ctx.get("items"), list) else []
         for rec in items:
             if not isinstance(rec, dict):
                 continue
             sid = rec.get("shopping_item_id")
-            if isinstance(sid, str) and sid:
+            if isinstance(sid, str) and sid and ctx_mode != "delete":
                 shopping_item_ids.add(sid)
             pid = rec.get("food_plan_item_id")
-            if isinstance(pid, str) and pid:
+            if isinstance(pid, str) and pid and ctx_mode != "delete":
                 food_plan_item_ids.add(pid)
+            for snap in (rec.get("before"), rec.get("after")):
+                if not isinstance(snap, dict):
+                    continue
+                ing_id = snap.get("ingredient_id")
+                if isinstance(ing_id, str) and ing_id:
+                    ingredient_ids.add(ing_id)
+                f_id = snap.get("food_id")
+                if isinstance(f_id, str) and f_id:
+                    food_ids.add(f_id)
+        completed_plan_ids = ctx.get("completed_plan_item_ids")
+        if isinstance(completed_plan_ids, list):
+            for pid in completed_plan_ids:
+                if isinstance(pid, str) and pid:
+                    food_plan_item_ids.add(pid)
         fid = ctx.get("food_id")
         if isinstance(fid, str) and fid:
             food_ids.add(fid)
