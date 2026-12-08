@@ -86,6 +86,48 @@ describe('useAiConversationMutations', () => {
     rendered.unmount();
   });
 
+  it('closes delete confirmation and surfaces feedback when deleting a running conversation returns 409', async () => {
+    const conv1 = makeConversation('conv-1', { last_run_status: 'running' });
+    vi.spyOn(api, 'deleteAiConversation').mockRejectedValueOnce(
+      new ApiError({ status: 409, detail: 'busy', path: '/api/ai/conversations/conv-1', payload: null }),
+    );
+    const onActiveConversationDeleted = vi.fn();
+    const onConversationDeletedCleanup = vi.fn();
+    const onFeedback = vi.fn();
+
+    let hookResult!: ReturnType<typeof useAiConversationMutations>;
+    function Harness() {
+      hookResult = useAiConversationMutations({
+        familyScope: 'fam-1',
+        conversations: [conv1],
+        activeConversationId: 'conv-1',
+        onActiveConversationDeleted,
+        onConversationDeletedCleanup,
+        onClearThinkingTierScope: vi.fn(),
+        onFeedback,
+      });
+      return null;
+    }
+
+    const rendered = await renderWithQuery(<Harness />);
+    await act(async () => {
+      hookResult.requestDeleteConversation(conv1);
+    });
+    expect(hookResult.pendingDeleteConversation?.id).toBe('conv-1');
+
+    await act(async () => {
+      hookResult.confirmDeleteConversation();
+      await waitForAsync(20);
+    });
+
+    expect(hookResult.pendingDeleteConversation).toBeNull();
+    expect(hookResult.updatingConversationId).toBeNull();
+    expect(onActiveConversationDeleted).not.toHaveBeenCalled();
+    expect(onConversationDeletedCleanup).not.toHaveBeenCalled();
+    expect(onFeedback).toHaveBeenCalledWith('会话正在生成回复，请先等待完成或取消当前任务');
+    rendered.unmount();
+  });
+
   it('updates conversation visibility in cache and maps 409 conflicts to user feedback', async () => {
     const conv1 = makeConversation('conv-1', { visibility: 'private' });
     const updated = makeConversation('conv-1', { visibility: 'family' });

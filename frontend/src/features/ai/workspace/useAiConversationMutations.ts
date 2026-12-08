@@ -63,6 +63,14 @@ export function useAiConversationMutations({
       queryClient.removeQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
       setPendingDeleteConversation(null);
     },
+    onError: (error) => {
+      setPendingDeleteConversation(null);
+      latestRef.current.onFeedback(
+        isApiError(error) && error.status === 409
+          ? '会话正在生成回复，请先等待完成或取消当前任务'
+          : error instanceof Error ? error.message : '删除会话失败',
+      );
+    },
     onSettled: () => setDeletingConversationId(null),
   });
 
