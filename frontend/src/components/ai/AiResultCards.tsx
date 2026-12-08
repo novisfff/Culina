@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type {
   AiInventoryCardAction,
   AiInventoryResultItem,
@@ -16,6 +16,10 @@ import {
   useAiOperationRevertWithController,
   type AiOperationRevertController,
 } from '../../features/ai-auto-execution/useAiOperationRevert';
+import {
+  useAiHighImpactRevertConfirm,
+  useAiRevertClock,
+} from '../../features/ai-auto-execution/useAiRevertControls';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { approvalStatusText } from './aiApprovalLabels';
 import { AiMealIdeaProposal } from './AiMealIdeaProposal';
@@ -325,45 +329,13 @@ function OperationResultCardContent({
   useEffect(() => setCurrentCard(card), [card]);
   const projection = operationResultProjection(currentCard);
   const serverNow = projection?.server_now ?? '';
-  const [clock, setClock] = useState(() => ({
-    serverNow,
-    offsetMs: projection ? Date.parse(projection.server_now) - Date.now() : Number.NaN,
-    clientNowMs: Date.now(),
-  }));
-  useEffect(() => {
-    if (!projection) return undefined;
-    const parsedServerNow = Date.parse(projection.server_now);
-    const clientNowMs = Date.now();
-    setClock({
-      serverNow: projection.server_now,
-      offsetMs: Number.isFinite(parsedServerNow) ? parsedServerNow - clientNowMs : Number.NaN,
-      clientNowMs,
-    });
-    const updateClock = () => {
-      setClock((current) => ({ ...current, clientNowMs: Date.now() }));
-    };
-    const minuteTimer = window.setInterval(updateClock, 60_000);
-    const deadlineMs = projection.revertible_until ? Date.parse(projection.revertible_until) : Number.NaN;
-    const effectiveNowMs = clientNowMs + (Number.isFinite(parsedServerNow) ? parsedServerNow - clientNowMs : Number.NaN);
-    const remainingMs = deadlineMs - effectiveNowMs;
-    const finalMinuteDelayMs = remainingMs >= 60_000 ? remainingMs - 60_000 + 1 : Number.NaN;
-    const finalMinuteTimer = Number.isFinite(finalMinuteDelayMs) && finalMinuteDelayMs >= 0
-      ? window.setTimeout(updateClock, finalMinuteDelayMs)
-      : undefined;
-    const deadlineDelayMs = remainingMs + 1;
-    const deadlineTimer = Number.isFinite(deadlineDelayMs) && deadlineDelayMs >= 0
-      ? window.setTimeout(updateClock, deadlineDelayMs)
-      : undefined;
-    return () => {
-      window.clearInterval(minuteTimer);
-      if (finalMinuteTimer !== undefined) window.clearTimeout(finalMinuteTimer);
-      if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
-    };
-  }, [projection?.revertible_until, projection?.server_now]);
-  const parsedCurrentServerNow = Date.parse(serverNow);
-  const effectiveNowMs = clock.serverNow === serverNow
-    ? clock.clientNowMs + clock.offsetMs
-    : parsedCurrentServerNow;
+  const deadlines = useMemo(
+    () => (projection?.revertible_until ? [projection.revertible_until] : []),
+    [projection?.revertible_until],
+  );
+  const effectiveNowMs = useAiRevertClock(serverNow, deadlines, {
+    active: Boolean(projection && projection.revert_availability === 'available'),
+  });
   const viewModel = useMemo(
     () => projection ? operationResultViewModel(projection, effectiveNowMs) : null,
     [effectiveNowMs, projection],
@@ -393,12 +365,7 @@ function OperationResultCardContent({
       onResultCard?.(nextCard);
     },
   });
-  const [confirmingRevert, setConfirmingRevert] = useState(false);
   const revertConfirmNoteId = useId();
-  const confirmGroupRef = useRef<HTMLDivElement | null>(null);
-  const revertTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const revertCancelRef = useRef<HTMLButtonElement | null>(null);
-  const restoreTriggerFocusRef = useRef(false);
   useEffect(() => {
     if (revert.resultCard) setCurrentCard(revert.resultCard);
   }, [revert.resultCard]);
@@ -411,33 +378,19 @@ function OperationResultCardContent({
     && isOnline
     && Boolean(conversationId),
   );
-  useEffect(() => {
-    if (!confirmingRevert) {
-      if (restoreTriggerFocusRef.current) {
-        restoreTriggerFocusRef.current = false;
-        revertTriggerRef.current?.focus();
-      }
-      return undefined;
-    }
-    if (!highImpactRevert || !canConfirmRevert) {
-      setConfirmingRevert(false);
-      return undefined;
-    }
-    // Move focus safely to the non-destructive "取消" button so keyboard Enter
-    // or double-tap on "撤销" never accidentally confirms a high-impact revert.
-    revertCancelRef.current?.focus();
-    const resetTimer = window.setTimeout(() => {
-      if (confirmGroupRef.current?.contains(document.activeElement)) {
-        restoreTriggerFocusRef.current = true;
-      }
-      setConfirmingRevert(false);
-    }, 5_000);
-    return () => window.clearTimeout(resetTimer);
-  }, [confirmingRevert, highImpactRevert, canConfirmRevert, currentCard.id, projection?.operation_id, changesetId]);
-  useEffect(() => {
-    restoreTriggerFocusRef.current = false;
-    setConfirmingRevert(false);
-  }, [currentCard.id, projection?.operation_id, changesetId]);
+  const {
+    confirming: confirmingRevert,
+    confirmGroupRef,
+    triggerBtnRef: revertTriggerRef,
+    cancelBtnRef: revertCancelRef,
+    enterConfirm: enterRevertConfirm,
+    cancelConfirm: cancelRevertConfirm,
+    clearConfirm: clearRevertConfirm,
+  } = useAiHighImpactRevertConfirm({
+    highImpact: highImpactRevert,
+    canConfirm: canConfirmRevert,
+    resetKey: `${currentCard.id}:${projection?.operation_id ?? ''}:${changesetId ?? ''}`,
+  });
   if (!projection || !viewModel) {
     return (
       <article className="ai-result-card ai-query-result-card ai-operation-result-card">
@@ -569,8 +522,7 @@ function OperationResultCardContent({
                   aria-describedby={revertConfirmNoteId}
                   disabled={!showRevert || !conversationId || !isOnline}
                   onClick={() => {
-                    restoreTriggerFocusRef.current = false;
-                    setConfirmingRevert(false);
+                    clearRevertConfirm();
                     if (projection.operation_id && isOnline) revert.mutate(projection.operation_id);
                   }}
                 >
@@ -581,10 +533,7 @@ function OperationResultCardContent({
                   ref={revertCancelRef}
                   className="ghost-button ai-operation-revert-cancel-button"
                   type="button"
-                  onClick={() => {
-                    restoreTriggerFocusRef.current = true;
-                    setConfirmingRevert(false);
-                  }}
+                  onClick={cancelRevertConfirm}
                 >
                   取消
                 </button>
@@ -613,7 +562,7 @@ function OperationResultCardContent({
                   onClick={() => {
                     if (guardedRevertControl) return;
                     if (highImpactRevert) {
-                      if (projection.operation_id && isOnline) setConfirmingRevert(true);
+                      if (projection.operation_id && isOnline) enterRevertConfirm();
                       return;
                     }
                     if (projection.operation_id && isOnline) revert.mutate(projection.operation_id);

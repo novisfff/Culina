@@ -37,13 +37,6 @@ export const INVENTORY_STATUS_LABELS: Record<InventoryStatus, string> = {
   expiring: '临期',
 };
 
-export const AI_MODE_LABELS = {
-  foodQa: '单菜问答',
-  inventoryQa: '库存问答',
-  recommendation: '今日吃什么',
-  recipeDraft: '菜谱草稿',
-} as const;
-
 export function splitTags(value: string): string[] {
   return value
     .split(/[,，、/；;\n]+/)

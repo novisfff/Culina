@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AiConversationSnapshot, AiMessage, AiTimelineEvent } from '../../api/types';
 import {
+  MAX_SEEN_EVENT_IDS,
   applyAiTimelineEvent,
   createAiTimelineState,
   mergeAiTimelineReplay,
@@ -217,5 +218,43 @@ describe('aiTimelineReducer', () => {
     );
     expect(afterTerminal.needsReplay).toBe(false);
     expect(afterTerminal.state.terminalMessageIds.has('assistant-1')).toBe(true);
+  });
+
+  it('bounds seenEventIds during long token streams while preserving monotonic sequence dedup and immutability', () => {
+    const assistant: AiMessage = {
+      ...message('assistant-1', 'assistant', 1),
+      parts: [
+        { id: 'reasoning-1', type: 'reasoning', text: '思路：', status: 'thinking' },
+        { id: 'text-1', type: 'text', text: '' },
+      ],
+    };
+    const initial = createAiTimelineState({ ...snapshot([assistant]), snapshot_sequence: 1 });
+    let state = initial;
+    const totalTokens = MAX_SEEN_EVENT_IDS + 40;
+    for (let i = 0; i < totalTokens; i += 1) {
+      const seq = 2 + i;
+      const result = applyAiTimelineEvent(
+        state,
+        event(seq, 'part.delta', { delta: 'a' }, { part_id: 'text-1' }),
+      );
+      expect(result.needsReplay).toBe(false);
+      state = result.state;
+      expect(state.seenEventIds.size).toBeLessThanOrEqual(MAX_SEEN_EVENT_IDS);
+    }
+
+    expect(state.seenEventIds.size).toBe(MAX_SEEN_EVENT_IDS);
+    expect(state.messagesById['assistant-1']?.parts[1]?.text).toBe('a'.repeat(totalTokens));
+    expect(state.messagesById['assistant-1']?.content).toBe('a'.repeat(totalTokens));
+    // Untouched sibling parts & initial state remain immutable.
+    expect(state.messagesById['assistant-1']?.parts[0]).toBe(initial.messagesById['assistant-1']?.parts[0]);
+    expect(initial.messagesById['assistant-1']?.parts[1]?.text).toBe('');
+
+    // Replaying an evicted early sequence is still ignored in O(1) via sequence <= lastSequence.
+    const staleReplay = applyAiTimelineEvent(
+      state,
+      event(2, 'part.delta', { delta: 'DUP' }, { part_id: 'text-1' }),
+    );
+    expect(staleReplay.needsReplay).toBe(false);
+    expect(staleReplay.state).toBe(state);
   });
 });

@@ -1,97 +1,59 @@
-import { useCallback, useState } from 'react';
-import { api, isApiError } from '../../api/client';
+import { useCallback, useRef, useState } from 'react';
+import { api } from '../../api/client';
 import type { AiChatResponse } from '../../api/types/ai';
-import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
 import { isPendingConversationKey } from './AiConversationHistory';
-import {
-  clearActiveStreamRun,
-  handleInaccessibleStreamError,
-  removeRunController,
-  type StreamMutationContext,
-} from './aiStreamSupport';
+import { runAiTimelineStream, type StreamMutationContext } from './aiStreamSupport';
 import type { HumanInputStreamPayload } from './useAiConversationStreams';
 
 export function useAiHumanInputStream(context: StreamMutationContext) {
+  const contextRef = useRef(context);
+  contextRef.current = context;
   const [submittingRequestIds, setSubmittingRequestIds] = useState<Set<string>>(() => new Set());
+  const submittingRequestIdsRef = useRef<Set<string>>(new Set());
   const [submittingByRequestId, setSubmittingByRequestId] = useState<
     Record<string, { messageId: string; conversationId: string; runId: string | null }>
   >({});
 
   const startHumanInput = useCallback(async (payload: HumanInputStreamPayload): Promise<AiChatResponse | null> => {
-    const controller = new AbortController();
     const conversationKey = payload.message.conversation_id;
     const runId = payload.message.run_id;
     const requestId = payload.request.id;
-    setSubmittingRequestIds((current) => new Set(current).add(requestId));
+    if (submittingRequestIdsRef.current.has(requestId)) {
+      return null;
+    }
+    const nextSubmitting = new Set(submittingRequestIdsRef.current);
+    nextSubmitting.add(requestId);
+    submittingRequestIdsRef.current = nextSubmitting;
+    setSubmittingRequestIds(nextSubmitting);
     setSubmittingByRequestId((current) => ({
       ...current,
       [requestId]: { messageId: payload.message.id, conversationId: conversationKey, runId: runId ?? null },
     }));
-    if (runId) {
-      context.chatAbortByRunIdRef.current = { ...context.chatAbortByRunIdRef.current, [runId]: controller };
-      context.setActiveStreamRunIdsByConversationKey((current) => ({ ...current, [conversationKey]: runId }));
-      context.startThinking(runId);
-    }
-    let sawCanonicalTimelineEvent = false;
-    let sawTerminalEvent = false;
-    let streamedConversationId: string | null = !isPendingConversationKey(conversationKey) ? conversationKey : null;
+
     try {
-      const response = await api.streamAiHumanInputResponse(conversationKey, requestId, payload.response, {
-        signal: controller.signal,
-        onTimelineEvent: (event) => {
-          sawCanonicalTimelineEvent = true;
-          if (event.conversation_id && !isPendingConversationKey(event.conversation_id)) {
-            streamedConversationId = event.conversation_id;
-          }
-          if (event.is_terminal || event.event_type === 'run.terminal') {
-            sawTerminalEvent = true;
-          }
-          context.onTimelineEvent?.(event, conversationKey);
-        },
-      });
-      context.applyChatResponse(response, conversationKey, runId ?? response.run.id);
-      return response;
-    } catch (error) {
-      if (isExpectedAiStreamAbort(error, controller.signal)) {
-        await context.refreshAfterApprovalSettled();
-        throw error;
-      }
-      if (handleInaccessibleStreamError(context, error, conversationKey)) {
-        throw error;
-      }
-      if (sawCanonicalTimelineEvent && streamedConversationId && !isApiError(error)) {
-        if (sawTerminalEvent) {
-          context.completeStreamFromTimeline(streamedConversationId, conversationKey, runId ?? null);
-          return null;
-        }
-        context.handoffStreamToLiveTail(streamedConversationId, conversationKey, runId ?? null);
-        return null;
-      }
-      context.stopThinking(runId);
-      context.markStreamingAssistantStopped(
+      return await runAiTimelineStream(() => contextRef.current, {
         conversationKey,
-        runId ?? null,
-        `AI 处理失败：${context.streamFailureMessage(error)}`,
-      );
-      throw error;
-    } finally {
-      if (runId) {
-        context.stopThinking(runId);
-        removeRunController(context.chatAbortByRunIdRef, runId);
-        clearActiveStreamRun(context.setActiveStreamRunIdsByConversationKey, conversationKey, runId);
-      }
-      setSubmittingRequestIds((current) => {
-        const next = new Set(current);
-        next.delete(requestId);
-        return next;
+        initialConversationId: !isPendingConversationKey(conversationKey) ? conversationKey : null,
+        runId,
+        trackStreamedRunId: false,
+        resolveApplyRunId: (response) => runId ?? response.run.id,
+        startStream: (handlers) => api.streamAiHumanInputResponse(conversationKey, requestId, payload.response, handlers),
+        checkPersistedOperationResult: false,
+        markFailureMode: 'always',
+        preferAbortReason: false,
       });
+    } finally {
+      const updatedSubmitting = new Set(submittingRequestIdsRef.current);
+      updatedSubmitting.delete(requestId);
+      submittingRequestIdsRef.current = updatedSubmitting;
+      setSubmittingRequestIds(updatedSubmitting);
       setSubmittingByRequestId((current) => {
         const next = { ...current };
         delete next[requestId];
         return next;
       });
     }
-  }, [context]);
+  }, []);
 
   return { startHumanInput, submittingRequestIds, submittingByRequestId };
 }

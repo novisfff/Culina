@@ -90,6 +90,7 @@ type AiWorkspaceProps = {
   onNavigate?: (target: AppNavigationTarget) => void;
 };
 const AI_PHONE_VIEWPORT_QUERY = '(max-width: 767px)';
+const EMPTY_STRING_SET = new Set<string>();
 
 type AiPlanFeedbackState = {
   message: string;
@@ -999,7 +1000,7 @@ export function AiWorkspace({
     if (!runId) return;
     stopThinking(runId);
     timelineStore.recordSendFailureMessage(conversationKey, runId, text);
-    void refreshAfterApprovalSettled();
+    void refreshConversationState(conversationKey);
   }
   function hasSuccessfulOperationResultForRun(runId: string | null | undefined) {
     if (!runId) return false;
@@ -1071,10 +1072,10 @@ export function AiWorkspace({
         current && (current.runId === runId || current.conversationId === activeConversationId) ? null : current
       ));
       delete chatAbortByRunIdRef.current[runId];
-      void refreshAfterApprovalSettled();
+      void refreshConversationState(matchedRealConversationId);
     },
     onConflict: () => {
-      void refreshAfterApprovalSettled();
+      void refreshConversationState(activeConversationId);
     },
   });
   const {
@@ -1100,6 +1101,7 @@ export function AiWorkspace({
     markStreamingAssistantStopped,
     hasSuccessfulOperationResultForRun,
     clearInaccessibleConversation,
+    refreshConversationState,
     refreshAfterApprovalSettled,
     isApprovalDecisionSettledPart,
   });
@@ -1215,14 +1217,21 @@ export function AiWorkspace({
       || activeHumanInputRunId
     ),
   );
-  const activeLocalBusyRunIds = new Set(
-    [
+  const activeLocalBusyRunIds = useMemo(() => {
+    const ids = [
       activeStreamRunId,
       isActiveConversationServerRunning ? serverActiveRunId : null,
       activeApprovalRunId,
       activeHumanInputRunId,
-    ].filter((runId): runId is string => Boolean(runId)),
-  );
+    ].filter((runId): runId is string => Boolean(runId));
+    return ids.length === 0 ? EMPTY_STRING_SET : new Set(ids);
+  }, [
+    activeApprovalRunId,
+    activeHumanInputRunId,
+    activeStreamRunId,
+    isActiveConversationServerRunning,
+    serverActiveRunId,
+  ]);
   const activeSubmittingHumanInput = useMemo(() => {
     if (!activeConversationKey) return null;
     for (const [requestId, meta] of Object.entries(submittingHumanInputByRequestId)) {
@@ -1324,11 +1333,11 @@ export function AiWorkspace({
 
   const thinkingMessageIds = useMemo(() => {
     if (!isSubmittingActiveHumanInput || !humanInputMutationMessageId || !humanInputMutationRequestId) {
-      return new Set<string>();
+      return EMPTY_STRING_SET;
     }
     const message = displayedMessages.find((item) => item.id === humanInputMutationMessageId);
     if (!message || hasOutputAfterHumanInputRequest(message, humanInputMutationRequestId)) {
-      return new Set<string>();
+      return EMPTY_STRING_SET;
     }
     return new Set([humanInputMutationMessageId]);
   }, [
@@ -1338,7 +1347,7 @@ export function AiWorkspace({
     isSubmittingActiveHumanInput,
   ]);
   const threadThinkingKeys = useMemo(
-    () => new Set([...thinkingRunIds, ...thinkingMessageIds]),
+    () => (thinkingMessageIds.size === 0 ? thinkingRunIds : new Set([...thinkingRunIds, ...thinkingMessageIds])),
     [thinkingMessageIds, thinkingRunIds],
   );
   const effectiveComposerPauseMessage = isSubmittingActiveHumanInput
@@ -1650,14 +1659,18 @@ export function AiWorkspace({
     }
     await submitComposerMessage();
   }
-  const submitApprovalDecision: AiApprovalDecisionSubmit = async (approval, decision, values, comment) => {
-    if (submittingApprovalIds.has(approval.id)) return;
-    await startApproval({ approval, decision, values, comment });
-  };
-  const submitHumanInputResponse: AiHumanInputResponseSubmit = async (message, request, response) => {
-    if (submittingHumanInputRequestIds.has(request.id)) return;
-    await startHumanInput({ message, request, response });
-  };
+  const submitApprovalDecision = useCallback<AiApprovalDecisionSubmit>(
+    async (approval, decision, values, comment) => {
+      await startApproval({ approval, decision, values, comment });
+    },
+    [startApproval],
+  );
+  const submitHumanInputResponse = useCallback<AiHumanInputResponseSubmit>(
+    async (message, request, response) => {
+      await startHumanInput({ message, request, response });
+    },
+    [startHumanInput],
+  );
   function openRecommendationPlan(item: AiTodayRecommendationItem, card: AiResultCard, messageId: string, partId: string) {
     if (!item.foodId || !createFoodPlanItem) return;
     setPlanFeedback('');
@@ -1740,6 +1753,30 @@ export function AiWorkspace({
       // The shared cancellation controller keeps the stream alive and exposes
       // the backend error through cancellationState.
     }
+  }
+  async function refreshConversationState(conversationId?: string | null) {
+    const targetConversationId =
+      conversationId && !isPendingConversationKey(conversationId)
+        ? conversationId
+        : activeConversationId;
+    const tasks: Array<Promise<unknown>> = [
+      queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations }),
+    ];
+    if (targetConversationId && targetConversationId === activeConversationId) {
+      tasks.push(messagesQuery.refetch());
+    } else if (targetConversationId) {
+      tasks.push(queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(targetConversationId) }));
+    } else if (activeConversationId) {
+      tasks.push(messagesQuery.refetch());
+    }
+    if (targetConversationId) {
+      tasks.push(
+        queryClient.invalidateQueries({
+          queryKey: queryKeys.aiConversationRevertibleOperations(targetConversationId),
+        }),
+      );
+    }
+    await Promise.all(tasks);
   }
   async function refreshAfterApprovalSettled() {
     void invalidateAfterAiApprovalSettled(queryClient, activeConversationId);

@@ -1,15 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { aiChangesetCommitConflictFromError } from '../../api/aiApi';
-import { api, isApiError } from '../../api/client';
-import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
+import { api } from '../../api/client';
 import { isPendingConversationKey } from './AiConversationHistory';
 import { isSuccessfulOperationResultCard } from './aiWorkspaceHelpers';
-import {
-  clearActiveStreamRun,
-  handleInaccessibleStreamError,
-  removeRunController,
-  type StreamMutationContext,
-} from './aiStreamSupport';
+import { runAiTimelineStream, type StreamMutationContext } from './aiStreamSupport';
 import type { ApprovalStreamPayload } from './useAiConversationStreams';
 
 function isSuccessfulApprovalResultPart(part: { type?: unknown; card?: unknown }, approvalId: string) {
@@ -19,7 +13,10 @@ function isSuccessfulApprovalResultPart(part: { type?: unknown; card?: unknown }
   return String(approval ?? '') === approvalId && isSuccessfulOperationResultCard(card as never);
 }
 
-function responseHasSuccessfulApprovalResult(response: { message?: { parts?: Array<{ type?: unknown; card?: unknown }> }; included?: { result_cards?: Array<unknown> } }, approvalId: string) {
+function responseHasSuccessfulApprovalResult(
+  response: { message?: { parts?: Array<{ type?: unknown; card?: unknown }> }; included?: { result_cards?: Array<unknown> } },
+  approvalId: string,
+) {
   if (response.message?.parts?.some((part) => isSuccessfulApprovalResultPart(part, approvalId))) return true;
   return response.included?.result_cards?.some((card) => {
     if (!card || typeof card !== 'object') return false;
@@ -30,22 +27,27 @@ function responseHasSuccessfulApprovalResult(response: { message?: { parts?: Arr
 }
 
 export function useAiApprovalStream(context: StreamMutationContext) {
+  const contextRef = useRef(context);
+  contextRef.current = context;
   const [submittingApprovalIds, setSubmittingApprovalIds] = useState<Set<string>>(() => new Set());
+  const submittingApprovalIdsRef = useRef<Set<string>>(new Set());
 
   const startApproval = useCallback(async (payload: ApprovalStreamPayload) => {
-    const controller = new AbortController();
+    const ctx = contextRef.current;
     const conversationKey = payload.approval.conversation_id;
     const runId = payload.approval.run_id;
     const approvalId = payload.approval.id;
-    if (runId && context.activeStreamRunIdsByConversationKey[conversationKey] === runId) {
+    if (submittingApprovalIdsRef.current.has(approvalId)) {
+      return;
+    }
+    if (runId && ctx.activeStreamRunIdsByConversationKey[conversationKey] === runId) {
       throw new Error('当前确认结果已经在处理中，请稍后查看结果。');
     }
-    setSubmittingApprovalIds((current) => new Set(current).add(approvalId));
-    if (runId) {
-      context.chatAbortByRunIdRef.current = { ...context.chatAbortByRunIdRef.current, [runId]: controller };
-      context.setActiveStreamRunIdsByConversationKey((current) => ({ ...current, [conversationKey]: runId }));
-      context.startThinking(runId);
-    }
+
+    const nextSubmitting = new Set(submittingApprovalIdsRef.current);
+    nextSubmitting.add(approvalId);
+    submittingApprovalIdsRef.current = nextSubmitting;
+    setSubmittingApprovalIds(nextSubmitting);
 
     let settleResult: (() => void) | null = null;
     let rejectResult: ((error: unknown) => void) | null = null;
@@ -64,6 +66,7 @@ export function useAiApprovalStream(context: StreamMutationContext) {
       settled = true;
       rejectResult?.(error);
     };
+
     const decisionPayload = {
       decision: payload.decision,
       draft_version: payload.approval.draft_version ?? 1,
@@ -73,108 +76,52 @@ export function useAiApprovalStream(context: StreamMutationContext) {
     };
 
     let successfulOperationResultReceived = false;
-    let sawCanonicalTimelineEvent = false;
-    let sawTerminalEvent = false;
-    let handedOffToLiveTail = false;
-    let streamedConversationId: string | null = !isPendingConversationKey(conversationKey) ? conversationKey : null;
     try {
-      void api.streamAiApprovalDecision(conversationKey, approvalId, decisionPayload, {
-        signal: controller.signal,
+      void runAiTimelineStream(() => contextRef.current, {
+        conversationKey,
+        initialConversationId: !isPendingConversationKey(conversationKey) ? conversationKey : null,
+        runId,
+        trackStreamedRunId: false,
+        resolveApplyRunId: (response) => runId ?? response.run.id,
+        startStream: (handlers) => api.streamAiApprovalDecision(conversationKey, approvalId, decisionPayload, {
+          ...handlers,
+          onResponse: (response) => {
+            if (responseHasSuccessfulApprovalResult(response, approvalId)) {
+              successfulOperationResultReceived = true;
+            }
+          },
+        }),
         onTimelineEvent: (event) => {
-          sawCanonicalTimelineEvent = true;
-          if (event.conversation_id && !isPendingConversationKey(event.conversation_id)) {
-            streamedConversationId = event.conversation_id;
-          }
-          if (event.is_terminal || event.event_type === 'run.terminal') {
-            sawTerminalEvent = true;
-          }
-          context.onTimelineEvent?.(event, conversationKey);
           const part = event.payload?.part;
           if (part && typeof part === 'object' && !Array.isArray(part)) {
             if (isSuccessfulApprovalResultPart(part as { type?: unknown; card?: unknown }, approvalId)) {
               successfulOperationResultReceived = true;
             }
-            if (context.isApprovalDecisionSettledPart(part as never, approvalId)) settle();
+            if (contextRef.current.isApprovalDecisionSettledPart(part as never, approvalId)) {
+              settle();
+            }
           }
         },
-        onResponse: (response) => {
-          if (responseHasSuccessfulApprovalResult(response, approvalId)) successfulOperationResultReceived = true;
-        },
-      }).then((response) => {
-        context.applyChatResponse(response, conversationKey, runId ?? response.run.id);
+        shouldPropagateErrorDirectly: (error) => aiChangesetCommitConflictFromError(error) !== null,
+        checkPersistedOperationResult: true,
+        hasLocalPersistedOperationResult: () => successfulOperationResultReceived,
+        resolveOnPersistedOperationResult: true,
+        markFailureMode: 'always',
+        preferAbortReason: false,
+        useBroadRefreshOnUncertainError: payload.decision === 'approved',
+      }).then(() => {
         settle();
-      }).catch(async (error) => {
-        if (isExpectedAiStreamAbort(error, controller.signal)) {
-          try {
-            await context.refreshAfterApprovalSettled();
-          } catch {
-            // Refresh is best effort after the stream has ended.
-          }
-          if (successfulOperationResultReceived || context.hasSuccessfulOperationResultForRun(runId)) settle();
-          else reject(error);
-          return;
-        }
-        if (aiChangesetCommitConflictFromError(error) !== null) {
-          context.stopThinking(runId);
-          reject(error);
-          return;
-        }
-        if (sawCanonicalTimelineEvent && streamedConversationId && !isApiError(error)) {
-          if (sawTerminalEvent) {
-            context.completeStreamFromTimeline(streamedConversationId, conversationKey, runId ?? null);
-            settle();
-            return;
-          }
-          handedOffToLiveTail = true;
-          context.handoffStreamToLiveTail(streamedConversationId, conversationKey, runId ?? null);
-          settle();
-          return;
-        }
-        let operationResultPersisted = successfulOperationResultReceived || context.hasSuccessfulOperationResultForRun(runId);
-        if (!operationResultPersisted) {
-          try {
-            await context.refreshAfterApprovalSettled();
-            operationResultPersisted = context.hasSuccessfulOperationResultForRun(runId);
-          } catch {
-            // Retain the original stream error when refresh fails.
-          }
-        }
-        const inaccessibleConversation = operationResultPersisted
-          ? false
-          : handleInaccessibleStreamError(context, error, conversationKey);
-        if (!inaccessibleConversation && !operationResultPersisted) {
-          context.stopThinking(runId);
-          context.markStreamingAssistantStopped(
-            conversationKey,
-            runId ?? null,
-            `AI 处理失败：${context.streamFailureMessage(error)}`,
-          );
-        }
-        void context.refreshAfterApprovalSettled();
-        if (operationResultPersisted) settle();
-        else reject(error);
-      }).finally(() => {
-        if (runId) {
-          context.stopThinking(runId);
-          removeRunController(context.chatAbortByRunIdRef, runId);
-          clearActiveStreamRun(context.setActiveStreamRunIdsByConversationKey, conversationKey, runId);
-        }
-        if (!handedOffToLiveTail) {
-          void context.refreshAfterApprovalSettled();
-        }
+      }).catch((error) => {
+        reject(error);
       });
       await decisionResultVisible;
     } finally {
-      setSubmittingApprovalIds((current) => {
-        const next = new Set(current);
-        next.delete(approvalId);
-        return next;
-      });
-      if (!handedOffToLiveTail) {
-        void context.refreshAfterApprovalSettled();
-      }
+      const updatedSubmitting = new Set(submittingApprovalIdsRef.current);
+      updatedSubmitting.delete(approvalId);
+      submittingApprovalIdsRef.current = updatedSubmitting;
+      setSubmittingApprovalIds(updatedSubmitting);
     }
-  }, [context]);
+  }, []);
 
   return { startApproval, submittingApprovalIds };
 }

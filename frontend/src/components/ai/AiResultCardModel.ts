@@ -1,4 +1,4 @@
-import { isAiCacheScope } from '../../api/aiCacheScopes';
+import { isAiOperationResultProjection } from '../../api/aiOperationProjection';
 import type {
   AiOperationResultEntity,
   AiOperationResultProjection,
@@ -59,26 +59,6 @@ export function operationResultEntities(card: AiResultCard): AiOperationResultEn
   return Array.isArray(card.data.entities) ? card.data.entities : [];
 }
 
-const RESULT_STATUSES = new Set<AiOperationResultProjection['result_status']>(['completed', 'no_change', 'failed', 'reverted']);
-const EXECUTION_MODES = new Set<AiOperationResultProjection['execution_mode']>(['manual_approval', 'policy_auto', 'policy_no_change']);
-const OPERATION_STATUSES = new Set<NonNullable<AiOperationResultProjection['operation_status']>>(['pending', 'completed', 'failed', 'reverted']);
-const REVERT_AVAILABILITIES = new Set<AiOperationResultProjection['revert_availability']>(['available', 'expired', 'unsupported', 'blocked', 'reverted']);
-
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === 'string';
-}
-
-function isOperationResultEntity(value: unknown): value is AiOperationResultEntity {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const entity = value as Record<string, unknown>;
-  return typeof entity.id === 'string'
-    && typeof entity.label === 'string'
-    && (entity.entityType === undefined || isNullableString(entity.entityType))
-    && (entity.operation === undefined || isNullableString(entity.operation))
-    && (entity.operationLabel === undefined || isNullableString(entity.operationLabel))
-    && (entity.updatedAt === undefined || isNullableString(entity.updatedAt));
-}
-
 function parsedFiniteTime(value: string | null) {
   if (!value) return null;
   const parsed = Date.parse(value);
@@ -87,24 +67,8 @@ function parsedFiniteTime(value: string | null) {
 
 export function operationResultProjection(card: AiResultCard): AiOperationResultProjection | null {
   if (card.type !== 'operation_result') return null;
-  const data = card.data;
-  if (
-    typeof data.draft_id !== 'string'
-    || !isNullableString(data.operation_id)
-    || !RESULT_STATUSES.has(data.result_status as AiOperationResultProjection['result_status'])
-    || !EXECUTION_MODES.has(data.execution_mode as AiOperationResultProjection['execution_mode'])
-    || !(data.operation_status === null || OPERATION_STATUSES.has(data.operation_status as NonNullable<AiOperationResultProjection['operation_status']>))
-    || typeof data.execution_explanation !== 'string'
-    || !REVERT_AVAILABILITIES.has(data.revert_availability as AiOperationResultProjection['revert_availability'])
-    || !isNullableString(data.revertible_until)
-    || !isNullableString(data.revert_blocked_code)
-    || typeof data.server_now !== 'string'
-    || !Array.isArray(data.entities)
-    || !data.entities.every(isOperationResultEntity)
-    || !Array.isArray(data.cache_scopes)
-    || !data.cache_scopes.every(isAiCacheScope)
-  ) return null;
-  const projection = data as unknown as AiOperationResultProjection;
+  if (!isAiOperationResultProjection(card.data)) return null;
+  const projection = card.data;
   if (projection.revert_availability === 'available') {
     const serverNowMs = parsedFiniteTime(projection.server_now);
     const deadlineMs = parsedFiniteTime(projection.revertible_until);
