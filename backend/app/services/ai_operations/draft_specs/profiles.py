@@ -37,16 +37,23 @@ def _profile_media_ids(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return []
     collected: list[str] = []
+    if isinstance(payload.get("media_ids"), list):
+        collected.extend(str(media_id) for media_id in payload["media_ids"] if media_id is not None)
     nested = payload.get("payload")
     if isinstance(nested, dict) and isinstance(nested.get("media_ids"), list):
         collected.extend(str(media_id) for media_id in nested["media_ids"] if media_id is not None)
-    if isinstance(payload.get("operations"), list):
-        for operation in payload["operations"]:
-            if not isinstance(operation, dict):
-                continue
-            op_payload = operation.get("payload")
-            if isinstance(op_payload, dict) and isinstance(op_payload.get("media_ids"), list):
-                collected.extend(str(media_id) for media_id in op_payload["media_ids"] if media_id is not None)
+    return collected
+
+
+def _extract_single_operation_media_ids(operation: Any) -> list[str]:
+    if not isinstance(operation, dict):
+        return []
+    collected: list[str] = []
+    if isinstance(operation.get("media_ids"), list):
+        collected.extend(str(media_id) for media_id in operation["media_ids"] if media_id is not None)
+    op_payload = operation.get("payload")
+    if isinstance(op_payload, dict) and isinstance(op_payload.get("media_ids"), list):
+        collected.extend(str(media_id) for media_id in op_payload["media_ids"] if media_id is not None)
     return collected
 
 
@@ -55,6 +62,53 @@ def _validate_profile_attachment_value(original: Any, submitted: Any) -> None:
         original_media_ids=_profile_media_ids(original),
         submitted_media_ids=_profile_media_ids(submitted),
     )
+
+
+def validate_ingredient_profile_operation_attachments(original: Any, submitted: Any) -> None:
+    """Validate per-operation attachment subsets and reject cross-operation media reuse."""
+    if (
+        not isinstance(original, dict)
+        or not isinstance(original.get("operations"), list)
+        or not isinstance(submitted, dict)
+        or not isinstance(submitted.get("operations"), list)
+    ):
+        raise ValueError("食材档案草稿格式不正确")
+    # Reject any smuggled top-level media_ids outside operations[].
+    top_level_submitted_media = _profile_media_ids(submitted)
+    if top_level_submitted_media:
+        validate_submitted_attachment_subset(
+            original_media_ids=[],
+            submitted_media_ids=top_level_submitted_media,
+        )
+
+    def _op_match_key(operation: Any) -> tuple[str, str, str]:
+        if not isinstance(operation, dict):
+            return ("", "", "")
+        return (
+            str(operation.get("operationId") or ""),
+            str(operation.get("action") or ""),
+            str(operation.get("targetId") or ""),
+        )
+
+    orig_media_queues: dict[tuple[str, str, str], list[list[str]]] = {}
+    for orig_op in original["operations"]:
+        key = _op_match_key(orig_op)
+        orig_media_queues.setdefault(key, []).append(_extract_single_operation_media_ids(orig_op))
+
+    seen_submitted_media_ids: set[str] = set()
+    for sub_op in submitted["operations"]:
+        key = _op_match_key(sub_op)
+        queue = orig_media_queues.get(key)
+        orig_op_media = queue.pop(0) if queue else []
+        sub_op_media = _extract_single_operation_media_ids(sub_op)
+        validate_submitted_attachment_subset(
+            original_media_ids=orig_op_media,
+            submitted_media_ids=sub_op_media,
+        )
+        normalized_op_media = {media_id.strip() for media_id in sub_op_media if media_id.strip()}
+        if normalized_op_media & seen_submitted_media_ids:
+            raise ValueError("同一附件不能同时绑定到多个食材档案")
+        seen_submitted_media_ids.update(normalized_op_media)
 
 
 def _validate_food_profile_approval_value(original: Any, submitted: Any) -> None:
@@ -130,7 +184,7 @@ def _validate_ingredient_profile_approval_value(original: Any, submitted: Any) -
         raise ValueError("食材档案草稿仅支持 ingredient_profile_operation.v1，请提供非空 operations 列表")
     _validate_ingredient_profile_value(original, submitted)
     validate_ingredient_transition_boundaries(original, submitted)
-    _validate_profile_attachment_value(original, submitted)
+    validate_ingredient_profile_operation_attachments(original, submitted)
 
 
 def _approval_config_for_ingredient_profile(payload: dict[str, Any]) -> dict[str, str]:

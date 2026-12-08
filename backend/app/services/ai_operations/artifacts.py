@@ -19,10 +19,18 @@ def build_operation_result_entities(
         approval_type=approval_type,
         draft_payload=draft_payload,
     )
+    draft_operations = draft_payload.get("operations") if isinstance(draft_payload.get("operations"), list) else None
+    per_index_actions: list[str] | None = None
+    if draft_operations is not None and len(draft_operations) == len(business_artifacts):
+        per_index_actions = [
+            str(op.get("action") or "").strip() if isinstance(op, dict) else ""
+            for op in draft_operations
+        ]
     entities: list[dict[str, Any]] = []
-    for artifact in business_artifacts:
+    for index, artifact in enumerate(business_artifacts):
         payload = artifact.get("payload") if isinstance(artifact.get("payload"), dict) else {}
-        action = str(payload.get("_operation") or default_action or "")
+        indexed_action = per_index_actions[index] if per_index_actions is not None else ""
+        action = str(payload.get("_operation") or indexed_action or default_action or "")
         entities.append(
             {
                 "id": str(artifact.get("entityId") or artifact.get("id") or create_id("result_entity")),

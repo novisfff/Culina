@@ -73,10 +73,12 @@ from app.services.ai_contracts.status import (
     DRAFT_PENDING_CONFIRMATION,
     normalize_draft_status,
 )
+from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.ai_timeline import AITimelineService
 from app.services.serializers import (
     serialize_ai_approval_request,
     serialize_food_plan_item,
+    serialize_ingredient,
     serialize_shopping_item,
 )
 
@@ -158,6 +160,135 @@ def _shopping_item_current_value(item_row: ShoppingListItem) -> dict[str, Any]:
         "row_version": int(item_row.row_version),
         "payload": serialized,
     }
+
+
+def _ingredient_profile_current_value(
+    db: Session,
+    *,
+    family_id: str,
+    ingredient_row: Ingredient,
+) -> dict[str, Any]:
+    media_map = build_media_map(
+        get_media_assets_for_entities(
+            db,
+            family_id=family_id,
+            entity_type="ingredient",
+            entity_ids=[ingredient_row.id],
+        )
+    )
+    serialized = serialize_ingredient(ingredient_row, media_map)
+    return {
+        "id": ingredient_row.id,
+        "label": str(serialized.get("name") or "当前食材"),
+        "summary": " · ".join(
+            [part for part in (str(serialized.get("category") or ""), str(serialized.get("default_unit") or "")) if part]
+        ),
+        "row_version": int(ingredient_row.row_version),
+        "payload": serialized,
+    }
+
+
+def _dry_run_ingredient_profile(
+    db: Session,
+    *,
+    family_id: str,
+    payload: dict[str, Any],
+    locked: bool,
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    operations = payload.get("operations")
+    if not isinstance(operations, list):
+        return diagnostics
+    for op in operations:
+        if not isinstance(op, dict):
+            continue
+        action = str(op.get("action") or "").strip()
+        op_id = str(op.get("operationId") or "").strip() or None
+        if action not in {"update", "transition_tracking_mode"}:
+            continue
+        target_id = str(op.get("targetId") or op.get("target_id") or "").strip()
+        if not target_id:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="missing_target_id",
+                    message="食材档案修改项缺少目标食材 ID。",
+                    recovery_hint="请重新生成草稿或取消勾选此项。",
+                    operation_id=op_id,
+                )
+            )
+            continue
+        if is_ref_token(target_id):
+            continue
+        stmt = select(Ingredient).where(
+            Ingredient.family_id == family_id,
+            Ingredient.id == target_id,
+        )
+        if locked:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        ingredient_row = db.scalar(stmt)
+        if ingredient_row is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="target_not_found",
+                    message="目标食材已不存在或已被删除。",
+                    recovery_hint="请取消勾选此项后再提交。",
+                    target_id=target_id,
+                    operation_id=op_id,
+                )
+            )
+            continue
+        if ingredient_row.archived_at is not None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="ingredient_archived",
+                    message=f"食材「{ingredient_row.name}」已归档，请先恢复后再编辑。",
+                    recovery_hint="请先恢复该食材或取消勾选此项后再提交。",
+                    target_id=target_id,
+                    operation_id=op_id,
+                    current_row_version=int(ingredient_row.row_version),
+                    current_value=_ingredient_profile_current_value(
+                        db, family_id=family_id, ingredient_row=ingredient_row
+                    ),
+                )
+            )
+            continue
+        expected_rv, rv_error = _parse_optional_row_version(op)
+        if rv_error is not None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="invalid_row_version",
+                    message=rv_error,
+                    recovery_hint="请刷新最新状态或取消勾选此项。",
+                    target_id=target_id,
+                    operation_id=op_id,
+                    current_row_version=int(ingredient_row.row_version),
+                    current_value=_ingredient_profile_current_value(
+                        db, family_id=family_id, ingredient_row=ingredient_row
+                    ),
+                )
+            )
+            continue
+        if expected_rv is not None and int(ingredient_row.row_version) != expected_rv:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="stale_row_version",
+                    message=f"食材「{ingredient_row.name}」已被其他成员更新，版本号已变化。",
+                    recovery_hint="可点击「应用最新状态」同步版本号，或取消勾选此项后重试。",
+                    target_id=target_id,
+                    operation_id=op_id,
+                    expected_row_version=expected_rv,
+                    current_row_version=int(ingredient_row.row_version),
+                    current_value=_ingredient_profile_current_value(
+                        db, family_id=family_id, ingredient_row=ingredient_row
+                    ),
+                )
+            )
+    return diagnostics
 
 
 def _parse_optional_row_version(mapping: dict[str, Any]) -> tuple[int | None, str | None]:
@@ -802,6 +933,10 @@ def run_draft_dry_run(
             diagnostics.extend(_dry_run_meal_plan(db, family_id=family_id, payload=normalized_copy, locked=locked))
         elif draft_type == "shopping_list":
             diagnostics.extend(_dry_run_shopping_list(db, family_id=family_id, payload=normalized_copy, locked=locked))
+        elif draft_type == "ingredient_profile":
+            diagnostics.extend(
+                _dry_run_ingredient_profile(db, family_id=family_id, payload=normalized_copy, locked=locked)
+            )
         if any(item.get("severity") == "error" for item in diagnostics):
             status = "error"
         elif any(item.get("severity") == "warning" for item in diagnostics):
@@ -840,6 +975,8 @@ def run_draft_dry_run(
         diagnostics = _dry_run_meal_plan(db, family_id=family_id, payload=normalized, locked=locked)
     elif draft_type == "shopping_list":
         diagnostics = _dry_run_shopping_list(db, family_id=family_id, payload=normalized, locked=locked)
+    elif draft_type == "ingredient_profile":
+        diagnostics = _dry_run_ingredient_profile(db, family_id=family_id, payload=normalized, locked=locked)
 
     if any(item.get("severity") == "error" for item in diagnostics):
         status = "error"

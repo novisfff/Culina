@@ -77,6 +77,7 @@ DEFAULT_OPERATION_LABELS: dict[str, str] = {
     "inventory_operation": "库存处理",
     "inventory_intake": "统一入库",
     "stock_only": "入库",
+    "transition_tracking_mode": "切换管理方式",
 }
 
 APPROVAL_TYPE_DEFAULT_ACTION_SUFFIXES: tuple[tuple[str, str], ...] = (
@@ -86,6 +87,7 @@ APPROVAL_TYPE_DEFAULT_ACTION_SUFFIXES: tuple[tuple[str, str], ...] = (
     (".favorite", "set_favorite"),
     (".rate_food", "rate_food"),
     (".cook", "cook"),
+    (".transition_tracking_mode", "transition_tracking_mode"),
 )
 
 
@@ -213,8 +215,18 @@ class DraftOperationRegistry:
         registry_default = self.default_action(draft_type)
         if registry_default:
             return registry_default
+        operations = draft_payload.get("operations")
+        if isinstance(operations, list) and operations:
+            unique_actions = {
+                str(op.get("action") or "").strip()
+                for op in operations
+                if isinstance(op, dict) and str(op.get("action") or "").strip()
+            }
+            if len(unique_actions) == 1:
+                return next(iter(unique_actions))
+        normalized_approval_type = approval_type[:-6] if approval_type.endswith(".retry") else approval_type
         for suffix, default_action in APPROVAL_TYPE_DEFAULT_ACTION_SUFFIXES:
-            if approval_type.endswith(suffix):
+            if normalized_approval_type.endswith(suffix):
                 return default_action
         return ""
 

@@ -1855,8 +1855,10 @@ def normalize_ingredient_profile_draft(
         raise ValueError("切换数量记录方式仅支持单条食材操作，不能与其他操作合并")
 
     normalized_operations: list[dict[str, Any]] = []
+    seen_operation_ids: set[str] = set()
     seen_create_names: set[str] = set()
     seen_update_targets: set[str] = set()
+    seen_media_ids: set[str] = set()
     for operation in operations:
         if not isinstance(operation, dict):
             raise ValueError("食材档案操作项格式不正确")
@@ -1866,6 +1868,10 @@ def normalize_ingredient_profile_draft(
             operation=operation,
             phase=phase,
         )
+        op_id = str(normalized_op.get("operationId") or "").strip()
+        if op_id in seen_operation_ids:
+            raise ValueError("同一份食材档案草稿中不能包含重复的操作标识")
+        seen_operation_ids.add(op_id)
         if normalized_op["action"] == "create":
             normalized_name = str(normalized_op["payload"].get("name") or "").strip().casefold()
             if normalized_name in seen_create_names:
@@ -1876,6 +1882,16 @@ def normalize_ingredient_profile_draft(
             if target_id in seen_update_targets:
                 raise ValueError("同一份食材档案草稿中不能重复修改同一食材")
             seen_update_targets.add(target_id)
+        op_payload = normalized_op.get("payload")
+        if isinstance(op_payload, dict) and isinstance(op_payload.get("media_ids"), list):
+            op_media_ids = {
+                str(media_id).strip()
+                for media_id in op_payload["media_ids"]
+                if media_id is not None and str(media_id).strip()
+            }
+            if op_media_ids & seen_media_ids:
+                raise ValueError("同一附件不能同时绑定到多个食材档案")
+            seen_media_ids.update(op_media_ids)
         normalized_operations.append(normalized_op)
     return {
         "draftType": "ingredient_profile",

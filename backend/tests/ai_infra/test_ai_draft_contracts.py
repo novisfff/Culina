@@ -1145,6 +1145,322 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         self.assertNotIn("action", body["draft"])
         self.assertNotIn("payload", body["draft"])
 
+    def test_pr5b_r1_multi_op_ingredient_hardening(self) -> None:
+        from app.models.domain import AITaskDraft
+        from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
+        from app.services.ai_operations.artifacts import build_operation_result_entities
+        from app.services.ai_operations.changeset_commit import (
+            _build_runtime_conflict_entry,
+            _validate_changeset_item_approval_value,
+        )
+        from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
+        from app.services.ai_operations.registry import draft_operation_registry
+        from app.services.ai_operations.staging_changeset import run_draft_dry_run
+        from app.services.inventory_operation_locking import lock_inventory_targets as real_lock_targets
+
+        # 1. Per-op media_ids subset validation & cross-op duplicate rejection (standalone + changeset + normalize).
+        orig_multi = {
+            "draftType": "ingredient_profile",
+            "schemaVersion": "ingredient_profile_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-upd-a",
+                    "action": "update",
+                    "targetId": "ingredient-tomato",
+                    "expectedRowVersion": 1,
+                    "payload": {
+                        "name": "番茄",
+                        "category": "蔬菜",
+                        "default_unit": "个",
+                        "default_storage": "冷藏",
+                        "default_expiry_mode": "none",
+                        "media_ids": ["media-a"],
+                    },
+                },
+                {
+                    "operationId": "op-create-b",
+                    "action": "create",
+                    "payload": {
+                        "name": "香菜",
+                        "category": "蔬菜",
+                        "default_unit": "把",
+                        "default_storage": "冷藏",
+                        "default_expiry_mode": "none",
+                        "media_ids": [],
+                    },
+                },
+            ],
+        }
+        # Moving media-a from op-1 to op-2 must be rejected in BOTH standalone and changeset validation.
+        stolen_media = {
+            **orig_multi,
+            "operations": [
+                {**orig_multi["operations"][0], "payload": {**orig_multi["operations"][0]["payload"], "media_ids": []}},
+                {**orig_multi["operations"][1], "payload": {**orig_multi["operations"][1]["payload"], "media_ids": ["media-a"]}},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "invalid_current_attachment"):
+            draft_operation_registry.validate_approval_value("ingredient_profile", orig_multi, stolen_media)
+        with self.assertRaisesRegex(ValueError, "invalid_current_attachment"):
+            _validate_changeset_item_approval_value("ingredient_profile", orig_multi, stolen_media)
+
+        # Duplicate media_id across two operations in the same draft must be rejected on normalize & approval.
+        orig_both_allowed = {
+            **orig_multi,
+            "operations": [
+                orig_multi["operations"][0],
+                {**orig_multi["operations"][1], "payload": {**orig_multi["operations"][1]["payload"], "media_ids": ["media-a"]}},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "同一附件不能同时绑定"):
+            draft_operation_registry.validate_approval_value("ingredient_profile", orig_both_allowed, orig_both_allowed)
+        with self.assertRaisesRegex(ValueError, "同一附件不能同时绑定"):
+            _validate_changeset_item_approval_value("ingredient_profile", orig_both_allowed, orig_both_allowed)
+        with self.SessionLocal() as db:
+            with self.assertRaisesRegex(ValueError, "同一附件不能同时绑定"):
+                normalize_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "action": "create",
+                                "payload": {
+                                    "name": "香葱A",
+                                    "category": "蔬菜",
+                                    "default_unit": "把",
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                    "media_ids": ["media-shared"],
+                                },
+                            },
+                            {
+                                "action": "create",
+                                "payload": {
+                                    "name": "香葱B",
+                                    "category": "蔬菜",
+                                    "default_unit": "把",
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                    "media_ids": ["media-shared"],
+                                },
+                            },
+                        ],
+                    },
+                )
+        # Dropping media-a from op-1 cleanly stays valid.
+        dropped_media = {
+            **orig_multi,
+            "operations": [
+                {**orig_multi["operations"][0], "payload": {**orig_multi["operations"][0]["payload"], "media_ids": []}},
+                orig_multi["operations"][1],
+            ],
+        }
+        draft_operation_registry.validate_approval_value("ingredient_profile", orig_multi, dropped_media)
+        _validate_changeset_item_approval_value("ingredient_profile", orig_multi, dropped_media)
+
+        # 2. Multi-update execute_ingredient_profile_draft pre-locks all update target IDs before mutating.
+        with self.SessionLocal() as db:
+            ing_a = Ingredient(
+                id="ingredient-lock-a",
+                family_id=self.family.id,
+                name="测试食材A",
+                category="蔬菜",
+                default_unit="克",
+                default_storage="冷藏",
+                default_expiry_mode="none",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            ing_z = Ingredient(
+                id="ingredient-lock-z",
+                family_id=self.family.id,
+                name="测试食材Z",
+                category="蔬菜",
+                default_unit="克",
+                default_storage="冷藏",
+                default_expiry_mode="none",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([ing_a, ing_z])
+            db.commit()
+
+            lock_calls: list[list[str]] = []
+
+            def _spy_lock(session, *, family_id, ingredient_ids=(), **kwargs):
+                lock_calls.append(list(ingredient_ids))
+                return real_lock_targets(session, family_id=family_id, ingredient_ids=ingredient_ids, **kwargs)
+
+            reverse_update_payload = normalize_ingredient_profile_draft(
+                db,
+                family_id=self.family.id,
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-z",
+                            "action": "update",
+                            "targetId": ing_z.id,
+                            "expectedRowVersion": int(ing_z.row_version),
+                            "payload": {
+                                "name": "测试食材Z",
+                                "category": "蔬菜",
+                                "default_unit": "克",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                                "notes": "改Z",
+                            },
+                        },
+                        {
+                            "operationId": "op-a",
+                            "action": "update",
+                            "targetId": ing_a.id,
+                            "expectedRowVersion": int(ing_a.row_version),
+                            "payload": {
+                                "name": "测试食材A",
+                                "category": "蔬菜",
+                                "default_unit": "克",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                                "notes": "改A",
+                            },
+                        },
+                    ],
+                },
+            )
+            with patch("app.services.ai_operations.ingredients.lock_inventory_targets", side_effect=_spy_lock):
+                updated = execute_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload=reverse_update_payload,
+                )
+            self.assertIsInstance(updated, list)
+            self.assertGreaterEqual(len(lock_calls), 1)
+            self.assertEqual(set(lock_calls[0]), {ing_a.id, ing_z.id})
+
+            # 4. Changeset locked Dry-Run & runtime conflict fallback pinpoint stale op-2 (not op-1).
+            db.commit()
+            db.refresh(ing_a)
+            db.refresh(ing_z)
+            fresh_a_rv = int(ing_a.row_version)
+            stale_z_rv = int(ing_z.row_version)
+            ing_z.notes = "外部成员抢先修改"
+            ing_z.row_version = stale_z_rv + 1
+            db.commit()
+            db.refresh(ing_z)
+
+            stale_multi_payload = {
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-fresh-a",
+                        "action": "update",
+                        "targetId": ing_a.id,
+                        "expectedRowVersion": fresh_a_rv,
+                        "payload": {
+                            "name": "测试食材A",
+                            "category": "蔬菜",
+                            "default_unit": "克",
+                            "default_storage": "冷藏",
+                            "default_expiry_mode": "none",
+                        },
+                    },
+                    {
+                        "operationId": "op-stale-z",
+                        "action": "update",
+                        "targetId": ing_z.id,
+                        "expectedRowVersion": stale_z_rv,
+                        "payload": {
+                            "name": "测试食材Z",
+                            "category": "蔬菜",
+                            "default_unit": "克",
+                            "default_storage": "冷藏",
+                            "default_expiry_mode": "none",
+                        },
+                    },
+                ],
+            }
+            dry_run = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-dry-run-ing",
+                draft_type="ingredient_profile",
+                payload=stale_multi_payload,
+                phase="approval",
+                locked=True,
+            )
+            self.assertEqual(dry_run.status, "error")
+            stale_diags = [d for d in dry_run.diagnostics if d.get("code") == "stale_row_version"]
+            self.assertEqual(len(stale_diags), 1)
+            self.assertEqual(stale_diags[0]["operationId"], "op-stale-z")
+            self.assertEqual(stale_diags[0]["targetId"], ing_z.id)
+            self.assertEqual(stale_diags[0]["expectedRowVersion"], stale_z_rv)
+            self.assertEqual(stale_diags[0]["currentRowVersion"], int(ing_z.row_version))
+
+            fake_draft = AITaskDraft(
+                id="draft-conflict-test",
+                family_id=self.family.id,
+                conversation_id="conv-dry-run-ing",
+                draft_type="ingredient_profile",
+                changeset_seq=1,
+            )
+            runtime_conflict = _build_runtime_conflict_entry(
+                db,
+                family_id=self.family.id,
+                draft=fake_draft,
+                payload=stale_multi_payload,
+                error_code="draft_commit_domain_conflict",
+                error_message="目标状态已变化，请刷新最新状态后重试",
+            )
+            self.assertEqual(runtime_conflict["operationId"], "op-stale-z")
+            self.assertEqual(runtime_conflict["targetId"], ing_z.id)
+            self.assertEqual(runtime_conflict["expectedRowVersion"], stale_z_rv)
+            self.assertEqual(runtime_conflict["currentRowVersion"], int(ing_z.row_version))
+
+        # 3. Result entity labels for transition_tracking_mode, .retry, and mixed [create, update].
+        transition_entities = build_operation_result_entities(
+            draft_type="ingredient_profile",
+            approval_type="ingredient.transition_tracking_mode.retry",
+            draft_payload={
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [{"operationId": "op-tr", "action": "transition_tracking_mode", "targetId": "ingredient-tomato"}],
+            },
+            business_artifacts=[
+                {"entityId": "ingredient-tomato", "summary": "番茄", "businessEntityType": "Ingredient", "payload": {"id": "ingredient-tomato", "name": "番茄"}}
+            ],
+        )
+        self.assertEqual(transition_entities[0]["operation"], "transition_tracking_mode")
+        self.assertEqual(transition_entities[0]["operationLabel"], "切换管理方式")
+
+        mixed_entities = build_operation_result_entities(
+            draft_type="ingredient_profile",
+            approval_type="ingredient.create",
+            draft_payload={
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {"operationId": "op-1", "action": "create", "payload": {"name": "香葱"}},
+                    {"operationId": "op-2", "action": "update", "targetId": "ingredient-tomato", "payload": {"name": "番茄"}},
+                ],
+            },
+            business_artifacts=[
+                {"entityId": "ing-new", "summary": "香葱", "businessEntityType": "Ingredient", "payload": {"id": "ing-new", "name": "香葱"}},
+                {"entityId": "ingredient-tomato", "summary": "番茄", "businessEntityType": "Ingredient", "payload": {"id": "ingredient-tomato", "name": "番茄"}},
+            ],
+        )
+        self.assertEqual(mixed_entities[0]["operation"], "create")
+        self.assertEqual(mixed_entities[0]["operationLabel"], "新增")
+        self.assertEqual(mixed_entities[1]["operation"], "update")
+        self.assertEqual(mixed_entities[1]["operationLabel"], "更新")
+
 
 if __name__ == "__main__":
     unittest.main()

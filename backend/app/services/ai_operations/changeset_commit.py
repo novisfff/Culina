@@ -91,6 +91,7 @@ from app.services.ai_operations.draft_specs.common import (
     validate_shopping_list_set_done_no_flip,
 )
 from app.services.ai_operations.draft_specs.profiles import (
+    validate_ingredient_profile_operation_attachments,
     validate_ingredient_transition_boundaries,
 )
 from app.services.ai_operations.registry import draft_operation_registry
@@ -293,7 +294,8 @@ def _validate_changeset_item_approval_value(
             validate_shopping_list_set_done_no_flip(original, submitted)
         if draft_type == "ingredient_profile":
             validate_ingredient_transition_boundaries(original, submitted)
-        if draft_type in {"ingredient_profile", "food_profile", "recipe"}:
+            validate_ingredient_profile_operation_attachments(original, submitted)
+        elif draft_type in {"food_profile", "recipe"}:
             validate_submitted_attachment_subset(
                 original_media_ids=_extract_all_draft_media_ids(original),
                 submitted_media_ids=_extract_all_draft_media_ids(submitted),
@@ -1655,6 +1657,20 @@ def _build_runtime_conflict_entry(
         if isinstance(error_message, str)
         else None
     )
+    def _extract_current_row_version(value: Any) -> int | None:
+        if not isinstance(value, dict):
+            return None
+        raw_val = value.get("row_version")
+        if not isinstance(raw_val, int) or isinstance(raw_val, bool):
+            nested_payload = value.get("payload")
+            if isinstance(nested_payload, dict):
+                raw_val = nested_payload.get("row_version")
+        if isinstance(raw_val, int) and not isinstance(raw_val, bool):
+            return raw_val
+        return None
+
+    preloaded_current_value: dict[str, Any] | None = None
+    has_preloaded_current = False
     if isinstance(operations, list):
         matched_spec: dict[str, Any] | None = None
         if failed_op_id:
@@ -1663,10 +1679,51 @@ def _build_runtime_conflict_entry(
                     matched_spec = op_spec
                     break
         if matched_spec is None:
+            fallback_spec: dict[str, Any] | None = None
+            fallback_current: dict[str, Any] | None = None
+            has_fallback_current = False
             for op_spec in operations:
-                if isinstance(op_spec, dict) and (op_spec.get("targetId") or op_spec.get("target_id")):
+                if not isinstance(op_spec, dict):
+                    continue
+                cand_target = str(op_spec.get("targetId") or op_spec.get("target_id") or "").strip()
+                if not cand_target:
+                    continue
+                cand_current = load_operation_current_value(
+                    db,
+                    family_id=family_id,
+                    draft_type=draft.draft_type,
+                    target_id=cand_target,
+                )
+                if fallback_spec is None:
+                    fallback_spec = op_spec
+                    fallback_current = cand_current
+                    has_fallback_current = True
+                cand_payload = cand_current.get("payload") if isinstance(cand_current, dict) else None
+                cand_raw_rv = (
+                    op_spec.get("expectedRowVersion")
+                    if "expectedRowVersion" in op_spec
+                    else op_spec.get("expected_row_version")
+                )
+                cand_expected_rv = (
+                    cand_raw_rv if isinstance(cand_raw_rv, int) and not isinstance(cand_raw_rv, bool) else None
+                )
+                cand_curr_rv = _extract_current_row_version(cand_current)
+                is_missing = cand_current is None or cand_payload is None
+                is_archived = isinstance(cand_payload, dict) and cand_payload.get("archived_at") is not None
+                is_stale = (
+                    cand_expected_rv is not None
+                    and cand_curr_rv is not None
+                    and cand_curr_rv != cand_expected_rv
+                )
+                if is_missing or is_archived or is_stale:
                     matched_spec = op_spec
+                    preloaded_current_value = cand_current
+                    has_preloaded_current = True
                     break
+            if matched_spec is None and fallback_spec is not None:
+                matched_spec = fallback_spec
+                preloaded_current_value = fallback_current
+                has_preloaded_current = has_fallback_current
         if matched_spec is not None:
             raw_op_id = str(matched_spec.get("operationId") or "").strip()
             if raw_op_id:
@@ -1681,16 +1738,19 @@ def _build_runtime_conflict_entry(
             )
             if isinstance(raw_rv, int) and not isinstance(raw_rv, bool):
                 expected_rv = raw_rv
-    current_value = (
-        load_operation_current_value(
-            db,
-            family_id=family_id,
-            draft_type=draft.draft_type,
-            target_id=target_id,
+    if has_preloaded_current:
+        current_value = preloaded_current_value
+    else:
+        current_value = (
+            load_operation_current_value(
+                db,
+                family_id=family_id,
+                draft_type=draft.draft_type,
+                target_id=target_id,
+            )
+            if target_id
+            else None
         )
-        if target_id
-        else None
-    )
     entry: dict[str, Any] = {
         "draftId": draft.id,
         "draftType": draft.draft_type,
