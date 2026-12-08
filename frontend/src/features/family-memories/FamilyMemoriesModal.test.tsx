@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../../api/client';
 import type { AiApprovalRequest, FamilyMemory } from '../../api/types';
-import { AiFamilyMemoryDraftView, validateFamilyMemoryDraftForSubmit } from '../../components/ai/draft-ui/views/AiFamilyMemoryDraftView';
+import { AiFamilyMemoryDraftView, validateFamilyMemoryDraftForSubmit } from '../ai/draft-ui/views/AiFamilyMemoryDraftView';
 import { FamilyMemoriesModal } from './FamilyMemoriesModal';
 
 vi.mock('../../api/client', async (importOriginal) => {

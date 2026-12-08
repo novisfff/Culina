@@ -8,7 +8,7 @@ import { CookingAssistantPanel } from './CookingAssistantPanel';
 import type { RecipeCookSessionState } from './RecipeWorkspaceModel';
 import type { RecipeCardViewModel } from './workspaceModel';
 
-vi.mock('../ai/AiVoiceInputButton', () => ({
+vi.mock('../../features/ai/workspace/AiVoiceInputButton', () => ({
   AiVoiceInputButton: () => <button type="button" aria-label="语音输入">mic</button>,
 }));
 

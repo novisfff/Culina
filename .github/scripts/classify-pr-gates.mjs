@@ -213,7 +213,7 @@ function classifyFrontendPath(result, path) {
     return true;
   }
 
-  if (path.startsWith('frontend/src/lib/aiWorkspaceContracts.') || path.startsWith('frontend/src/components/ai/') || path.startsWith('frontend/src/api/aiApi.') || path.startsWith('frontend/src/api/aiVoiceApi.')) {
+  if (path.startsWith('frontend/src/lib/aiWorkspaceContracts.') || path.startsWith('frontend/src/features/ai/') || path.startsWith('frontend/src/components/ai/') || path.startsWith('frontend/src/api/aiApi.') || path.startsWith('frontend/src/api/aiVoiceApi.')) {
     markFrontendPage(result, path);
     setGate(result, 'frontend_ai_contract', 'AI workspace 变更需要跨端 contract 测试');
     addFrontendScopeFromPath(result, path);
