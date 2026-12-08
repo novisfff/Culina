@@ -2691,6 +2691,77 @@ describe('AiWorkspace pending approval restore', () => {
     rendered.unmount();
   });
 
+  it('invalidates targeted business scopes when refreshConversationState recovers an auto-exec operation_result after an ApiError before SSE card delivery', async () => {
+    let capturedRunId = '';
+    let snapshotCall = 0;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => {
+      snapshotCall += 1;
+      if (snapshotCall === 1 || !capturedRunId) {
+        return messagesSnapshot([]);
+      }
+      return messagesSnapshot([
+        {
+          id: 'assistant-recovered-autoexec',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '已自动更新餐食评分。',
+          content_type: 'parts',
+          parts: [
+            {
+              id: 'part-op-recovered',
+              type: 'result_card',
+              card: {
+                id: 'card-op-recovered',
+                type: 'operation_result',
+                title: '已更新餐食评分',
+                data: {
+                  draft_id: 'draft-rec-1',
+                  operation_id: 'op-rec-1',
+                  result_status: 'completed',
+                  execution_mode: 'policy_auto',
+                  operation_status: 'completed',
+                  execution_explanation: '已自动更新餐食评分。',
+                  revert_availability: 'available',
+                  revertible_until: '2026-05-30T01:00:00Z',
+                  revert_blocked_code: null,
+                  server_now: '2026-05-30T00:00:01Z',
+                  entities: [{ id: 'meal-1', label: '餐食记录', operation: 'update' }],
+                  cache_scopes: ['meal_log', 'ai_conversation'],
+                },
+              } as AiResultCard,
+            },
+          ],
+          run_id: capturedRunId,
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-05-30T00:00:01Z',
+        },
+      ]);
+    });
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload) => {
+      capturedRunId = payload.client_run_id ?? 'run-autoexec-rec';
+      throw new ApiError({ status: 500, detail: '响应流中断', path: '/api/ai/chat/stream', payload: {} });
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+    const invalidateSpy = vi.spyOn(rendered.queryClient, 'invalidateQueries');
+    changeInput(
+      rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea.text-input') as HTMLTextAreaElement,
+      '给今天午饭打5分',
+    );
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')
+        ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    const invalidatedKeys = invalidateSpy.mock.calls.map((call) => call[0]?.queryKey);
+    expect(invalidatedKeys).toContainEqual(queryKeys.mealLogs);
+    expect(invalidatedKeys).not.toContainEqual(queryKeys.shoppingList);
+    rendered.unmount();
+  });
+
   it('restores draft text and shows danger feedback when sending a message fails', async () => {
     vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('network failed'));

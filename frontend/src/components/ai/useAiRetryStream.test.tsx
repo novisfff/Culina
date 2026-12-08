@@ -49,6 +49,7 @@ function createContext(): StreamMutationContext {
     markStreamingAssistantStopped: vi.fn(),
     hasSuccessfulOperationResultForRun: vi.fn(() => false),
     clearInaccessibleConversation: vi.fn(),
+    refreshConversationState: vi.fn().mockResolvedValue(undefined),
     refreshAfterApprovalSettled: vi.fn().mockResolvedValue(undefined),
     isApprovalDecisionSettledPart: vi.fn(() => false),
   };
@@ -204,7 +205,8 @@ describe('useAiRetryStream', () => {
       }),
     ).rejects.toThrow('当前会话已有进行中的任务');
 
-    expect(context.refreshAfterApprovalSettled).toHaveBeenCalledTimes(1);
+    expect(context.refreshConversationState).toHaveBeenCalledTimes(1);
+    expect(context.refreshAfterApprovalSettled).not.toHaveBeenCalled();
     expect(context.markStreamingAssistantStopped).not.toHaveBeenCalled();
     expect(hook.current.retryingRunIds.has('run-failed-3')).toBe(false);
     await hook.unmount();

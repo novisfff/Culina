@@ -1,13 +1,8 @@
-import { useCallback } from 'react';
-import { api, isApiError } from '../../api/client';
+import { useCallback, useRef } from 'react';
+import { api } from '../../api/client';
 import type { AiChatResponse } from '../../api/types/ai';
-import { isExpectedAiStreamAbort } from '../../lib/aiStreamAbort';
 import { isPendingConversationKey } from './AiConversationHistory';
-import {
-  clearActiveStreamRun,
-  handleInaccessibleStreamError,
-  type StreamMutationContext,
-} from './aiStreamSupport';
+import { runAiTimelineStream, type StreamMutationContext } from './aiStreamSupport';
 import type { ChatStreamPayload } from './useAiConversationStreams';
 
 const persistedRunStreamErrors = new WeakSet<object>();
@@ -27,87 +22,27 @@ export function isPersistedRunStreamError(error: unknown): boolean {
 }
 
 export function useAiChatStream(context: StreamMutationContext) {
+  const contextRef = useRef(context);
+  contextRef.current = context;
+
   return useCallback(async (payload: ChatStreamPayload): Promise<AiChatResponse | null> => {
-    const controller = new AbortController();
-    context.chatAbortByRunIdRef.current[payload.client_run_id] = controller;
-    context.setActiveStreamRunIdsByConversationKey((current) => ({
-      ...current,
-      [payload.conversationKey]: payload.client_run_id,
-    }));
-    context.startThinking(payload.client_run_id);
     const { conversationKey, ...requestPayload } = payload;
-    let streamedConversationId: string | null =
+    const initialConversationId =
       payload.conversation_id && !isPendingConversationKey(payload.conversation_id)
         ? payload.conversation_id
         : null;
-    let sawCanonicalTimelineEvent = false;
-    let sawTerminalEvent = false;
-    let streamedRunId: string | null = payload.client_run_id;
-    try {
-      const response = await api.streamChatAi(requestPayload, {
-        signal: controller.signal,
-        onTimelineEvent: (event) => {
-          sawCanonicalTimelineEvent = true;
-          if (event.conversation_id && !isPendingConversationKey(event.conversation_id)) {
-            streamedConversationId = event.conversation_id;
-          }
-          if (event.run_id) {
-            streamedRunId = event.run_id;
-          }
-          if (event.is_terminal || event.event_type === 'run.terminal') {
-            sawTerminalEvent = true;
-          }
-          context.onTimelineEvent?.(event, conversationKey);
-        },
-      });
-      context.applyChatResponse(response, conversationKey, payload.client_run_id);
-      return response;
-    } catch (error) {
-      if (isExpectedAiStreamAbort(error, controller.signal)) {
-        await context.refreshAfterApprovalSettled();
-        throw controller.signal.reason ?? error;
-      }
-      const targetConversationId = streamedConversationId ?? payload.conversation_id ?? conversationKey;
-      if (handleInaccessibleStreamError(context, error, targetConversationId)) throw error;
-
-      // Once canonical timeline events have arrived from the server, the run is
-      // durably persisted. A transport drop (non-ApiError) should either settle
-      // cleanly if run.terminal already arrived or hand off to Live-Tail SSE
-      // rather than marking the message failed and restoring the user's draft.
-      if (sawCanonicalTimelineEvent && streamedConversationId && !isApiError(error)) {
-        if (sawTerminalEvent) {
-          context.completeStreamFromTimeline(streamedConversationId, conversationKey, streamedRunId);
-          return null;
-        }
-        context.handoffStreamToLiveTail(streamedConversationId, conversationKey, streamedRunId);
-        return null;
-      }
-
-      let operationResultPersisted = context.hasSuccessfulOperationResultForRun(payload.client_run_id);
-      try {
-        await context.refreshAfterApprovalSettled();
-        if (!operationResultPersisted) {
-          operationResultPersisted = context.hasSuccessfulOperationResultForRun(payload.client_run_id);
-        }
-      } catch {
-        // A failed refresh must not hide the original stream error.
-      }
-      context.stopThinking(payload.client_run_id);
-      if (!operationResultPersisted) {
-        context.markStreamingAssistantStopped(
-          conversationKey,
-          payload.client_run_id,
-          `AI 处理失败：${context.streamFailureMessage(error)}`,
-        );
-      }
-      if (sawCanonicalTimelineEvent) {
-        markPersistedRunStreamError(error);
-      }
-      throw error;
-    } finally {
-      context.stopThinking(payload.client_run_id);
-      delete context.chatAbortByRunIdRef.current[payload.client_run_id];
-      clearActiveStreamRun(context.setActiveStreamRunIdsByConversationKey, conversationKey, payload.client_run_id);
-    }
-  }, [context]);
+    return runAiTimelineStream(() => contextRef.current, {
+      conversationKey,
+      initialConversationId,
+      runId: payload.client_run_id,
+      trackStreamedRunId: true,
+      resolveApplyRunId: () => payload.client_run_id,
+      startStream: (handlers) => api.streamChatAi(requestPayload, handlers),
+      checkPersistedOperationResult: true,
+      resolveOnPersistedOperationResult: false,
+      markFailureMode: 'always',
+      onCanonicalStreamError: markPersistedRunStreamError,
+      preferAbortReason: true,
+    });
+  }, []);
 }

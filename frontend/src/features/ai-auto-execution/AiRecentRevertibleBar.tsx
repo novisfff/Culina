@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { AiResultCard, AiRevertibleOperationItem } from '../../api/types';
 import {
   AiOperationRevertBoundary,
   type AiOperationRevertController,
   useAiOperationRevertWithController,
 } from './useAiOperationRevert';
-
-const CONFIRM_RESET_MS = 5_000;
+import {
+  useAiHighImpactRevertConfirm,
+  useAiRevertClock,
+} from './useAiRevertControls';
 
 function revertTargetKey(item: Pick<AiRevertibleOperationItem, 'operation_id' | 'changeset_id'>): string {
   return item.changeset_id ? `changeset:${item.changeset_id}` : item.operation_id;
@@ -35,13 +37,6 @@ function RevertibleActionRow({
   onInitiateRevert: (targetKey: string, title: string) => void;
   showMeta?: boolean;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const confirmTimerRef = useRef<number | null>(null);
-  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const triggerBtnRef = useRef<HTMLButtonElement | null>(null);
-  const confirmGroupRef = useRef<HTMLDivElement | null>(null);
-  const prevConfirmingRef = useRef(false);
-
   const revert = useAiOperationRevertWithController(controller, {
     operationId: item.operation_id,
     changesetId: item.changeset_id,
@@ -53,45 +48,26 @@ function RevertibleActionRow({
   const remainingMs = Number.isFinite(deadlineMs) ? Math.max(0, deadlineMs - effectiveNowMs) : 0;
   const expired = Number.isFinite(deadlineMs) && effectiveNowMs > deadlineMs;
   const warningId = `ai-recent-revert-warn-${item.changeset_id ?? item.operation_id}`;
-
-  useEffect(() => {
-    if (!confirming) return undefined;
-    confirmTimerRef.current = window.setTimeout(() => {
-      setConfirming(false);
-    }, CONFIRM_RESET_MS);
-    return () => {
-      if (confirmTimerRef.current !== null) {
-        window.clearTimeout(confirmTimerRef.current);
-        confirmTimerRef.current = null;
-      }
-    };
-  }, [confirming]);
-
-  useEffect(() => {
-    if (confirming && (revert.isPending || expired || revert.isPermanentConflict)) {
-      setConfirming(false);
-    }
-  }, [confirming, expired, revert.isPending, revert.isPermanentConflict]);
-
-  useEffect(() => {
-    const wasConfirming = prevConfirmingRef.current;
-    prevConfirmingRef.current = confirming;
-    if (!wasConfirming && confirming) {
-      cancelBtnRef.current?.focus();
-    } else if (wasConfirming && !confirming && !revert.isPending && !expired) {
-      const active = document.activeElement;
-      if (active === document.body || (active && confirmGroupRef.current?.contains(active))) {
-        triggerBtnRef.current?.focus();
-      }
-    }
-  }, [confirming, expired, revert.isPending]);
+  const {
+    confirming,
+    confirmGroupRef,
+    triggerBtnRef,
+    cancelBtnRef,
+    enterConfirm,
+    cancelConfirm,
+    clearConfirm,
+  } = useAiHighImpactRevertConfirm({
+    highImpact: item.high_impact,
+    canConfirm: !revert.isPending && !expired && !revert.isPermanentConflict,
+    resetKey: revertTargetKey(item),
+  });
 
   const handleTrigger = () => {
     if (item.high_impact && !confirming) {
-      setConfirming(true);
+      enterConfirm();
       return;
     }
-    setConfirming(false);
+    clearConfirm();
     onInitiateRevert(revertTargetKey(item), item.title);
     revert.mutate(item.operation_id);
   };
@@ -140,7 +116,7 @@ function RevertibleActionRow({
               ref={cancelBtnRef}
               type="button"
               className="ai-recent-revert-cancel-btn"
-              onClick={() => setConfirming(false)}
+              onClick={cancelConfirm}
             >
               取消
             </button>
@@ -182,19 +158,6 @@ function AiRecentRevertibleBarInner({
   const [expanded, setExpanded] = useState(false);
   const [initiatedTitles, setInitiatedTitles] = useState<Record<string, string>>({});
   const [dismissedConflictKeys, setDismissedConflictKeys] = useState<string[]>([]);
-  const [clockOffsetMs, setClockOffsetMs] = useState(() => {
-    const parsed = Date.parse(serverNow);
-    return Number.isFinite(parsed) ? parsed - Date.now() : 0;
-  });
-  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const parsed = Date.parse(serverNow);
-    if (Number.isFinite(parsed)) {
-      setClockOffsetMs(parsed - Date.now());
-      setNowTickMs(Date.now());
-    }
-  }, [serverNow]);
 
   useEffect(() => {
     setExpanded(false);
@@ -202,7 +165,19 @@ function AiRecentRevertibleBarInner({
     setDismissedConflictKeys([]);
   }, [conversationId]);
 
-  const effectiveNowMs = nowTickMs + clockOffsetMs;
+  const activeDeadlines = useMemo(() => (
+    items
+      .filter((item) => {
+        const phase = controller.states.get(revertTargetKey(item))?.phase;
+        return phase !== 'succeeded' && phase !== 'permanent_conflict';
+      })
+      .map((item) => item.revertible_until)
+  ), [controller.states, items]);
+
+  const effectiveNowMs = useAiRevertClock(serverNow, activeDeadlines, {
+    active: activeDeadlines.length > 0,
+    fallbackToClientNow: true,
+  });
 
   const activeItems = useMemo(() => (
     items.filter((item) => {
@@ -235,29 +210,6 @@ function AiRecentRevertibleBarInner({
     }
     return notices;
   }, [controller.states, dismissedConflictKeys, initiatedTitles]);
-
-  useEffect(() => {
-    if (activeItems.length === 0) return undefined;
-    let nextDelay = 60_000;
-    for (const item of activeItems) {
-      const deadlineMs = Date.parse(item.revertible_until);
-      if (!Number.isFinite(deadlineMs)) continue;
-      const remaining = deadlineMs - effectiveNowMs;
-      if (remaining <= 0) {
-        nextDelay = Math.min(nextDelay, 50);
-      } else if (remaining < 60_000) {
-        nextDelay = Math.min(nextDelay, remaining + 50);
-      } else if (remaining === 60_000) {
-        nextDelay = Math.min(nextDelay, 50);
-      } else {
-        const untilMinuteBoundary = remaining % 60_000;
-        const step = untilMinuteBoundary > 0 ? untilMinuteBoundary : 60_000;
-        nextDelay = Math.min(nextDelay, step + 50);
-      }
-    }
-    const timer = window.setTimeout(() => setNowTickMs(Date.now()), Math.max(50, nextDelay));
-    return () => window.clearTimeout(timer);
-  }, [activeItems, effectiveNowMs]);
 
   const handleInitiateRevert = (targetKey: string, title: string) => {
     setInitiatedTitles((current) => (current[targetKey] === title ? current : { ...current, [targetKey]: title }));

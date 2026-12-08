@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { AiChatAttachment, AiChatResponse, AiHumanInputRequest, AiMessage, AiThinkingTier } from '../../api/types';
 import type { AiApprovalDecisionSubmit } from './AiConversationThread';
 import { useAiHumanInputStream } from './useAiHumanInputStream';
@@ -55,7 +56,7 @@ export function useAiConversationStreams(context: StreamMutationContext): AiConv
   const startChat = useAiChatStream(context);
   const retry = useAiRetryStream(context);
 
-  return {
+  return useMemo(() => ({
     startChat,
     startRetryRun: retry.startRetryRun,
     startApproval: approval.startApproval,
@@ -64,5 +65,14 @@ export function useAiConversationStreams(context: StreamMutationContext): AiConv
     submittingApprovalIds: approval.submittingApprovalIds,
     submittingHumanInputRequestIds: humanInput.submittingRequestIds,
     submittingHumanInputByRequestId: humanInput.submittingByRequestId,
-  };
+  }), [
+    approval.startApproval,
+    approval.submittingApprovalIds,
+    humanInput.startHumanInput,
+    humanInput.submittingByRequestId,
+    humanInput.submittingRequestIds,
+    retry.retryingRunIds,
+    retry.startRetryRun,
+    startChat,
+  ]);
 }

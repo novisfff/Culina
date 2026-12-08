@@ -24,6 +24,20 @@ export type AiTimelineApplyResult = {
   needsReplay: boolean;
 };
 
+export const MAX_SEEN_EVENT_IDS = 128;
+
+function addBoundedSeenEventId(current: Set<string>, eventId: string): Set<string> {
+  const next = new Set(current);
+  if (next.size >= MAX_SEEN_EVENT_IDS) {
+    const oldest = next.values().next().value;
+    if (oldest !== undefined) {
+      next.delete(oldest);
+    }
+  }
+  next.add(eventId);
+  return next;
+}
+
 function clonePart(part: AiMessagePart): AiMessagePart {
   return { ...part };
 }
@@ -162,14 +176,25 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
     const current = state.messagesById[messageId];
     const index = current.parts.findIndex((part) => part.id === partId);
     if (index < 0) return withIntegrityError(state, `unknown part id: ${partId}`);
-    if (current.parts[index]?.type !== 'text' && current.parts[index]?.type !== 'reasoning') {
+    const targetPart = current.parts[index];
+    if (targetPart?.type !== 'text' && targetPart?.type !== 'reasoning') {
       return withIntegrityError(state, `part.delta target is not text or reasoning: ${partId}`);
     }
-    const nextState = replaceMessage(state, messageId, (message) => {
-      const parts = message.parts.map((part, partIndex) => partIndex === index ? { ...part, text: `${part.text ?? ''}${delta}` } : part);
-      return { ...message, content: aggregateText(parts), content_type: 'parts', parts };
-    });
-    return nextState ? { state: nextState, needsReplay: false } : withIntegrityError(state, `unknown message: ${messageId}`);
+    const parts = current.parts.slice();
+    parts[index] = { ...targetPart, text: `${targetPart.text ?? ''}${delta}` };
+    const nextMessage: AiMessage = {
+      ...current,
+      content: targetPart.type === 'text' ? aggregateText(parts) : current.content,
+      content_type: 'parts',
+      parts,
+    };
+    return {
+      state: {
+        ...state,
+        messagesById: { ...state.messagesById, [messageId]: nextMessage },
+      },
+      needsReplay: false,
+    };
   }
 
   if (event.event_type === 'part.replaced') {
@@ -312,8 +337,7 @@ export function applyAiTimelineEvent(state: AiTimelineState, event: AiTimelineEv
   }
   const result = applyPayload(state, event);
   if (result.needsReplay) return result;
-  const seenEventIds = new Set(state.seenEventIds);
-  seenEventIds.add(event.event_id);
+  const seenEventIds = addBoundedSeenEventId(state.seenEventIds, event.event_id);
   return {
     state: {
       ...result.state,
