@@ -439,14 +439,18 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     draft_type="shopping_list",
                     payload={
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
                             {
-                                "ingredientId": "ingredient-tomato",
-                                "title": "番茄",
-                                "quantity": 2,
-                                "unit": "个",
-                                "reason": "搭配晚餐",
+                                "operationId": "op-read-artifact-1",
+                                "action": "create",
+                                "payload": {
+                                    "ingredientId": "ingredient-tomato",
+                                    "title": "番茄",
+                                    "quantity": 2,
+                                    "unit": "个",
+                                    "reason": "搭配晚餐",
+                                },
                             }
                         ],
                     },
@@ -469,9 +473,12 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 approval_output = executor.call("workspace.read_artifact", {"id": approval.id, "kind": "approval"})
 
                 self.assertEqual(draft_output["artifact"]["kind"], "draft")
-                self.assertEqual(draft_output["artifact"]["payload"]["items"][0]["title"], "番茄")
+                self.assertEqual(draft_output["artifact"]["payload"]["operations"][0]["payload"]["title"], "番茄")
                 self.assertEqual(approval_output["artifact"]["kind"], "approval")
-                self.assertEqual(approval_output["artifact"]["initialValues"]["draft"]["items"][0]["unit"], "个")
+                self.assertEqual(
+                    approval_output["artifact"]["initialValues"]["draft"]["operations"][0]["payload"]["unit"],
+                    "个",
+                )
 
                 wrong_conversation_executor = ToolExecutor(
                     build_workspace_tool_registry(),
@@ -573,9 +580,9 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                 with self.assertRaises(ValueError):
                     executor.call("meal_plan.create_draft", {})
                 empty_draft_cases = [
-                    ("meal_plan.create_draft", {"draftType": "meal_plan", "schemaVersion": "meal_plan.v1"}, "餐食计划草稿不能为空"),
-                    ("shopping.create_draft", {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1"}, "购物清单草稿不能为空"),
-                    ("meal_log.create_draft", {"draftType": "meal_log", "schemaVersion": "meal_log.v1"}, "餐食记录草稿不能为空"),
+                    ("meal_plan.create_draft", {"draftType": "meal_plan", "schemaVersion": "meal_plan_operation.v1"}, "operations"),
+                    ("shopping.create_draft", {"draftType": "shopping_list", "schemaVersion": "shopping_list_operation.v1"}, "operations"),
+                    ("meal_log.create_draft", {"draftType": "meal_log", "schemaVersion": "meal_log_operation.v1"}, "action"),
                     ("recipe.create_draft", {}, "title"),
                 ]
                 for tool_name, draft, expected_msg in empty_draft_cases:
@@ -676,27 +683,13 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                             }
                         },
                     )
-                # 2) meal_log servings <= 0 and out-of-range rating must fail in both v1 and operation.v1.
+                # 2) meal_log servings <= 0 and out-of-range rating must fail on meal_log_operation.v1.
                 for invalid_food in (
                     {"foodId": "food-tomato", "name": "番茄小炒", "servings": 0, "note": ""},
                     {"foodId": "food-tomato", "name": "番茄小炒", "servings": -2, "note": ""},
                     {"foodId": "food-tomato", "name": "番茄小炒", "servings": 1, "note": "", "rating": 99},
                 ):
                     with self.subTest(invalid_food=invalid_food):
-                        with self.assertRaises(ValueError):
-                            executor.call(
-                                "meal_log.create_draft",
-                                {
-                                    "draft": {
-                                        "draftType": "meal_log",
-                                        "schemaVersion": "meal_log.v1",
-                                        "date": date.today().isoformat(),
-                                        "mealType": "dinner",
-                                        "foods": [invalid_food],
-                                        "notes": "",
-                                    }
-                                },
-                            )
                         with self.assertRaises(ValueError):
                             executor.call(
                                 "meal_log.create_draft",
@@ -776,14 +769,20 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         run_id="run-test",
                     ),
                 )
-                with self.assertRaisesRegex(ValueError, "foodId"):
+                with self.assertRaisesRegex(ValueError, "食物库|foodId"):
                     executor.call(
                         "meal_plan.create_draft",
                         {
                             "draft": {
                                 "draftType": "meal_plan",
-                                "schemaVersion": "meal_plan.v1",
-                                "items": [{"date": date.today().isoformat(), "mealType": "dinner", "title": "库外菜名"}],
+                                "schemaVersion": "meal_plan_operation.v1",
+                                "operations": [
+                                    {
+                                        "operationId": "op-no-food-1",
+                                        "action": "create",
+                                        "payload": {"date": date.today().isoformat(), "mealType": "dinner", "title": "库外菜名"},
+                                    }
+                                ],
                             }
                         },
                     )
@@ -793,45 +792,53 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     {
                         "draft": {
                             "draftType": "meal_plan",
-                            "schemaVersion": "meal_plan.v1",
-                            "items": [
+                            "schemaVersion": "meal_plan_operation.v1",
+                            "operations": [
                                 {
-                                    "date": date.today().isoformat(),
-                                    "mealType": "dinner",
-                                    "title": "库外菜名",
-                                    "foodId": "food-tomato",
-                                    "recipeId": None,
-                                    "missingIngredientItems": [
-                                        {
-                                            "ingredientId": "ingredient-tomato",
-                                            "name": "错误名称",
-                                            "quantity": 2.5,
-                                            "unit": "个",
-                                        }
-                                    ],
+                                    "operationId": "op-norm-1",
+                                    "action": "create",
+                                    "payload": {
+                                        "date": date.today().isoformat(),
+                                        "mealType": "dinner",
+                                        "title": "库外菜名",
+                                        "foodId": "food-tomato",
+                                        "recipeId": None,
+                                        "missingIngredientItems": [
+                                            {
+                                                "ingredientId": "ingredient-tomato",
+                                                "name": "错误名称",
+                                                "quantity": 2.5,
+                                                "unit": "个",
+                                            }
+                                        ],
+                                    },
                                 }
                             ],
                         }
                     },
                 )
-                self.assertEqual(meal_plan["draft"]["items"][0]["title"], "番茄小炒")
-                self.assertEqual(meal_plan["draft"]["items"][0]["missingIngredients"], ["番茄"])
+                first_plan_item = meal_plan["draft"]["operations"][0]["payload"]
+                self.assertEqual(first_plan_item["title"], "番茄小炒")
+                self.assertEqual(first_plan_item["missingIngredients"], ["番茄"])
                 self.assertEqual(
-                    meal_plan["draft"]["items"][0]["missingIngredientItems"],
+                    first_plan_item["missingIngredientItems"],
                     [{"ingredientId": "ingredient-tomato", "name": "番茄", "quantity": 2.5, "unit": "个"}],
                 )
 
-                with self.assertRaisesRegex(ValueError, "foodId"):
+                with self.assertRaisesRegex(ValueError, "食物库|foodId"):
                     executor.call(
                         "meal_log.create_draft",
                         {
                             "draft": {
                                 "draftType": "meal_log",
-                                "schemaVersion": "meal_log.v1",
-                                "date": date.today().isoformat(),
-                                "mealType": "dinner",
-                                "foods": [{"foodId": None, "name": "库外菜名", "servings": 1, "note": ""}],
-                                "notes": "",
+                                "schemaVersion": "meal_log_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "date": date.today().isoformat(),
+                                    "mealType": "dinner",
+                                    "foods": [{"foodId": None, "name": "库外菜名", "servings": 1, "note": ""}],
+                                    "notes": "",
+                                },
                             }
                         },
                     )
@@ -841,15 +848,18 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     {
                         "draft": {
                             "draftType": "meal_log",
-                            "schemaVersion": "meal_log.v1",
-                            "date": date.today().isoformat(),
-                            "mealType": "dinner",
-                            "foods": [{"foodId": "food-tomato", "name": "库外菜名", "servings": 1, "note": ""}],
-                            "notes": "",
+                            "schemaVersion": "meal_log_operation.v1",
+                            "action": "create",
+                            "payload": {
+                                "date": date.today().isoformat(),
+                                "mealType": "dinner",
+                                "foods": [{"foodId": "food-tomato", "name": "库外菜名", "servings": 1, "note": ""}],
+                                "notes": "",
+                            },
                         }
                     },
                 )
-                self.assertEqual(meal_log["draft"]["foods"][0]["name"], "番茄小炒")
+                self.assertEqual(meal_log["draft"]["payload"]["foods"][0]["name"], "番茄小炒")
 
                 recipe_steps = [
                     {
@@ -946,9 +956,15 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "shopping_list",
-                                "schemaVersion": "shopping_list.v1",
+                                "schemaVersion": "shopping_list_operation.v1",
                                 "sourceDraftId": "missing-draft",
-                                "items": [{"title": "鸡蛋", "quantity": 2, "unit": "个", "reason": "测试"}],
+                                "operations": [
+                                    {
+                                        "operationId": "op-missing-src",
+                                        "action": "create",
+                                        "payload": {"title": "鸡蛋", "quantity": 2, "unit": "个", "reason": "测试"},
+                                    }
+                                ],
                             }
                         },
                     )
@@ -958,12 +974,18 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     {
                         "draft": {
                             "draftType": "shopping_list",
-                            "schemaVersion": "shopping_list.v1",
-                            "items": [{"title": "保鲜膜", "quantity": 1, "unit": "卷", "reason": "厨房消耗品"}],
+                            "schemaVersion": "shopping_list_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-create-wrap",
+                                    "action": "create",
+                                    "payload": {"title": "保鲜膜", "quantity": 1, "unit": "卷", "reason": "厨房消耗品"},
+                                }
+                            ],
                         }
                     },
                 )
-                free_text_item = free_text_draft["draft"]["items"][0]
+                free_text_item = free_text_draft["draft"]["operations"][0]["payload"]
                 self.assertIsNone(free_text_item["ingredient_id"])
                 self.assertIsNone(free_text_item["food_id"])
                 self.assertEqual(free_text_item["title"], "保鲜膜")
@@ -999,8 +1021,14 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "shopping_list",
-                                "schemaVersion": "shopping_list.v1",
-                                "items": [{"title": "   ", "quantity": 1, "unit": "份"}],
+                                "schemaVersion": "shopping_list_operation.v1",
+                                "operations": [
+                                    {
+                                        "operationId": "op-blank-title",
+                                        "action": "create",
+                                        "payload": {"title": "   ", "quantity": 1, "unit": "份"},
+                                    }
+                                ],
                             }
                         },
                     )
@@ -1026,19 +1054,23 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     {
                         "draft": {
                             "draftType": "shopping_list",
-                            "schemaVersion": "shopping_list.v1",
-                            "items": [
+                            "schemaVersion": "shopping_list_operation.v1",
+                            "operations": [
                                 {
-                                    "ingredientId": salt.id,
-                                    "title": "盐",
-                                    "quantityMode": "not_track_quantity",
-                                    "reason": "需要补充",
+                                    "operationId": "op-create-salt",
+                                    "action": "create",
+                                    "payload": {
+                                        "ingredientId": salt.id,
+                                        "title": "盐",
+                                        "quantityMode": "not_track_quantity",
+                                        "reason": "需要补充",
+                                    },
                                 }
                             ],
                         }
                     },
                 )
-                seasoning_item = seasoning_draft["draft"]["items"][0]
+                seasoning_item = seasoning_draft["draft"]["operations"][0]["payload"]
                 self.assertEqual(seasoning_item["ingredient_id"], salt.id)
                 self.assertEqual(seasoning_item["quantity_mode"], "not_track_quantity")
                 self.assertEqual(seasoning_item["display_label"], "需要补充")
@@ -1298,15 +1330,19 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             self.assertEqual(meal_plan_draft.input_schema["required"], ["draft"])
             self.assertEqual(meal_plan_draft.input_schema["properties"]["draft"]["properties"]["draftType"]["enum"], ["meal_plan"])
             self.assertIn("operations", meal_plan_draft.input_schema["properties"]["draft"]["properties"])
-
-            self.assertIn("items", meal_plan_draft.input_schema["properties"]["draft"]["properties"])
+            self.assertNotIn("items", meal_plan_draft.input_schema["properties"]["draft"]["properties"])
             self.assertTrue(meal_plan_draft.requires_confirmation)
             shopping_draft = registry.get("shopping.create_draft")
-            self.assertIn("不可提交空草稿", shopping_draft.input_schema["properties"]["draft"]["description"])
+            self.assertIn("operations", shopping_draft.input_schema["properties"]["draft"]["properties"])
+            self.assertNotIn("items", shopping_draft.input_schema["properties"]["draft"]["properties"])
+            self.assertIn("1~100 项", shopping_draft.input_schema["properties"]["draft"]["description"])
             shopping_operation_item = shopping_draft.input_schema["properties"]["draft"]["properties"]["operations"]["items"]
             self.assertNotIn("expectedRowVersion", shopping_operation_item.get("required", []))
             meal_log_draft = registry.get("meal_log.create_draft")
-            self.assertEqual(meal_log_draft.input_schema["properties"]["draft"]["properties"]["foods"]["minItems"], 1)
+            self.assertEqual(
+                meal_log_draft.input_schema["properties"]["draft"]["properties"]["payload"]["properties"]["foods"]["minItems"],
+                1,
+            )
             self.assertNotIn("expectedRowVersion", meal_log_draft.input_schema["properties"]["draft"].get("required", []))
             ingredient_profile_draft = registry.get("ingredient_profile.create_draft")
             self.assertIn("targetId", ingredient_profile_draft.input_schema["properties"]["draft"]["description"])
@@ -1407,8 +1443,14 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     {
                         "draft": {
                             "draftType": "meal_plan",
-                            "schemaVersion": "meal_plan.v1",
-                            "items": [{"date": date.today().isoformat(), "mealType": "dinner", "title": "番茄小炒", "foodId": "food-tomato"}],
+                            "schemaVersion": "meal_plan_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-progress-1",
+                                    "action": "create",
+                                    "payload": {"date": date.today().isoformat(), "mealType": "dinner", "title": "番茄小炒", "foodId": "food-tomato"},
+                                }
+                            ],
                         }
                     },
                 )

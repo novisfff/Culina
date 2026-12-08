@@ -9,6 +9,7 @@ from app.core.utils import create_id
 from app.models.domain import AIApprovalRequest, AITaskDraft
 from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
 from app.services.ai_operations.registry import draft_operation_registry
+from app.services.ai_contracts.draft_contracts import default_draft_schema_version
 from app.services.ai_contracts.status import DRAFT_PENDING_CONFIRMATION
 
 
@@ -40,7 +41,7 @@ def create_ai_draft_approval(
         preview_summary=preview_summary,
         status=DRAFT_PENDING_CONFIRMATION,
         version=1,
-        schema_version=schema_version or f"{draft_type}.v1",
+        schema_version=schema_version or default_draft_schema_version(draft_type, payload),
         validation_errors=[],
         ai_metadata=ai_metadata or {},
         intent_clarity=intent_clarity,

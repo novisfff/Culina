@@ -186,22 +186,16 @@ def _allowed_producers_for_location(
 
     if draft_type == "meal_plan":
         if field_name in {"foodId", "food_id"} and path_segments in {
-            ("items", "[]", "foodId"),
-            ("items", "[]", "food_id"),
             ("operations", "[]", "payload", "foodId"),
             ("operations", "[]", "payload", "food_id"),
         }:
             return frozenset({"food_profile", "recipe"}), "food"
         if field_name in {"recipeId", "recipe_id"} and path_segments in {
-            ("items", "[]", "recipeId"),
-            ("items", "[]", "recipe_id"),
             ("operations", "[]", "payload", "recipeId"),
             ("operations", "[]", "payload", "recipe_id"),
         }:
             return frozenset({"recipe"}), "recipe"
         if field_name in {"ingredientId", "ingredient_id"} and path_segments in {
-            ("items", "[]", "missingIngredientItems", "[]", "ingredientId"),
-            ("items", "[]", "missingIngredientItems", "[]", "ingredient_id"),
             ("operations", "[]", "payload", "missingIngredientItems", "[]", "ingredientId"),
             ("operations", "[]", "payload", "missingIngredientItems", "[]", "ingredient_id"),
         }:
@@ -210,15 +204,11 @@ def _allowed_producers_for_location(
 
     if draft_type == "shopping_list":
         if field_name in {"ingredient_id", "ingredientId"} and path_segments in {
-            ("items", "[]", "ingredient_id"),
-            ("items", "[]", "ingredientId"),
             ("operations", "[]", "payload", "ingredient_id"),
             ("operations", "[]", "payload", "ingredientId"),
         }:
             return frozenset({"ingredient_profile"}), "ingredient"
         if field_name in {"food_id", "foodId"} and path_segments in {
-            ("items", "[]", "food_id"),
-            ("items", "[]", "foodId"),
             ("operations", "[]", "payload", "food_id"),
             ("operations", "[]", "payload", "foodId"),
         }:

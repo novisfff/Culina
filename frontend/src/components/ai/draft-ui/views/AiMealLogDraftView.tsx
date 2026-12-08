@@ -23,15 +23,9 @@ import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
+import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../mealTypeOptions';
 
 const COMPACT_LIST_THRESHOLD = 3;
-
-const MEAL_TYPE_OPTIONS = [
-  { value: 'breakfast', label: '早餐' },
-  { value: 'lunch', label: '午餐' },
-  { value: 'dinner', label: '晚餐' },
-  { value: 'snack', label: '加餐' },
-];
 
 const MOOD_OPTIONS = [
   { value: '满足', label: '满足' },
@@ -49,11 +43,7 @@ function recordFrom(value: unknown) {
     : {};
 }
 
-function mealTypeLabel(value: unknown) {
-  const text = asText(value);
-  const normalized = text.replace(/^MealType\./i, '').toLowerCase();
-  return MEAL_TYPE_OPTIONS.find((option) => option.value === normalized)?.label ?? text;
-}
+const mealTypeLabel = aiMealTypeLabel;
 
 function formatServingCount(value: unknown) {
   const numeric = asNumber(value, 0);
@@ -138,11 +128,11 @@ export function AiMealLogDraftView(props: {
   onDraftChange: (next: Record<string, unknown>) => void;
   onLoadResourceOptions: AiResourceOptionLoader;
 }) {
-  const action = asText(props.draft.action);
+  const action = asText(props.draft.action, 'create');
   const before = recordFrom(props.draft.before);
   const payload = recordFrom(props.draft.payload);
-  const isCreate = !action || action === 'create';
-  const createRecord = action === 'create' ? payload : props.draft;
+  const isCreate = action === 'create';
+  const createRecord = payload;
   const updateRecord = { ...before, ...payload };
   const initialCreateFoods = mealLogFoodsFromDraft(createRecord.foods);
   const [expandedFoodIndices, setExpandedFoodIndices] = useState<number[]>(() => {
@@ -154,17 +144,10 @@ export function AiMealLogDraftView(props: {
     return initial;
   });
 
-  const updateCreateRecord = (patch: Record<string, unknown>) => {
-    if (action === 'create') {
-      props.onDraftChange({ ...props.draft, payload: { ...payload, ...patch } });
-      return;
-    }
-    props.onDraftChange({ ...props.draft, ...patch });
-  };
-
   const updatePayload = (patch: Record<string, unknown>) => {
     props.onDraftChange({ ...props.draft, payload: { ...payload, ...patch } });
   };
+  const updateCreateRecord = updatePayload;
 
   const renderReferenceChips = (label: string, value: unknown, emptyLabel: string) => {
     const values = Array.isArray(value) ? value.map(String).filter(Boolean) : [];
@@ -279,7 +262,7 @@ export function AiMealLogDraftView(props: {
               label="餐别"
               value={asText(createRecord.mealType, 'dinner')}
               disabled={props.readonly}
-              options={MEAL_TYPE_OPTIONS}
+              options={AI_MEAL_TYPE_OPTIONS}
               icon="meal"
               onChange={(mealType) => updateCreateRecord({ mealType })}
             />

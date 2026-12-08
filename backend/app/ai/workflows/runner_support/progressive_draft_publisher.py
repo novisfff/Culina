@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.ai_contracts.draft_contracts import default_draft_schema_version
 from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.workflows.runner_support.message_parts import (
@@ -108,7 +109,8 @@ class ProgressiveDraftPublisher:
                         else None
                     ),
                     schema_version=str(
-                        draft_payload.get("schema_version") or f"{draft_type}.v1"
+                        draft_payload.get("schema_version")
+                        or default_draft_schema_version(draft_type, payload)
                     ),
                     tool_name=str(draft_payload.get("tool") or ""),
                     skill_approval_policy=str(

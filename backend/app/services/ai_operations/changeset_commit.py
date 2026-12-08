@@ -820,7 +820,6 @@ def _build_combined_result_projection_and_card(
         "approvalId": approval.id,
         "operationId": primary_op.id,
         "draftId": primary_draft.id,
-        "changeset_id": changeset.id,
         "changesetId": changeset.id,
         "childOperations": child_operations,
     }
@@ -879,13 +878,13 @@ def _normalize_submitted_bundle(
     if not isinstance(raw_bundle, dict):
         raise ValueError("组合方案单提交内容格式无效。")
 
-    raw_schema = raw_bundle.get("schemaVersion") if "schemaVersion" in raw_bundle else raw_bundle.get("schema_version")
+    raw_schema = raw_bundle.get("schemaVersion")
     if raw_schema is not None and str(raw_schema).strip() != CHANGESET_BUNDLE_V1:
         raise ValueError("组合方案单协议版本不匹配。")
-    raw_cs_id = raw_bundle.get("changesetId") if "changesetId" in raw_bundle else raw_bundle.get("changeset_id")
+    raw_cs_id = raw_bundle.get("changesetId")
     if raw_cs_id is not None and str(raw_cs_id).strip() != changeset.id:
         raise ValueError("组合方案单标识与当前审批单不一致。")
-    raw_cs_ver = raw_bundle.get("changesetVersion") if "changesetVersion" in raw_bundle else raw_bundle.get("changeset_version")
+    raw_cs_ver = raw_bundle.get("changesetVersion")
     if raw_cs_ver is not None:
         if isinstance(raw_cs_ver, bool) or not isinstance(raw_cs_ver, int) or raw_cs_ver != int(changeset.version):
             raise AIConflictError("组合方案单已更新，请刷新后重新确认")
@@ -903,7 +902,7 @@ def _normalize_submitted_bundle(
     for entry in raw_items:
         if not isinstance(entry, dict):
             raise ValueError("组合方案单项格式无效。")
-        draft_id = str(entry.get("draftId") or entry.get("draft_id") or "").strip()
+        draft_id = str(entry.get("draftId") or "").strip()
         if not draft_id or draft_id not in drafts_by_id:
             raise ValueError(f"组合方案单包含未知或不属于本单的草稿项：{draft_id or '<empty>'}")
         if draft_id in seen_ids:
@@ -911,7 +910,7 @@ def _normalize_submitted_bundle(
         seen_ids.add(draft_id)
         draft = drafts_by_id[draft_id]
 
-        raw_draft_version = entry.get("draftVersion") if "draftVersion" in entry else entry.get("draft_version")
+        raw_draft_version = entry.get("draftVersion")
         if raw_draft_version is not None:
             if isinstance(raw_draft_version, bool) or not isinstance(raw_draft_version, int) or raw_draft_version != int(draft.version):
                 raise AIConflictError("部分子草稿版本已更新，请刷新后重新确认。")

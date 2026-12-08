@@ -117,17 +117,21 @@ class SourceOwnedFoodPlanContinuationProvider(BaseChatProvider):
             {
                 "draft": {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": date.today().isoformat(),
-                            "mealType": "dinner",
-                            "title": "盒装牛奶",
-                            "foodId": food_id,
-                            "recipeId": None,
-                            "reason": "按已确认的 Food 安排",
-                            "usedInventory": [],
-                            "missingIngredients": [],
+                            "operationId": "op-handoff-plan-1",
+                            "action": "create",
+                            "payload": {
+                                "date": date.today().isoformat(),
+                                "mealType": "dinner",
+                                "title": "盒装牛奶",
+                                "foodId": food_id,
+                                "recipeId": None,
+                                "reason": "按已确认的 Food 安排",
+                                "usedInventory": [],
+                                "missingIngredients": [],
+                            },
                         }
                     ],
                 }
@@ -198,7 +202,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                     body = "".join(stream_response.iter_text())
 
             self.assertEqual(provider.active_calls, 2)
-            self.assertIn("meal_plan.create", body)
+            self.assertIn("meal_plan.apply", body)
             self.assertTrue(provider.resume_skill_available)
             self.assertEqual(len(provider.continuation_artifacts), 1)
             continuation = provider.continuation_artifacts[0]
@@ -219,7 +223,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 )
                 self.assertIsNotNone(meal_plan_draft)
                 assert meal_plan_draft is not None
-                self.assertEqual(meal_plan_draft.payload["items"][0]["foodId"], food.id)
+                self.assertEqual(meal_plan_draft.payload["operations"][0]["payload"]["foodId"], food.id)
                 run = db.get(AIAgentRun, data["run"]["id"])
                 assert run is not None
                 metrics = run.context_summary["runMetrics"]
@@ -496,7 +500,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             cards = data["included"]["result_cards"]
             self.assertEqual(cards, [])
             self.assertEqual(data["included"]["drafts"][0]["draft_type"], "meal_plan")
-            self.assertGreaterEqual(len(data["included"]["drafts"][0]["payload"]["items"]), 3)
+            self.assertGreaterEqual(len(data["included"]["drafts"][0]["payload"]["operations"]), 3)
             self.assertIn("番茄", str(data["included"]["drafts"][0]["payload"]))
 
             with self.SessionLocal() as db:
@@ -547,15 +551,15 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             ) as stream_response:
                 self.assertEqual(stream_response.status_code, 200)
                 stream_body = "".join(stream_response.iter_text())
-            self.assertIn("meal_plan.create", stream_body)
+            self.assertIn("meal_plan.apply", stream_body)
 
             pending_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
             self.assertEqual(pending_response.status_code, 200, pending_response.text)
             pending = pending_response.json()
-            self.assertEqual([approval["approval_type"] for approval in pending], ["meal_plan.create"])
+            self.assertEqual([approval["approval_type"] for approval in pending], ["meal_plan.apply"])
             plan_values = pending[0]["initial_values"]["draft"]
-            self.assertEqual(plan_values["items"][0]["title"], "棒约翰意面")
-            self.assertTrue(plan_values["items"][0]["foodId"])
+            self.assertEqual(plan_values["operations"][0]["payload"]["title"], "棒约翰意面")
+            self.assertTrue(plan_values["operations"][0]["payload"]["foodId"])
 
         def test_takeout_dinner_plan_and_record_preserves_meal_log_followup(self) -> None:
             response = self.client.post("/api/ai/chat", json={"message": "把棒约翰意面安排为今天晚餐并记录已吃"})
@@ -589,14 +593,14 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             ) as stream_response:
                 self.assertEqual(stream_response.status_code, 200)
                 food_stream_body = "".join(stream_response.iter_text())
-            self.assertIn("meal_plan.create", food_stream_body)
+            self.assertIn("meal_plan.apply", food_stream_body)
 
             pending_plan_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
             self.assertEqual(pending_plan_response.status_code, 200, pending_plan_response.text)
             pending_plan = pending_plan_response.json()
-            self.assertEqual([approval["approval_type"] for approval in pending_plan], ["meal_plan.create"])
+            self.assertEqual([approval["approval_type"] for approval in pending_plan], ["meal_plan.apply"])
             meal_plan_approval = pending_plan[0]
-            self.assertEqual(meal_plan_approval["initial_values"]["draft"]["items"][0]["title"], "棒约翰意面")
+            self.assertEqual(meal_plan_approval["initial_values"]["draft"]["operations"][0]["payload"]["title"], "棒约翰意面")
 
             with self.client.stream(
                 "POST",
@@ -628,8 +632,8 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             self.assertEqual([approval["approval_type"] for approval in pending_log], ["meal_log.create"])
             meal_log_approval = pending_log[0]
             meal_log_draft = meal_log_approval["initial_values"]["draft"]
-            self.assertEqual(meal_log_draft["planItemId"], plan_item_id)
-            self.assertEqual(meal_log_draft["foods"][0]["foodId"], planned_food_id)
+            self.assertEqual(meal_log_draft["payload"]["planItemId"], plan_item_id)
+            self.assertEqual(meal_log_draft["payload"]["foods"][0]["foodId"], planned_food_id)
 
             meal_log_decision_response = self.client.post(
                 f"/api/ai/conversations/{data['conversation_id']}/approvals/{meal_log_approval['id']}/decision",
@@ -858,14 +862,14 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
 
             self.assertIn("event: progress", body)
             self.assertIn("event: response", body)
-            self.assertIn("meal_plan.create", body)
+            self.assertIn("meal_plan.apply", body)
             self.assertIn("生成「餐食计划确认表单」", body)
             self.assertLess(body.index("生成「餐食计划确认表单」"), body.index("event: response"))
 
             pending_response = self.client.get(f"/api/ai/conversations/{data['conversation_id']}/approvals/pending")
             self.assertEqual(pending_response.status_code, 200, pending_response.text)
             pending = pending_response.json()
-            self.assertEqual([approval["approval_type"] for approval in pending], ["meal_plan.create"])
+            self.assertEqual([approval["approval_type"] for approval in pending], ["meal_plan.apply"])
 
             with self.SessionLocal() as db:
                 run = db.get(AIAgentRun, data["run"]["id"])
@@ -992,7 +996,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             self.assertEqual(data["run"]["agent_key"], "workspace_orchestrator")
             self.assertEqual(data["run"]["intent"], "shopping")
             self.assertEqual(data["included"]["result_cards"], [])
-            shopping_items = data["included"]["drafts"][0]["payload"]["items"]
+            shopping_items = [op["payload"] for op in data["included"]["drafts"][0]["payload"]["operations"]]
             self.assertTrue(shopping_items)
             self.assertTrue(all(item["ingredient_id"] for item in shopping_items), shopping_items)
             self.assertFalse(any(item["title"] == "鸡蛋" for item in shopping_items), shopping_items)
@@ -1090,7 +1094,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             self.assertEqual(response.status_code, 200, response.text)
             data = response.json()
             approval = data["included"]["approvals"][0]
-            self.assertEqual(approval["approval_type"], "shopping_list.create")
+            self.assertEqual(approval["approval_type"], "shopping_list.apply")
 
             decision_response = self.client.post(
                 f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
@@ -1102,7 +1106,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             self.assertEqual(decision_data["draft"]["status"], "executed")
 
             with self.SessionLocal() as db:
-                self.assertEqual(db.query(ShoppingListItem).count(), len(approval["initial_values"]["draft"]["items"]))
+                self.assertEqual(db.query(ShoppingListItem).count(), len(approval["initial_values"]["draft"]["operations"]))
                 duplicate_response = self.client.post(
                     f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
                     json={"decision": "approved", "draft_version": approval["draft_version"], "values": approval["initial_values"]},
@@ -1115,7 +1119,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             self.assertEqual(response.status_code, 200, response.text)
             data = response.json()
             approval = data["included"]["approvals"][0]
-            self.assertEqual(approval["approval_type"], "meal_plan.create")
+            self.assertEqual(approval["approval_type"], "meal_plan.apply")
 
             decision_response = self.client.post(
                 f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
@@ -1217,7 +1221,7 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             data = response.json()
             approval = data["included"]["approvals"][0]
             values = approval["initial_values"]
-            values["draft"]["items"][0]["foodId"] = "food-other"
+            values["draft"]["operations"][0]["payload"]["foodId"] = "food-other"
             with self.SessionLocal() as db:
                 db.add(
                     Food(

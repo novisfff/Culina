@@ -668,13 +668,17 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 {
                     "draft": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
                             {
-                                "foodId": "food-yogurt-pkg",
-                                "title": "酸奶",
-                                "quantity": 2,
-                                "unit": "盒",
+                                "operationId": "op-pr2-yogurt",
+                                "action": "create",
+                                "payload": {
+                                    "foodId": "food-yogurt-pkg",
+                                    "title": "酸奶",
+                                    "quantity": 2,
+                                    "unit": "盒",
+                                },
                             }
                         ],
                     }
@@ -690,13 +694,17 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                     "intentClarity": "explicit_context_resolved",
                     "sourceQuotes": [
                         {
-                            "fields": ["action", "items[0].quantity", "items[0].unit"],
+                            "fields": [
+                                "operations[0].action",
+                                "operations[0].payload.quantity",
+                                "operations[0].payload.unit",
+                            ],
                             "text": "买2盒酸奶加入购物清单",
                         }
                     ],
                     "resolutionSources": [
                         {
-                            "fields": ["items[0].food_id", "items[0].title"],
+                            "fields": ["operations[0].payload.food_id", "operations[0].payload.title"],
                             "kind": "tool_result",
                             "referenceId": "call-purchasable-yogurt",
                             "entityId": "food-yogurt-pkg",

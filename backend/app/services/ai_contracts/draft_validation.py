@@ -83,11 +83,11 @@ def normalize_shopping_list_draft(db: Session, *, family_id: str, conversation_i
     if not isinstance(payload, dict):
         raise ValueError("购物清单草稿格式不正确")
     _reject_legacy_timestamp_occ(payload, phase=phase)
-    if isinstance(payload.get("operations"), list):
-        return _normalize_shopping_list_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
-    items = payload.get("items")
-    if not isinstance(items, list) or not items:
-        raise ValueError("购物清单草稿不能为空")
+    raw_schema = payload.get("schemaVersion")
+    if raw_schema is not None and str(raw_schema) != "shopping_list_operation.v1":
+        raise ValueError("购物清单草稿仅支持 shopping_list_operation.v1，请使用 operations 结构")
+    if "items" in payload and payload.get("items") is not None:
+        raise ValueError("购物清单草稿已统一为 shopping_list_operation.v1，请使用 operations 替代 items")
     source_draft_id = payload.get("sourceDraftId")
     if source_draft_id:
         source_draft_id = str(source_draft_id)
@@ -102,18 +102,13 @@ def normalize_shopping_list_draft(db: Session, *, family_id: str, conversation_i
             )
             if existing is None:
                 raise ValueError("购物清单草稿引用了不存在的来源草稿")
-    return {
-        "draftType": "shopping_list",
-        "schemaVersion": payload.get("schemaVersion") or "shopping_list.v1",
-        "items": [
-            _normalize_shopping_item_payload(db, family_id=family_id, payload=item).model_dump(
-                mode="json",
-                exclude={"merge_strategy"},
-            )
-            for item in items
-        ],
-        "sourceDraftId": source_draft_id or None,
-    }
+    return _normalize_shopping_list_operation_draft(
+        db,
+        family_id=family_id,
+        payload=payload,
+        source_draft_id=source_draft_id or None,
+        phase=phase,
+    )
 
 
 def _normalize_shopping_item_payload(
@@ -256,7 +251,14 @@ def _normalize_shopping_item_payload(
     return CreateShoppingListItemRequest.model_validate(normalized)
 
 
-def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any], phase: str = "proposal") -> dict[str, Any]:
+def _normalize_shopping_list_operation_draft(
+    db: Session,
+    *,
+    family_id: str,
+    payload: dict[str, Any],
+    source_draft_id: str | None = None,
+    phase: str = "proposal",
+) -> dict[str, Any]:
     operations = payload.get("operations")
     if not isinstance(operations, list) or not operations:
         raise ValueError("购物清单操作草稿不能为空")
@@ -375,7 +377,7 @@ def _normalize_shopping_list_operation_draft(db: Session, *, family_id: str, pay
         "draftType": "shopping_list",
         "schemaVersion": "shopping_list_operation.v1",
         "operations": normalized_operations,
-        "sourceDraftId": payload.get("sourceDraftId") or None,
+        "sourceDraftId": source_draft_id,
     }
 
 
@@ -383,59 +385,56 @@ def normalize_meal_plan_draft(db: Session, *, family_id: str, user_id: str | Non
     if not isinstance(payload, dict):
         raise ValueError("餐食计划草稿格式不正确")
     _reject_legacy_timestamp_occ(payload, phase=phase)
-    if isinstance(payload.get("operations"), list):
-        return _normalize_meal_plan_operation_draft(db, family_id=family_id, user_id=user_id, payload=payload, phase=phase)
-    items = payload.get("items")
-    if not isinstance(items, list) or not items:
-        raise ValueError("餐食计划草稿不能为空")
+    raw_schema = payload.get("schemaVersion")
+    if raw_schema is not None and str(raw_schema) != "meal_plan_operation.v1":
+        raise ValueError("餐食计划草稿仅支持 meal_plan_operation.v1，请使用 operations 结构")
+    if "items" in payload and payload.get("items") is not None:
+        raise ValueError("餐食计划草稿已统一为 meal_plan_operation.v1，请使用 operations 替代 items")
+    return _normalize_meal_plan_operation_draft(db, family_id=family_id, user_id=user_id, payload=payload, phase=phase)
 
-    food_ids = _string_ids(item.get("foodId") or item.get("food_id") for item in items if isinstance(item, dict))
-    if len(food_ids) != len(items):
+
+def _normalize_meal_plan_item_payload(
+    db: Session,
+    *,
+    family_id: str,
+    item: Any,
+    foods_by_id: dict[str, Food] | None = None,
+    recipes_by_id: dict[str, Recipe] | None = None,
+) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise ValueError("餐食计划草稿项格式不正确")
+    food_id = str(item.get("foodId") or item.get("food_id") or "").strip()
+    if not food_id:
         raise ValueError("餐食计划里的每个食物都必须从食物库选择，不能生成库外食物名称")
-    foods_by_id = _load_by_id(db, Food, family_id=family_id, ids=food_ids, label="食物")
-
-    recipe_ids = _string_ids(item.get("recipeId") or item.get("recipe_id") for item in items if isinstance(item, dict))
-    recipes_by_id = _load_by_id(db, Recipe, family_id=family_id, ids=recipe_ids, label="菜谱")
-
-    normalized_items: list[dict[str, Any]] = []
-    for item in items:
-        if not isinstance(item, dict):
-            raise ValueError("餐食计划草稿项格式不正确")
-        plan_date = date.fromisoformat(str(item.get("date")))
-        meal_type = MealType(str(item.get("mealType")))
-        food_id = str(item.get("foodId") or item.get("food_id") or "")
+    if foods_by_id is not None and food_id in foods_by_id:
         food = foods_by_id[food_id]
-        recipe_id = item.get("recipeId") or item.get("recipe_id")
-        recipe_id = str(recipe_id) if recipe_id else food.recipe_id
-        if recipe_id and recipe_id not in recipes_by_id:
+    else:
+        food = _load_by_id(db, Food, family_id=family_id, ids=[food_id], label="食物")[food_id]
+    plan_date = date.fromisoformat(str(item.get("date")))
+    meal_type = MealType(str(item.get("mealType")))
+    recipe_id = item.get("recipeId") or item.get("recipe_id")
+    recipe_id = str(recipe_id) if recipe_id else food.recipe_id
+    if recipe_id:
+        if recipes_by_id is None or recipe_id not in recipes_by_id:
             _load_by_id(db, Recipe, family_id=family_id, ids=[recipe_id], label="菜谱")
-        if recipe_id and food.recipe_id != recipe_id:
+        if food.recipe_id != recipe_id:
             raise ValueError("餐食计划草稿中的食物和菜谱关联不一致")
-        missing_ingredient_items = _normalize_meal_plan_ingredient_items(
-            db,
-            family_id=family_id,
-            value=item.get("missingIngredientItems") or item.get("missing_ingredient_items") or item.get("missingIngredients"),
-        )
-        normalized_items.append(
-            {
-                "date": plan_date.isoformat(),
-                "mealType": meal_type.value,
-                "title": food.name,
-                "foodId": food.id,
-                "recipeId": recipe_id or None,
-                "reason": str(item.get("reason") or item.get("note") or ""),
-                "usedInventory": _string_list(item.get("usedInventory"), max_items=20),
-                "missingIngredients": [entry["name"] for entry in missing_ingredient_items],
-                "missingIngredientItems": missing_ingredient_items,
-                "source": item.get("source") if isinstance(item.get("source"), dict) else {},
-            }
-        )
-
+    missing_ingredient_items = _normalize_meal_plan_ingredient_items(
+        db,
+        family_id=family_id,
+        value=item.get("missingIngredientItems") or item.get("missing_ingredient_items") or item.get("missingIngredients"),
+    )
     return {
-        "draftType": "meal_plan",
-        "schemaVersion": payload.get("schemaVersion") or "meal_plan.v1",
-        "items": normalized_items,
-        "source": payload.get("source") if isinstance(payload.get("source"), dict) else {},
+        "date": plan_date.isoformat(),
+        "mealType": meal_type.value,
+        "title": food.name,
+        "foodId": food.id,
+        "recipeId": recipe_id or None,
+        "reason": str(item.get("reason") or item.get("note") or ""),
+        "usedInventory": _string_list(item.get("usedInventory"), max_items=20),
+        "missingIngredients": [entry["name"] for entry in missing_ingredient_items],
+        "missingIngredientItems": missing_ingredient_items,
+        "source": item.get("source") if isinstance(item.get("source"), dict) else {},
     }
 
 
@@ -458,6 +457,28 @@ def _normalize_meal_plan_operation_draft(
         if isinstance(operation, dict) and str(operation.get("action") or "") in {"update", "set_status", "delete"}
     )
     plan_items_by_id = _load_meal_plan_targets(db, family_id=family_id, user_id=user_id, ids=target_ids)
+    # Preload referenced Food and Recipe rows across all create/update operations in one batch.
+    batch_food_ids = _string_ids(
+        op_payload.get("foodId") or op_payload.get("food_id")
+        for operation in operations
+        if isinstance(operation, dict)
+        and str(operation.get("action") or "") in {"create", "update"}
+        and isinstance((op_payload := operation.get("payload")), dict)
+    )
+    foods_by_id = _load_by_id(db, Food, family_id=family_id, ids=batch_food_ids, label="食物") if batch_food_ids else {}
+    batch_recipe_ids = _string_ids(
+        [
+            *(
+                op_payload.get("recipeId") or op_payload.get("recipe_id")
+                for operation in operations
+                if isinstance(operation, dict)
+                and str(operation.get("action") or "") in {"create", "update"}
+                and isinstance((op_payload := operation.get("payload")), dict)
+            ),
+            *(food.recipe_id for food in foods_by_id.values() if food.recipe_id),
+        ]
+    )
+    recipes_by_id = _load_by_id(db, Recipe, family_id=family_id, ids=batch_recipe_ids, label="菜谱") if batch_recipe_ids else {}
     normalized_operations: list[dict[str, Any]] = []
     for operation in operations:
         if not isinstance(operation, dict):
@@ -474,7 +495,13 @@ def _normalize_meal_plan_operation_draft(
                 {
                     "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
                     "action": "create",
-                    "payload": _normalize_meal_plan_operation_payload(db, family_id=family_id, payload=op_payload),
+                    "payload": _normalize_meal_plan_item_payload(
+                        db,
+                        family_id=family_id,
+                        item=op_payload,
+                        foods_by_id=foods_by_id,
+                        recipes_by_id=recipes_by_id,
+                    ),
                 }
             )
             continue
@@ -499,10 +526,12 @@ def _normalize_meal_plan_operation_draft(
             op_payload = operation.get("payload")
             if not isinstance(op_payload, dict):
                 raise ValueError("更新餐食计划操作必须提供 payload 对象")
-            normalized_payload = _normalize_meal_plan_operation_payload(
+            normalized_payload = _normalize_meal_plan_item_payload(
                 db,
                 family_id=family_id,
-                payload=op_payload,
+                item=op_payload,
+                foods_by_id=foods_by_id,
+                recipes_by_id=recipes_by_id,
             )
             if target.meal_log_id is not None and (
                 normalized_payload["foodId"] != target.food_id
@@ -535,19 +564,6 @@ def _normalize_meal_plan_operation_draft(
         "operations": normalized_operations,
         "source": payload.get("source") if isinstance(payload.get("source"), dict) else {},
     }
-
-
-def _normalize_meal_plan_operation_payload(db: Session, *, family_id: str, payload: Any) -> dict[str, Any]:
-    normalized = normalize_meal_plan_draft(
-        db,
-        family_id=family_id,
-        payload={
-            "draftType": "meal_plan",
-            "schemaVersion": "meal_plan.v1",
-            "items": [payload],
-        },
-    )
-    return normalized["items"][0]
 
 
 def _normalize_meal_plan_ingredient_items(
@@ -627,14 +643,26 @@ def normalize_meal_log_draft(
 ) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("餐食记录草稿格式不正确")
-    if payload.get("action"):
-        return _normalize_meal_log_operation_draft(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            payload=payload,
-            phase=phase,
-        )
+    raw_schema = payload.get("schemaVersion")
+    if raw_schema is not None and str(raw_schema) != "meal_log_operation.v1":
+        raise ValueError("餐食记录草稿仅支持 meal_log_operation.v1，请使用 action + payload 结构")
+    return _normalize_meal_log_operation_draft(
+        db,
+        family_id=family_id,
+        user_id=user_id,
+        payload=payload,
+        phase=phase,
+    )
+
+
+def _normalize_meal_log_create_payload(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str | None = None,
+    payload: dict[str, Any],
+    phase: str = "proposal",
+) -> dict[str, Any]:
     foods = payload.get("foods")
     if not isinstance(foods, list) or not foods:
         raise ValueError("餐食记录草稿不能为空")
@@ -807,8 +835,6 @@ def normalize_meal_log_draft(
     elif supplied_plan_version is not None:
         raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
     return jsonable_encoder({
-        "draftType": "meal_log",
-        "schemaVersion": payload.get("schemaVersion") or "meal_log.v1",
         "date": date.fromisoformat(str(payload.get("date"))).isoformat(),
         "mealType": MealType(str(payload.get("mealType"))).value,
         "participantUserIds": [str(item) for item in payload.get("participantUserIds") or payload.get("participant_user_ids") or [] if str(item).strip()],
@@ -845,40 +871,29 @@ def _normalize_meal_log_operation_draft(
         "expected_plan_item_row_version",
         "foods",
         "notes",
+        "mediaIds",
+        "media_ids",
     ]
-    if action in {"create", "update_details"}:
-        top_level_business_keys.extend(("mediaIds", "media_ids"))
     misplaced_top_level = sorted(
         key
         for key in top_level_business_keys
         if key in payload and payload.get(key) is not None
     )
-    incoming_payload = payload.get("payload")
     if misplaced_top_level:
-        if action == "create" and (incoming_payload is None or incoming_payload == {}):
-            incoming_payload = {
-                key: payload[key]
-                for key in misplaced_top_level
-            }
-        else:
-            raise ValueError(
-                f"操作式餐食记录草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
-            )
+        raise ValueError(
+            f"操作式餐食记录草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+        )
+    incoming_payload = payload.get("payload")
     if not isinstance(incoming_payload, dict):
         raise ValueError("操作式餐食记录草稿必须提供 payload 对象")
     if action == "create":
-        normalized = normalize_meal_log_draft(
+        create_payload = _normalize_meal_log_create_payload(
             db,
             family_id=family_id,
             user_id=user_id,
             payload=incoming_payload,
             phase=phase,
         )
-        create_payload = {
-            key: value
-            for key, value in normalized.items()
-            if key not in {"draftType", "schemaVersion"}
-        }
         return {
             "draftType": "meal_log",
             "schemaVersion": "meal_log_operation.v1",

@@ -36,7 +36,7 @@ draft_types:
 - meal_plan
 draft_contract:
   meal_plan:
-    schema_version: meal_plan.v1
+    schema_version: meal_plan_operation.v1
     approval_config_key: meal_plan
     commit_handler_key: meal_plan
 route_hints:

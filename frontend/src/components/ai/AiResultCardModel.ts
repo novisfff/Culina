@@ -134,9 +134,7 @@ export function isHighImpactRevert(
 ): boolean {
   const rawChangesetId = typeof card.data.changesetId === 'string'
     ? card.data.changesetId.trim()
-    : typeof card.data.changeset_id === 'string'
-      ? card.data.changeset_id.trim()
-      : '';
+    : '';
   if (rawChangesetId) return true;
   if (projection.cache_scopes.includes('inventory')) return true;
   return projection.entities.some(

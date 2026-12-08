@@ -22,7 +22,7 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 ## 工作模式
 
 - `query`：调用 `shopping.read`；默认 `status=pending`，查询已完成项目使用 `status=completed`，同时查看两类时使用 `status=all`。
-- `create`：先用 `catalog.resolve(kind="purchasable", names=[...])` 解析采购对象，再读取待买项和库存并去重。“低库存”“需要补货”“把库存不足的加入清单”必须调用 `inventory.read(view="low_stock")`，因为它包含少量剩余和已经归零但配置了阈值的食材。
+- `create`：先用 `catalog.resolve(kind="purchasable", names=[...])` 解析采购对象，再读取待买项和库存并去重。“低库存”“需要补货”“把库存不足的加入清单”必须调用 `inventory.read(view="low_stock")`，因为它包含少量剩余和已经归零但配置了阈值的食材。所有草稿统一使用 `shopping_list_operation.v1` 的 `operations[]`（新增填 `action="create"` 与 `payload`）。
 - `update/delete/restore`：先读取真实购物项（支持 `shopping.read(ids=[...])`），草稿携带 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`）。恢复待买按名称调用 `shopping.read(status="completed")`，再生成 `set_done(done=false)`；纯自由文本杂项划掉已完成可生成 `set_done(done=true)`。
 - `shopping.create_draft` 严禁对绑定了 `ingredientId` 或 `foodId` 的目录项生成 `set_done(done=true)`；Tool 会拒绝并要求改由 `inventory_analysis` 处理。
 - `quantityMode` 只能是 `track_quantity` 或 `not_track_quantity`。presence-only 采购不硬填精确数量。

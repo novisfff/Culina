@@ -201,11 +201,7 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
         payload=raw_draft,
     )
     action = str(normalized.get("action") or "")
-    meal_payload = (
-        normalized.get("payload")
-        if action in {"create", "update_details"}
-        else (normalized if not action else None)
-    )
+    meal_payload = normalized.get("payload") if action in {"create", "update_details"} else None
     if isinstance(meal_payload, dict):
         meal_payload["mediaIds"] = validate_current_attachment_ids(
             context.db,
@@ -215,13 +211,12 @@ def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict
             existing_entity_type="meal_log" if action == "update_details" else None,
             existing_entity_id=str(normalized.get("targetId") or "") or None,
         )
-    item_count = len(normalized.get("foods") or [])
-    if not item_count and isinstance(normalized.get("payload"), dict):
-        item_count = (
-            len(normalized["payload"].get("foods") or [])
-            or len(normalized["payload"].get("foodEntryRatings") or [])
-            or 1
-        )
+    nested_payload = normalized.get("payload") if isinstance(normalized.get("payload"), dict) else {}
+    item_count = (
+        len(nested_payload.get("foods") or [])
+        or len(nested_payload.get("foodEntryRatings") or [])
+        or 1
+    )
     return {"draft": normalized, "itemCount": item_count}
 
 
@@ -265,8 +260,8 @@ def register_meal_log_tools(registry: ToolRegistry) -> None:
         name="meal_log.create_draft",
         display_name="餐食记录确认表单",
         description=(
-            "生成餐食记录可编辑草稿，不直接写入业务表。"
-            "记录新的一餐填 date、mealType 与 foods（每项仅 foodId 必填，可放顶层或 action='create' 的 payload 内）；"
+            "生成餐食记录可编辑草稿（meal_log_operation.v1），不直接写入业务表。"
+            "统一填 action 与 payload：记录新的一餐填 action='create' 与 payload(date、mealType、foods，每项仅 foodId 必填)；"
             "修改备注/评分/菜品组成填 action（update_details/rate_food/update_composition）、targetId、expectedRowVersion 与 payload。"
             "若要按菜谱做菜并扣减食材库存，请改用 recipe.create_cook_draft。"
             "foodId 必须来自当前家庭真实检索结果或 `$ref:`，draftType/schemaVersion 可省略。"

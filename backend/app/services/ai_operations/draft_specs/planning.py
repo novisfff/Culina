@@ -38,16 +38,23 @@ from app.services.ai_operations.draft_specs.common import (
 def _meal_log_media_ids(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return []
-    meal_payload = payload.get("payload") if payload.get("action") in {"create", "update_details"} else payload
+    if payload.get("action") not in {"create", "update_details"}:
+        return []
+    meal_payload = payload.get("payload")
     if not isinstance(meal_payload, dict):
         return []
     return [str(media_id) for media_id in meal_payload.get("mediaIds") or []]
 
 
 def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
+    if not isinstance(original, dict) or not isinstance(submitted, dict):
+        raise ValueError("餐食记录草稿格式不正确")
+    original_action = original.get("action")
+    if original_action not in {"create", "update_details", "rate_food", "update_composition"}:
+        raise ValueError("餐食记录草稿仅支持 meal_log_operation.v1，请使用 action + payload 结构")
     _validate_single_target_operation_value(original, submitted)
-    if isinstance(original, dict) and original.get("action") == "update_composition":
-        if not isinstance(submitted, dict) or _version_identity(submitted.get("expectedRowVersion")) != _version_identity(original.get("expectedRowVersion")):
+    if original_action == "update_composition":
+        if _version_identity(submitted.get("expectedRowVersion")) != _version_identity(original.get("expectedRowVersion")):
             raise ValueError("确认阶段不能修改餐食记录版本基线")
         original_payload = original.get("payload") if isinstance(original.get("payload"), dict) else {}
         submitted_payload = submitted.get("payload") if isinstance(submitted.get("payload"), dict) else {}
@@ -56,19 +63,11 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
             or submitted_payload.get("inventoryAdjustment") != "none"
         ):
             raise ValueError("餐食组成纠错不能修改历史库存策略")
-    orig_inner = (
-        original.get("payload")
-        if isinstance(original, dict) and original.get("action") == "create" and isinstance(original.get("payload"), dict)
-        else original
-    )
-    sub_inner = (
-        submitted.get("payload")
-        if isinstance(submitted, dict) and submitted.get("action") == "create" and isinstance(submitted.get("payload"), dict)
-        else submitted
-    )
-    if isinstance(orig_inner, dict) and isinstance(sub_inner, dict) and (
-        not isinstance(original, dict) or original.get("action") in {None, "", "create"}
-    ):
+    if original_action == "create":
+        orig_inner = original.get("payload")
+        sub_inner = submitted.get("payload")
+        if not isinstance(orig_inner, dict) or not isinstance(sub_inner, dict):
+            raise ValueError("确认阶段不能修改餐食记录草稿结构")
         orig_plan_id = (
             str(orig_inner.get("planItemId") or orig_inner.get("plan_item_id") or orig_inner.get("food_plan_item_id") or "")
             or None
@@ -118,57 +117,59 @@ def _validate_meal_log_approval_value(original: Any, submitted: Any) -> None:
 
 
 def _validate_shopping_list_approval_value(original: Any, submitted: Any) -> None:
-    _validate_operation_list_value(original, submitted)
+    _validate_operation_list_value(original, submitted, allow_pure_create_edits=True)
     validate_shopping_list_set_done_no_flip(original, submitted)
+
+
+def _validate_meal_plan_approval_value(original: Any, submitted: Any) -> None:
+    _validate_operation_list_value(original, submitted, allow_pure_create_edits=True)
 
 
 def _approval_config_for_meal_plan(payload: dict[str, Any]) -> dict[str, str]:
     config = _base_config("meal_plan")
-    if isinstance(payload.get("operations"), list):
-        config.update(
-            {
-                "approval_type": "meal_plan.apply",
-                "operation_type": "meal_plan.apply",
-                **_build_operation_copy(
-                    create_title="确认添加餐食计划",
-                    update_title="确认修改餐食计划",
-                    apply_title="确认应用餐食计划变更",
-                    mixed_noun="计划调整",
-                    create_instruction="确认后会把这些计划项加入家庭菜单计划。",
-                    update_instruction="确认后会按草稿修改家庭菜单计划状态、日期或内容。",
-                    apply_instruction="确认后会按草稿创建、修改或删除家庭餐食计划。",
-                    create_approve_label="添加计划",
-                    update_approve_label="修改计划",
-                    apply_approve_label="应用计划变更",
-                    payload=payload,
-                ),
-            }
-        )
+    config.update(
+        {
+            "approval_type": "meal_plan.apply",
+            "operation_type": "meal_plan.apply",
+            **_build_operation_copy(
+                create_title="确认添加餐食计划",
+                update_title="确认修改餐食计划",
+                apply_title="确认应用餐食计划变更",
+                mixed_noun="计划调整",
+                create_instruction="确认后会把这些计划项加入家庭菜单计划。",
+                update_instruction="确认后会按草稿修改家庭菜单计划状态、日期或内容。",
+                apply_instruction="确认后会按草稿创建、修改或删除家庭餐食计划。",
+                create_approve_label="添加计划",
+                update_approve_label="修改计划",
+                apply_approve_label="应用计划变更",
+                payload=payload,
+            ),
+        }
+    )
     return config
 
 
 def _approval_config_for_shopping_list(payload: dict[str, Any]) -> dict[str, str]:
     config = _base_config("shopping_list")
-    if isinstance(payload.get("operations"), list):
-        config.update(
-            {
-                "approval_type": "shopping_list.apply",
-                "operation_type": "shopping_list.apply",
-                **_build_operation_copy(
-                    create_title="确认添加购物清单",
-                    update_title="确认修改购物清单",
-                    apply_title="确认应用购物清单变更",
-                    mixed_noun="清单调整",
-                    create_instruction="确认后会把这些项目加入购物清单。",
-                    update_instruction="确认后会按草稿修改待买数量、备注或完成状态。",
-                    apply_instruction="确认后会按草稿创建、修改或删除购物清单项目。",
-                    create_approve_label="添加清单",
-                    update_approve_label="修改清单",
-                    apply_approve_label="应用清单变更",
-                    payload=payload,
-                ),
-            }
-        )
+    config.update(
+        {
+            "approval_type": "shopping_list.apply",
+            "operation_type": "shopping_list.apply",
+            **_build_operation_copy(
+                create_title="确认添加购物清单",
+                update_title="确认修改购物清单",
+                apply_title="确认应用购物清单变更",
+                mixed_noun="清单调整",
+                create_instruction="确认后会把这些项目加入购物清单。",
+                update_instruction="确认后会按草稿修改待买数量、备注或完成状态。",
+                apply_instruction="确认后会按草稿创建、修改或删除购物清单项目。",
+                create_approve_label="添加清单",
+                update_approve_label="修改清单",
+                apply_approve_label="应用清单变更",
+                payload=payload,
+            ),
+        }
+    )
     return config
 
 
@@ -242,26 +243,26 @@ def _normalize_meal_log(context: DraftNormalizeContext) -> dict[str, Any]:
 
 
 def _preview_shopping_list(payload: dict[str, Any]) -> str:
-    if payload.get("operations"):
-        return f"{len(payload.get('operations') or [])} 个购物清单操作"
-    return f"{len(payload.get('items') or [])} 个待采购项"
+    ops = payload.get("operations") if isinstance(payload.get("operations"), list) else []
+    if ops and all(isinstance(op, dict) and op.get("action") == "create" for op in ops):
+        return f"{len(ops)} 个待采购项"
+    return f"{len(ops)} 个购物清单操作"
 
 
 def _preview_meal_plan(payload: dict[str, Any]) -> str:
-    if payload.get("operations"):
-        return f"{len(payload.get('operations') or [])} 个餐食计划操作"
-    return f"{len(payload.get('items') or [])} 条计划项"
+    ops = payload.get("operations") if isinstance(payload.get("operations"), list) else []
+    if ops and all(isinstance(op, dict) and op.get("action") == "create" for op in ops):
+        return f"{len(ops)} 条计划项"
+    return f"{len(ops)} 个餐食计划操作"
 
 
 def _preview_meal_log(payload: dict[str, Any]) -> str:
-    if payload.get("action"):
-        before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
-        nested = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
-        action = str(payload.get("action") or "create")
-        action_label = {"create": "创建", "update_details": "补充", "rate_food": "评分", "update_composition": "纠正组成"}.get(action, "处理")
-        label = before.get("date") or payload.get("targetId") or payload.get("date") or nested.get("date")
-        return f"{action_label}餐食记录 · {label}"
-    return f"{payload.get('date')} · {payload.get('mealType')} · {len(payload.get('foods') or [])} 个食物项"
+    action = str(payload.get("action") or "create")
+    before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
+    nested = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+    action_label = {"create": "创建", "update_details": "补充", "rate_food": "评分", "update_composition": "纠正组成"}.get(action, "处理")
+    label = before.get("date") or payload.get("targetId") or nested.get("date")
+    return f"{action_label}餐食记录 · {label}"
 
 
 def _meal_plan_update_is_material(
@@ -314,8 +315,8 @@ def _classify_meal_plan_highlight(context: DraftHighlightContext) -> ActivityHig
             operation_id = str(submitted.get("operationId") or submitted.get("operation_id") or "")
             if operation_id:
                 submitted_operations_by_id[operation_id] = submitted
+    eligible_count = 0
     if isinstance(operations, list):
-        eligible_count = 0
         for operation in operations:
             if not isinstance(operation, dict):
                 continue
@@ -327,9 +328,6 @@ def _classify_meal_plan_highlight(context: DraftHighlightContext) -> ActivityHig
                 submitted_operations_by_id=submitted_operations_by_id,
             ):
                 eligible_count += 1
-    else:
-        items = context.business_entity.get("items")
-        eligible_count = len(items) if isinstance(items, list) else 0
     if eligible_count == 0:
         return None
     return ActivityHighlight(
@@ -380,7 +378,7 @@ def planning_operation_specs() -> list[DraftOperationSpec]:
             execute=execute_meal_plan_draft_receipt,
             approval_config=_approval_config_for_meal_plan,
             preview_summary=_preview_meal_plan,
-            validate_approval_value=_validate_operation_list_value,
+            validate_approval_value=_validate_meal_plan_approval_value,
             highlight_classifier=_classify_meal_plan_highlight,
             result_metadata=DraftResultMetadata(
                 workspace_label="菜单计划",

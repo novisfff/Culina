@@ -48,15 +48,21 @@ export function approval(overrides: Partial<AiApprovalRequest> = {}): AiApproval
 export function shoppingApproval(overrides: Partial<AiApprovalRequest> = {}): AiApprovalRequest {
   const draft = {
     draftType: 'shopping_list',
-    schemaVersion: 'shopping_list.v1',
-    items: [{ title: '鸡蛋', ingredient_id: 'ingredient-egg', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充常用食材' }],
+    schemaVersion: 'shopping_list_operation.v1',
+    operations: [
+      {
+        operationId: 'ai_op_item_1',
+        action: 'create',
+        payload: { title: '鸡蛋', ingredient_id: 'ingredient-egg', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充常用食材' },
+      },
+    ],
   };
   return approval({
-    approval_type: 'shopping_list.create',
+    approval_type: 'shopping_list.apply',
     title: '确认创建采购清单',
     approve_label: '加入采购清单',
     reject_label: '暂不加入',
-    draft_schema_version: 'shopping_list.v1',
+    draft_schema_version: 'shopping_list_operation.v1',
     field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
     initial_values: { draft },
     submitted_values: {},
@@ -67,25 +73,29 @@ export function shoppingApproval(overrides: Partial<AiApprovalRequest> = {}): Ai
 export function mealPlanApproval(overrides: Partial<AiApprovalRequest> = {}, draftOverrides: Record<string, unknown> = {}): AiApprovalRequest {
   const draft = {
     draftType: 'meal_plan',
-    schemaVersion: 'meal_plan.v1',
-    items: [
+    schemaVersion: 'meal_plan_operation.v1',
+    operations: [
       {
-        date: '2026-06-10',
-        mealType: 'dinner',
-        title: '番茄炒蛋',
-        foodId: 'food-tomato-egg',
-        reason: '快手晚餐',
-        missingIngredients: [{ name: '牛肉' }, { ingredient_name: '土豆' }],
+        operationId: 'ai_op_plan_1',
+        action: 'create',
+        payload: {
+          date: '2026-06-10',
+          mealType: 'dinner',
+          title: '番茄炒蛋',
+          foodId: 'food-tomato-egg',
+          reason: '快手晚餐',
+          missingIngredients: [{ name: '牛肉' }, { ingredient_name: '土豆' }],
+        },
       },
     ],
     ...draftOverrides,
   };
   return approval({
-    approval_type: 'meal_plan.create',
+    approval_type: 'meal_plan.apply',
     title: '确认创建餐食计划',
     approve_label: '加入计划',
     reject_label: '暂不加入',
-    draft_schema_version: 'meal_plan.v1',
+    draft_schema_version: 'meal_plan_operation.v1',
     field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
     initial_values: { draft },
     submitted_values: {},

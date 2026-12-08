@@ -46,13 +46,13 @@ DRAFT_APPROVAL_BASE_CONFIGS: dict[str, dict[str, str]] = {
     "shopping_list": {
         "value_key": "draft",
         "widget": "textarea",
-        "approval_type": "shopping_list.create",
-        "operation_type": "shopping_list.create",
+        "approval_type": "shopping_list.apply",
+        "operation_type": "shopping_list.apply",
         "business_entity_type": "ShoppingListItem",
-        "title": "确认创建购物清单",
+        "title": "确认添加购物清单",
         "instruction": "确认后会把这些项目加入购物清单。",
-        "approve_label": "加入购物清单",
-        "reject_label": "暂不加入",
+        "approve_label": "添加清单",
+        "reject_label": "暂不添加",
     },
     "inventory_intake": {
         "value_key": "draft",
@@ -68,13 +68,13 @@ DRAFT_APPROVAL_BASE_CONFIGS: dict[str, dict[str, str]] = {
     "meal_plan": {
         "value_key": "draft",
         "widget": "textarea",
-        "approval_type": "meal_plan.create",
-        "operation_type": "meal_plan.create",
+        "approval_type": "meal_plan.apply",
+        "operation_type": "meal_plan.apply",
         "business_entity_type": "FoodPlanItem",
-        "title": "确认创建餐食计划",
-        "instruction": "确认后会把计划项写入菜单计划。",
-        "approve_label": "写入菜单计划",
-        "reject_label": "暂不写入",
+        "title": "确认添加餐食计划",
+        "instruction": "确认后会把这些计划项加入家庭菜单计划。",
+        "approve_label": "添加计划",
+        "reject_label": "暂不添加",
     },
     "meal_log": {
         "value_key": "draft",
@@ -156,7 +156,12 @@ def _version_identity(value: Any) -> tuple[type, Any]:
     return (type(value), repr(value))
 
 
-def _validate_operation_list_value(original: Any, submitted: Any) -> None:
+def _validate_operation_list_value(
+    original: Any,
+    submitted: Any,
+    *,
+    allow_pure_create_edits: bool = False,
+) -> None:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         raise ValueError("操作草稿格式不正确")
     original_has_ops = isinstance(original.get("operations"), list)
@@ -171,6 +176,37 @@ def _validate_operation_list_value(original: Any, submitted: Any) -> None:
         if original.get(key) is not None and str(original.get(key) or "") != str(submitted.get(key) or ""):
             raise ValueError("确认阶段不能修改草稿结构类型")
 
+    orig_ops = original["operations"]
+    sub_ops = submitted["operations"]
+    is_pure_create = (
+        allow_pure_create_edits
+        and bool(orig_ops)
+        and all(isinstance(op, dict) and op.get("action") == "create" for op in orig_ops)
+    )
+    if is_pure_create:
+        seen_op_ids: set[str] = set()
+        for op in sub_ops:
+            if not isinstance(op, dict):
+                raise ValueError("操作草稿项格式不正确")
+            if (
+                "target_id" in op
+                or "operation_id" in op
+                or op.get("action") != "create"
+                or bool(op.get("targetId"))
+                or op.get("expectedRowVersion") is not None
+                or op.get("expected_row_version") is not None
+                or op.get("before") is not None
+            ):
+                raise ValueError("确认阶段不能修改操作标识、类型、目标或版本基线")
+            raw_op_id = op.get("operationId")
+            if raw_op_id is not None:
+                if not isinstance(raw_op_id, str) or not raw_op_id.strip():
+                    raise ValueError("操作草稿项格式不正确")
+                if raw_op_id in seen_op_ids:
+                    raise ValueError("确认阶段不能包含重复的操作标识")
+                seen_op_ids.add(raw_op_id)
+        return
+
     def operation_key(operation: Any) -> tuple[str, str, str, tuple[type, Any], tuple[type, Any]]:
         if not isinstance(operation, dict):
             return ("", "", "", (type(None), None), (type(None), None))
@@ -184,8 +220,8 @@ def _validate_operation_list_value(original: Any, submitted: Any) -> None:
             _version_identity(operation.get("expected_row_version")),
         )
 
-    allowed = Counter(operation_key(operation) for operation in original["operations"])
-    requested = Counter(operation_key(operation) for operation in submitted["operations"])
+    allowed = Counter(operation_key(operation) for operation in orig_ops)
+    requested = Counter(operation_key(operation) for operation in sub_ops)
     if any(not operation_id or not action for operation_id, action, _, _, _ in requested):
         raise ValueError("操作草稿项格式不正确")
     if any(count > allowed.get(key, 0) for key, count in requested.items()):

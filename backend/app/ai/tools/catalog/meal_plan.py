@@ -293,7 +293,7 @@ def meal_plan_create_draft(context: ToolContext, payload: dict[str, Any]) -> dic
         user_id=context.user_id,
         payload=raw_draft,
     )
-    item_count = len(normalized.get("operations") or normalized.get("items") or [])
+    item_count = len(normalized.get("operations") or [])
     return {"draft": normalized, "itemCount": item_count}
 
 
@@ -589,9 +589,9 @@ def register_meal_plan_tools(registry: ToolRegistry) -> None:
         name="meal_plan.create_draft",
         display_name="餐食计划确认表单",
         description=(
-            "生成餐食计划可编辑草稿，不直接写入业务表。"
-            "纯新增填 draft.items（每项必填 date、mealType、foodId，title 可省略由服务端按 food 补齐）；"
-            "修改、改状态或删除填 draft.operations（必填 targetId 与 expectedRowVersion）。"
+            "生成餐食计划可编辑草稿（meal_plan_operation.v1），不直接写入业务表。"
+            "统一填 draft.operations：新增填 action='create' + payload（必填 date、mealType、foodId，title 可省略由服务端按 food 补齐）；"
+            "修改、改状态或删除填对应 action、targetId、expectedRowVersion 与 payload。"
             "若仅做“今晚吃什么”灵感推荐不落计划，请改用 meal_plan.recommend_today。"
             "foodId/recipeId 必须来自当前家庭真实检索或组合暂存 `$ref:`，draftType/schemaVersion 可省略。"
         ),

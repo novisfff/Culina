@@ -194,20 +194,23 @@ class AttachmentDraftFakeChatProvider(FakeChatProvider):
                 {
                     "draft": {
                         "draftType": "meal_log",
-                        "schemaVersion": "meal_log.v1",
-                        "date": "2026-07-10",
-                        "mealType": "dinner",
-                        "foods": [
-                            {
-                                "foodId": "food-tomato",
-                                "name": "番茄小炒",
-                                "servings": 1,
-                                "note": "",
-                            }
-                        ],
-                        "notes": "用户要求把当前图片保存为本餐证据。",
-                        "mood": "满足",
-                        "mediaIds": [requested_media_id],
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-07-10",
+                            "mealType": "dinner",
+                            "foods": [
+                                {
+                                    "foodId": "food-tomato",
+                                    "name": "番茄小炒",
+                                    "servings": 1,
+                                    "note": "",
+                                }
+                            ],
+                            "notes": "用户要求把当前图片保存为本餐证据。",
+                            "mood": "满足",
+                            "mediaIds": [requested_media_id],
+                        },
                     }
                 },
             )
@@ -840,8 +843,8 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
             ),
             (
                 "meal_log",
-                {"draftType": "meal_log", "mediaIds": ["media-current-message"]},
-                {"draftType": "meal_log", "mediaIds": ["media-previous-message"]},
+                {"draftType": "meal_log", "action": "create", "payload": {"mediaIds": ["media-current-message"]}},
+                {"draftType": "meal_log", "action": "create", "payload": {"mediaIds": ["media-previous-message"]}},
             ),
         ]
         for draft_type, original, submitted in cases:
@@ -962,4 +965,4 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         response_draft = response.json()["included"]["drafts"][0]
         self.assertEqual(response_draft["draft_type"], "meal_log")
-        self.assertEqual(response_draft["payload"]["mediaIds"], [media_id])
+        self.assertEqual(response_draft["payload"]["payload"]["mediaIds"], [media_id])

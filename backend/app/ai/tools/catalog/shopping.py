@@ -203,7 +203,7 @@ def shopping_list_create_draft(context: ToolContext, payload: dict[str, Any]) ->
         conversation_id=context.conversation_id,
         payload=raw_draft,
     )
-    item_count = len(normalized.get("operations") or normalized.get("items") or [])
+    item_count = len(normalized.get("operations") or [])
     return {"draft": normalized, "itemCount": item_count}
 
 
@@ -248,8 +248,8 @@ def register_shopping_tools(registry: ToolRegistry) -> None:
         name="shopping.create_draft",
         display_name="购物清单确认表单",
         description=(
-            "生成购物清单可编辑草稿，不直接写入业务表。"
-            "纯新增填 draft.items；修改、删除、恢复未完成（action='set_done' 且 done=false）或划掉纯自由文本杂项（done=true）填 draft.operations（必填 targetId 与 expectedRowVersion）。"
+            "生成购物清单可编辑草稿（shopping_list_operation.v1），不直接写入业务表。"
+            "统一填 draft.operations：新增填 action='create' + payload；修改、删除、恢复未完成（action='set_done' 且 done=false）或划掉纯自由文本杂项（done=true）必填 targetId 与 expectedRowVersion。"
             "目录食材或成品食物的「已买到/采购入库」严禁使用本工具，请改用 inventory.create_intake_draft。"
             "已有食材或成品食物先通过 catalog.resolve(kind='purchasable') 获取真实 ingredientId/foodId，draftType/schemaVersion 可省略。"
         ),

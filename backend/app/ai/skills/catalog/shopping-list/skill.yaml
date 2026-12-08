@@ -28,7 +28,7 @@ draft_types:
 - shopping_list
 draft_contract:
   shopping_list:
-    schema_version: shopping_list.v1
+    schema_version: shopping_list_operation.v1
     approval_config_key: shopping_list
     commit_handler_key: shopping_list
 route_hints:

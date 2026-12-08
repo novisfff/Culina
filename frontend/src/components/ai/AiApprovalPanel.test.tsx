@@ -208,25 +208,28 @@ function mealPlanOperationApproval(overrides: Partial<AiApprovalRequest> = {}): 
   });
 }
 
-function mealLogApproval(draftOverrides: Record<string, unknown> = {}, overrides: Partial<AiApprovalRequest> = {}): AiApprovalRequest {
+function mealLogApproval(payloadOverrides: Record<string, unknown> = {}, overrides: Partial<AiApprovalRequest> = {}): AiApprovalRequest {
   const draft = {
     draftType: 'meal_log',
-    schemaVersion: 'meal_log.v1',
-    date: '2026-06-10',
-    mealType: 'dinner',
-    foods: [{ foodId: 'food-tomato-egg', name: '番茄炒蛋', servings: 1, note: '少油' }],
-    participantUserIds: ['user-1'],
-    mediaIds: ['media-1'],
-    mood: '满足',
-    notes: '晚餐记录',
-    ...draftOverrides,
+    schemaVersion: 'meal_log_operation.v1',
+    action: 'create',
+    payload: {
+      date: '2026-06-10',
+      mealType: 'dinner',
+      foods: [{ foodId: 'food-tomato-egg', name: '番茄炒蛋', servings: 1, note: '少油' }],
+      participantUserIds: ['user-1'],
+      mediaIds: ['media-1'],
+      mood: '满足',
+      notes: '晚餐记录',
+      ...payloadOverrides,
+    },
   };
   return approval({
     approval_type: 'meal_log.create',
     title: '确认创建餐食记录',
     approve_label: '写入餐食记录',
     reject_label: '暂不写入',
-    draft_schema_version: 'meal_log.v1',
+    draft_schema_version: 'meal_log_operation.v1',
     field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
     initial_values: { draft },
     submitted_values: {},
@@ -235,41 +238,15 @@ function mealLogApproval(draftOverrides: Record<string, unknown> = {}, overrides
 }
 
 function mealLogOperationCreateApproval(): AiApprovalRequest {
-  return mealLogApproval(
-    {
-      schemaVersion: 'meal_log_operation.v1',
-      action: 'create',
-      payload: {
-        date: '2026-06-11',
-        mealType: 'breakfast',
-        foods: [{ foodId: 'food-yogurt', name: '蓝莓酸奶', servings: 1, note: '加坚果' }],
-        participantUserIds: ['user-1'],
-        mediaIds: [],
-        mood: '清淡',
-        notes: '早餐记录',
-      },
-    },
-    {
-      approval_type: 'meal_log.create',
-      draft_schema_version: 'meal_log_operation.v1',
-      initial_values: {
-        draft: {
-          draftType: 'meal_log',
-          schemaVersion: 'meal_log_operation.v1',
-          action: 'create',
-          payload: {
-            date: '2026-06-11',
-            mealType: 'breakfast',
-            foods: [{ foodId: 'food-yogurt', name: '蓝莓酸奶', servings: 1, note: '加坚果' }],
-            participantUserIds: ['user-1'],
-            mediaIds: [],
-            mood: '清淡',
-            notes: '早餐记录',
-          },
-        },
-      },
-    },
-  );
+  return mealLogApproval({
+    date: '2026-06-11',
+    mealType: 'breakfast',
+    foods: [{ foodId: 'food-yogurt', name: '蓝莓酸奶', servings: 1, note: '加坚果' }],
+    participantUserIds: ['user-1'],
+    mediaIds: [],
+    mood: '清淡',
+    notes: '早餐记录',
+  });
 }
 
 function mealLogUpdateDetailsApproval(): AiApprovalRequest {
@@ -883,7 +860,16 @@ describe('ApprovalPanel', () => {
     expect(decideSpy).toHaveBeenCalledWith(
       pending,
       'approved',
-      { draft: expect.objectContaining({ items: [expect.objectContaining({ title: '牛奶', unit: '箱' })] }) },
+      {
+        draft: expect.objectContaining({
+          operations: [
+            expect.objectContaining({
+              action: 'create',
+              payload: expect.objectContaining({ title: '牛奶', unit: '箱' }),
+            }),
+          ],
+        }),
+      },
       '',
     );
     rendered.unmount();
@@ -911,7 +897,16 @@ describe('ApprovalPanel', () => {
     expect(decideSpy).toHaveBeenCalledWith(
       pending,
       'approved',
-      { draft: expect.objectContaining({ items: [expect.objectContaining({ quantity: 2 })] }) },
+      {
+        draft: expect.objectContaining({
+          operations: [
+            expect.objectContaining({
+              action: 'create',
+              payload: expect.objectContaining({ quantity: 2 }),
+            }),
+          ],
+        }),
+      },
       '',
     );
     rendered.unmount();
@@ -922,10 +917,18 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'shopping_list',
-          schemaVersion: 'shopping_list.v1',
-          items: [
-            { title: '鸡蛋', ingredient_id: 'ingredient-egg', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充早餐' },
-            { title: '盐', ingredient_id: 'ingredient-salt', quantity_mode: 'not_track_quantity', display_label: '家里快没了', reason: '调味常用' },
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            {
+              operationId: 'op-1',
+              action: 'create',
+              payload: { title: '鸡蛋', ingredient_id: 'ingredient-egg', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充早餐' },
+            },
+            {
+              operationId: 'op-2',
+              action: 'create',
+              payload: { title: '盐', ingredient_id: 'ingredient-salt', quantity_mode: 'not_track_quantity', display_label: '家里快没了', reason: '调味常用' },
+            },
           ],
         },
       },
@@ -955,8 +958,14 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'shopping_list',
-          schemaVersion: 'shopping_list.v1',
-          items: [{ title: '保鲜膜', quantityMode: 'track_quantity', quantity: 1, unit: '卷', reason: '厨房消耗品' }],
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            {
+              operationId: 'op-free-1',
+              action: 'create',
+              payload: { title: '保鲜膜', quantityMode: 'track_quantity', quantity: 1, unit: '卷', reason: '厨房消耗品' },
+            },
+          ],
         },
       },
     });
@@ -980,7 +989,12 @@ describe('ApprovalPanel', () => {
     expect(decideSpy).toHaveBeenCalledTimes(1);
     expect(decideSpy.mock.calls[0]?.[1]).toBe('approved');
     expect(decideSpy.mock.calls[0]?.[2]?.draft).toMatchObject({
-      items: [expect.objectContaining({ title: '加厚保鲜膜', quantity: 1, unit: '卷' })],
+      operations: [
+        expect.objectContaining({
+          action: 'create',
+          payload: expect.objectContaining({ title: '加厚保鲜膜', quantity: 1, unit: '卷' }),
+        }),
+      ],
     });
     rendered.unmount();
   });
@@ -990,8 +1004,14 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'shopping_list',
-          schemaVersion: 'shopping_list.v1',
-          items: [{ title: '   ', quantityMode: 'track_quantity', quantity: 1, unit: '份', reason: '' }],
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            {
+              operationId: 'op-empty-1',
+              action: 'create',
+              payload: { title: '   ', quantityMode: 'track_quantity', quantity: 1, unit: '份', reason: '' },
+            },
+          ],
         },
       },
     });
@@ -1105,8 +1125,14 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'shopping_list',
-          schemaVersion: 'shopping_list.v1',
-          items: [{ title: '海盐', quantityMode: 'track_quantity', quantity: 3, unit: '袋', reason: '调味' }],
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            {
+              operationId: 'op-salt-1',
+              action: 'create',
+              payload: { title: '海盐', quantityMode: 'track_quantity', quantity: 3, unit: '袋', reason: '调味' },
+            },
+          ],
         },
       },
     });
@@ -1147,13 +1173,16 @@ describe('ApprovalPanel', () => {
 
     expect(decideSpy).toHaveBeenCalledTimes(1);
     expect(decideSpy.mock.calls[0]?.[2]?.draft).toMatchObject({
-      items: [
+      operations: [
         expect.objectContaining({
-          ingredient_id: 'ingredient-salt',
-          title: '食盐',
-          quantity_mode: 'not_track_quantity',
-          quantity: 1,
-          display_label: '需要补充',
+          action: 'create',
+          payload: expect.objectContaining({
+            ingredient_id: 'ingredient-salt',
+            title: '食盐',
+            quantity_mode: 'not_track_quantity',
+            quantity: 1,
+            display_label: '需要补充',
+          }),
         }),
       ],
     });
@@ -1167,8 +1196,14 @@ describe('ApprovalPanel', () => {
       submitted_values: {
         draft: {
           draftType: 'shopping_list',
-          schemaVersion: 'shopping_list.v1',
-          items: [{ title: '鸡蛋', ingredient_id: 'ingredient-egg', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充常用食材' }],
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            {
+              operationId: 'op-resolved-1',
+              action: 'create',
+              payload: { title: '鸡蛋', ingredient_id: 'ingredient-egg', quantityMode: 'track_quantity', quantity: 1, unit: '盒', reason: '补充常用食材' },
+            },
+          ],
         },
       },
     });
@@ -1609,13 +1644,16 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          items: [
+          operations: [
             expect.objectContaining({
-              missingIngredients: ['牛肉', '土豆'],
-              missingIngredientItems: [
-                { ingredientId: 'ingredient-beef', name: '牛肉', quantity: 250, unit: 'kg' },
-                { ingredientId: 'ingredient-potato', name: '土豆', quantity: 1, unit: '个' },
-              ],
+              action: 'create',
+              payload: expect.objectContaining({
+                missingIngredients: ['牛肉', '土豆'],
+                missingIngredientItems: [
+                  { ingredientId: 'ingredient-beef', name: '牛肉', quantity: 250, unit: 'kg' },
+                  { ingredientId: 'ingredient-potato', name: '土豆', quantity: 1, unit: '个' },
+                ],
+              }),
             }),
           ],
         }),
@@ -1732,11 +1770,12 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'shopping_list',
-          items: [
-            { title: '白味噌', ingredient_id: 'ing-1', quantity: 200, unit: 'g', reason: '味噌汤' },
-            { title: '嫩豆腐', ingredient_id: 'ing-2', quantity: 1, unit: '盒', reason: '味噌汤' },
-            { title: '鸡蛋', ingredient_id: 'ing-3', quantity: 12, unit: '个', reason: '常备' },
-            { title: '', ingredient_id: null, quantity: 1, unit: '份', reason: '待补充名称' },
+          schemaVersion: 'shopping_list_operation.v1',
+          operations: [
+            { operationId: 'op-1', action: 'create', payload: { title: '白味噌', ingredient_id: 'ing-1', quantity: 200, unit: 'g', reason: '味噌汤' } },
+            { operationId: 'op-2', action: 'create', payload: { title: '嫩豆腐', ingredient_id: 'ing-2', quantity: 1, unit: '盒', reason: '味噌汤' } },
+            { operationId: 'op-3', action: 'create', payload: { title: '鸡蛋', ingredient_id: 'ing-3', quantity: 12, unit: '个', reason: '常备' } },
+            { operationId: 'op-4', action: 'create', payload: { title: '', ingredient_id: null, quantity: 1, unit: '份', reason: '待补充名称' } },
           ],
         },
       },
@@ -1768,16 +1807,44 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
+  it('allows adding and removing rows on pure-create meal_plan_operation.v1 drafts but hides add on mutation drafts', async () => {
+    const pureCreate = mealPlanApproval();
+    const renderedPure = await renderWithQuery(<ApprovalPanel approval={pureCreate} onDecision={vi.fn()} />);
+    const addPlanBtn = renderedPure.container.querySelector<HTMLButtonElement>('.ai-meal-plan-draft-editor .ai-draft-add-button');
+    expect(addPlanBtn?.textContent).toContain('添加餐食安排');
+    await act(async () => {
+      addPlanBtn?.click();
+    });
+    expect(renderedPure.container.querySelectorAll('.ai-meal-plan-item-card')).toHaveLength(2);
+    const removeButtons = Array.from(renderedPure.container.querySelectorAll<HTMLButtonElement>('.ai-meal-plan-item-card button'))
+      .filter((button) => button.textContent?.includes('移除这项安排'));
+    expect(removeButtons).toHaveLength(2);
+    await act(async () => {
+      removeButtons[1]?.click();
+    });
+    expect(renderedPure.container.querySelectorAll('.ai-meal-plan-item-card')).toHaveLength(1);
+    renderedPure.unmount();
+
+    const mixedOp = mealPlanOperationApproval();
+    const renderedMixed = await renderWithQuery(<ApprovalPanel approval={mixedOp} onDecision={vi.fn()} />);
+    expect(renderedMixed.container.querySelector('.ai-meal-plan-draft-editor .ai-draft-add-button')).toBeNull();
+    renderedMixed.unmount();
+  });
+
   it('blocks meal plan approval when a plan item is not bound to the food library', async () => {
     const pending = mealPlanApproval({}, {
-      items: [
+      operations: [
         {
-          date: '2026-06-10',
-          mealType: 'dinner',
-          title: '新菜',
-          foodId: '',
-          reason: 'AI 推荐',
-          missingIngredients: [],
+          operationId: 'op-unbound-1',
+          action: 'create',
+          payload: {
+            date: '2026-06-10',
+            mealType: 'dinner',
+            title: '新菜',
+            foodId: '',
+            reason: 'AI 推荐',
+            missingIngredients: [],
+          },
         },
       ],
     });
@@ -1800,15 +1867,19 @@ describe('ApprovalPanel', () => {
       submitted_values: {
         draft: {
           draftType: 'meal_plan',
-          schemaVersion: 'meal_plan.v1',
-          items: [
+          schemaVersion: 'meal_plan_operation.v1',
+          operations: [
             {
-              date: '2026-06-10',
-              mealType: 'dinner',
-              title: '番茄炒蛋',
-              foodId: 'food-tomato-egg',
-              reason: '已确认',
-              missingIngredients: [],
+              operationId: 'op-resolved-plan-1',
+              action: 'create',
+              payload: {
+                date: '2026-06-10',
+                mealType: 'dinner',
+                title: '番茄炒蛋',
+                foodId: 'food-tomato-egg',
+                reason: '已确认',
+                missingIngredients: [],
+              },
             },
           ],
         },
@@ -1994,8 +2065,11 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          mealType: 'lunch',
-          foods: [expect.objectContaining({ foodId: 'food-noodle', name: '牛肉面' })],
+          action: 'create',
+          payload: expect.objectContaining({
+            mealType: 'lunch',
+            foods: [expect.objectContaining({ foodId: 'food-noodle', name: '牛肉面' })],
+          }),
         }),
       },
       '',
@@ -2059,15 +2133,18 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          foods: [
-            expect.objectContaining({
-              foodId: 'food-yogurt',
-              deductStock: true,
-              stockQuantity: '1.5',
-              stockUnit: '盒',
-            }),
-            expect.objectContaining({ foodId: 'food-noodle', deductStock: false }),
-          ],
+          action: 'create',
+          payload: expect.objectContaining({
+            foods: [
+              expect.objectContaining({
+                foodId: 'food-yogurt',
+                deductStock: true,
+                stockQuantity: '1.5',
+                stockUnit: '盒',
+              }),
+              expect.objectContaining({ foodId: 'food-noodle', deductStock: false }),
+            ],
+          }),
         }),
       },
       '',

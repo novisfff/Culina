@@ -93,29 +93,19 @@ function normalizeDiagnostic(raw: unknown): AiChangesetDiagnostic | null {
 
 function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem | null {
   if (!isRecord(raw)) return null;
-  const draftId = asText(raw.draftId) || asText(raw.draft_id);
-  const draftType = asText(raw.draftType) || asText(raw.draft_type);
+  const draftId = asText(raw.draftId);
+  const draftType = asText(raw.draftType);
   if (!draftId || !draftType) return null;
   const payload = isRecord(raw.payload) ? raw.payload : {};
-  const rawDiagnostics = Array.isArray(raw.dryRunDiagnostics)
-    ? raw.dryRunDiagnostics
-    : Array.isArray(raw.dry_run_diagnostics)
-      ? raw.dry_run_diagnostics
-      : Array.isArray(raw.diagnostics)
-        ? raw.diagnostics
-        : [];
+  const rawDiagnostics = Array.isArray(raw.dryRunDiagnostics) ? raw.dryRunDiagnostics : [];
   const diagnostics = rawDiagnostics
     .map(normalizeDiagnostic)
     .filter((item): item is AiChangesetDiagnostic => item !== null);
-  const rawTempRefKey = raw.tempRefKey ?? raw.temp_ref_key;
+  const rawTempRefKey = raw.tempRefKey;
   const tempRefKey = typeof rawTempRefKey === 'string' && rawTempRefKey.trim()
     ? rawTempRefKey.trim()
     : null;
-  const rawDepends = Array.isArray(raw.dependsOnRefs)
-    ? raw.dependsOnRefs
-    : Array.isArray(raw.depends_on_refs)
-      ? raw.depends_on_refs
-      : [];
+  const rawDepends = Array.isArray(raw.dependsOnRefs) ? raw.dependsOnRefs : [];
   const dependsOnRefs = Array.from(
     new Set(
       rawDepends
@@ -125,11 +115,7 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
     ),
   );
   const payloadRefKeys = extractPayloadRefKeys(payload);
-  const rawExplicit = Array.isArray(raw.explicitDependsOnRefs)
-    ? raw.explicitDependsOnRefs
-    : Array.isArray(raw.explicit_depends_on_refs)
-      ? raw.explicit_depends_on_refs
-      : null;
+  const rawExplicit = Array.isArray(raw.explicitDependsOnRefs) ? raw.explicitDependsOnRefs : null;
   const payloadRefSet = new Set(payloadRefKeys);
   const explicitDependsOnRefs = rawExplicit !== null
     ? Array.from(
@@ -144,12 +130,12 @@ function normalizeBundleItem(raw: unknown, index: number): AiChangesetBundleItem
   const effectiveDepends = Array.from(new Set([...explicitDependsOnRefs, ...payloadRefKeys]));
   return {
     draftId,
-    draftVersion: typeof raw.draftVersion === 'number' ? raw.draftVersion : typeof raw.draft_version === 'number' ? raw.draft_version : 1,
+    draftVersion: typeof raw.draftVersion === 'number' ? raw.draftVersion : 1,
     seq: typeof raw.seq === 'number' ? raw.seq : index + 1,
     draftType,
-    previewSummary: asText(raw.previewSummary) || asText(raw.preview_summary),
+    previewSummary: asText(raw.previewSummary),
     selected: raw.selected !== false,
-    dryRunStatus: asText(raw.dryRunStatus) || asText(raw.dry_run_status) || 'valid',
+    dryRunStatus: asText(raw.dryRunStatus) || 'valid',
     diagnostics,
     tempRefKey,
     dependsOnRefs: effectiveDepends,
@@ -500,7 +486,7 @@ export function buildChangesetSubmitValues(bundle: AiChangesetBundle): { changes
         ...(item.previewSummary ? { previewSummary: item.previewSummary } : {}),
         selected: item.selected,
         ...(item.dryRunStatus ? { dryRunStatus: item.dryRunStatus } : {}),
-        ...(item.diagnostics ? { diagnostics: item.diagnostics } : {}),
+        ...(item.diagnostics ? { dryRunDiagnostics: item.diagnostics } : {}),
         ...(item.tempRefKey ? { tempRefKey: item.tempRefKey } : {}),
         ...(item.dependsOnRefs && item.dependsOnRefs.length > 0 ? { dependsOnRefs: item.dependsOnRefs } : {}),
         payload: item.draftType === 'food_profile'

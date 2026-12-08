@@ -11,14 +11,9 @@ import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftEntityThumb, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
-type RecipeCookSchemaVersion = 'recipe_cook_operation.v2' | 'unknown';
+import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../mealTypeOptions';
 
-const MEAL_TYPE_OPTIONS = [
-  { value: 'breakfast', label: '早餐' },
-  { value: 'lunch', label: '午餐' },
-  { value: 'dinner', label: '晚餐' },
-  { value: 'snack', label: '加餐' },
-];
+type RecipeCookSchemaVersion = 'recipe_cook_operation.v2' | 'unknown';
 
 function recordFrom(value: unknown) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -26,10 +21,7 @@ function recordFrom(value: unknown) {
     : {};
 }
 
-function mealTypeLabel(value: unknown) {
-  const normalized = asText(value).replace(/^MealType\./i, '').toLowerCase();
-  return MEAL_TYPE_OPTIONS.find((option) => option.value === normalized)?.label ?? asText(value);
-}
+const mealTypeLabel = aiMealTypeLabel;
 
 function mealPlanStatusLabel(value: unknown) {
   switch (asText(value, 'planned')) {
@@ -87,7 +79,7 @@ function recipeCookSummaryItems(
   return [
     { label: '菜谱', value: asText(draft.title) || '菜谱' },
     { label: '日期', value: asText(draft.date) || '未填写日期' },
-    { label: '餐别', value: MEAL_TYPE_OPTIONS.find((option) => option.value === mealType)?.label || mealType },
+    { label: '餐别', value: aiMealTypeLabel(mealType) || mealType },
     { label: '份数', value: `${formatServingCount(draft.servings)} 份` },
     { label: '库存扣减', value: previewItems.length > 0 ? `${previewItems.length} 种食材` : '没有需要扣减的库存' },
     { label: '餐食记录', value: recipeCookMealLogSummary(schemaVersion) },
@@ -199,7 +191,7 @@ export function AiRecipeCookDraftView(props: {
               label="餐别"
               value={asText(props.draft.mealType, 'dinner')}
               disabled={props.readonly || props.requiresRegeneration}
-              options={MEAL_TYPE_OPTIONS}
+              options={AI_MEAL_TYPE_OPTIONS}
               icon="meal"
               onChange={(mealType) => updateDraft({ mealType })}
             />

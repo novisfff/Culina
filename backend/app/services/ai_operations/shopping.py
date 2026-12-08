@@ -8,6 +8,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.services.ai_contracts.drafts.planning import (
+    SHOPPING_CREATE_OPERATION_FIELDS,
+    SHOPPING_ITEM_FIELDS,
+    SHOPPING_MUTATION_OPERATION_FIELDS,
+    SHOPPING_OPERATION_TOP_FIELDS,
+)
 from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import IngredientQuantityTrackingMode, InventoryOperationEntityType
 from app.models.domain import InventoryOperation, InventoryOperationLine, ShoppingListItem
@@ -42,30 +48,11 @@ from app.services.shopping_writes import (
 )
 
 
-_SHOPPING_TOP_FIELDS = {"draftType", "schemaVersion", "sourceDraftId"}
-_SHOPPING_ITEM_FIELDS = {
-    "title",
-    "quantity",
-    "unit",
-    "ingredient_id",
-    "food_id",
-    "quantity_mode",
-    "display_label",
-    "reason",
-}
-_SHOPPING_CREATE_OPERATION_FIELDS = {"operationId", "action", "payload"}
-_SHOPPING_MUTATION_OPERATION_FIELDS = {
-    "operationId",
-    "action",
-    "targetId",
-    "expectedRowVersion",
-    "before",
-    "payload",
-}
-
-
 def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) -> str | None:
-    if payload.get("draftType") != "shopping_list":
+    if (
+        payload.get("draftType") != "shopping_list"
+        or payload.get("schemaVersion") != "shopping_list_operation.v1"
+    ):
         return None
     max_add_or_restore = (
         100
@@ -82,23 +69,9 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         if in_changeset
         else AUTO_EXECUTION_CATALOG["shopping_list.safe_write"].limits["delete_items"]
     )
-    if payload.get("schemaVersion") == "shopping_list.v1":
-        items = payload.get("items")
-        if (
-            set(payload) == _SHOPPING_TOP_FIELDS | {"items"}
-            and isinstance(items, list)
-            and bool(items)
-            and len(items) <= max_add_or_restore
-            and all(isinstance(item, dict) and set(item) == _SHOPPING_ITEM_FIELDS for item in items)
-            and _shopping_create_identities_are_unique(items)
-        ):
-            return "add"
-        return None
-    if payload.get("schemaVersion") != "shopping_list_operation.v1":
-        return None
     operations = payload.get("operations")
     if (
-        set(payload) != _SHOPPING_TOP_FIELDS | {"operations"}
+        set(payload) != SHOPPING_OPERATION_TOP_FIELDS
         or not isinstance(operations, list)
         or not operations
         or not all(isinstance(operation, dict) for operation in operations)
@@ -108,9 +81,9 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
     if (
         actions == {"create"}
         and all(
-            set(operation) == _SHOPPING_CREATE_OPERATION_FIELDS
+            set(operation) == SHOPPING_CREATE_OPERATION_FIELDS
             and isinstance(operation.get("payload"), dict)
-            and set(operation["payload"]) == _SHOPPING_ITEM_FIELDS
+            and set(operation["payload"]) == SHOPPING_ITEM_FIELDS
             for operation in operations
         )
         and len(operations) <= max_add_or_restore
@@ -123,10 +96,10 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         actions == {"update"}
         and 1 <= len(operations) <= max_update
         and all(
-            set(operation) == _SHOPPING_MUTATION_OPERATION_FIELDS
+            set(operation) == SHOPPING_MUTATION_OPERATION_FIELDS
             and isinstance(operation.get("before"), dict)
             and isinstance(operation.get("payload"), dict)
-            and set(operation["payload"]) == _SHOPPING_ITEM_FIELDS
+            and set(operation["payload"]) == SHOPPING_ITEM_FIELDS
             for operation in operations
         )
         and len({str(operation.get("targetId") or "") for operation in operations})
@@ -136,7 +109,7 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
     if (
         actions == {"set_done"}
         and all(
-            set(operation) == _SHOPPING_MUTATION_OPERATION_FIELDS
+            set(operation) == SHOPPING_MUTATION_OPERATION_FIELDS
             and isinstance(operation.get("before"), dict)
             and isinstance(operation.get("payload"), dict)
             and set(operation["payload"]) == {"done", "reason"}
@@ -157,7 +130,7 @@ def _shopping_safe_mode(payload: dict[str, Any], *, in_changeset: bool = False) 
         actions == {"delete"}
         and 1 <= len(operations) <= max_delete
         and all(
-            set(operation) == _SHOPPING_MUTATION_OPERATION_FIELDS
+            set(operation) == SHOPPING_MUTATION_OPERATION_FIELDS
             and isinstance(operation.get("before"), dict)
             and isinstance(operation.get("payload"), dict)
             and set(operation["payload"]) == {"reason"}
@@ -303,21 +276,14 @@ def execute_shopping_list_draft(
     revert_capture: dict[str, Any] | None = None,
     in_changeset: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
-    if isinstance(payload.get("operations"), list):
-        return _apply_shopping_item_operations(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            payload=payload,
-            concurrency_strategy=concurrency_strategy,
-            revert_capture=revert_capture,
-            in_changeset=in_changeset,
-        )
-    return _create_shopping_items_from_payload(
+    if not isinstance(payload.get("operations"), list) or not payload["operations"]:
+        raise ValueError("购物清单草稿仅支持 shopping_list_operation.v1，请提供非空 operations 列表")
+    return _apply_shopping_item_operations(
         db,
         family_id=family_id,
         user_id=user_id,
         payload=payload,
+        concurrency_strategy=concurrency_strategy,
         revert_capture=revert_capture,
         in_changeset=in_changeset,
     )
@@ -334,6 +300,7 @@ def _apply_shopping_item_operations(
     in_changeset: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     results: list[dict[str, Any]] = []
+    create_result_index_by_id: dict[str, int] = {}
     entity_ids: list[str] = []
     operations = list(payload.get("operations") or [])
     eligible_mode = _shopping_safe_mode(payload, in_changeset=in_changeset)
@@ -418,13 +385,18 @@ def _apply_shopping_item_operations(
             elif eligible_mode == "add":
                 eligible_mode = None
                 captured_items.clear()
-            results.append(
-                {
-                    "operationId": operation.get("operationId"),
-                    "action": "create",
-                    "item": serialize_shopping_item(item),
-                }
-            )
+            serialized_item = serialize_shopping_item(item)
+            entry = {
+                "operationId": operation.get("operationId"),
+                "action": "create",
+                "item": serialized_item,
+            }
+            existing_index = create_result_index_by_id.get(item.id)
+            if existing_index is not None:
+                results[existing_index] = entry
+            else:
+                create_result_index_by_id[item.id] = len(results)
+                results.append(entry)
             entity_ids.append(item.id)
             continue
 
@@ -710,79 +682,6 @@ def _apply_shopping_item_operations(
                 }
             )
     return {"operations": results}, list(dict.fromkeys(entity_ids))
-
-
-def _create_shopping_items_from_payload(
-    db: Session,
-    *,
-    family_id: str,
-    user_id: str,
-    payload: dict[str, Any],
-    revert_capture: dict[str, Any] | None = None,
-    in_changeset: bool = False,
-) -> tuple[dict[str, Any], list[str]]:
-    item_payloads = list(payload.get("items") or [])
-    eligible_mode = _shopping_safe_mode(payload, in_changeset=in_changeset)
-    locked_targets = _prelock_shopping_batch(
-        db,
-        family_id=family_id,
-        item_payloads=[item for item in item_payloads if isinstance(item, dict)],
-    )
-    write_results: list[ShoppingWriteResult] = []
-    for item_payload in item_payloads:
-        item_in = CreateShoppingListItemRequest.model_validate(item_payload)
-        try:
-            write_result = create_or_merge_shopping_item(
-                db,
-                family_id=family_id,
-                user_id=user_id,
-                payload=item_in,
-                allow_free_text=True,
-                locked_targets=locked_targets,
-                activity_summary=lambda row, merged: (
-                    f"AI 合并购物清单 {row.title}" if merged else f"AI 加入购物清单 {row.title}"
-                ),
-            )
-        except ShoppingTargetNotFoundError as exc:
-            raise _translate_target_not_found(exc) from exc
-        write_results.append(write_result)
-
-    captured_add_items = [
-        _shopping_revert_item(
-            write_result.item,
-            before=write_result.before_snapshot if write_result.merged else None,
-            mode="add",
-        )
-        for write_result in sorted(write_results, key=lambda res: res.item.id)
-    ]
-    mutated_add_items = [
-        record for record in captured_add_items if _shopping_add_has_mutation(record)
-    ]
-    eligible = (
-        eligible_mode == "add"
-        and len(item_payloads) == len(write_results)
-        and all(
-            _shopping_create_result_matches_payload(item_payload, write_result)
-            for item_payload, write_result in zip(item_payloads, write_results, strict=True)
-        )
-        and len({write_result.item.id for write_result in write_results}) == len(write_results)
-        and bool(mutated_add_items)
-    )
-    if revert_capture is not None and write_results and eligible:
-        revert_capture.update(
-            {
-                "schema_version": 1,
-                "mode": "add",
-                "items": mutated_add_items,
-            }
-        )
-    unique_items = list(
-        {write_result.item.id: write_result.item for write_result in write_results}.values()
-    )
-    return (
-        {"items": [serialize_shopping_item(item) for item in unique_items]},
-        [item.id for item in unique_items],
-    )
 
 
 def _shopping_safe_values(item: ShoppingListItem) -> dict[str, Any]:

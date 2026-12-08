@@ -231,8 +231,8 @@ export function aiChangesetCommitConflictFromError(error: unknown): AiChangesetC
   const conflicts = candidate.conflicts
     .map(parseChangesetCommitConflictItem)
     .filter((item): item is AiChangesetCommitConflictItem => item !== null);
-  const rawChangesetId = candidate.changesetId ?? candidate.changeset_id;
-  const rawChangesetVersion = candidate.changesetVersion ?? candidate.changeset_version;
+  const rawChangesetId = candidate.changesetId;
+  const rawChangesetVersion = candidate.changesetVersion;
   return {
     code: 'changeset_commit_conflict',
     message: typeof candidate.message === 'string' && candidate.message.trim()

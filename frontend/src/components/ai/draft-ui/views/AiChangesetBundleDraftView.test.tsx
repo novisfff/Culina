@@ -38,20 +38,24 @@ function makeChangesetBundle(overrides: Partial<AiChangesetBundle> = {}): AiChan
         diagnostics: [],
         payload: {
           draftType: 'meal_plan',
-          schemaVersion: 'meal_plan.v1',
+          schemaVersion: 'meal_plan_operation.v1',
           source: {},
-          items: [
+          operations: [
             {
-              date: '2026-12-08',
-              mealType: 'dinner',
-              title: '番茄炒蛋',
-              foodId: 'food-tomato',
-              recipeId: null,
-              reason: '周一晚餐',
-              usedInventory: [],
-              missingIngredients: [],
-              missingIngredientItems: [],
-              source: {},
+              operationId: 'op-meal-1',
+              action: 'create',
+              payload: {
+                date: '2026-12-08',
+                mealType: 'dinner',
+                title: '番茄炒蛋',
+                foodId: 'food-tomato',
+                recipeId: null,
+                reason: '周一晚餐',
+                usedInventory: [],
+                missingIngredients: [],
+                missingIngredientItems: [],
+                source: {},
+              },
             },
           ],
         },
@@ -364,7 +368,6 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       data: {
         draft_id: 'draft-meal-1',
         operation_id: 'op-meal-1',
-        changeset_id: 'ai_changeset-1',
         changesetId: 'ai_changeset-1',
         result_status: 'completed',
         execution_mode: 'manual_approval',
@@ -677,8 +680,8 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     rendered.unmount();
   });
 
-  it('parses snake_case 409 conflict payloads and dryRunDiagnostics items cleanly', () => {
-    const snakeConflictErr = new ApiError({
+  it('parses camelCase 409 conflict payloads and dryRunDiagnostics items cleanly', () => {
+    const conflictErr = new ApiError({
       status: 409,
       detail: '冲突',
       path: '/decision',
@@ -686,8 +689,8 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
         detail: {
           code: 'changeset_commit_conflict',
           message: '条目已变更',
-          changeset_id: 'ai_changeset-snake-1',
-          changeset_version: 3,
+          changesetId: 'ai_changeset-camel-1',
+          changesetVersion: 3,
           conflicts: [
             {
               draftId: 'draft-shop-1',
@@ -700,9 +703,9 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
         },
       },
     });
-    const parsed = aiChangesetCommitConflictFromError(snakeConflictErr);
+    const parsed = aiChangesetCommitConflictFromError(conflictErr);
     expect(parsed).not.toBeNull();
-    expect(parsed?.changesetId).toBe('ai_changeset-snake-1');
+    expect(parsed?.changesetId).toBe('ai_changeset-camel-1');
     expect(parsed?.changesetVersion).toBe(3);
 
     const approvalWithDryRunDiag = makeChangesetApproval();
@@ -725,7 +728,6 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       data: {
         draft_id: 'draft-meal-1',
         operation_id: 'op-meal-1',
-        changeset_id: 'ai_changeset-perm-1',
         changesetId: 'ai_changeset-perm-1',
         result_status: 'completed',
         execution_mode: 'manual_approval',
@@ -847,8 +849,14 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
           dependsOnRefs: ['recipe_miso'],
           payload: {
             draftType: 'meal_plan',
-            schemaVersion: 'meal_plan.v1',
-            items: [{ date: '2026-07-20', mealType: 'dinner', title: '味噌汤', foodId: '$ref:recipe_miso', recipeId: '$ref:recipe_miso' }],
+            schemaVersion: 'meal_plan_operation.v1',
+            operations: [
+              {
+                operationId: 'op-dag-plan-1',
+                action: 'create',
+                payload: { date: '2026-07-20', mealType: 'dinner', title: '味噌汤', foodId: '$ref:recipe_miso', recipeId: '$ref:recipe_miso' },
+              },
+            ],
           },
         },
         {
@@ -864,8 +872,14 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
           dependsOnRefs: ['ing_miso'],
           payload: {
             draftType: 'shopping_list',
-            schemaVersion: 'shopping_list.v1',
-            items: [{ title: '白味噌', ingredient_id: '$ref:ing_miso', quantity: 200, unit: 'g' }],
+            schemaVersion: 'shopping_list_operation.v1',
+            operations: [
+              {
+                operationId: 'op-dag-shop-1',
+                action: 'create',
+                payload: { title: '白味噌', ingredient_id: '$ref:ing_miso', quantity: 200, unit: 'g' },
+              },
+            ],
           },
         },
       ],

@@ -136,35 +136,38 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
         trusted = {**trusted_family, **trusted_food}
         payload = {
             "draftType": "meal_log",
-            "schemaVersion": "meal_log.v1",
-            "date": today_str,
-            "mealType": "lunch",
-            "participantUserIds": [self.user.id, "user-pr3-mom"],
-            "foods": [
-                {
-                    "foodId": "food-pr3-egg",
-                    "name": "番茄炒蛋",
-                    "foodType": "selfMade",
-                    "servings": 1,
-                    "note": "",
-                    "rating": None,
-                    "deductStock": False,
-                }
-            ],
-            "notes": "",
-            "mood": "",
-            "mediaIds": [],
-            "planItemId": None,
-            "expectedPlanItemRowVersion": None,
+            "schemaVersion": "meal_log_operation.v1",
+            "action": "create",
+            "payload": {
+                "date": today_str,
+                "mealType": "lunch",
+                "participantUserIds": [self.user.id, "user-pr3-mom"],
+                "foods": [
+                    {
+                        "foodId": "food-pr3-egg",
+                        "name": "番茄炒蛋",
+                        "foodType": "selfMade",
+                        "servings": 1,
+                        "note": "",
+                        "rating": None,
+                        "deductStock": False,
+                    }
+                ],
+                "notes": "",
+                "mood": "",
+                "mediaIds": [],
+                "planItemId": None,
+                "expectedPlanItemRowVersion": None,
+            },
         }
         evidence = {
             "intentClarity": "explicit_complete",
             "sourceQuotes": [
-                {"fields": ["action", "date", "mealType", "foods[0].servings"], "text": "我和妈妈今天中午吃了1份番茄炒蛋，帮我记一下"}
+                {"fields": ["action", "payload.date", "payload.mealType", "payload.foods[0].servings"], "text": "我和妈妈今天中午吃了1份番茄炒蛋，帮我记一下"}
             ],
             "resolutionSources": [
-                {"fields": ["foods[0].foodId"], "kind": "tool_result", "referenceId": "call-resolve-food", "entityId": "food-pr3-egg", "rowVersion": 1},
-                {"fields": ["participantUserIds[1]"], "kind": "tool_result", "referenceId": "call-family-ctx", "entityId": "user-pr3-mom"},
+                {"fields": ["payload.foods[0].foodId"], "kind": "tool_result", "referenceId": "call-resolve-food", "entityId": "food-pr3-egg", "rowVersion": 1},
+                {"fields": ["payload.participantUserIds[1]"], "kind": "tool_result", "referenceId": "call-family-ctx", "entityId": "user-pr3-mom"},
             ],
             "defaultedFields": [],
             "ambiguityCodes": [],
@@ -182,7 +185,7 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     draft_type="meal_log",
                     payload=payload,
                     intent_evidence_input=evidence,
-                    schema_version="meal_log.v1",
+                    schema_version="meal_log_operation.v1",
                     tool_name="meal_log.create_draft",
                     skill_approval_policy="draft_then_policy",
                     current_message="我和妈妈今天中午吃了1份番茄炒蛋，帮我记一下",
@@ -230,10 +233,10 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     intent_evidence_input={
                         **evidence,
                         "sourceQuotes": [
-                            {"fields": ["action", "date", "mealType", "foods[0].servings"], "text": "今天中午吃了1份番茄炒蛋，帮我记一下"}
+                            {"fields": ["action", "payload.date", "payload.mealType", "payload.foods[0].servings"], "text": "今天中午吃了1份番茄炒蛋，帮我记一下"}
                         ],
                     },
-                    schema_version="meal_log.v1",
+                    schema_version="meal_log_operation.v1",
                     tool_name="meal_log.create_draft",
                     skill_approval_policy="draft_then_policy",
                     current_message="今天中午吃了1份番茄炒蛋，帮我记一下",
@@ -263,10 +266,10 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     intent_evidence_input={
                         **evidence,
                         "sourceQuotes": [
-                            {"fields": ["action", "date", "mealType", "foods[0].servings"], "text": "今天中午吃了1份番茄炒蛋，帮我记一下"}
+                            {"fields": ["action", "payload.date", "payload.mealType", "payload.foods[0].servings"], "text": "今天中午吃了1份番茄炒蛋，帮我记一下"}
                         ],
                     },
-                    schema_version="meal_log.v1",
+                    schema_version="meal_log_operation.v1",
                     tool_name="meal_log.create_draft",
                     skill_approval_policy="draft_then_policy",
                     current_message="妈妈没吃，今天中午吃了1份番茄炒蛋，帮我记一下",
@@ -307,25 +310,37 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
         )
         payload = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
+            "schemaVersion": "shopping_list_operation.v1",
             "sourceDraftId": None,
-            "items": [
+            "operations": [
                 {
-                    "title": "厨房纸",
-                    "quantity": 2,
-                    "unit": "卷",
-                    "ingredient_id": None,
-                    "food_id": None,
-                    "quantity_mode": "track_quantity",
-                    "display_label": None,
-                    "reason": "",
+                    "operationId": "op-pr3-free-1",
+                    "action": "create",
+                    "payload": {
+                        "title": "厨房纸",
+                        "quantity": 2,
+                        "unit": "卷",
+                        "ingredient_id": None,
+                        "food_id": None,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "",
+                    },
                 }
             ],
         }
         evidence = {
             "intentClarity": "explicit_complete",
             "sourceQuotes": [
-                {"fields": ["action", "items[0].title", "items[0].quantity", "items[0].unit"], "text": "帮我买2卷厨房纸"}
+                {
+                    "fields": [
+                        "operations[0].action",
+                        "operations[0].payload.title",
+                        "operations[0].payload.quantity",
+                        "operations[0].payload.unit",
+                    ],
+                    "text": "帮我买2卷厨房纸",
+                }
             ],
             "resolutionSources": [],
             "defaultedFields": [],
@@ -344,7 +359,7 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     draft_type="shopping_list",
                     payload=payload,
                     intent_evidence_input=evidence,
-                    schema_version="shopping_list.v1",
+                    schema_version="shopping_list_operation.v1",
                     tool_name="shopping.create_draft",
                     skill_approval_policy="draft_then_policy",
                     current_message="帮我买2卷厨房纸",
@@ -393,7 +408,7 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     draft_type="shopping_list",
                     payload=payload,
                     intent_evidence_input=evidence,
-                    schema_version="shopping_list.v1",
+                    schema_version="shopping_list_operation.v1",
                     tool_name="shopping.create_draft",
                     skill_approval_policy="draft_then_policy",
                     current_message="帮我买2卷厨房纸",
@@ -430,15 +445,28 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     draft_type="shopping_list",
                     payload={
                         **payload,
-                        "items": [{**payload["items"][0], "title": "牛奶", "unit": "盒"}],
+                        "operations": [
+                            {
+                                **payload["operations"][0],
+                                "payload": {**payload["operations"][0]["payload"], "title": "牛奶", "unit": "盒"},
+                            }
+                        ],
                     },
                     intent_evidence_input={
                         **evidence,
                         "sourceQuotes": [
-                            {"fields": ["action", "items[0].title", "items[0].quantity", "items[0].unit"], "text": "帮我买2盒牛奶"}
+                            {
+                                "fields": [
+                                    "operations[0].action",
+                                    "operations[0].payload.title",
+                                    "operations[0].payload.quantity",
+                                    "operations[0].payload.unit",
+                                ],
+                                "text": "帮我买2盒牛奶",
+                            }
                         ],
                     },
-                    schema_version="shopping_list.v1",
+                    schema_version="shopping_list_operation.v1",
                     tool_name="shopping.create_draft",
                     skill_approval_policy="draft_then_policy",
                     current_message="帮我买2盒牛奶",

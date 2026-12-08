@@ -422,13 +422,19 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 user_id=self.user.id,
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [{
-                        "date": plan_date.isoformat(),
-                        "mealType": "dinner",
-                        "title": "番茄小炒",
-                        "foodId": "food-tomato",
-                    }],
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-route-plan-1",
+                            "action": "create",
+                            "payload": {
+                                "date": plan_date.isoformat(),
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                            },
+                        }
+                    ],
                 },
             )
             plan = FoodPlanItem(

@@ -229,15 +229,19 @@ class _ScriptedGenericDagProvider(BaseChatProvider, SingleTurnModelProvider):
                         "dependsOnRefs": ["rec_miso"],
                         "draft": {
                             "draftType": "meal_plan",
-                            "schemaVersion": "meal_plan.v1",
-                            "items": [
+                            "schemaVersion": "meal_plan_operation.v1",
+                            "operations": [
                                 {
-                                    "date": self.plan_date,
-                                    "mealType": "dinner",
-                                    "title": "赤味噌豆腐汤",
-                                    "foodId": "$ref:rec_miso",
-                                    "recipeId": "$ref:rec_miso",
-                                    "reason": "新建菜谱后顺手排进晚餐",
+                                    "operationId": "op-dag-plan-1",
+                                    "action": "create",
+                                    "payload": {
+                                        "date": self.plan_date,
+                                        "mealType": "dinner",
+                                        "title": "赤味噌豆腐汤",
+                                        "foodId": "$ref:rec_miso",
+                                        "recipeId": "$ref:rec_miso",
+                                        "reason": "新建菜谱后顺手排进晚餐",
+                                    },
                                 }
                             ],
                         },
@@ -309,13 +313,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             "meal_plan",
             {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
-                "items": [
+                "schemaVersion": "meal_plan_operation.v1",
+                "operations": [
                     {
-                        "date": "2026-07-20",
-                        "mealType": "dinner",
-                        "title": "番茄炒蛋",
-                        "foodId": "$ref:recipe_1",
+                        "operationId": "op-p1-1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-07-20",
+                            "mealType": "dinner",
+                            "title": "番茄炒蛋",
+                            "foodId": "$ref:recipe_1",
+                        },
                     }
                 ],
             },
@@ -327,7 +335,7 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 "meal_plan",
                 {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
+                    "schemaVersion": "meal_plan_operation.v1",
                     "unexpectedKey": 123,
                 },
             )
@@ -336,13 +344,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 "meal_plan",
                 {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": "2026-07-20",
-                            "mealType": "midnight_invalid",
-                            "title": "番茄炒蛋",
-                            "foodId": "food-1",
+                            "operationId": "op-p1-bad",
+                            "action": "create",
+                            "payload": {
+                                "date": "2026-07-20",
+                                "mealType": "midnight_invalid",
+                                "title": "番茄炒蛋",
+                                "foodId": "food-1",
+                            },
                         }
                     ],
                 },
@@ -468,15 +480,19 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="meal_plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": plan_date,
-                            "mealType": "dinner",
-                            "title": "白味噌豆腐汤",
-                            "foodId": "$ref:recipe_miso",
-                            "recipeId": "$ref:recipe_miso",
-                            "reason": "刚创建的菜谱直接入排期",
+                            "operationId": "op-dag-ooo-plan",
+                            "action": "create",
+                            "payload": {
+                                "date": plan_date,
+                                "mealType": "dinner",
+                                "title": "白味噌豆腐汤",
+                                "foodId": "$ref:recipe_miso",
+                                "recipeId": "$ref:recipe_miso",
+                                "reason": "刚创建的菜谱直接入排期",
+                            },
                         }
                     ],
                 },
@@ -495,14 +511,18 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "白味噌",
-                            "ingredient_id": "$ref:ing_miso",
-                            "quantity": 250,
-                            "unit": "g",
-                            "reason": "做味噌汤用",
+                            "operationId": "op-dag-ooo-shop",
+                            "action": "create",
+                            "payload": {
+                                "title": "白味噌",
+                                "ingredient_id": "$ref:ing_miso",
+                                "quantity": 250,
+                                "unit": "g",
+                                "reason": "做味噌汤用",
+                            },
                         }
                     ],
                 },
@@ -776,8 +796,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "幽灵食材", "ingredient_id": "$ref:nonexistent_ing", "quantity": 1, "unit": "g"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-ghost-1", "action": "create", "payload": {"title": "幽灵食材", "ingredient_id": "$ref:nonexistent_ing", "quantity": 1, "unit": "g"}}
+                    ],
                 },
             )
             with self.assertRaises(ValueError) as ctx:
@@ -827,8 +849,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-kelp-1", "action": "create", "payload": {"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}}
+                    ],
                 },
                 depends_on_refs=["ing_kelp"],
             )
@@ -877,8 +901,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     conversation_id=conv_id3,
                     payload={
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [{"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}],
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": "op-kelp-standalone", "action": "create", "payload": {"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}}
+                        ],
                     },
                 )
 
@@ -912,13 +938,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "自制回滚菜肴",
-                            "food_id": "$ref:food_rb",
-                            "quantity": 1,
-                            "unit": "份",
+                            "operationId": "op-rb-shop-1",
+                            "action": "create",
+                            "payload": {
+                                "title": "自制回滚菜肴",
+                                "food_id": "$ref:food_rb",
+                                "quantity": 1,
+                                "unit": "份",
+                            },
                         }
                     ],
                 },
@@ -1453,9 +1483,13 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="meal_plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
-                        {"date": plan_date, "mealType": "dinner", "title": "香菇滑鸡", "foodId": "$ref:rec_bad_attr.recipe_id"}
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-bad-attr",
+                            "action": "create",
+                            "payload": {"date": plan_date, "mealType": "dinner", "title": "香菇滑鸡", "foodId": "$ref:rec_bad_attr.recipe_id"},
+                        }
                     ],
                 },
             )
@@ -1513,8 +1547,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-truffle-1", "action": "create", "payload": {"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}}
+                    ],
                 },
             )
             r_ing = StagingChangesetService.stage_draft_item(
@@ -1576,8 +1612,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     "itemDraftId": r_shop["itemDraftId"],
                     "payload": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [{"title": real_ing.name, "ingredient_id": real_ing.id, "quantity": 1, "unit": "ml"}],
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": "op-real-ing-1", "action": "create", "payload": {"title": real_ing.name, "ingredient_id": real_ing.id, "quantity": 1, "unit": "ml"}}
+                        ],
                     },
                 },
             )
@@ -1590,8 +1628,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     "itemDraftId": r_shop["itemDraftId"],
                     "payload": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [{"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}],
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": "op-truffle-restore-1", "action": "create", "payload": {"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}}
+                        ],
                     },
                 },
             )

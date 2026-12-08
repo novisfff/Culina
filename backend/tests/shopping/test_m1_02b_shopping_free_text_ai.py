@@ -92,19 +92,24 @@ def test_ai_free_text_shopping_draft_normalizes_and_always_requires_manual_confi
             conversation_id="conv-free-text-draft",
             payload={
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
-                "items": [
-                    {"title": " 保鲜膜 ", "reason": "厨房消耗品"},
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {"operationId": "op-free-1", "action": "create", "payload": {"title": " 保鲜膜 ", "reason": "厨房消耗品"}},
                     {
-                        "title": "洗洁精",
-                        "quantityMode": "not_track_quantity",
-                        "displayLabel": "快用完了",
-                        "reason": "刷碗",
+                        "operationId": "op-free-2",
+                        "action": "create",
+                        "payload": {
+                            "title": "洗洁精",
+                            "quantityMode": "not_track_quantity",
+                            "displayLabel": "快用完了",
+                            "reason": "刷碗",
+                        },
                     },
                 ],
             },
         )
-        first, second = normalized["items"]
+        first = normalized["operations"][0]["payload"]
+        second = normalized["operations"][1]["payload"]
         assert first == {
             "title": "保鲜膜",
             "quantity": 1.0,
@@ -133,14 +138,18 @@ def test_ai_free_text_shopping_draft_normalizes_and_always_requires_manual_confi
                 conversation_id="conv-free-text-draft",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "冲突项",
-                            "ingredient_id": shopping_api_context.ingredient_id,
-                            "food_id": shopping_api_context.ready_food_id,
-                            "quantity": 1,
-                            "unit": "个",
+                            "operationId": "op-conflict-1",
+                            "action": "create",
+                            "payload": {
+                                "title": "冲突项",
+                                "ingredient_id": shopping_api_context.ingredient_id,
+                                "food_id": shopping_api_context.ready_food_id,
+                                "quantity": 1,
+                                "unit": "个",
+                            },
                         }
                     ],
                 },
@@ -194,9 +203,13 @@ def test_ai_free_text_shopping_draft_executes_create_and_update_cleanly(
             conversation_id="conv-free-exec",
             payload={
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
-                "items": [
-                    {"title": "保鲜膜", "quantity": 2, "unit": "卷", "reason": "厨房耗材"},
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-free-exec-1",
+                        "action": "create",
+                        "payload": {"title": "保鲜膜", "quantity": 2, "unit": "卷", "reason": "厨房耗材"},
+                    }
                 ],
             },
         )
@@ -228,7 +241,7 @@ def test_ai_free_text_shopping_draft_executes_create_and_update_cleanly(
         assert created_item.title == "保鲜膜"
         assert created_item.quantity == Decimal("2.00")
         assert created_item.unit == "卷"
-        assert create_receipt.business_entity["items"][0]["target_type"] == "free_text"
+        assert create_receipt.business_entity["operations"][0]["item"]["target_type"] == "free_text"
 
         # Update free-text item via shopping_list_operation.v1 (stays free_text and manual-only).
         update_payload = normalize_shopping_list_draft(

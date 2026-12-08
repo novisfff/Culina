@@ -17,13 +17,13 @@
 5. 使用真实 `foodId` 和匹配的 `recipeId` 生成完整计划；如果食物不在食物库中，停止当前计划草稿，并按 `missing_food` handoff 创建指向 `food_profile` 的 typed `continuation`。Food 审批成功后只恢复 `meal_plan`，再基于真实 Food 生成计划草稿。
 6. 如果用户同时要求“安排并记录/已吃”，保留原始完整目标；计划确认后由 Orchestrator 根据审批 artifact 再注入 `meal_log`，用餐记录尽量关联真实 `planItemId`。不要在计划草稿里携带自由格式后续指令，也不要自动生成下一草稿。
 7. 缺失食材提醒中有真实食材匹配时绑定 `ingredientId`；没有匹配时只保留名称和数量，不假装已创建食材档案。
-8. 调用 `meal_plan.create_draft`。
+8. 使用 `operations: [{action: "create", payload: {...}}]` 调用 `meal_plan.create_draft`。
 9. 返回待确认草稿。
 
 ## 修改已有计划
 
 1. 优先通过 `meal_plan.read_existing`（可传 `ids=[...]` 精确查询）定位真实计划项。
-2. 修改、删除或状态变更正式计划时，生成 `operations` 草稿；每项必须带真实 `targetId`、`expectedRowVersion`（来自工具返回的 `rowVersion`）和可编辑 payload。
+2. 修改、删除或状态变更正式计划时，在 `operations[]` 中填写对应 `action`；每项必须带真实 `targetId`、`expectedRowVersion`（来自工具返回的 `rowVersion`）和可编辑 payload。
 3. 状态变更只能使用 `planned`、`skipped`；不要输出中文状态或自定义状态值。完成计划必须通过做菜完成或记餐流程关联真实餐食记录，不能用 `set_status` 标记为 `cooked`。
 4. 用户修改当前运行中的 `meal_plan` 草稿时，先读取完整 artifact 后生成新的完整草稿版本，不能把 `in_run:*` 草稿 ID 当作正式计划 ID。
 5. 调用 `meal_plan.create_draft` 返回待确认草稿。

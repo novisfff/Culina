@@ -427,12 +427,16 @@ def _plain_shopping(seed: PolicySeed, *, count: int, non_tracked: bool = False) 
     )
     return normalize_shopping_list_draft(seed.db, family_id=seed.family_id, conversation_id="conversation", payload={
         "draftType": "shopping_list",
-        "schemaVersion": "shopping_list.v1",
-        "items": [
+        "schemaVersion": "shopping_list_operation.v1",
+        "operations": [
             {
-                "title": f"item-{index}",
-                "ingredient_id": ingredient_id,
-                **({} if non_tracked else {"quantity": index + 1, "unit": "个"}),
+                "operationId": f"plain-op-{index}",
+                "action": "create",
+                "payload": {
+                    "title": f"item-{index}",
+                    "ingredient_id": ingredient_id,
+                    **({} if non_tracked else {"quantity": index + 1, "unit": "个"}),
+                },
             }
             for index, ingredient_id in enumerate(ingredient_ids)
         ],
@@ -505,14 +509,17 @@ def _shopping_restore(seed: PolicySeed, *, target_ids: list[str] | None = None) 
 def _simple_meal(seed: PolicySeed, *, count: int) -> dict[str, Any]:
     return normalize_meal_log_draft(seed.db, family_id=seed.family_id, user_id=seed.actor_id, payload={
         "draftType": "meal_log",
-        "schemaVersion": "meal_log.v1",
-        "date": today_for_family(seed.family_id).isoformat(),
-        "mealType": "lunch",
-        "participantUserIds": [seed.actor_id],
-        "foods": [
-            {"foodId": food_id, "servings": index + 1}
-            for index, food_id in enumerate(seed.food_ids[:count])
-        ],
+        "schemaVersion": "meal_log_operation.v1",
+        "action": "create",
+        "payload": {
+            "date": today_for_family(seed.family_id).isoformat(),
+            "mealType": "lunch",
+            "participantUserIds": [seed.actor_id],
+            "foods": [
+                {"foodId": food_id, "servings": index + 1}
+                for index, food_id in enumerate(seed.food_ids[:count])
+            ],
+        },
     })
 
 
@@ -520,13 +527,17 @@ def _simple_plan(seed: PolicySeed, *, count: int, start_offset: int = 10) -> dic
     today = today_for_family(seed.family_id)
     return normalize_meal_plan_draft(seed.db, family_id=seed.family_id, user_id=seed.actor_id, payload={
         "draftType": "meal_plan",
-        "schemaVersion": "meal_plan.v1",
-        "items": [
+        "schemaVersion": "meal_plan_operation.v1",
+        "operations": [
             {
-                "date": (today + timedelta(days=start_offset + index)).isoformat(),
-                "mealType": "dinner",
-                "title": f"plan-{index}",
-                "foodId": food_id,
+                "operationId": f"plan-op-{index}",
+                "action": "create",
+                "payload": {
+                    "date": (today + timedelta(days=start_offset + index)).isoformat(),
+                    "mealType": "dinner",
+                    "title": f"plan-{index}",
+                    "foodId": food_id,
+                },
             }
             for index, food_id in enumerate(seed.food_ids[:count])
         ],
@@ -833,7 +844,16 @@ def test_shopping_requirement_shapes_are_concrete_and_mode_specific(policy_seed:
     cases = [
         (
             _plain_shopping(policy_seed, count=2),
-            {"action", "items[0].ingredient_id", "items[0].quantity", "items[0].unit", "items[1].ingredient_id", "items[1].quantity", "items[1].unit"},
+            {
+                "operations[0].action",
+                "operations[0].payload.ingredient_id",
+                "operations[0].payload.quantity",
+                "operations[0].payload.unit",
+                "operations[1].action",
+                "operations[1].payload.ingredient_id",
+                "operations[1].payload.quantity",
+                "operations[1].payload.unit",
+            },
         ),
         (
             _operation_shopping_create(policy_seed, count=1),
@@ -960,7 +980,7 @@ def test_non_tracked_shopping_uses_server_fixed_representation_without_quantity_
         actor_user_id=policy_seed.actor_id,
         payload=payload,
     )
-    assert {item.field for item in requirements} == {"action", "items[0].ingredient_id"}
+    assert {item.field for item in requirements} == {"operations[0].action", "operations[0].payload.ingredient_id"}
     _, already_open_decision = _evaluate(policy_seed, draft_type="shopping_list", payload=payload)
     assert already_open_decision.route == "no_change"
 
@@ -971,7 +991,7 @@ def test_non_tracked_shopping_uses_server_fixed_representation_without_quantity_
 
     _, decision = _evaluate(policy_seed, draft_type="shopping_list", payload=payload)
     tampered = deepcopy(payload)
-    tampered["items"][0]["display_label"] = "模型默认"
+    tampered["operations"][0]["payload"]["display_label"] = "模型默认"
     _, tampered_decision = _evaluate(policy_seed, draft_type="shopping_list", payload=tampered)
     assert decision.route == "auto_execute"
     assert tampered_decision.route == "manual_confirmation"
@@ -1000,17 +1020,23 @@ def test_shopping_ready_food_allowlist_is_exact(policy_seed: PolicySeed) -> None
         assert food is not None
         payload = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
-            "items": [{
-                "title": food.name,
-                "ingredient_id": None,
-                "food_id": food.id,
-                "quantity": 1.0,
-                "unit": "盒",
-                "quantity_mode": "track_quantity",
-                "display_label": None,
-                "reason": "",
-            }],
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-ready-0",
+                    "action": "create",
+                    "payload": {
+                        "title": food.name,
+                        "ingredient_id": None,
+                        "food_id": food.id,
+                        "quantity": 1.0,
+                        "unit": "盒",
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "",
+                    },
+                }
+            ],
             "sourceDraftId": None,
         }
         _, decision = _evaluate(policy_seed, draft_type="shopping_list", payload=payload)
@@ -1024,13 +1050,17 @@ def test_shopping_evidence_value_mismatch_and_missing_second_item_are_manual(pol
         policy_seed,
         draft_type="shopping_list",
         payload=payload,
-        source_value_overrides={"items[0].quantity": Decimal("99")},
+        source_value_overrides={"operations[0].payload.quantity": Decimal("99")},
     )
     _, missing = _evaluate(
         policy_seed,
         draft_type="shopping_list",
         payload=payload,
-        omitted_fields={"items[1].ingredient_id", "items[1].quantity", "items[1].unit"},
+        omitted_fields={
+            "operations[1].payload.ingredient_id",
+            "operations[1].payload.quantity",
+            "operations[1].payload.unit",
+        },
     )
     assert mismatch.route == "manual_confirmation"
     assert "source_value_mismatch" in mismatch.reason_codes
@@ -1049,8 +1079,11 @@ def test_simple_meal_hard_limits_and_indexed_requirements(policy_seed: PolicySee
         actor_user_id=policy_seed.actor_id,
         payload=payload,
     )}
-    assert "action" in fields and "date" in fields and "mealType" in fields
-    assert all(f"foods[{index}].foodId" in fields and f"foods[{index}].servings" in fields for index in range(count))
+    assert "action" in fields and "payload.date" in fields and "payload.mealType" in fields
+    assert all(
+        f"payload.foods[{index}].foodId" in fields and f"payload.foods[{index}].servings" in fields
+        for index in range(count)
+    )
     _, decision = _evaluate(policy_seed, draft_type="meal_log", payload=payload)
     assert decision.route == expected
 
@@ -1077,28 +1110,27 @@ def test_simple_meal_never_claims_no_change_or_a_target_lock_contract(policy_see
     assert not policy.lock_no_change_targets(context)
 
 
-def test_simple_meal_rejects_stock_media_plan_participants_and_operation_create(policy_seed: PolicySeed) -> None:
+def test_simple_meal_rejects_stock_media_plan_participants_and_legacy_v1(policy_seed: PolicySeed) -> None:
     base = _simple_meal(policy_seed, count=1)
     variants = []
     deduct = deepcopy(base)
-    deduct["foods"][0]["deductStock"] = True
+    deduct["payload"]["foods"][0]["deductStock"] = True
     variants.append(deduct)
     media = deepcopy(base)
-    media["mediaIds"] = ["media-x"]
+    media["payload"]["mediaIds"] = ["media-x"]
     variants.append(media)
     plan = deepcopy(base)
-    plan["planItemId"] = "plan-x"
+    plan["payload"]["planItemId"] = "plan-x"
     variants.append(plan)
     participant = deepcopy(base)
-    participant["participantUserIds"] = [policy_seed.actor_id, policy_seed.other_member_id]
+    participant["payload"]["participantUserIds"] = [policy_seed.actor_id, policy_seed.other_member_id]
     variants.append(participant)
-    operation = {
+    legacy_flat = {
         "draftType": "meal_log",
-        "schemaVersion": "meal_log_operation.v1",
-        "action": "create",
-        "payload": base,
+        "schemaVersion": "meal_log.v1",
+        **deepcopy(base["payload"]),
     }
-    variants.append(operation)
+    variants.append(legacy_flat)
     for payload in variants:
         decision = auto_execution_policy_registry.evaluate(replace(
             AutoExecutionPolicyContext(
@@ -1139,9 +1171,13 @@ def test_simple_plan_hard_limits_and_indexed_requirements(policy_seed: PolicySee
         actor_user_id=policy_seed.actor_id,
         payload=payload,
     )}
-    assert "action" in fields
     assert all(
-        {f"items[{index}].date", f"items[{index}].mealType", f"items[{index}].foodId"}.issubset(fields)
+        {
+            f"operations[{index}].action",
+            f"operations[{index}].payload.date",
+            f"operations[{index}].payload.mealType",
+            f"operations[{index}].payload.foodId",
+        }.issubset(fields)
         for index in range(count)
     )
     _, decision = _evaluate(policy_seed, draft_type="meal_plan", payload=payload)
@@ -1150,7 +1186,8 @@ def test_simple_plan_hard_limits_and_indexed_requirements(policy_seed: PolicySee
 
 def test_simple_plan_no_change_recognizes_other_members_shared_plans(policy_seed: PolicySeed) -> None:
     payload = _simple_plan(policy_seed, count=2, start_offset=30)
-    for index, item in enumerate(payload["items"]):
+    for index, op in enumerate(payload["operations"]):
+        item = op["payload"]
         policy_seed.db.add(FoodPlanItem(
             id=f"existing-plan-{index}",
             family_id=policy_seed.family_id,
@@ -1165,10 +1202,12 @@ def test_simple_plan_no_change_recognizes_other_members_shared_plans(policy_seed
     policy_seed.db.commit()
     _, all_satisfied = _evaluate(policy_seed, draft_type="meal_plan", payload=payload)
     partial_payload = _simple_plan(policy_seed, count=2, start_offset=30)
-    partial_payload["items"][1]["date"] = (date.fromisoformat(partial_payload["items"][1]["date"]) + timedelta(days=20)).isoformat()
+    partial_payload["operations"][1]["payload"]["date"] = (
+        date.fromisoformat(partial_payload["operations"][1]["payload"]["date"]) + timedelta(days=20)
+    ).isoformat()
     _, partial = _evaluate(policy_seed, draft_type="meal_plan", payload=partial_payload)
     duplicate = _simple_plan(policy_seed, count=2, start_offset=70)
-    duplicate["items"][1] = deepcopy(duplicate["items"][0])
+    duplicate["operations"][1] = deepcopy(duplicate["operations"][0])
     _, duplicate_decision = _evaluate(policy_seed, draft_type="meal_plan", payload=duplicate)
     assert all_satisfied.route == "no_change"
     assert partial.route == "manual_confirmation"
@@ -1177,7 +1216,8 @@ def test_simple_plan_no_change_recognizes_other_members_shared_plans(policy_seed
 
 def test_simple_plan_no_change_lock_is_family_scoped_and_parent_first(policy_seed: PolicySeed) -> None:
     payload = _simple_plan(policy_seed, count=2, start_offset=90)
-    for index, item in enumerate(reversed(payload["items"])):
+    for index, op in enumerate(reversed(payload["operations"])):
+        item = op["payload"]
         policy_seed.db.add(FoodPlanItem(
             id=f"locked-plan-{index}",
             family_id=policy_seed.family_id,
@@ -1202,7 +1242,7 @@ def test_simple_plan_no_change_lock_is_family_scoped_and_parent_first(policy_see
     lock.assert_called_once_with(
         policy_seed.db,
         family_id=policy_seed.family_id,
-        food_ids=tuple(sorted(item["foodId"] for item in payload["items"])),
+        food_ids=tuple(sorted(op["payload"]["foodId"] for op in payload["operations"])),
     )
 
 

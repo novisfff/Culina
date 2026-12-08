@@ -439,22 +439,26 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
         # 4. meal_log create with linked planItemId
         meal_create = {
             "draftType": "meal_log",
-            "schemaVersion": "meal_log.v1",
-            "date": date.today().isoformat(),
-            "mealType": "dinner",
-            "foods": [{"foodId": "food-1", "name": "番茄炒蛋", "servings": 1}],
-            "planItemId": "plan-1",
-            "expectedPlanItemRowVersion": 1,
-            "mediaIds": [],
+            "schemaVersion": "meal_log_operation.v1",
+            "action": "create",
+            "payload": {
+                "date": date.today().isoformat(),
+                "mealType": "dinner",
+                "foods": [{"foodId": "food-1", "name": "番茄炒蛋", "servings": 1}],
+                "planItemId": "plan-1",
+                "expectedPlanItemRowVersion": 1,
+                "mediaIds": [],
+            },
         }
         draft_operation_registry.validate_approval_value("meal_log", meal_create, deepcopy(meal_create))
-        for mutated in (
-            {**meal_create, "planItemId": "plan-2"},
-            {**meal_create, "planItemId": None},
-            {**meal_create, "expectedPlanItemRowVersion": 2},
-            {**meal_create, "expectedPlanItemRowVersion": True},
-            {**meal_create, "expected_plan_item_row_version": 2},
+        for mutated_payload in (
+            {**meal_create["payload"], "planItemId": "plan-2"},
+            {**meal_create["payload"], "planItemId": None},
+            {**meal_create["payload"], "expectedPlanItemRowVersion": 2},
+            {**meal_create["payload"], "expectedPlanItemRowVersion": True},
+            {**meal_create["payload"], "expected_plan_item_row_version": 2},
         ):
+            mutated = {**meal_create, "payload": mutated_payload}
             with self.assertRaisesRegex(ValueError, "确认阶段不能修改"):
                 draft_operation_registry.validate_approval_value("meal_log", meal_create, mutated)
 
@@ -471,16 +475,19 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                     draft_type="meal_log",
                     payload={
                         "draftType": "meal_log",
-                        "schemaVersion": "meal_log.v1",
-                        "date": date.today().isoformat(),
-                        "mealType": "dinner",
-                        "participantUserIds": [self.user.id],
-                        "foods": [{"foodId": food.id, "name": food.name, "servings": 1}],
-                        "notes": "",
-                        "mood": "",
-                        "mediaIds": [],
-                        "planItemId": plan.id,
-                        "expectedPlanItemRowVersion": int(plan.row_version) + 99,
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": "dinner",
+                            "participantUserIds": [self.user.id],
+                            "foods": [{"foodId": food.id, "name": food.name, "servings": 1}],
+                            "notes": "",
+                            "mood": "",
+                            "mediaIds": [],
+                            "planItemId": plan.id,
+                            "expectedPlanItemRowVersion": int(plan.row_version) + 99,
+                        },
                     },
                     operation_idempotency_key="m1-06c-meal-log-stale-plan",
                 )
@@ -1062,16 +1069,19 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
 
             legacy_unlinked_create = {
                 "draftType": "meal_log",
-                "schemaVersion": "meal_log.v1",
-                "date": date.today().isoformat(),
-                "mealType": "dinner",
-                "participantUserIds": [self.user.id],
-                "foods": [{"foodId": food.id, "name": food.name, "servings": 1}],
-                "notes": "升级前草稿",
-                "mood": "",
-                "mediaIds": [],
-                "planItemId": None,
-                "planItemBaseUpdatedAt": None,
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": date.today().isoformat(),
+                    "mealType": "dinner",
+                    "participantUserIds": [self.user.id],
+                    "foods": [{"foodId": food.id, "name": food.name, "servings": 1}],
+                    "notes": "升级前草稿",
+                    "mood": "",
+                    "mediaIds": [],
+                    "planItemId": None,
+                    "planItemBaseUpdatedAt": None,
+                },
             }
             # Both proposal and approval phases fail closed on any legacy timestamp field.
             with self.assertRaisesRegex(ValueError, "不再支持旧时间戳并发字段"):

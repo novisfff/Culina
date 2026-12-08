@@ -10,6 +10,7 @@ from app.ai.workflows.orchestrator.completion import ORCHESTRATOR_TERMINAL_OUTPU
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.tools import SkillInjectionManager
 from app.ai.workflows.result_cards import validate_result_cards
+from app.services.ai_contracts.draft_contracts import default_draft_schema_version
 
 
 class OrchestratorResultAssembler:
@@ -251,7 +252,10 @@ class OrchestratorResultAssembler:
                 {
                     "draft_type": draft_type,
                     "payload": payload,
-                    "schema_version": str(draft.get("schema_version") or f"{draft_type}.v1"),
+                    "schema_version": str(
+                        draft.get("schema_version")
+                        or default_draft_schema_version(draft_type, payload)
+                    ),
                     "tool": draft.get("tool"),
                     "continuation": draft.get("continuation") if isinstance(draft.get("continuation"), dict) else {},
                     **({"draft_id": draft["draft_id"]} if draft.get("draft_id") else {}),

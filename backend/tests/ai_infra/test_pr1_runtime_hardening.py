@@ -823,19 +823,23 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "新海苔",
-                            "ingredientId": "$ref:ing_nori",
-                            "quantity": 2,
-                            "unit": "包",
-                            "quantity_mode": "track_quantity",
-                            "reason": "",
+                            "operationId": "op-nori-1",
+                            "action": "create",
+                            "payload": {
+                                "title": "新海苔",
+                                "ingredientId": "$ref:ing_nori",
+                                "quantity": 2,
+                                "unit": "包",
+                                "quantity_mode": "track_quantity",
+                                "reason": "",
+                            },
                         }
                     ],
                 },
-                schema_version="shopping_list.v1",
+                schema_version="shopping_list_operation.v1",
                 source_tool_call_id="call-shop",
                 tool_name="shopping.create_draft",
                 depends_on_refs=["ing_nori"],
@@ -880,18 +884,22 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "鸡蛋",
-                            "quantity": 6,
-                            "unit": "个",
-                            "quantity_mode": "track_quantity",
-                            "reason": "",
+                            "operationId": "op-plain-egg",
+                            "action": "create",
+                            "payload": {
+                                "title": "鸡蛋",
+                                "quantity": 6,
+                                "unit": "个",
+                                "quantity_mode": "track_quantity",
+                                "reason": "",
+                            },
                         }
                     ],
                 },
-                schema_version="shopping_list.v1",
+                schema_version="shopping_list_operation.v1",
                 source_tool_call_id="call-plain",
                 tool_name="shopping.create_draft",
             )
@@ -905,19 +913,23 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "海带",
-                            "ingredientId": "$ref:ing_future",
-                            "quantity": 1,
-                            "unit": "包",
-                            "quantity_mode": "track_quantity",
-                            "reason": "",
+                            "operationId": "op-future-kelp",
+                            "action": "create",
+                            "payload": {
+                                "title": "海带",
+                                "ingredientId": "$ref:ing_future",
+                                "quantity": 1,
+                                "unit": "包",
+                                "quantity_mode": "track_quantity",
+                                "reason": "",
+                            },
                         }
                     ],
                 },
-                schema_version="shopping_list.v1",
+                schema_version="shopping_list_operation.v1",
                 source_tool_call_id="call-pending",
                 tool_name="shopping.create_draft",
                 depends_on_refs=["ing_future"],
@@ -1019,14 +1031,18 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
                     "stageInChangeset": True,
                     "draft": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
                             {
-                                "title": "牛奶",
-                                "quantity": 1,
-                                "unit": "盒",
-                                "quantity_mode": "track_quantity",
-                                "reason": "",
+                                "operationId": "op-same-batch-milk",
+                                "action": "create",
+                                "payload": {
+                                    "title": "牛奶",
+                                    "quantity": 1,
+                                    "unit": "盒",
+                                    "quantity_mode": "track_quantity",
+                                    "reason": "",
+                                },
                             }
                         ],
                     },
