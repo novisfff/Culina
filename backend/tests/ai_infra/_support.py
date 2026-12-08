@@ -474,12 +474,22 @@ class FakeChatProvider(BaseChatProvider):
             draft = json_object(self.text)
             if not isinstance(draft, dict):
                 return ChatProviderResult(text=self.text, status="completed", model=self.model_name)
-            output = tool_handler("recipe.create_draft", {"draft": draft})
+            wrapped_draft = (
+                draft
+                if draft.get("action") and isinstance(draft.get("payload"), dict)
+                else {
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": draft,
+                }
+            )
+            output = tool_handler("recipe.create_draft", {"draft": wrapped_draft})
             return ChatProviderResult(
                 text=None,
                 status="completed",
                 model=self.model_name,
-                tool_calls=[{"name": "recipe.create_draft", "args": {"draft": draft}, "output": output}],
+                tool_calls=[{"name": "recipe.create_draft", "args": {"draft": wrapped_draft}, "output": output}],
             )
         payload = decode_provider_user_payload(user)
         message = str(payload.get("currentMessage") or "")
@@ -751,25 +761,28 @@ class FakeChatProvider(BaseChatProvider):
                 suitable_meal_types = ["dinner"]
             draft = {
                 "draftType": "food_profile",
-                "schemaVersion": "food_profile.v1",
-                "name": matched["name"] if matched else name,
-                "type": matched["type"] if matched else ("takeout" if is_takeout_arrangement else "readyMade"),
-                "category": matched.get("category") if matched else ("外卖" if is_takeout_arrangement else "AI整理"),
-                "flavor_tags": matched.get("flavorTags", []) if matched else [],
-                "scene_tags": matched.get("sceneTags", []) if matched else (["晚餐", "外卖"] if is_takeout_arrangement else ["AI整理"]),
-                "suitable_meal_types": suitable_meal_types,
-                "source_name": "",
-                "purchase_source": "",
-                "scene": matched.get("scene", "") if matched else "",
-                "notes": message,
-                "routine_note": matched.get("routineNote", "") if matched else ("先补充为可安排的食物资料，确认后继续创建餐食计划。" if is_takeout_arrangement else "由 AI 工作台整理，确认前可继续编辑。"),
-                "price": None,
-                "rating": None,
-                "repurchase": None,
-                "default_unit": "",
-                "default_storage": "",
-                "favorite": False,
-                "recipe_id": matched.get("recipeId") if matched else None,
+                "schemaVersion": "food_profile_operation.v1",
+                "action": "create",
+                "payload": {
+                    "name": matched["name"] if matched else name,
+                    "type": matched["type"] if matched else ("takeout" if is_takeout_arrangement else "readyMade"),
+                    "category": matched.get("category") if matched else ("外卖" if is_takeout_arrangement else "AI整理"),
+                    "flavor_tags": matched.get("flavorTags", []) if matched else [],
+                    "scene_tags": matched.get("sceneTags", []) if matched else (["晚餐", "外卖"] if is_takeout_arrangement else ["AI整理"]),
+                    "suitable_meal_types": suitable_meal_types,
+                    "source_name": "",
+                    "purchase_source": "",
+                    "scene": matched.get("scene", "") if matched else "",
+                    "notes": message,
+                    "routine_note": matched.get("routineNote", "") if matched else ("先补充为可安排的食物资料，确认后继续创建餐食计划。" if is_takeout_arrangement else "由 AI 工作台整理，确认前可继续编辑。"),
+                    "price": None,
+                    "rating": None,
+                    "repurchase": None,
+                    "default_unit": "",
+                    "default_storage": "",
+                    "favorite": False,
+                    "recipe_id": matched.get("recipeId") if matched else None,
+                },
             }
             draft_args = {"draft": draft}
             if is_takeout_arrangement:
@@ -806,20 +819,24 @@ class FakeChatProvider(BaseChatProvider):
             name = name.strip(" ，。")
             draft = {
                 "draftType": "ingredient_profile",
-                "schemaVersion": "ingredient_profile.v1",
-                "action": "create",
-                "payload": {
-                    "name": name or "鸡胸肉",
-                    "category": "AI整理",
-                    "default_unit": "克",
-                    "unit_conversions": [],
-                    "default_storage": "冷冻",
-                    "default_expiry_mode": "none",
-                    "default_expiry_days": None,
-                    "default_low_stock_threshold": None,
-                    "notes": message,
-                    "media_ids": [],
-                },
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "action": "create",
+                        "payload": {
+                            "name": name or "鸡胸肉",
+                            "category": "AI整理",
+                            "default_unit": "克",
+                            "unit_conversions": [],
+                            "default_storage": "冷冻",
+                            "default_expiry_mode": "none",
+                            "default_expiry_days": None,
+                            "default_low_stock_threshold": None,
+                            "notes": message,
+                            "media_ids": [],
+                        },
+                    }
+                ],
             }
             call("ingredient_profile.create_draft", {"draft": draft})
             return self._tool_result(
@@ -1054,24 +1071,38 @@ class FakeChatProvider(BaseChatProvider):
 
     def _recipe_draft_from_text(self) -> dict:
         parsed = json_object(self.text)
-        if isinstance(parsed, dict) and parsed.get("title"):
-            return parsed
+        if isinstance(parsed, dict) and parsed.get("action") and isinstance(parsed.get("payload"), dict):
+            return {
+                "draftType": "recipe",
+                "schemaVersion": "recipe_operation.v1",
+                **parsed,
+            }
+        inner = (
+            parsed
+            if isinstance(parsed, dict) and parsed.get("title")
+            else {
+                "title": "番茄鸡蛋面",
+                "servings": 2,
+                "prep_minutes": 20,
+                "difficulty": "easy",
+                "ingredient_items": [
+                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"},
+                    {"ingredient_id": None, "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个", "note": "打散"},
+                ],
+                "steps": [
+                    {"title": "备菜", "text": "番茄洗净后处理 5 分钟，切成 2 厘米块，鸡蛋打到没有透明蛋清。面条提前称好，葱花和调味料放在手边，方便后续连续操作。", "icon": "bowl", "summary": "处理食材", "estimated_minutes": 5, "tip": "番茄切均匀。", "key_points": ["番茄切块"]},
+                    {"title": "炒汤底", "text": "锅中放少量油，中火加热 30 秒后倒入蛋液炒到刚凝固盛出。继续用中火炒番茄 3 分钟，看到出汁变软后加入热水煮沸。", "icon": "pan", "summary": "炒出汤底", "estimated_minutes": 8, "tip": "番茄要炒出汁。", "key_points": ["中火"]},
+                    {"title": "煮面收尾", "text": "汤汁沸腾后下面条煮 5 分钟，保持微沸并不时搅动防止粘连。面条变软熟透后倒回鸡蛋，加盐调味，确认汤汁冒泡后出锅。", "icon": "plate", "summary": "煮熟装盘", "estimated_minutes": 7, "tip": "出锅前尝味。", "key_points": ["煮熟"]},
+                ],
+                "tips": "少油少盐，适合晚餐。",
+                "scene_tags": ["家常菜"],
+            }
+        )
         return {
-            "title": "番茄鸡蛋面",
-            "servings": 2,
-            "prep_minutes": 20,
-            "difficulty": "easy",
-            "ingredient_items": [
-                {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"},
-                {"ingredient_id": None, "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个", "note": "打散"},
-            ],
-            "steps": [
-                {"title": "备菜", "text": "番茄洗净后处理 5 分钟，切成 2 厘米块，鸡蛋打到没有透明蛋清。面条提前称好，葱花和调味料放在手边，方便后续连续操作。", "icon": "bowl", "summary": "处理食材", "estimated_minutes": 5, "tip": "番茄切均匀。", "key_points": ["番茄切块"]},
-                {"title": "炒汤底", "text": "锅中放少量油，中火加热 30 秒后倒入蛋液炒到刚凝固盛出。继续用中火炒番茄 3 分钟，看到出汁变软后加入热水煮沸。", "icon": "pan", "summary": "炒出汤底", "estimated_minutes": 8, "tip": "番茄要炒出汁。", "key_points": ["中火"]},
-                {"title": "煮面收尾", "text": "汤汁沸腾后下面条煮 5 分钟，保持微沸并不时搅动防止粘连。面条变软熟透后倒回鸡蛋，加盐调味，确认汤汁冒泡后出锅。", "icon": "plate", "summary": "煮熟装盘", "estimated_minutes": 7, "tip": "出锅前尝味。", "key_points": ["煮熟"]},
-            ],
-            "tips": "少油少盐，适合晚餐。",
-            "scene_tags": ["家常菜"],
+            "draftType": "recipe",
+            "schemaVersion": "recipe_operation.v1",
+            "action": "create",
+            "payload": inner,
         }
 
 
@@ -2694,7 +2725,22 @@ class AIEvalContext:
                         "note": "审批后恢复",
                     }
                 )
-            payload = {"draft": {"title": "番茄炒蛋评估", "servings": 2, "prep_minutes": 15, "difficulty": "easy", "ingredient_items": ingredient_items, "steps": [step, {**step, "title": "翻炒"}, {**step, "title": "装盘"}], "media_ids": [subject["mediaId"]] if subject.get("mediaId") else []}}
+            payload = {
+                "draft": {
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "番茄炒蛋评估",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": ingredient_items,
+                        "steps": [step, {**step, "title": "翻炒"}, {**step, "title": "装盘"}],
+                        "media_ids": [subject["mediaId"]] if subject.get("mediaId") else [],
+                    },
+                }
+            }
         elif name == "meal_plan.create_draft":
             recipe_id = subject.get("recipeId")
             planned_food_id = subject.get("foodId")
@@ -2825,9 +2871,33 @@ class AIEvalContext:
                     }
                 }
             else:
-                payload = {"draft": {"draftType": "food_profile", "schemaVersion": "food_profile.v1", "name": f"评估食物-{case.id}", "type": "readyMade", "category": "速食"}}
+                payload = {
+                    "draft": {
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "create",
+                        "payload": {"name": f"评估食物-{case.id}", "type": "readyMade", "category": "速食"},
+                    }
+                }
         elif name == "ingredient_profile.create_draft":
-            payload = {"draft": {"draftType": "ingredient_profile", "schemaVersion": "ingredient_profile.v1", "action": "create", "payload": {"name": f"评估食材-{case.id}", "category": "蔬菜", "default_unit": "个", "default_storage": "冷藏", "default_expiry_mode": "none"}}}
+            payload = {
+                "draft": {
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "name": f"评估食材-{case.id}",
+                                "category": "蔬菜",
+                                "default_unit": "个",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                            },
+                        }
+                    ],
+                }
+            }
         elif name == "recipe.create_cook_draft":
             payload = {"draft": {"draftType": "recipe_cook", "schemaVersion": "recipe_cook_operation.v2", "recipeId": self.aliases["tomato_egg_recipe"], "servings": 2}}
         elif name == "ui.propose_actions":

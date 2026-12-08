@@ -21,7 +21,7 @@ description: 查询、创建、更新或收藏当前家庭的食物资料，适�
 ## 工作模式
 
 - `query`：先调用 `food.search`，需要唯一详情时调用 `food.read_by_id`；只读取和摘要，不生成草稿。
-- `create`：`name`、`type`、`category` 必须齐全；用户原话可稳定推断时直接写入可编辑草稿，不重复追问。
+- `create`：统一使用 `food_profile_operation.v1`（`action=create`，所有字段放入 `payload` 内），`payload.name`、`payload.type`、`payload.category` 必须齐全；用户原话可稳定推断时直接写入可编辑草稿，不重复追问。
 - `update`：先读取真实详情，使用真实 `targetId` 与 `expectedRowVersion`（来自工具返回的 `rowVersion`）；在现有详情上合成完整可编辑 payload。收藏使用 `action=set_favorite`，payload 只含 `favorite`。
 - 收藏和取消收藏使用 `action=set_favorite`，payload 只提供 `favorite=true/false`，不要混入 Food 资料更新字段。
 - `type` 只能是 `selfMade`、`takeout`、`diningOut`、`readyMade`、`instant`、`packaged`；手动资料优先使用后五类，`selfMade` 只用于真实菜谱关联。

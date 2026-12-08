@@ -508,6 +508,8 @@ def test_recipe_write_kernel_locks_validates_before_mutating_and_supports_ai_pen
         family_id="family-1",
         user_id="user-1",
         payload={
+            "draftType": "recipe",
+            "schemaVersion": "recipe_operation.v1",
             "action": "update",
             "targetId": persisted.id,
             "expectedRowVersion": persisted.row_version,
@@ -610,10 +612,17 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
             family_id="family-1",
             user_id="user-1",
             payload={
-                "action": "update",
-                "targetId": ingredient.id,
-                "expectedRowVersion": expected_row_version + 99,
-                "payload": base_payload,
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-stale",
+                        "action": "update",
+                        "targetId": ingredient.id,
+                        "expectedRowVersion": expected_row_version + 99,
+                        "payload": base_payload,
+                    }
+                ],
             },
         )
 
@@ -624,14 +633,21 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
             family_id="family-1",
             user_id="user-1",
             payload={
-                "action": "update",
-                "targetId": ingredient.id,
-                "expectedRowVersion": expected_row_version,
-                "payload": {
-                    **base_payload,
-                    "quantity_tracking_mode": "not_track_quantity",
-                    "pending_image_job_id": None,
-                },
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-mode-change",
+                        "action": "update",
+                        "targetId": ingredient.id,
+                        "expectedRowVersion": expected_row_version,
+                        "payload": {
+                            **base_payload,
+                            "quantity_tracking_mode": "not_track_quantity",
+                            "pending_image_job_id": None,
+                        },
+                    }
+                ],
             },
         )
 
@@ -642,13 +658,20 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
             family_id="family-1",
             user_id="user-1",
             payload={
-                "action": "update",
-                "targetId": ingredient.id,
-                "expectedRowVersion": expected_row_version,
-                "payload": {
-                    **base_payload,
-                    "pending_image_job_id": "img-job-missing",
-                },
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-missing-job",
+                        "action": "update",
+                        "targetId": ingredient.id,
+                        "expectedRowVersion": expected_row_version,
+                        "payload": {
+                            **base_payload,
+                            "pending_image_job_id": "img-job-missing",
+                        },
+                    }
+                ],
             },
         )
     db.rollback()
@@ -659,10 +682,17 @@ def test_ai_ingredient_update_locks_supports_pending_image_job_and_rejects_inval
         family_id="family-1",
         user_id="user-1",
         payload={
-            "action": "update",
-            "targetId": ingredient.id,
-            "expectedRowVersion": expected_row_version,
-            "payload": base_payload,
+            "draftType": "ingredient_profile",
+            "schemaVersion": "ingredient_profile_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-valid-update",
+                    "action": "update",
+                    "targetId": ingredient.id,
+                    "expectedRowVersion": expected_row_version,
+                    "payload": base_payload,
+                }
+            ],
         },
     )
     db.commit()
@@ -834,6 +864,8 @@ def test_recipe_child_only_update_advances_updated_at_and_blocks_stale_ai_draft(
             family_id="family-1",
             user_id="user-1",
             payload={
+                "draftType": "recipe",
+                "schemaVersion": "recipe_operation.v1",
                 "action": "update",
                 "targetId": created.recipe.id,
                 "expectedRowVersion": stale_row_version,
@@ -1111,22 +1143,29 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                 family_id="family-1",
                 user_id="user-1",
                 payload={
-                    "action": "update",
-                    "targetId": ingredient.id,
-                    "expectedRowVersion": expected_row_version,
-                    "payload": {
-                        "name": "五花肉",
-                        "category": "肉禽",
-                        "default_unit": "克",
-                        "unit_conversions": [],
-                        "quantity_tracking_mode": "track_quantity",
-                        "default_storage": "冷藏",
-                        "default_expiry_mode": "days",
-                        "default_expiry_days": 3,
-                        "default_low_stock_threshold": 200,
-                        "notes": "",
-                        "media_ids": [],
-                    },
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-stale-update",
+                            "action": "update",
+                            "targetId": ingredient.id,
+                            "expectedRowVersion": expected_row_version,
+                            "payload": {
+                                "name": "五花肉",
+                                "category": "肉禽",
+                                "default_unit": "克",
+                                "unit_conversions": [],
+                                "quantity_tracking_mode": "track_quantity",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "days",
+                                "default_expiry_days": 3,
+                                "default_low_stock_threshold": 200,
+                                "notes": "",
+                                "media_ids": [],
+                            },
+                        }
+                    ],
                 },
             )
 
@@ -1140,18 +1179,25 @@ def test_ai_ingredient_draft_maps_stale_data_error_to_ai_conflict(db: Session) -
                 family_id="family-1",
                 user_id="user-1",
                 payload={
-                    "action": "transition_tracking_mode",
-                    "targetId": ingredient.id,
-                    "expectedRowVersion": ingredient.row_version,
-                    "payload": {
-                        "expected_ingredient_row_version": ingredient.row_version,
-                        "target_mode": "not_track_quantity",
-                        "observed_batches": [],
-                        "presence_resolution": {
-                            "availability_level": "absent",
-                            "inventory_status": "fresh",
-                        },
-                    },
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-stale-transition",
+                            "action": "transition_tracking_mode",
+                            "targetId": ingredient.id,
+                            "expectedRowVersion": ingredient.row_version,
+                            "payload": {
+                                "expected_ingredient_row_version": ingredient.row_version,
+                                "target_mode": "not_track_quantity",
+                                "observed_batches": [],
+                                "presence_resolution": {
+                                    "availability_level": "absent",
+                                    "inventory_status": "fresh",
+                                },
+                            },
+                        }
+                    ],
                 },
             )
 

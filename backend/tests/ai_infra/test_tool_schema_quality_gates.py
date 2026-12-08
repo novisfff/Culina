@@ -347,9 +347,12 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
 
         self.assertGreater(total_props, 0)
         coverage = described_props / total_props
+        # PR 5b removed ~40 redundant top-level duplicate properties from single-track draft
+        # schemas, reducing total_props while the 24 exempt compact INTENT_EVIDENCE leaf keys
+        # remain fixed; non-exempt coverage stays strictly 100% via unexpected_missing_props == [].
         self.assertGreaterEqual(
             coverage,
-            0.95,
+            0.94,
             f"Model-facing property description coverage dropped to {coverage:.2%} ({described_props}/{total_props})",
         )
         self.assertEqual(
@@ -1074,13 +1077,17 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             },
             "ingredient_profile.create_draft": {
                 "draft": {
-                    "action": "create",
-                    "payload": {
-                        "name": "番茄",
-                        "category": "蔬菜",
-                        "default_unit": "个",
-                        "default_storage": "冷藏",
-                    },
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "name": "番茄",
+                                "category": "蔬菜",
+                                "default_unit": "个",
+                                "default_storage": "冷藏",
+                            },
+                        }
+                    ]
                 }
             },
             "food_profile.create_draft": {
@@ -1407,20 +1414,24 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
             # (canonical snake_case + argument_repair camelCase compatibility)
             transition_raw_args = {
                 "draft": {
-                    "action": "transition_tracking_mode",
-                    "targetId": salt.id,
-                    "expectedRowVersion": int(salt.row_version),
-                    "payload": {
-                        "target_mode": IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
-                        "exactResolution": {
-                            "confirm_absent": False,
-                            "quantity": 250,
-                            "unit": "克",
-                            "inventory_status": "fresh",
-                            "storage_location": "常温",
-                            "purchase_date": today_str,
-                        },
-                    },
+                    "operations": [
+                        {
+                            "action": "transition_tracking_mode",
+                            "targetId": salt.id,
+                            "expectedRowVersion": int(salt.row_version),
+                            "payload": {
+                                "target_mode": IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
+                                "exactResolution": {
+                                    "confirm_absent": False,
+                                    "quantity": 250,
+                                    "unit": "克",
+                                    "inventory_status": "fresh",
+                                    "storage_location": "常温",
+                                    "purchase_date": today_str,
+                                },
+                            },
+                        }
+                    ]
                 }
             }
             repaired_transition = repair_tool_arguments(
@@ -1431,9 +1442,9 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
                 "ingredient_profile.create_draft",
                 repaired_transition.args,
             )
-            self.assertEqual(transition_out["draft"]["action"], "transition_tracking_mode")
+            self.assertEqual(transition_out["draft"]["operations"][0]["action"], "transition_tracking_mode")
             self.assertEqual(
-                transition_out["draft"]["payload"]["target_mode"],
+                transition_out["draft"]["operations"][0]["payload"]["target_mode"],
                 IngredientQuantityTrackingMode.TRACK_QUANTITY.value,
             )
 

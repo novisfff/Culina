@@ -90,6 +90,10 @@ from app.services.ai_operations.draft_specs.common import (
     validate_pure_create_operations,
     validate_shopping_list_set_done_no_flip,
 )
+from app.services.ai_operations.draft_specs.profiles import (
+    validate_ingredient_profile_operation_attachments,
+    validate_ingredient_transition_boundaries,
+)
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.result_projection import (
     serialize_ai_operation_result_projection,
@@ -288,7 +292,10 @@ def _validate_changeset_item_approval_value(
                     raise ValueError("确认阶段不能移除或非法篡改版本基线")
         if draft_type == "shopping_list":
             validate_shopping_list_set_done_no_flip(original, submitted)
-        if draft_type in {"ingredient_profile", "food_profile", "recipe"}:
+        if draft_type == "ingredient_profile":
+            validate_ingredient_transition_boundaries(original, submitted)
+            validate_ingredient_profile_operation_attachments(original, submitted)
+        elif draft_type in {"food_profile", "recipe"}:
             validate_submitted_attachment_subset(
                 original_media_ids=_extract_all_draft_media_ids(original),
                 submitted_media_ids=_extract_all_draft_media_ids(submitted),
@@ -442,10 +449,10 @@ def _prelock_changeset_domain_rows_m1_order(
             elif draft.draft_type == "food_profile":
                 food_ids.add(top_target_id)
         if draft.draft_type == "food_profile":
-            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
             _collect_item_refs(draft.draft_type, inner)
         elif draft.draft_type == "recipe":
-            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
             ing_items = inner.get("ingredient_items") if isinstance(inner.get("ingredient_items"), list) else []
             for entry in ing_items:
                 if isinstance(entry, dict):
@@ -461,6 +468,8 @@ def _prelock_changeset_domain_rows_m1_order(
                         food_plan_item_ids.add(target_id)
                     elif draft.draft_type == "shopping_list":
                         shopping_item_ids.add(target_id)
+                    elif draft.draft_type == "ingredient_profile":
+                        ingredient_ids.add(target_id)
                 op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
                 _collect_item_refs(draft.draft_type, op_payload)
         items = payload.get("items")
@@ -1648,6 +1657,21 @@ def _build_runtime_conflict_entry(
         if isinstance(error_message, str)
         else None
     )
+    def _extract_current_row_version(value: Any) -> int | None:
+        if not isinstance(value, dict):
+            return None
+        raw_val = value.get("row_version")
+        if not isinstance(raw_val, int) or isinstance(raw_val, bool):
+            nested_payload = value.get("payload")
+            if isinstance(nested_payload, dict):
+                raw_val = nested_payload.get("row_version")
+        if isinstance(raw_val, int) and not isinstance(raw_val, bool):
+            return raw_val
+        return None
+
+    matched_action = str(payload.get("action") or "").strip()
+    preloaded_current_value: dict[str, Any] | None = None
+    has_preloaded_current = False
     if isinstance(operations, list):
         matched_spec: dict[str, Any] | None = None
         if failed_op_id:
@@ -1656,11 +1680,53 @@ def _build_runtime_conflict_entry(
                     matched_spec = op_spec
                     break
         if matched_spec is None:
+            fallback_spec: dict[str, Any] | None = None
+            fallback_current: dict[str, Any] | None = None
+            has_fallback_current = False
             for op_spec in operations:
-                if isinstance(op_spec, dict) and (op_spec.get("targetId") or op_spec.get("target_id")):
+                if not isinstance(op_spec, dict):
+                    continue
+                cand_target = str(op_spec.get("targetId") or op_spec.get("target_id") or "").strip()
+                if not cand_target:
+                    continue
+                cand_current = load_operation_current_value(
+                    db,
+                    family_id=family_id,
+                    draft_type=draft.draft_type,
+                    target_id=cand_target,
+                )
+                if fallback_spec is None:
+                    fallback_spec = op_spec
+                    fallback_current = cand_current
+                    has_fallback_current = True
+                cand_payload = cand_current.get("payload") if isinstance(cand_current, dict) else None
+                cand_raw_rv = (
+                    op_spec.get("expectedRowVersion")
+                    if "expectedRowVersion" in op_spec
+                    else op_spec.get("expected_row_version")
+                )
+                cand_expected_rv = (
+                    cand_raw_rv if isinstance(cand_raw_rv, int) and not isinstance(cand_raw_rv, bool) else None
+                )
+                cand_curr_rv = _extract_current_row_version(cand_current)
+                is_missing = cand_current is None or cand_payload is None
+                is_archived = isinstance(cand_payload, dict) and cand_payload.get("archived_at") is not None
+                is_stale = (
+                    cand_expected_rv is not None
+                    and cand_curr_rv is not None
+                    and cand_curr_rv != cand_expected_rv
+                )
+                if is_missing or is_archived or is_stale:
                     matched_spec = op_spec
+                    preloaded_current_value = cand_current
+                    has_preloaded_current = True
                     break
+            if matched_spec is None and fallback_spec is not None:
+                matched_spec = fallback_spec
+                preloaded_current_value = fallback_current
+                has_preloaded_current = has_fallback_current
         if matched_spec is not None:
+            matched_action = str(matched_spec.get("action") or "").strip()
             raw_op_id = str(matched_spec.get("operationId") or "").strip()
             if raw_op_id:
                 operation_id = raw_op_id
@@ -1674,23 +1740,38 @@ def _build_runtime_conflict_entry(
             )
             if isinstance(raw_rv, int) and not isinstance(raw_rv, bool):
                 expected_rv = raw_rv
-    current_value = (
-        load_operation_current_value(
-            db,
-            family_id=family_id,
-            draft_type=draft.draft_type,
-            target_id=target_id,
+    if has_preloaded_current:
+        current_value = preloaded_current_value
+    else:
+        current_value = (
+            load_operation_current_value(
+                db,
+                family_id=family_id,
+                draft_type=draft.draft_type,
+                target_id=target_id,
+            )
+            if target_id
+            else None
         )
-        if target_id
-        else None
+    current_payload = current_value.get("payload") if isinstance(current_value, dict) else None
+    is_archived_target = isinstance(current_payload, dict) and current_payload.get("archived_at") is not None
+    is_non_syncable_transition = (
+        draft.draft_type == "ingredient_profile" and matched_action == "transition_tracking_mode"
     )
+    can_sync_in_place = not is_archived_target and not is_non_syncable_transition
+    if is_archived_target:
+        recovery_hint = "该目标已归档，请先恢复后再编辑，或取消勾选此项后再提交。"
+    elif is_non_syncable_transition:
+        recovery_hint = "切换数量记录方式需要基于最新库存批次重新生成草稿，请取消勾选此项后重新发起。"
+    else:
+        recovery_hint = "请取消勾选冲突项，或应用最新状态后再确认提交。"
     entry: dict[str, Any] = {
         "draftId": draft.id,
         "draftType": draft.draft_type,
         "seq": int(draft.changeset_seq or 0),
         "code": str(error_code or "draft_commit_domain_conflict"),
         "message": str(error_message or "目标状态已变化，整包事务已回滚"),
-        "recoveryHint": "请取消勾选冲突项，或应用最新状态后再确认提交。",
+        "recoveryHint": recovery_hint,
     }
     if operation_id:
         entry["operationId"] = operation_id
@@ -1698,7 +1779,7 @@ def _build_runtime_conflict_entry(
         entry["targetId"] = target_id
     if expected_rv is not None:
         entry["expectedRowVersion"] = expected_rv
-    if current_value is not None:
+    if current_value is not None and can_sync_in_place:
         encoded_current = jsonable_encoder(current_value)
         entry["currentValue"] = encoded_current
         raw_curr_rv = encoded_current.get("row_version") if isinstance(encoded_current, dict) else None

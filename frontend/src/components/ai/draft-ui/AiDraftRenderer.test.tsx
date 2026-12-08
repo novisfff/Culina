@@ -4,7 +4,7 @@ import { act } from 'react';
 import type { ReactElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { approval, recipeDraft } from '../aiWorkspaceTestFixtures';
+import { approval } from '../aiWorkspaceTestFixtures';
 import { AiDraftRenderer } from './AiDraftRenderer';
 
 describe('AiDraftRenderer', () => {
@@ -43,8 +43,6 @@ describe('AiDraftRenderer', () => {
       <AiDraftRenderer
         approval={approval({ status })}
         draftType={draftType}
-        recipeApproval={false}
-        recipe={recipeDraft('番茄炒蛋')}
         structuredDraft={structuredDraft}
         readonly={status !== 'pending'}
         foodOptions={[]}
@@ -53,7 +51,6 @@ describe('AiDraftRenderer', () => {
         ingredients={[]}
         recipeCookSchemaVersion="recipe_cook_operation.v2"
         recipeCookRequiresRegeneration={false}
-        onRecipeChange={vi.fn()}
         onStructuredDraftChange={vi.fn()}
         onLoadResourceOptions={async () => []}
       />
@@ -62,14 +59,14 @@ describe('AiDraftRenderer', () => {
 
   it('dispatches every supported Draft without a legacy fallback', () => {
     const supportedDrafts = [
-      { draftType: 'recipe', structuredDraft: { draftType: 'recipe', action: 'create', payload: { title: '番茄炒蛋' } } },
+      { draftType: 'recipe', structuredDraft: { draftType: 'recipe', schemaVersion: 'recipe_operation.v1', action: 'create', payload: { title: '番茄炒蛋' } } },
       { draftType: 'recipe_cook', structuredDraft: { draftType: 'recipe_cook', title: '番茄炒蛋', date: '2026-06-10', mealType: 'dinner', servings: 2, previewItems: [], shortages: [] } },
       { draftType: 'meal_plan', structuredDraft: { draftType: 'meal_plan', schemaVersion: 'meal_plan_operation.v1', operations: [{ operationId: 'op-plan-1', action: 'create', payload: { date: '2026-06-10', mealType: 'dinner', title: '番茄炒蛋', foodId: 'food-1' } }] } },
       { draftType: 'shopping_list', structuredDraft: { draftType: 'shopping_list', schemaVersion: 'shopping_list_operation.v1', operations: [{ operationId: 'op-shop-1', action: 'create', payload: { title: '鸡蛋', quantity: 1, unit: '盒' } }] } },
       { draftType: 'inventory_intake', structuredDraft: { draftType: 'inventory_intake', intakeDate: '2026-06-10', items: [] } },
       { draftType: 'meal_log', structuredDraft: { draftType: 'meal_log', schemaVersion: 'meal_log_operation.v1', action: 'create', payload: { date: '2026-06-10', mealType: 'dinner', foods: [{ foodId: 'food-1', name: '番茄炒蛋', servings: 1 }] } } },
-      { draftType: 'food_profile', structuredDraft: { draftType: 'food_profile', name: '蓝莓酸奶', type: 'readyMade', category: '饮品' } },
-      { draftType: 'ingredient_profile', structuredDraft: { draftType: 'ingredient_profile', action: 'create', payload: { name: '鸡蛋', default_unit: '盒', default_storage: '冷藏', default_expiry_mode: 'none', unit_conversions: [] } } },
+      { draftType: 'food_profile', structuredDraft: { draftType: 'food_profile', schemaVersion: 'food_profile_operation.v1', action: 'create', payload: { name: '蓝莓酸奶', type: 'readyMade', category: '饮品' } } },
+      { draftType: 'ingredient_profile', structuredDraft: { draftType: 'ingredient_profile', schemaVersion: 'ingredient_profile_operation.v1', operations: [{ operationId: 'op-ing-1', action: 'create', payload: { name: '鸡蛋', default_unit: '盒', default_storage: '冷藏', default_expiry_mode: 'none', unit_conversions: [] } }] } },
       { draftType: 'inventory_operation', structuredDraft: { draftType: 'inventory_operation', operations: [{ action: 'consume', ingredientName: '番茄', quantity: 1, unit: '个' }] } },
     ] as const;
 
@@ -92,9 +89,13 @@ describe('AiDraftRenderer', () => {
   it('keeps the special meal and ingredient Draft paths inside the renderer', () => {
     const view = renderRenderer(renderer('ingredient_profile', {
       draftType: 'ingredient_profile',
-      action: 'transition_tracking_mode',
-      before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
-      payload: { target_mode: 'not_track_quantity', observed_batches: [] },
+      schemaVersion: 'ingredient_profile_operation.v1',
+      operations: [{
+        operationId: 'op-transition-1',
+        action: 'transition_tracking_mode',
+        before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
+        payload: { target_mode: 'not_track_quantity', observed_batches: [] },
+      }],
     }));
 
     expect(view.textContent).toContain('切换库存管理方式的影响');
@@ -115,13 +116,17 @@ describe('AiDraftRenderer', () => {
   it('compresses resolved special Drafts into summaries without editor controls', () => {
     const view = renderRenderer(renderer('ingredient_profile', {
       draftType: 'ingredient_profile',
-      action: 'transition_tracking_mode',
-      before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
-      payload: {
-        target_mode: 'not_track_quantity',
-        observed_batches: [],
-        presence_resolution: { availability_level: 'sufficient', storage_location: '冷藏' },
-      },
+      schemaVersion: 'ingredient_profile_operation.v1',
+      operations: [{
+        operationId: 'op-transition-1',
+        action: 'transition_tracking_mode',
+        before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
+        payload: {
+          target_mode: 'not_track_quantity',
+          observed_batches: [],
+          presence_resolution: { availability_level: 'sufficient', storage_location: '冷藏' },
+        },
+      }],
     }, 'approved'));
 
     expect(view.querySelector('.ai-draft-resolved-summary')).not.toBeNull();

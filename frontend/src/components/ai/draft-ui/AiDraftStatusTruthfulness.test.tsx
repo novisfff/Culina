@@ -82,7 +82,6 @@ const sampleChangesetBundle: AiChangesetBundle = {
 type DraftCase = {
   name: string;
   draftType: string;
-  recipeApproval?: boolean;
   changesetApproval?: boolean;
   changesetBundle?: AiChangesetBundle | null;
   structuredDraft: Record<string, unknown>;
@@ -97,15 +96,21 @@ const DRAFT_CASES: DraftCase[] = [
     structuredDraft: {},
   },
   {
-    name: 'generated_recipe',
+    name: 'recipe_create',
     draftType: 'recipe',
-    recipeApproval: true,
-    structuredDraft: {},
+    structuredDraft: {
+      draftType: 'recipe',
+      schemaVersion: 'recipe_operation.v1',
+      action: 'create',
+      payload: emptyRecipe,
+    },
   },
   {
     name: 'recipe_operation',
     draftType: 'recipe',
     structuredDraft: {
+      draftType: 'recipe',
+      schemaVersion: 'recipe_operation.v1',
       action: 'update',
       before: { title: '番茄炒蛋', servings: 2, difficulty: 'easy' },
       payload: { title: '番茄滑蛋', servings: 3, difficulty: 'easy', ingredient_items: [], steps: [] },
@@ -209,6 +214,8 @@ const DRAFT_CASES: DraftCase[] = [
     name: 'food_profile',
     draftType: 'food_profile',
     structuredDraft: {
+      draftType: 'food_profile',
+      schemaVersion: 'food_profile_operation.v1',
       action: 'create',
       payload: { name: '全麦面包', type: 'packaged', category: '主食' },
     },
@@ -217,14 +224,21 @@ const DRAFT_CASES: DraftCase[] = [
     name: 'ingredient_profile',
     draftType: 'ingredient_profile',
     structuredDraft: {
-      action: 'create',
-      payload: { name: '黑胡椒', category: '调味品', default_unit: '克', default_storage: '常温' },
+      draftType: 'ingredient_profile',
+      schemaVersion: 'ingredient_profile_operation.v1',
+      operations: [{
+        operationId: 'op-ing-1',
+        action: 'create',
+        payload: { name: '黑胡椒', category: '调味品', default_unit: '克', default_storage: '常温' },
+      }],
     },
   },
   {
     name: 'ingredient_profile_batch',
     draftType: 'ingredient_profile',
     structuredDraft: {
+      draftType: 'ingredient_profile',
+      schemaVersion: 'ingredient_profile_operation.v1',
       operations: [
         { operationId: 'op-1', action: 'create', payload: { name: '黑胡椒', category: '调味品', default_unit: '克' } },
         { operationId: 'op-2', action: 'create', payload: { name: '白胡椒', category: '调味品', default_unit: '克' } },
@@ -235,13 +249,18 @@ const DRAFT_CASES: DraftCase[] = [
     name: 'ingredient_tracking_transition',
     draftType: 'ingredient_profile',
     structuredDraft: {
-      action: 'transition_tracking_mode',
-      before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
-      payload: {
-        target_mode: 'not_track_quantity',
-        observed_batches: [],
-        presence_resolution: { availability_level: 'sufficient', storage_location: '冷藏' },
-      },
+      draftType: 'ingredient_profile',
+      schemaVersion: 'ingredient_profile_operation.v1',
+      operations: [{
+        operationId: 'op-transition-1',
+        action: 'transition_tracking_mode',
+        before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
+        payload: {
+          target_mode: 'not_track_quantity',
+          observed_batches: [],
+          presence_resolution: { availability_level: 'sufficient', storage_location: '冷藏' },
+        },
+      }],
     },
   },
 ];
@@ -288,10 +307,8 @@ function renderDraft(draftCase: DraftCase, status: string) {
       <AiDraftRenderer
         approval={approval}
         draftType={draftCase.draftType}
-        recipeApproval={Boolean(draftCase.recipeApproval)}
         changesetApproval={Boolean(draftCase.changesetApproval)}
         changesetBundle={draftCase.changesetBundle ?? null}
-        recipe={emptyRecipe}
         structuredDraft={draftCase.structuredDraft}
         readonly={status !== 'pending'}
         foodOptions={[]}
@@ -300,7 +317,6 @@ function renderDraft(draftCase: DraftCase, status: string) {
         ingredients={[]}
         recipeCookSchemaVersion="recipe_cook_operation.v2"
         recipeCookRequiresRegeneration={false}
-        onRecipeChange={vi.fn()}
         onStructuredDraftChange={vi.fn()}
         onChangesetBundleChange={vi.fn()}
         onLoadResourceOptions={vi.fn(async () => [])}
@@ -394,10 +410,8 @@ describe('AI draft status truthfulness across all 14 views and 5 states', () => 
         <AiDraftRenderer
           approval={approval}
           draftType={inventoryCase.draftType}
-          recipeApproval={false}
           changesetApproval={false}
           changesetBundle={null}
-          recipe={emptyRecipe}
           structuredDraft={inventoryCase.structuredDraft}
           readonly
           foodOptions={[]}
@@ -406,7 +420,6 @@ describe('AI draft status truthfulness across all 14 views and 5 states', () => 
           ingredients={[]}
           recipeCookSchemaVersion="recipe_cook_operation.v2"
           recipeCookRequiresRegeneration={false}
-          onRecipeChange={vi.fn()}
           onStructuredDraftChange={vi.fn()}
           onChangesetBundleChange={vi.fn()}
           onLoadResourceOptions={vi.fn(async () => [])}

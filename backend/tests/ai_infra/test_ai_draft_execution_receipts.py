@@ -61,27 +61,32 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
 
         ingredient_create = {
             "draftType": "ingredient_profile",
-            "schemaVersion": "ingredient_profile.v1",
-            "action": "create",
-            "payload": {
-                "name": "契约测试黄瓜",
-                "category": "蔬菜",
-                "default_unit": "根",
-                "unit_conversions": [],
-                "default_storage": "冷藏",
-                "default_expiry_mode": "none",
-                "default_expiry_days": None,
-                "default_low_stock_threshold": None,
-                "notes": "",
-                "media_ids": [],
-            },
+            "schemaVersion": "ingredient_profile_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-receipt-ing-1",
+                    "action": "create",
+                    "payload": {
+                        "name": "契约测试黄瓜",
+                        "category": "蔬菜",
+                        "default_unit": "根",
+                        "unit_conversions": [],
+                        "default_storage": "冷藏",
+                        "default_expiry_mode": "none",
+                        "default_expiry_days": None,
+                        "default_low_stock_threshold": None,
+                        "notes": "",
+                        "media_ids": [],
+                    },
+                }
+            ],
         }
         fixtures = [
             RegisteredDraftExecutionFixture(
                 "food_profile",
                 {
                     "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
+                    "schemaVersion": "food_profile_operation.v1",
                     "action": "create",
                     "payload": {
                         "name": "契约测试酸奶",
@@ -205,34 +210,37 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                 "recipe",
                 {
                     "draftType": "recipe",
-                    "schemaVersion": "recipe.v1",
-                    "title": "契约测试凉菜",
-                    "servings": 2,
-                    "prep_minutes": 5,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {
-                            "ingredient_id": "ingredient-tomato",
-                            "ingredient_name": "番茄",
-                            "quantity": 1,
-                            "unit": "个",
-                            "note": "",
-                        }
-                    ],
-                    "steps": [
-                        {
-                            "title": "装盘",
-                            "text": "装盘即可。",
-                            "icon": "bowl",
-                            "summary": "装盘",
-                            "estimated_minutes": 1,
-                            "tip": "",
-                            "key_points": [],
-                        }
-                    ],
-                    "tips": "",
-                    "scene_tags": [],
-                    "media_ids": [],
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "契约测试凉菜",
+                        "servings": 2,
+                        "prep_minutes": 5,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {
+                                "ingredient_id": "ingredient-tomato",
+                                "ingredient_name": "番茄",
+                                "quantity": 1,
+                                "unit": "个",
+                                "note": "",
+                            }
+                        ],
+                        "steps": [
+                            {
+                                "title": "装盘",
+                                "text": "装盘即可。",
+                                "icon": "bowl",
+                                "summary": "装盘",
+                                "estimated_minutes": 1,
+                                "tip": "",
+                                "key_points": [],
+                            }
+                        ],
+                        "tips": "",
+                        "scene_tags": [],
+                        "media_ids": [],
+                    },
                 },
                 ("recipe", "food", "ai_conversation"),
             ),

@@ -47,12 +47,18 @@ def execute_food_profile_draft(
     concurrency_strategy: ConcurrencyStrategy = "entity_version",
     revert_capture: dict[str, Any] | None = None,
 ) -> Food:
-    if payload.get("action") not in {"update", "set_favorite"}:
-        effective_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
-        return _create_food_from_profile(db, family_id=family_id, user_id=user_id, payload=effective_payload)
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schemaVersion") != "food_profile_operation.v1"
+        or payload.get("action") not in {"create", "update", "set_favorite"}
+        or not isinstance(payload.get("payload"), dict)
+    ):
+        raise ValueError("食物资料草稿仅支持 food_profile_operation.v1，请提供有效的 action 与 payload")
+    action = str(payload["action"])
+    if action == "create":
+        return _create_food_from_profile(db, family_id=family_id, user_id=user_id, payload=payload["payload"])
 
-    target_id = str(payload.get("targetId"))
-    action = str(payload.get("action") or "")
+    target_id = str(payload.get("targetId") or "")
     relaxed_concurrency = action == "set_favorite" and concurrency_strategy == "idempotent_set"
     expected_row_version = (
         None

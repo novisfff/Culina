@@ -49,16 +49,21 @@ RECIPE_COOK_APPROVAL_PROTECTED_FIELDS = (
 def _recipe_media_ids(payload: Any) -> list[str]:
     if not isinstance(payload, dict):
         return []
-    collected: list[str] = []
-    if isinstance(payload.get("media_ids"), list):
-        collected.extend(str(media_id) for media_id in payload["media_ids"] if media_id is not None)
     nested = payload.get("payload")
     if isinstance(nested, dict) and isinstance(nested.get("media_ids"), list):
-        collected.extend(str(media_id) for media_id in nested["media_ids"] if media_id is not None)
-    return collected
+        return [str(media_id) for media_id in nested["media_ids"] if media_id is not None]
+    return []
 
 
 def _validate_recipe_approval_value(original: Any, submitted: Any) -> None:
+    if (
+        not isinstance(original, dict)
+        or not isinstance(submitted, dict)
+        or original.get("schemaVersion") != "recipe_operation.v1"
+        or original.get("action") not in {"create", "update", "delete"}
+        or not isinstance(submitted.get("payload"), dict)
+    ):
+        raise ValueError("菜谱草稿仅支持 recipe_operation.v1，请使用 action + payload 结构")
     _validate_single_target_operation_value(original, submitted)
     validate_submitted_attachment_subset(
         original_media_ids=_recipe_media_ids(original),
@@ -244,15 +249,13 @@ def _recipe_cook_business_entity_records(entity_payload: Any, entity_type: str) 
 
 
 def _preview_recipe(payload: dict[str, Any]) -> str:
-    if payload.get("action"):
-        action = str(payload.get("action") or "create")
-        if action == "create":
-            recipe_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
-            return f"创建菜谱 · {recipe_payload.get('title') or '未命名菜谱'}"
-        before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
-        action_label = {"update": "更新", "delete": "删除"}.get(action, "处理")
-        return f"{action_label}菜谱 · {before.get('title') or payload.get('targetId') or '菜谱'}"
-    return f"{payload['title']} · {len(payload['ingredient_items'])} 个食材 · {len(payload['steps'])} 个步骤"
+    action = str(payload.get("action") or "create")
+    if action == "create":
+        recipe_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        return f"创建菜谱 · {recipe_payload.get('title') or '未命名菜谱'}"
+    before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
+    action_label = {"update": "更新", "delete": "删除"}.get(action, "处理")
+    return f"{action_label}菜谱 · {before.get('title') or payload.get('targetId') or '菜谱'}"
 
 
 def _preview_recipe_cook(payload: dict[str, Any]) -> str:

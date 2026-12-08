@@ -203,11 +203,7 @@ def food_profile_create_draft(context: ToolContext, payload: dict[str, Any]) -> 
     raw_draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
     normalized = normalize_food_profile_draft_for_tools(context.db, family_id=context.family_id, payload=raw_draft)
     action = str(normalized.get("action") or "")
-    food_payload = (
-        normalized.get("payload")
-        if action in {"create", "update"}
-        else (normalized if not action else None)
-    )
+    food_payload = normalized.get("payload") if action in {"create", "update"} else None
     if isinstance(food_payload, dict):
         food_payload["media_ids"] = validate_current_attachment_ids(
             context.db,
@@ -250,9 +246,9 @@ def register_food_tools(registry: ToolRegistry) -> None:
         name="food_profile.create_draft",
         display_name="食物资料确认表单",
         description=(
-            "生成食物资料可编辑草稿，不直接写入业务表。创建食物资料时必须提供 name、type、category（可平铺在顶层或放在 action='create' 的 payload 内）；"
-            "用户原话可推断时必须填入，例如“盒装牛奶，类型是即食，适合早餐”应填 name=盒装牛奶、type=readyMade、category=饮品、suitable_meal_types=[breakfast]。"
-            "更新资料填 action='update'+targetId+expectedRowVersion+payload；切换收藏填 action='set_favorite'+targetId+payload={favorite}。"
+            "生成食物资料可编辑草稿（food_profile_operation.v1），不直接写入业务表。统一填 action 与 payload："
+            "创建填 action='create' 并在 payload 中提供 name、type、category（用户原话可推断时必须填入，例如“盒装牛奶，类型是即食，适合早餐”应填 name=盒装牛奶、type=readyMade、category=饮品、suitable_meal_types=[breakfast]）；"
+            "更新填 action='update'+targetId+expectedRowVersion+payload；切换收藏填 action='set_favorite'+targetId+payload={favorite}。"
             "确实缺少名称或类型时不要调用本工具，改用 human.request_input；draftType/schemaVersion 可省略。"
         ),
         side_effect="draft",

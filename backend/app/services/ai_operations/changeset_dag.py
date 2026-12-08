@@ -140,15 +140,13 @@ def is_create_producer_draft(draft_type: str, payload: Mapping[str, Any] | None)
     if not isinstance(payload, Mapping):
         return False
     if draft_type == "ingredient_profile":
-        if isinstance(payload.get("operations"), list):
-            return bool(payload["operations"]) and all(
-                isinstance(op, Mapping) and str(op.get("action") or "") == "create"
-                for op in payload["operations"]
-            )
-        action = str(payload.get("action") or "create").strip()
-        return action == "create"
+        ops = payload.get("operations")
+        return isinstance(ops, list) and bool(ops) and all(
+            isinstance(op, Mapping) and str(op.get("action") or "") == "create"
+            for op in ops
+        )
     if draft_type in {"food_profile", "recipe"}:
-        action = str(payload.get("action") or "create").strip()
+        action = str(payload.get("action") or "").strip()
         return action == "create"
     return False
 
@@ -162,22 +160,14 @@ def _allowed_producers_for_location(
 ) -> tuple[frozenset[str] | None, str | None]:
     """Return `(allowed_producer_draft_types, target_kind_hint)` or `(None, None)` if disallowed."""
     if draft_type == "recipe":
-        if field_name == "ingredient_id" and (
-            path_segments == ("ingredient_items", "[]", "ingredient_id")
-            or path_segments == ("payload", "ingredient_items", "[]", "ingredient_id")
-        ):
+        if field_name == "ingredient_id" and path_segments == ("payload", "ingredient_items", "[]", "ingredient_id"):
             return frozenset({"ingredient_profile"}), "ingredient"
         return None, None
 
     if draft_type == "food_profile":
-        if field_name == "linked_ingredient_id" and path_segments in {
-            ("linked_ingredient_id",),
-            ("payload", "linked_ingredient_id"),
-        }:
+        if field_name == "linked_ingredient_id" and path_segments == ("payload", "linked_ingredient_id"):
             return frozenset({"ingredient_profile"}), "ingredient"
         if field_name in {"recipe_id", "recipeId"} and path_segments in {
-            ("recipe_id",),
-            ("recipeId",),
             ("payload", "recipe_id"),
             ("payload", "recipeId"),
         }:

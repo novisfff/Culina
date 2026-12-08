@@ -61,30 +61,35 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
             original = {
                 "draftType": "ingredient_profile",
                 "schemaVersion": "ingredient_profile_operation.v1",
-                "action": "transition_tracking_mode",
-                "targetId": "ingredient-1",
-                "expectedRowVersion": 3,
-                "before": {"quantity_tracking_mode": "track_quantity"},
-                "payload": {
-                    "target_mode": "not_track_quantity",
-                    "expected_ingredient_row_version": 3,
-                    "expected_state_row_version": None,
-                    "observed_batches": [
-                        {"inventory_item_id": "inventory-1", "expected_row_version": 2}
-                    ],
-                    "presence_resolution": {
-                        "availability_level": "sufficient",
-                        "inventory_status": "fresh",
-                        "storage_location": "冷藏",
-                    },
-                    "exact_resolution": None,
-                },
+                "operations": [
+                    {
+                        "operationId": "op-transition-copy",
+                        "action": "transition_tracking_mode",
+                        "targetId": "ingredient-1",
+                        "expectedRowVersion": 3,
+                        "before": {"quantity_tracking_mode": "track_quantity"},
+                        "payload": {
+                            "target_mode": "not_track_quantity",
+                            "expected_ingredient_row_version": 3,
+                            "expected_state_row_version": None,
+                            "observed_batches": [
+                                {"inventory_item_id": "inventory-1", "expected_row_version": 2}
+                            ],
+                            "presence_resolution": {
+                                "availability_level": "sufficient",
+                                "inventory_status": "fresh",
+                                "storage_location": "冷藏",
+                            },
+                            "exact_resolution": None,
+                        },
+                    }
+                ],
             }
             config = _approval_config_for_ingredient_profile(original)
             self.assertEqual(config["approval_type"], "ingredient.transition_tracking_mode")
 
             submitted = json.loads(json.dumps(original))
-            submitted["payload"]["observed_batches"][0]["expected_row_version"] = 4
+            submitted["operations"][0]["payload"]["observed_batches"][0]["expected_row_version"] = 4
             with self.assertRaisesRegex(ValueError, "并发边界"):
                 _validate_ingredient_profile_approval_value(original, submitted)
 
@@ -157,18 +162,23 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         "draft_type": "ingredient_profile",
                         "payload": {
                             "draftType": "ingredient_profile",
-                            "schemaVersion": "ingredient_profile.v1",
-                            "action": "create",
-                            "payload": {
-                                "name": "碱水面",
-                                "category": "主食",
-                                "default_unit": "克",
-                                "unit_conversions": [],
-                                "default_storage": "常温",
-                                "default_expiry_mode": "none",
-                                "notes": "",
-                                "media_ids": [],
-                            },
+                            "schemaVersion": "ingredient_profile_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-alkali-noodle",
+                                    "action": "create",
+                                    "payload": {
+                                        "name": "碱水面",
+                                        "category": "主食",
+                                        "default_unit": "克",
+                                        "unit_conversions": [],
+                                        "default_storage": "常温",
+                                        "default_expiry_mode": "none",
+                                        "notes": "",
+                                        "media_ids": [],
+                                    },
+                                }
+                            ],
                         },
                         "tool": "ingredient_profile.create_draft",
                         "continuation": continuation,
@@ -282,7 +292,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
             draft = data["included"]["drafts"][0]
             self.assertEqual(approval["status"], "pending")
             self.assertEqual(draft["status"], "pending_confirmation")
-            self.assertIsNone(draft["payload"].get("pending_image_job_id"))
+            self.assertIsNone((draft["payload"].get("payload") or {}).get("pending_image_job_id"))
 
             with self.SessionLocal() as db:
                 self.assertEqual(db.query(Recipe).count(), 0)
@@ -307,13 +317,13 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
             self.authenticate_as(other_user.id, other_membership.id)
 
             recipe_payload = draft["payload"]
-            recipe_payload["title"] = "番茄鸡蛋面（确认版）"
+            recipe_payload["payload"]["title"] = "番茄鸡蛋面（确认版）"
             decision_response = self.client.post(
                 f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
                 json={
                     "decision": "approved",
                     "draft_version": draft["version"],
-                    "values": {"recipe": recipe_payload},
+                    "values": {"draft": recipe_payload},
                 },
             )
             self.assertEqual(decision_response.status_code, 200, decision_response.text)
@@ -332,7 +342,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 json={
                     "decision": "approved",
                     "draft_version": draft["version"],
-                    "values": {"recipe": recipe_payload},
+                    "values": {"draft": recipe_payload},
                 },
             )
             self.assertEqual(repeat_response.status_code, 409, repeat_response.text)
@@ -357,20 +367,25 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
 
         def test_ai_workspace_recipe_approval_rejects_unresolved_ingredients_before_commit(self) -> None:
             payload = {
-                "title": "番茄鸡蛋面",
-                "servings": 2,
-                "prep_minutes": 20,
-                "difficulty": "easy",
-                "ingredient_items": [
-                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"},
-                    {"ingredient_id": None, "ingredient_name": "面条", "quantity": 200, "unit": "克", "note": "提前备好"},
-                ],
-                "steps": [
-                    {"title": "备菜", "text": "番茄切块，面条称好备用。", "icon": "bowl", "summary": "处理食材", "estimated_minutes": 5, "tip": "", "key_points": []},
-                    {"title": "煮面", "text": "番茄炒出汁后加水煮开，下面条煮熟。", "icon": "pan", "summary": "煮熟", "estimated_minutes": 10, "tip": "", "key_points": []},
-                ],
-                "tips": "",
-                "scene_tags": [],
+                "draftType": "recipe",
+                "schemaVersion": "recipe_operation.v1",
+                "action": "create",
+                "payload": {
+                    "title": "番茄鸡蛋面",
+                    "servings": 2,
+                    "prep_minutes": 20,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"},
+                        {"ingredient_id": None, "ingredient_name": "面条", "quantity": 200, "unit": "克", "note": "提前备好"},
+                    ],
+                    "steps": [
+                        {"title": "备菜", "text": "番茄切块，面条称好备用。", "icon": "bowl", "summary": "处理食材", "estimated_minutes": 5, "tip": "", "key_points": []},
+                        {"title": "煮面", "text": "番茄炒出汁后加水煮开，下面条煮熟。", "icon": "pan", "summary": "煮熟", "estimated_minutes": 10, "tip": "", "key_points": []},
+                    ],
+                    "tips": "",
+                    "scene_tags": [],
+                },
             }
             with self.SessionLocal() as db:
                 service = AIApplicationService(db, provider=FakeChatProvider())
@@ -400,7 +415,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     message_id=message.id,
                     run_id=None,
                     draft_type="recipe",
-                    schema_version="recipe.v1",
+                    schema_version="recipe_operation.v1",
                     payload=payload,
                     preview_summary="创建菜谱 · 番茄鸡蛋面",
                 )
@@ -411,7 +426,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 json={
                     "decision": "approved",
                     "draft_version": draft.version,
-                    "values": {"recipe": payload},
+                    "values": {"draft": payload},
                 },
             )
             self.assertEqual(decision_response.status_code, 409, decision_response.text)
@@ -452,7 +467,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 json={
                     "decision": "approved",
                     "draft_version": draft["version"] + 1,
-                    "values": {"recipe": draft["payload"]},
+                    "values": {"draft": draft["payload"]},
                 },
             )
             self.assertEqual(stale_response.status_code, 409, stale_response.text)
@@ -493,7 +508,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     json={
                         "decision": "approved",
                         "draft_version": draft["version"],
-                        "values": {"recipe": draft["payload"]},
+                        "values": {"draft": draft["payload"]},
                     },
                 )
             self.assertEqual(decision_response.status_code, 200, decision_response.text)
@@ -548,7 +563,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 json={
                     "decision": "rejected",
                     "draft_version": draft["version"],
-                    "values": {"recipe": {"title": ""}},
+                    "values": {"draft": {"title": ""}},
                 },
             )
             self.assertEqual(reject_response.status_code, 200, reject_response.text)
@@ -1379,18 +1394,23 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         draft_type="ingredient_profile",
                         payload={
                             "draftType": "ingredient_profile",
-                            "schemaVersion": "ingredient_profile.v1",
-                            "action": "create",
-                            "payload": {
-                                "name": "审计黄瓜",
-                                "category": "蔬菜",
-                                "default_unit": "根",
-                                "unit_conversions": [],
-                                "default_storage": "冷藏",
-                                "default_expiry_mode": "none",
-                                "notes": "AI 审计创建",
-                                "media_ids": [],
-                            },
+                            "schemaVersion": "ingredient_profile_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-audit-cucumber",
+                                    "action": "create",
+                                    "payload": {
+                                        "name": "审计黄瓜",
+                                        "category": "蔬菜",
+                                        "default_unit": "根",
+                                        "unit_conversions": [],
+                                        "default_storage": "冷藏",
+                                        "default_expiry_mode": "none",
+                                        "notes": "AI 审计创建",
+                                        "media_ids": [],
+                                    },
+                                }
+                            ],
                         },
                     )
                     ingredient = db.get(Ingredient, result["business_entity"]["id"])
@@ -1417,7 +1437,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         draft_type="food_profile",
                         payload={
                             "draftType": "food_profile",
-                            "schemaVersion": "food_profile.v1",
+                            "schemaVersion": "food_profile_operation.v1",
                             "action": "create",
                             "payload": {
                                 "name": "审计酸奶",
@@ -1461,21 +1481,24 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         draft_type="recipe",
                         payload={
                             "draftType": "recipe",
-                            "schemaVersion": "recipe.v1",
-                            "title": "审计番茄汤",
-                            "servings": 2,
-                            "prep_minutes": 18,
-                            "difficulty": "easy",
-                            "ingredient_items": [
-                                {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 1, "unit": "个", "note": "切块"},
-                            ],
-                            "steps": [
-                                {"title": "备菜", "text": "番茄切块。", "icon": "bowl", "summary": "备菜", "estimated_minutes": 5, "tip": "", "key_points": []},
-                                {"title": "煮汤", "text": "加水煮开。", "icon": "pan", "summary": "煮汤", "estimated_minutes": 8, "tip": "", "key_points": []},
-                            ],
-                            "tips": "少盐",
-                            "scene_tags": ["家常菜"],
-                            "media_ids": [],
+                            "schemaVersion": "recipe_operation.v1",
+                            "action": "create",
+                            "payload": {
+                                "title": "审计番茄汤",
+                                "servings": 2,
+                                "prep_minutes": 18,
+                                "difficulty": "easy",
+                                "ingredient_items": [
+                                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 1, "unit": "个", "note": "切块"},
+                                ],
+                                "steps": [
+                                    {"title": "备菜", "text": "番茄切块。", "icon": "bowl", "summary": "备菜", "estimated_minutes": 5, "tip": "", "key_points": []},
+                                    {"title": "煮汤", "text": "加水煮开。", "icon": "pan", "summary": "煮汤", "estimated_minutes": 8, "tip": "", "key_points": []},
+                                ],
+                                "tips": "少盐",
+                                "scene_tags": ["家常菜"],
+                                "media_ids": [],
+                            },
                         },
                     )
                     recipe = db.get(Recipe, result["business_entity"]["id"])
@@ -1755,18 +1778,23 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     suffix="ingredient-reference-image",
                     payload={
                         "draftType": "ingredient_profile",
-                        "schemaVersion": "ingredient_profile.v1",
-                        "action": "create",
-                        "payload": {
-                            "name": "参考黄瓜",
-                            "category": "蔬菜",
-                            "default_unit": "根",
-                            "unit_conversions": [],
-                            "default_storage": "冷藏",
-                            "default_expiry_mode": "none",
-                            "notes": "带参考图创建",
-                            "media_ids": [ingredient_reference.id],
-                        },
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-ref-cucumber",
+                                "action": "create",
+                                "payload": {
+                                    "name": "参考黄瓜",
+                                    "category": "蔬菜",
+                                    "default_unit": "根",
+                                    "unit_conversions": [],
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                    "notes": "带参考图创建",
+                                    "media_ids": [ingredient_reference.id],
+                                },
+                            }
+                        ],
                     },
                 )
                 food_result = approve_case(
@@ -1774,7 +1802,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     suffix="food-reference-image",
                     payload={
                         "draftType": "food_profile",
-                        "schemaVersion": "food_profile.v1",
+                        "schemaVersion": "food_profile_operation.v1",
                         "action": "create",
                         "payload": {
                             "name": "参考酸奶",
@@ -1799,21 +1827,24 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     suffix="recipe-reference-image",
                     payload={
                         "draftType": "recipe",
-                        "schemaVersion": "recipe.v1",
-                        "title": "参考番茄汤",
-                        "servings": 2,
-                        "prep_minutes": 18,
-                        "difficulty": "easy",
-                        "ingredient_items": [
-                            {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 1, "unit": "个", "note": "切块"},
-                        ],
-                        "steps": [
-                            {"title": "备菜", "text": "番茄切块。", "icon": "bowl", "summary": "备菜", "estimated_minutes": 5, "tip": "", "key_points": []},
-                            {"title": "煮汤", "text": "加水煮开。", "icon": "pan", "summary": "煮汤", "estimated_minutes": 8, "tip": "", "key_points": []},
-                        ],
-                        "tips": "少盐",
-                        "scene_tags": ["家常菜"],
-                        "media_ids": [recipe_reference.id],
+                        "schemaVersion": "recipe_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "title": "参考番茄汤",
+                            "servings": 2,
+                            "prep_minutes": 18,
+                            "difficulty": "easy",
+                            "ingredient_items": [
+                                {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 1, "unit": "个", "note": "切块"},
+                            ],
+                            "steps": [
+                                {"title": "备菜", "text": "番茄切块。", "icon": "bowl", "summary": "备菜", "estimated_minutes": 5, "tip": "", "key_points": []},
+                                {"title": "煮汤", "text": "加水煮开。", "icon": "pan", "summary": "煮汤", "estimated_minutes": 8, "tip": "", "key_points": []},
+                            ],
+                            "tips": "少盐",
+                            "scene_tags": ["家常菜"],
+                            "media_ids": [recipe_reference.id],
+                        },
                     },
                 )
 
@@ -1987,19 +2018,24 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         {
                             "draftType": "ingredient_profile",
                             "schemaVersion": "ingredient_profile_operation.v1",
-                            "action": "update",
-                            "targetId": ingredient.id,
-                            "expectedRowVersion": stale_expected_row_version,
-                            "payload": {
-                                "name": ingredient.name,
-                                "category": ingredient.category,
-                                "default_unit": ingredient.default_unit,
-                                "unit_conversions": [],
-                                "default_storage": ingredient.default_storage,
-                                "default_expiry_mode": "none",
-                                "notes": "冲突测试",
-                                "media_ids": [],
-                            },
+                            "operations": [
+                                {
+                                    "operationId": "op-stale-ing",
+                                    "action": "update",
+                                    "targetId": ingredient.id,
+                                    "expectedRowVersion": stale_expected_row_version,
+                                    "payload": {
+                                        "name": ingredient.name,
+                                        "category": ingredient.category,
+                                        "default_unit": ingredient.default_unit,
+                                        "unit_conversions": [],
+                                        "default_storage": ingredient.default_storage,
+                                        "default_expiry_mode": "none",
+                                        "notes": "冲突测试",
+                                        "media_ids": [],
+                                    },
+                                }
+                            ],
                         },
                     ),
                     (
@@ -3315,21 +3351,26 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         "payload": {
                             "draftType": "ingredient_profile",
                             "schemaVersion": "ingredient_profile_operation.v1",
-                            "action": "update",
-                            "targetId": ingredient.id,
-                            "expectedRowVersion": int(ingredient.row_version),
-                            "payload": {
-                                "name": "希腊酸奶",
-                                "category": "乳品",
-                                "default_unit": "盒",
-                                "unit_conversions": [{"unit": "杯", "ratio_to_default": 1}],
-                                "default_storage": "冷藏",
-                                "default_expiry_mode": "days",
-                                "default_expiry_days": 10,
-                                "default_low_stock_threshold": 2,
-                                "notes": "新版备注",
-                                "media_ids": [],
-                            },
+                            "operations": [
+                                {
+                                    "operationId": "op-yogurt-update",
+                                    "action": "update",
+                                    "targetId": ingredient.id,
+                                    "expectedRowVersion": int(ingredient.row_version),
+                                    "payload": {
+                                        "name": "希腊酸奶",
+                                        "category": "乳品",
+                                        "default_unit": "盒",
+                                        "unit_conversions": [{"unit": "杯", "ratio_to_default": 1}],
+                                        "default_storage": "冷藏",
+                                        "default_expiry_mode": "days",
+                                        "default_expiry_days": 10,
+                                        "default_low_stock_threshold": 2,
+                                        "notes": "新版备注",
+                                        "media_ids": [],
+                                    },
+                                }
+                            ],
                         },
                     },
                 )
@@ -3377,23 +3418,28 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     payload={
                         "draftType": "ingredient_profile",
                         "schemaVersion": "ingredient_profile_operation.v1",
-                        "action": "update",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "name": "香菜",
-                            "category": "蔬菜",
-                            "default_unit": "把",
-                            "unit_conversions": [],
-                            "default_storage": "冷藏",
-                            "default_expiry_mode": "none",
-                            "notes": "新版备注",
-                        },
+                        "operations": [
+                            {
+                                "operationId": "op-cilantro-update",
+                                "action": "update",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "name": "香菜",
+                                    "category": "蔬菜",
+                                    "default_unit": "把",
+                                    "unit_conversions": [],
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                    "notes": "新版备注",
+                                },
+                            }
+                        ],
                     },
                 )
 
                 self.assertEqual(
-                    normalized["payload"]["quantity_tracking_mode"],
+                    normalized["operations"][0]["payload"]["quantity_tracking_mode"],
                     IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value,
                 )
 
@@ -3442,32 +3488,38 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     payload={
                         "draftType": "ingredient_profile",
                         "schemaVersion": "ingredient_profile_operation.v1",
-                        "action": "transition_tracking_mode",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "target_mode": "not_track_quantity",
-                            "presence_resolution": {
-                                "availability_level": "sufficient",
-                                "inventory_status": "fresh",
-                                "purchase_date": date.today().isoformat(),
-                                "expiry_date": None,
-                                "storage_location": "冷藏",
-                                "notes": "",
-                                "mark_inventory_confirmed": False,
-                            },
-                        },
+                        "operations": [
+                            {
+                                "operationId": "op-stamp-boundaries",
+                                "action": "transition_tracking_mode",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "presence_resolution": {
+                                        "availability_level": "sufficient",
+                                        "inventory_status": "fresh",
+                                        "purchase_date": date.today().isoformat(),
+                                        "expiry_date": None,
+                                        "storage_location": "冷藏",
+                                        "notes": "",
+                                        "mark_inventory_confirmed": False,
+                                    },
+                                },
+                            }
+                        ],
                     },
                 )
 
-                self.assertEqual(normalized["action"], "transition_tracking_mode")
+                op0 = normalized["operations"][0]
+                self.assertEqual(op0["action"], "transition_tracking_mode")
                 self.assertEqual(
-                    normalized["payload"]["expected_ingredient_row_version"],
+                    op0["payload"]["expected_ingredient_row_version"],
                     ingredient.row_version,
                 )
-                self.assertIsNone(normalized["payload"]["expected_state_row_version"])
+                self.assertIsNone(op0["payload"]["expected_state_row_version"])
                 self.assertEqual(
-                    normalized["payload"]["observed_batches"],
+                    op0["payload"]["observed_batches"],
                     [
                         {
                             "inventory_item_id": batch.id,
@@ -3522,25 +3574,32 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     db,
                     family_id=self.family.id,
                     payload={
-                        "action": "transition_tracking_mode",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "target_mode": "not_track_quantity",
-                            "presence_resolution": {
-                                "availability_level": "sufficient",
-                                "inventory_status": "fresh",
-                                "purchase_date": date.today().isoformat(),
-                                "expiry_date": None,
-                                "storage_location": "冷藏",
-                                "notes": "",
-                                "mark_inventory_confirmed": False,
-                            },
-                        },
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-stale-trans",
+                                "action": "transition_tracking_mode",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "presence_resolution": {
+                                        "availability_level": "sufficient",
+                                        "inventory_status": "fresh",
+                                        "purchase_date": date.today().isoformat(),
+                                        "expiry_date": None,
+                                        "storage_location": "冷藏",
+                                        "notes": "",
+                                        "mark_inventory_confirmed": False,
+                                    },
+                                },
+                            }
+                        ],
                     },
                 )
-                frozen_batches = json.loads(json.dumps(proposal["payload"]["observed_batches"]))
-                frozen_before = json.loads(json.dumps(proposal["before"]))
+                frozen_batches = json.loads(json.dumps(proposal["operations"][0]["payload"]["observed_batches"]))
+                frozen_before = json.loads(json.dumps(proposal["operations"][0]["before"]))
 
                 db.add(
                     InventoryItem(
@@ -3572,8 +3631,8 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     phase="approval",
                 )
 
-                self.assertEqual(approval_payload["payload"]["observed_batches"], frozen_batches)
-                self.assertEqual(approval_payload["before"], frozen_before)
+                self.assertEqual(approval_payload["operations"][0]["payload"]["observed_batches"], frozen_batches)
+                self.assertEqual(approval_payload["operations"][0]["before"], frozen_before)
                 with self.assertRaises(InventoryConflictError):
                     execute_ingredient_profile_draft(
                         db,
@@ -3625,21 +3684,28 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     db,
                     family_id=self.family.id,
                     payload={
-                        "action": "transition_tracking_mode",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "target_mode": "not_track_quantity",
-                            "presence_resolution": {
-                                "availability_level": "sufficient",
-                                "inventory_status": "fresh",
-                                "purchase_date": date.today().isoformat(),
-                                "expiry_date": None,
-                                "storage_location": "冷藏",
-                                "notes": "",
-                                "mark_inventory_confirmed": False,
-                            },
-                        },
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-exec-trans",
+                                "action": "transition_tracking_mode",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "presence_resolution": {
+                                        "availability_level": "sufficient",
+                                        "inventory_status": "fresh",
+                                        "purchase_date": date.today().isoformat(),
+                                        "expiry_date": None,
+                                        "storage_location": "冷藏",
+                                        "notes": "",
+                                        "mark_inventory_confirmed": False,
+                                    },
+                                },
+                            }
+                        ],
                     },
                 )
 
@@ -3688,19 +3754,24 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         payload={
                             "draftType": "ingredient_profile",
                             "schemaVersion": "ingredient_profile_operation.v1",
-                            "action": "update",
-                            "targetId": ingredient.id,
-                            "expectedRowVersion": int(ingredient.row_version),
-                            "payload": {
-                                "name": "葱花",
-                                "category": "蔬菜",
-                                "default_unit": "把",
-                                "quantity_tracking_mode": "track_quantity",
-                                "unit_conversions": [],
-                                "default_storage": "冷藏",
-                                "default_expiry_mode": "none",
-                                "notes": "",
-                            },
+                            "operations": [
+                                {
+                                    "operationId": "op-reject-mode",
+                                    "action": "update",
+                                    "targetId": ingredient.id,
+                                    "expectedRowVersion": int(ingredient.row_version),
+                                    "payload": {
+                                        "name": "葱花",
+                                        "category": "蔬菜",
+                                        "default_unit": "把",
+                                        "quantity_tracking_mode": "track_quantity",
+                                        "unit_conversions": [],
+                                        "default_storage": "冷藏",
+                                        "default_expiry_mode": "none",
+                                        "notes": "",
+                                    },
+                                }
+                            ],
                         },
                     )
 
@@ -3731,20 +3802,27 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload={
-                            "action": "update",
-                            "targetId": ingredient.id,
-                            "expectedRowVersion": int(ingredient.row_version),
-                            "payload": {
-                                "name": "蒜末",
-                                "category": "蔬菜",
-                                "default_unit": "份",
-                                "quantity_tracking_mode": "track_quantity",
-                                "unit_conversions": [],
-                                "default_storage": "冷藏",
-                                "default_expiry_mode": "none",
-                                "notes": "",
-                                "media_ids": [],
-                            },
+                            "draftType": "ingredient_profile",
+                            "schemaVersion": "ingredient_profile_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-exec-reject-mode",
+                                    "action": "update",
+                                    "targetId": ingredient.id,
+                                    "expectedRowVersion": int(ingredient.row_version),
+                                    "payload": {
+                                        "name": "蒜末",
+                                        "category": "蔬菜",
+                                        "default_unit": "份",
+                                        "quantity_tracking_mode": "track_quantity",
+                                        "unit_conversions": [],
+                                        "default_storage": "冷藏",
+                                        "default_expiry_mode": "none",
+                                        "notes": "",
+                                        "media_ids": [],
+                                    },
+                                }
+                            ],
                         },
                     )
 

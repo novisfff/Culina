@@ -17,11 +17,14 @@ class SourceOwnedFoodPlanContinuationProvider(BaseChatProvider):
         self.initial_skills = initial_skills or ["food_profile"]
         self.food_draft = food_draft or {
             "draftType": "food_profile",
-            "schemaVersion": "food_profile.v1",
-            "name": "盒装牛奶",
-            "type": "readyMade",
-            "category": "饮品",
-            "suitable_meal_types": ["dinner"],
+            "schemaVersion": "food_profile_operation.v1",
+            "action": "create",
+            "payload": {
+                "name": "盒装牛奶",
+                "type": "readyMade",
+                "category": "饮品",
+                "suitable_meal_types": ["dinner"],
+            },
         }
 
     def generate(self, *, system: str, user: str) -> ChatProviderResult:
@@ -520,10 +523,12 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             self.assertEqual([draft["draft_type"] for draft in data["included"]["drafts"]], ["food_profile"])
             self.assertEqual([approval["approval_type"] for approval in data["included"]["approvals"]], ["food_profile.create"])
             food_draft = data["included"]["drafts"][0]["payload"]
-            self.assertEqual(food_draft["name"], "棒约翰意面")
-            self.assertEqual(food_draft["type"], "takeout")
-            self.assertEqual(food_draft["category"], "外卖")
-            self.assertEqual(food_draft["suitable_meal_types"], ["dinner"])
+            self.assertEqual(food_draft["schemaVersion"], "food_profile_operation.v1")
+            self.assertEqual(food_draft["action"], "create")
+            self.assertEqual(food_draft["payload"]["name"], "棒约翰意面")
+            self.assertEqual(food_draft["payload"]["type"], "takeout")
+            self.assertEqual(food_draft["payload"]["category"], "外卖")
+            self.assertEqual(food_draft["payload"]["suitable_meal_types"], ["dinner"])
 
             with self.SessionLocal() as db:
                 run = db.get(AIAgentRun, data["run"]["id"])
@@ -567,9 +572,11 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
             data = response.json()
             self.assertEqual([draft["draft_type"] for draft in data["included"]["drafts"]], ["food_profile"])
             food_draft = data["included"]["drafts"][0]["payload"]
-            self.assertEqual(food_draft["name"], "棒约翰意面")
-            self.assertEqual(food_draft["type"], "takeout")
-            self.assertEqual(food_draft["category"], "外卖")
+            self.assertEqual(food_draft["schemaVersion"], "food_profile_operation.v1")
+            self.assertEqual(food_draft["action"], "create")
+            self.assertEqual(food_draft["payload"]["name"], "棒约翰意面")
+            self.assertEqual(food_draft["payload"]["type"], "takeout")
+            self.assertEqual(food_draft["payload"]["category"], "外卖")
 
             with self.SessionLocal() as db:
                 draft = db.get(AITaskDraft, data["included"]["drafts"][0]["id"])

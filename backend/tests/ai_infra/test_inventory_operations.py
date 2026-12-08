@@ -148,19 +148,24 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                         "draft": {
                             "draftType": "ingredient_profile",
                             "schemaVersion": "ingredient_profile_operation.v1",
-                            "action": "transition_tracking_mode",
-                            "targetId": ingredient.id,
-                            "expectedRowVersion": int(ingredient.row_version),
-                            "payload": {
-                                "target_mode": "track_quantity",
-                                "exact_resolution": {"confirm_absent": True},
-                            },
+                            "operations": [
+                                {
+                                    "operationId": "op-transition-tool",
+                                    "action": "transition_tracking_mode",
+                                    "targetId": ingredient.id,
+                                    "expectedRowVersion": int(ingredient.row_version),
+                                    "payload": {
+                                        "target_mode": "track_quantity",
+                                        "exact_resolution": {"confirm_absent": True},
+                                    },
+                                }
+                            ],
                         }
                     },
                 )
 
-            self.assertEqual(result["draft"]["action"], "transition_tracking_mode")
-            self.assertNotIn("media_ids", result["draft"])
+            self.assertEqual(result["draft"]["operations"][0]["action"], "transition_tracking_mode")
+            self.assertNotIn("media_ids", result["draft"]["operations"][0]["payload"])
 
         def test_inventory_operation_rejects_restock_action(self) -> None:
             with self.SessionLocal() as db:
@@ -534,21 +539,26 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                             "draft": {
                                 "draftType": "ingredient_profile",
                                 "schemaVersion": "ingredient_profile_operation.v1",
-                                "action": "update",
-                                "targetId": detail["id"],
-                                "expectedRowVersion": expected_row_version,
-                                "payload": {
-                                    "name": detail["name"],
-                                    "category": detail["category"],
-                                    "default_unit": detail["default_unit"],
-                                    "unit_conversions": [{"unit": "盒", "ratio_to_default": 10}],
-                                    "default_storage": detail["default_storage"],
-                                    "default_expiry_mode": detail["default_expiry_mode"],
-                                    "default_expiry_days": detail["default_expiry_days"],
-                                    "default_low_stock_threshold": detail["default_low_stock_threshold"],
-                                    "notes": detail.get("notes") or "",
-                                    "media_ids": [],
-                                },
+                                "operations": [
+                                    {
+                                        "operationId": "op-save-unit-conv",
+                                        "action": "update",
+                                        "targetId": detail["id"],
+                                        "expectedRowVersion": expected_row_version,
+                                        "payload": {
+                                            "name": detail["name"],
+                                            "category": detail["category"],
+                                            "default_unit": detail["default_unit"],
+                                            "unit_conversions": [{"unit": "盒", "ratio_to_default": 10}],
+                                            "default_storage": detail["default_storage"],
+                                            "default_expiry_mode": detail["default_expiry_mode"],
+                                            "default_expiry_days": detail["default_expiry_days"],
+                                            "default_low_stock_threshold": detail["default_low_stock_threshold"],
+                                            "notes": detail.get("notes") or "",
+                                            "media_ids": [],
+                                        },
+                                    }
+                                ],
                             }
                         },
                     )
@@ -586,7 +596,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(approval["approval_type"], "ingredient.update")
                 draft = approval["initial_values"]["draft"]
                 self.assertEqual(draft["draftType"], "ingredient_profile")
-                self.assertIn({"unit": "盒", "ratio_to_default": 10.0}, draft["payload"]["unit_conversions"])
+                self.assertIn({"unit": "盒", "ratio_to_default": 10.0}, draft["operations"][0]["payload"]["unit_conversions"])
 
                 decision = service._apply_approval_decision(
                     family_id=self.family.id,

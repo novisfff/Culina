@@ -64,7 +64,6 @@ function renderChildDraftEditor(
     ingredients: props.ingredients,
     onDraftChange: onPayloadChange,
     onLoadResourceOptions: props.onLoadResourceOptions,
-    allowFlatRecipeDraft: true,
     fallback: (
       <p className="subtle">
         {item.previewSummary || `${draftTypeDisplayLabel(item.draftType)}内容已准备就绪。`}
@@ -80,11 +79,20 @@ function extractRefDisplayLabel(item: AiChangesetBundleItem): string {
       ? payload.payload as Record<string, unknown>
       : null
   );
+  const firstOp = Array.isArray(payload.operations) && payload.operations.length === 1
+    && payload.operations[0] && typeof payload.operations[0] === 'object' && !Array.isArray(payload.operations[0])
+    ? payload.operations[0] as Record<string, unknown>
+    : null;
+  const firstOpPayload = (
+    firstOp?.payload && typeof firstOp.payload === 'object' && !Array.isArray(firstOp.payload)
+      ? firstOp.payload as Record<string, unknown>
+      : null
+  );
   const directName = (
-    asText(payload.name)
-    || asText(payload.title)
-    || asText(nestedPayload?.name)
+    asText(nestedPayload?.name)
     || asText(nestedPayload?.title)
+    || asText(firstOpPayload?.name)
+    || asText(firstOpPayload?.title)
   ).trim();
   if (directName) return directName;
 

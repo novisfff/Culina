@@ -118,7 +118,7 @@ def _validate_approval_field(field: dict[str, Any], values: dict[str, Any], *, e
     value = values[name]
     if enforce_required and field.get("required") and (value is None or value == "" or value == []):
         raise ValueError(f"{field.get('label') or name} 不能为空")
-    if name in {"recipe", "draft"}:
+    if name == "draft":
         return
 
     expected_type = field.get("type")

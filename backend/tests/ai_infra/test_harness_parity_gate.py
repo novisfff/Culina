@@ -263,11 +263,14 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "food_profile",
-                                "schemaVersion": "food_profile.v1",
-                                "name": "清炒西兰花",
-                                "type": "readyMade",
-                                "category": "家常菜",
-                                "suitable_meal_types": ["dinner"],
+                                "schemaVersion": "food_profile_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "name": "清炒西兰花",
+                                    "type": "readyMade",
+                                    "category": "家常菜",
+                                    "suitable_meal_types": ["dinner"],
+                                },
                             }
                         },
                     ),
@@ -469,11 +472,14 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "food_profile",
-                                "schemaVersion": "food_profile.v1",
-                                "name": "蒸南瓜",
-                                "type": "readyMade",
-                                "category": "主食",
-                                "suitable_meal_types": ["dinner"],
+                                "schemaVersion": "food_profile_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "name": "蒸南瓜",
+                                    "type": "readyMade",
+                                    "category": "主食",
+                                    "suitable_meal_types": ["dinner"],
+                                },
                             }
                         },
                     ),
@@ -562,11 +568,14 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "food_profile",
-                                "schemaVersion": "food_profile.v1",
-                                "name": "红烧排骨",
-                                "type": "readyMade",
-                                "category": "家常菜",
-                                "suitable_meal_types": ["dinner"],
+                                "schemaVersion": "food_profile_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "name": "红烧排骨",
+                                    "type": "readyMade",
+                                    "category": "家常菜",
+                                    "suitable_meal_types": ["dinner"],
+                                },
                             }
                         },
                     ),
@@ -1022,11 +1031,14 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "food_profile",
-                                "schemaVersion": "food_profile.v1",
-                                "name": "清蒸鱼",
-                                "type": "readyMade",
-                                "category": "家常菜",
-                                "suitable_meal_types": ["dinner"],
+                                "schemaVersion": "food_profile_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "name": "清蒸鱼",
+                                    "type": "readyMade",
+                                    "category": "家常菜",
+                                    "suitable_meal_types": ["dinner"],
+                                },
                             }
                         },
                     ),

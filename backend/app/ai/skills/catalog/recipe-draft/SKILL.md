@@ -19,7 +19,7 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 ## 工作模式
 
 - `query`：搜索或读取真实菜谱并摘要，不生成草稿。
-- `create`：根据用户目标构思结构，但进入草稿前必须批量解析所有正式配料并绑定真实 Ingredient ID。
+- `create`：根据用户目标构思结构，但进入草稿前必须批量解析所有正式配料并绑定真实 Ingredient ID；统一使用 `recipe_operation.v1`（`action=create`，所有菜谱字段放入 `payload` 内）。
 - `update`：先读取完整真实菜谱（获取整数 `rowVersion`），在现有结构上合成完整结构，并在草稿顶层传入 `targetId` 与 `expectedRowVersion`；payload 至少包含 `title`、`servings`、`prep_minutes`、`difficulty`、`ingredient_items` 和 `steps`。
 - 删除前先锁定真实目标并读取 `rowVersion`，使用 `action=delete` 并传入 `targetId` 与 `expectedRowVersion`。
 - `difficulty` 只能是 `easy`、`medium`、`hard`；步骤图标优先 `pan`、`tomato`、`bowl`、`timer`、`tip`、`plate`。

@@ -794,16 +794,21 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                             "tempRefKey": "ing_white_miso",
                             "draft": {
                                 "draftType": "ingredient_profile",
-                                "schemaVersion": "ingredient_profile.v1",
-                                "action": "create",
-                                "payload": {
-                                    "name": "白味噌",
-                                    "category": "调味",
-                                    "default_unit": "g",
-                                    "quantity_tracking_mode": "track_quantity",
-                                    "default_storage": "冷藏",
-                                    "default_expiry_mode": "none",
-                                },
+                                "schemaVersion": "ingredient_profile_operation.v1",
+                                "operations": [
+                                    {
+                                        "operationId": "op-white-miso",
+                                        "action": "create",
+                                        "payload": {
+                                            "name": "白味噌",
+                                            "category": "调味",
+                                            "default_unit": "g",
+                                            "quantity_tracking_mode": "track_quantity",
+                                            "default_storage": "冷藏",
+                                            "default_expiry_mode": "none",
+                                        },
+                                    }
+                                ],
                             },
                         },
                     ),

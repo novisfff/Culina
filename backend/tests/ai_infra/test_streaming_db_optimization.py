@@ -655,50 +655,55 @@ def test_generate_recipe_draft_marks_provider_started_and_blocks_stale_overwrite
 
                 # 2. Produce a valid recipe draft tool output.
                 draft = {
-                    "title": "番茄炒蛋",
-                    "servings": 2,
-                    "prep_minutes": 15,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {
-                            "ingredient_id": "ing-tomato-rdf",
-                            "ingredient_name": "番茄",
-                            "quantity": 2,
-                            "unit": "个",
-                            "note": "切块",
-                        }
-                    ],
-                    "steps": [
-                        {
-                            "title": "备菜",
-                            "text": "番茄洗净切块备用，大小尽量均匀，方便后续受热一致。",
-                            "icon": "tomato",
-                            "summary": "番茄切块",
-                            "estimated_minutes": 5,
-                            "tip": "切块均匀。",
-                            "key_points": ["切块"],
-                        },
-                        {
-                            "title": "翻炒",
-                            "text": "热锅少油中火翻炒番茄 3 分钟至出汁变软，保持火候稳定。",
-                            "icon": "pan",
-                            "summary": "炒出汤汁",
-                            "estimated_minutes": 7,
-                            "tip": "中火翻炒。",
-                            "key_points": ["出汁"],
-                        },
-                        {
-                            "title": "出锅",
-                            "text": "确认汤汁微浓后按口味调味，关火装盘趁热上桌。",
-                            "icon": "plate",
-                            "summary": "调味装盘",
-                            "estimated_minutes": 3,
-                            "tip": "出锅前尝味。",
-                            "key_points": ["尝味"],
-                        },
-                    ],
-                    "tips": "少油少盐。",
-                    "scene_tags": ["家常菜"],
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "番茄炒蛋",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {
+                                "ingredient_id": "ing-tomato-rdf",
+                                "ingredient_name": "番茄",
+                                "quantity": 2,
+                                "unit": "个",
+                                "note": "切块",
+                            }
+                        ],
+                        "steps": [
+                            {
+                                "title": "备菜",
+                                "text": "番茄洗净切块备用，大小尽量均匀，方便后续受热一致。",
+                                "icon": "tomato",
+                                "summary": "番茄切块",
+                                "estimated_minutes": 5,
+                                "tip": "切块均匀。",
+                                "key_points": ["切块"],
+                            },
+                            {
+                                "title": "翻炒",
+                                "text": "热锅少油中火翻炒番茄 3 分钟至出汁变软，保持火候稳定。",
+                                "icon": "pan",
+                                "summary": "炒出汤汁",
+                                "estimated_minutes": 7,
+                                "tip": "中火翻炒。",
+                                "key_points": ["出汁"],
+                            },
+                            {
+                                "title": "出锅",
+                                "text": "确认汤汁微浓后按口味调味，关火装盘趁热上桌。",
+                                "icon": "plate",
+                                "summary": "调味装盘",
+                                "estimated_minutes": 3,
+                                "tip": "出锅前尝味。",
+                                "key_points": ["尝味"],
+                            },
+                        ],
+                        "tips": "少油少盐。",
+                        "scene_tags": ["家常菜"],
+                    },
                 }
                 tool_output = tool_handler("recipe.create_draft", {"draft": draft})
                 assert isinstance(tool_output.get("draft"), dict)

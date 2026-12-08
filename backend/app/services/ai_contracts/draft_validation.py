@@ -1050,18 +1050,13 @@ def _normalize_meal_log_operation_draft(
     }
 
 
-def normalize_recipe_draft_for_tools(
+def _normalize_recipe_fields(
     db: Session,
     *,
     family_id: str,
     payload: Any,
-    phase: str = "proposal",
     allowed_archived_ingredient_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    if isinstance(payload, dict):
-        _reject_legacy_timestamp_occ(payload, phase=phase)
-        if payload.get("action"):
-            return _normalize_recipe_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     recipe_input = dict(payload) if isinstance(payload, dict) else payload
     if isinstance(recipe_input, dict):
         for optional_key in ("tips", "scene_tags", "media_ids", "mediaIds"):
@@ -1083,6 +1078,24 @@ def normalize_recipe_draft_for_tools(
         **recipe,
         "ingredient_items": normalized_items,
     }
+
+
+def normalize_recipe_draft_for_tools(
+    db: Session,
+    *,
+    family_id: str,
+    payload: Any,
+    phase: str = "proposal",
+    allowed_archived_ingredient_ids: set[str] | None = None,
+) -> dict[str, Any]:
+    del allowed_archived_ingredient_ids
+    if not isinstance(payload, dict):
+        raise ValueError("菜谱草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload, phase=phase)
+    raw_schema = payload.get("schemaVersion") or payload.get("schema_version")
+    if raw_schema is not None and str(raw_schema) != "recipe_operation.v1":
+        raise ValueError("菜谱草稿仅支持 recipe_operation.v1，请使用 action + payload 结构")
+    return _normalize_recipe_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
 
 
 def normalize_recipe_cook_draft(
@@ -1210,23 +1223,17 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     )
     op_payload = payload.get("payload")
     if misplaced_top_level:
-        if action == "create" and (op_payload is None or op_payload == {}):
-            op_payload = {
-                key: payload[key]
-                for key in misplaced_top_level
-            }
-        else:
-            strict_misplaced = [
-                key for key in misplaced_top_level
-                if key in {"title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"}
-            ] or misplaced_top_level
-            raise ValueError(
-                f"操作式菜谱草稿的业务字段必须放在 payload 内：{', '.join(strict_misplaced)}"
-            )
+        strict_misplaced = [
+            key for key in misplaced_top_level
+            if key in {"title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"}
+        ] or misplaced_top_level
+        raise ValueError(
+            f"操作式菜谱草稿的业务字段必须放在 payload 内：{', '.join(strict_misplaced)}"
+        )
     if action == "create":
         if not isinstance(op_payload, dict):
             raise ValueError("新增菜谱操作必须提供 payload 对象")
-        normalized = normalize_recipe_draft_for_tools(db, family_id=family_id, payload=op_payload, phase=phase)
+        normalized = _normalize_recipe_fields(db, family_id=family_id, payload=op_payload)
         return {
             "draftType": "recipe",
             "schemaVersion": "recipe_operation.v1",
@@ -1265,7 +1272,7 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
         for item in recipe.ingredient_items
         if item.ingredient_id
     }
-    normalized = normalize_recipe_draft_for_tools(
+    normalized = _normalize_recipe_fields(
         db,
         family_id=family_id,
         payload=normalized,
@@ -1353,7 +1360,7 @@ def _build_recipe_cook_preview(
     )
 
 
-def normalize_food_profile_draft_for_tools(
+def _normalize_food_profile_fields(
     db: Session,
     *,
     family_id: str,
@@ -1361,10 +1368,6 @@ def normalize_food_profile_draft_for_tools(
     phase: str = "proposal",
     existing_food: Food | None = None,
 ) -> dict[str, Any]:
-    if isinstance(payload, dict):
-        _reject_legacy_timestamp_occ(payload, phase=phase)
-        if payload.get("action"):
-            return _normalize_food_profile_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
     if not isinstance(payload, dict):
         raise ValueError("食物资料草稿格式不正确")
 
@@ -1503,7 +1506,25 @@ def normalize_food_profile_draft_for_tools(
             food["name"] = recipe.title
     else:
         validate_non_synced_food_payload(food["type"], food.get("recipe_id"))
-    return {"draftType": "food_profile", "schemaVersion": payload.get("schemaVersion") or "food_profile.v1", **food}
+    return food
+
+
+def normalize_food_profile_draft_for_tools(
+    db: Session,
+    *,
+    family_id: str,
+    payload: Any,
+    phase: str = "proposal",
+    existing_food: Food | None = None,
+) -> dict[str, Any]:
+    del existing_food
+    if not isinstance(payload, dict):
+        raise ValueError("食物资料草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload, phase=phase)
+    raw_schema = payload.get("schemaVersion") or payload.get("schema_version")
+    if raw_schema is not None and str(raw_schema) != "food_profile_operation.v1":
+        raise ValueError("食物资料草稿仅支持 food_profile_operation.v1，请使用 action + payload 结构")
+    return _normalize_food_profile_operation_draft(db, family_id=family_id, payload=payload, phase=phase)
 
 
 def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any], phase: str = "proposal") -> dict[str, Any]:
@@ -1545,24 +1566,18 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
     )
     incoming_payload = payload.get("payload")
     if misplaced_top_level:
-        if action == "create" and (incoming_payload is None or incoming_payload == {}):
-            incoming_payload = {
-                key: payload[key]
-                for key in misplaced_top_level
-            }
-        else:
-            raise ValueError(
-                f"操作式食物资料草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
-            )
+        raise ValueError(
+            f"操作式食物资料草稿的业务字段必须放在 payload 内：{', '.join(misplaced_top_level)}"
+        )
     if not isinstance(incoming_payload, dict):
         raise ValueError("操作式食物资料草稿必须提供 payload 对象")
     if action == "create":
-        normalized = normalize_food_profile_draft_for_tools(db, family_id=family_id, payload=incoming_payload, phase=phase)
+        normalized = _normalize_food_profile_fields(db, family_id=family_id, payload=incoming_payload, phase=phase)
         return {
             "draftType": "food_profile",
             "schemaVersion": "food_profile_operation.v1",
             "action": "create",
-            "payload": {key: value for key, value in normalized.items() if key not in {"draftType", "schemaVersion"}},
+            "payload": normalized,
         }
     target_id = str(payload.get("targetId") or payload.get("target_id") or "")
     if not target_id:
@@ -1593,7 +1608,7 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         }
     expected_row_version = _normalize_expected_row_version(supplied_version)
     before = _serialize_food_before(db, food)
-    normalized = normalize_food_profile_draft_for_tools(
+    normalized = _normalize_food_profile_fields(
         db,
         family_id=family_id,
         payload=incoming_payload,
@@ -1614,7 +1629,7 @@ def _normalize_food_profile_operation_draft(db: Session, *, family_id: str, payl
         "targetId": food.id,
         "expectedRowVersion": expected_row_version,
         "before": before,
-        "payload": {key: value for key, value in normalized.items() if key not in {"draftType", "schemaVersion"}},
+        "payload": normalized,
     }
 
 
@@ -1652,78 +1667,29 @@ def _validate_ingredient_profile_fields(ingredient_payload: dict[str, Any]) -> N
             raise ValueError("默认保质期天数必须在 1 到 3650 之间")
 
 
-def normalize_ingredient_profile_draft(
+def _normalize_single_ingredient_operation(
     db: Session,
     *,
     family_id: str,
-    payload: Any,
-    phase: str = "proposal",
+    operation: dict[str, Any],
+    phase: str,
 ) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        raise ValueError("食材档案草稿格式不正确")
-    _reject_legacy_timestamp_occ(payload, phase=phase)
-    operations = payload.get("operations")
-    if isinstance(operations, list):
-        if len(operations) < 2:
-            raise ValueError("批量创建食材至少需要 2 项")
-        if len(operations) > 5:
-            raise ValueError("批量创建食材一次不能超过 5 项")
-        normalized_operations: list[dict[str, Any]] = []
-        seen_names: set[str] = set()
-        for operation in operations:
-            if not isinstance(operation, dict):
-                raise ValueError("食材档案批量操作项格式不正确")
-            _reject_legacy_timestamp_occ(operation, phase=phase)
-            action = str(operation.get("action") or "")
-            if action != "create":
-                raise ValueError("食材档案批量草稿只支持新增食材")
-            op_payload = operation.get("payload")
-            if not isinstance(op_payload, dict):
-                raise ValueError("食材档案批量操作项必须提供 payload 对象")
-            op_input = dict(op_payload)
-            for optional_key in (
-                "unit_conversions",
-                "quantity_tracking_mode",
-                "default_expiry_mode",
-                "notes",
-                "media_ids",
-                "mediaIds",
-            ):
-                if op_input.get(optional_key) is None:
-                    op_input.pop(optional_key, None)
-            ingredient_payload = _strip_transport_fields(
-                CreateIngredientRequest.model_validate(op_input).model_dump(mode="json")
-            )
-            _validate_ingredient_profile_fields(ingredient_payload)
-            normalized_name = str(ingredient_payload.get("name") or "").strip().casefold()
-            if normalized_name in seen_names:
-                raise ValueError("批量创建食材中存在重复名称")
-            seen_names.add(normalized_name)
-            normalized_operations.append(
-                {
-                    "operationId": _normalize_operation_id(operation.get("operationId") or operation.get("operation_id")),
-                    "action": "create",
-                    "payload": ingredient_payload,
-                }
-            )
-        return {
-            "draftType": "ingredient_profile",
-            "schemaVersion": "ingredient_profile_operation.v1",
-            "operations": normalized_operations,
-        }
-    action = str(payload.get("action") or "")
+    _reject_legacy_timestamp_occ(operation, phase=phase)
+    action = str(operation.get("action") or "")
     if action not in {"create", "update", "transition_tracking_mode"}:
         raise ValueError("食材档案操作类型不正确")
-    incoming_op_payload = payload.get("payload")
+    incoming_op_payload = operation.get("payload")
     if not isinstance(incoming_op_payload, dict):
         raise ValueError("食材档案操作必须提供 payload 对象")
+    op_id = _normalize_operation_id(operation.get("operationId") or operation.get("operation_id"))
+
     if action == "transition_tracking_mode":
-        target_id = str(payload.get("targetId") or payload.get("target_id") or "")
+        target_id = str(operation.get("targetId") or operation.get("target_id") or "")
         if not target_id:
             raise ValueError("切换数量记录方式必须引用真实食材")
         ingredient = _load_by_id(db, Ingredient, family_id=family_id, ids=[target_id], label="食材")[target_id]
         expected_row_version = _normalize_expected_row_version(
-            _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+            _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
         )
         state = db.scalar(
             select(IngredientInventoryState).where(
@@ -1742,7 +1708,7 @@ def normalize_ingredient_profile_draft(
                 .order_by(InventoryItem.id.asc())
             )
         )
-        incoming = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        incoming = incoming_op_payload
         incoming_ingredient_version = incoming.get("expected_ingredient_row_version")
         if incoming_ingredient_version is not None:
             parsed_incoming_ingredient_version = _normalize_expected_row_version(
@@ -1792,24 +1758,23 @@ def normalize_ingredient_profile_draft(
             }
         )
         if phase == "approval":
-            if not isinstance(payload.get("before"), dict):
+            if not isinstance(operation.get("before"), dict):
                 raise ValueError("确认阶段缺少食材原始快照")
-            before = payload["before"]
+            before = operation["before"]
         else:
             before = _serialize_ingredient_before(ingredient)
             before["quantity_tracking_mode"] = current_mode
         return {
-            "draftType": "ingredient_profile",
-            "schemaVersion": "ingredient_profile_operation.v1",
+            "operationId": op_id,
             "action": "transition_tracking_mode",
             "targetId": ingredient.id,
             "expectedRowVersion": expected_row_version,
             "before": before,
             "payload": request.model_dump(mode="json"),
         }
+
     request_model = CreateIngredientRequest if action == "create" else IngredientPayloadRequest
-    incoming_payload = incoming_op_payload
-    ingredient_input = dict(incoming_payload)
+    ingredient_input = dict(incoming_op_payload)
     for optional_key in (
         "unit_conversions",
         "quantity_tracking_mode",
@@ -1824,12 +1789,11 @@ def normalize_ingredient_profile_draft(
     _validate_ingredient_profile_fields(ingredient_payload)
     if action == "create":
         return {
-            "draftType": "ingredient_profile",
-            "schemaVersion": payload.get("schemaVersion") or "ingredient_profile.v1",
+            "operationId": op_id,
             "action": "create",
             "payload": ingredient_payload,
         }
-    target_id = str(payload.get("targetId") or payload.get("target_id") or "")
+    target_id = str(operation.get("targetId") or operation.get("target_id") or "")
     if not target_id:
         raise ValueError("更新食材档案必须引用真实食材")
     ingredient = _load_by_id(db, Ingredient, family_id=family_id, ids=[target_id], label="食材")[target_id]
@@ -1839,8 +1803,7 @@ def normalize_ingredient_profile_draft(
         else str(ingredient.quantity_tracking_mode)
     )
     if (
-        isinstance(incoming_payload, dict)
-        and incoming_payload.get("quantity_tracking_mode") is not None
+        incoming_op_payload.get("quantity_tracking_mode") is not None
         and ingredient_payload["quantity_tracking_mode"] != current_tracking_mode
     ):
         raise ValueError(TRACKING_TRANSITION_REQUIRED_MESSAGE)
@@ -1848,7 +1811,7 @@ def normalize_ingredient_profile_draft(
     ingredient_payload = _strip_transport_fields(
         IngredientPayloadRequest.model_validate(ingredient_payload).model_dump(mode="json")
     )
-    if incoming_payload.get("media_ids") is None and incoming_payload.get("mediaIds") is None:
+    if incoming_op_payload.get("media_ids") is None and incoming_op_payload.get("mediaIds") is None:
         ingredient_payload["media_ids"] = _bound_media_ids(
             db,
             family_id=family_id,
@@ -1856,15 +1819,84 @@ def normalize_ingredient_profile_draft(
             entity_id=ingredient.id,
         )
     return {
-        "draftType": "ingredient_profile",
-        "schemaVersion": payload.get("schemaVersion") or "ingredient_profile.v1",
+        "operationId": op_id,
         "action": "update",
         "targetId": ingredient.id,
         "expectedRowVersion": _normalize_expected_row_version(
-            _extract_supplied_version(payload, "expectedRowVersion", "expected_row_version")
+            _extract_supplied_version(operation, "expectedRowVersion", "expected_row_version")
         ),
         "before": _serialize_ingredient_before(ingredient),
         "payload": ingredient_payload,
+    }
+
+
+def normalize_ingredient_profile_draft(
+    db: Session,
+    *,
+    family_id: str,
+    payload: Any,
+    phase: str = "proposal",
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError("食材档案草稿格式不正确")
+    _reject_legacy_timestamp_occ(payload, phase=phase)
+    raw_schema = payload.get("schemaVersion") or payload.get("schema_version")
+    if raw_schema is not None and str(raw_schema) != "ingredient_profile_operation.v1":
+        raise ValueError("食材档案草稿仅支持 ingredient_profile_operation.v1，请使用 operations 结构")
+    operations = payload.get("operations")
+    if not isinstance(operations, list) or not operations:
+        raise ValueError("食材档案草稿已统一为 ingredient_profile_operation.v1，请提供非空 operations 列表")
+    if len(operations) > 5:
+        raise ValueError("食材档案操作一次不能超过 5 项")
+    if any(
+        isinstance(op, dict) and str(op.get("action") or "") == "transition_tracking_mode"
+        for op in operations
+    ) and len(operations) > 1:
+        raise ValueError("切换数量记录方式仅支持单条食材操作，不能与其他操作合并")
+
+    normalized_operations: list[dict[str, Any]] = []
+    seen_operation_ids: set[str] = set()
+    seen_create_names: set[str] = set()
+    seen_update_targets: set[str] = set()
+    seen_media_ids: set[str] = set()
+    for operation in operations:
+        if not isinstance(operation, dict):
+            raise ValueError("食材档案操作项格式不正确")
+        normalized_op = _normalize_single_ingredient_operation(
+            db,
+            family_id=family_id,
+            operation=operation,
+            phase=phase,
+        )
+        op_id = str(normalized_op.get("operationId") or "").strip()
+        if op_id in seen_operation_ids:
+            raise ValueError("同一份食材档案草稿中不能包含重复的操作标识")
+        seen_operation_ids.add(op_id)
+        if normalized_op["action"] == "create":
+            normalized_name = str(normalized_op["payload"].get("name") or "").strip().casefold()
+            if normalized_name in seen_create_names:
+                raise ValueError("批量创建食材中存在重复名称")
+            seen_create_names.add(normalized_name)
+        elif normalized_op["action"] == "update":
+            target_id = str(normalized_op.get("targetId") or "")
+            if target_id in seen_update_targets:
+                raise ValueError("同一份食材档案草稿中不能重复修改同一食材")
+            seen_update_targets.add(target_id)
+        op_payload = normalized_op.get("payload")
+        if isinstance(op_payload, dict) and isinstance(op_payload.get("media_ids"), list):
+            op_media_ids = {
+                str(media_id).strip()
+                for media_id in op_payload["media_ids"]
+                if media_id is not None and str(media_id).strip()
+            }
+            if op_media_ids & seen_media_ids:
+                raise ValueError("同一附件不能同时绑定到多个食材档案")
+            seen_media_ids.update(op_media_ids)
+        normalized_operations.append(normalized_op)
+    return {
+        "draftType": "ingredient_profile",
+        "schemaVersion": "ingredient_profile_operation.v1",
+        "operations": normalized_operations,
     }
 
 

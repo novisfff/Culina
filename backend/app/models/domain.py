@@ -1438,7 +1438,7 @@ class AITaskDraft(Base):
     preview_summary: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="pending_confirmation", nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    schema_version: Mapped[str] = mapped_column(String(32), default="recipe.v1", nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(32), default="recipe_operation.v1", nullable=False)
     validation_errors: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     ai_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     intent_clarity: Mapped[str | None] = mapped_column(String(32), nullable=True)

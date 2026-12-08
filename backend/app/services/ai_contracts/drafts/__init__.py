@@ -54,7 +54,6 @@ from app.services.ai_contracts.drafts.recipes import (
     RecipeBaseDraftModel,
     RecipeCookDraftModel,
     RecipeCookInputDraftModel,
-    RecipeCreateDraftModel,
     RecipeInputDraftModel,
     RecipeToolDraftModel,
 )
@@ -106,8 +105,7 @@ def _validate_with_registry(
         raise ValueError(f"未知的草稿类型：{draft_type}")
     if not isinstance(payload, dict):
         raise ValueError(f"{draft_type} 草稿必须是对象")
-    # For recipe.v1 / recipe_operation.v1, allow partial defaults only via model validation
-    # while still forbidding unknown top-level keys (`extra="forbid"`).
+    # Enforce extra="forbid" across all single-track operation.v1 envelopes.
     try:
         validated = model_cls.model_validate(payload)
     except ValidationError as exc:
@@ -159,7 +157,6 @@ __all__ = [
     "RecipeBaseDraftModel",
     "RecipeCookDraftModel",
     "RecipeCookInputDraftModel",
-    "RecipeCreateDraftModel",
     "RecipeInputDraftModel",
     "RecipeToolDraftModel",
     "ShoppingListDraftModel",

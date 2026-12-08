@@ -28,20 +28,25 @@ class RecipeDraftSearchThenCreateProvider(BaseChatProvider):
             self.available_tool_names = {tool.name for tool in tools()}
             self.search_output = tool_handler("ingredient.search", {"query": "番茄", "limit": 5})
             draft = {
-                "title": "番茄快手菜",
-                "servings": 2,
-                "prep_minutes": 15,
-                "difficulty": "easy",
-                "ingredient_items": [
-                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"}
-                ],
-                "steps": [
-                    {"title": "备菜", "text": "番茄洗净切块，保持大小均匀。切好后放在手边，方便后续连续操作。", "icon": "tomato", "summary": "处理番茄", "estimated_minutes": 5, "tip": "番茄切均匀。", "key_points": ["切块"]},
-                    {"title": "炒制", "text": "锅中少油，中火下番茄翻炒 3 分钟。看到番茄出汁变软后继续小火收 2 分钟。", "icon": "pan", "summary": "炒出汁水", "estimated_minutes": 7, "tip": "保持中火。", "key_points": ["炒出汁"]},
-                    {"title": "装盘", "text": "确认番茄软烂、汤汁略浓后调味。关火装盘，趁热食用口感更好。", "icon": "plate", "summary": "调味装盘", "estimated_minutes": 3, "tip": "出锅前尝味。", "key_points": ["尝味"]}
-                ],
-                "tips": "缺失食材不要强行写入配料行。",
-                "scene_tags": ["家常菜"],
+                "draftType": "recipe",
+                "schemaVersion": "recipe_operation.v1",
+                "action": "create",
+                "payload": {
+                    "title": "番茄快手菜",
+                    "servings": 2,
+                    "prep_minutes": 15,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"}
+                    ],
+                    "steps": [
+                        {"title": "备菜", "text": "番茄洗净切块，保持大小均匀。切好后放在手边，方便后续连续操作。", "icon": "tomato", "summary": "处理番茄", "estimated_minutes": 5, "tip": "番茄切均匀。", "key_points": ["切块"]},
+                        {"title": "炒制", "text": "锅中少油，中火下番茄翻炒 3 分钟。看到番茄出汁变软后继续小火收 2 分钟。", "icon": "pan", "summary": "炒出汁水", "estimated_minutes": 7, "tip": "保持中火。", "key_points": ["炒出汁"]},
+                        {"title": "装盘", "text": "确认番茄软烂、汤汁略浓后调味。关火装盘，趁热食用口感更好。", "icon": "plate", "summary": "调味装盘", "estimated_minutes": 3, "tip": "出锅前尝味。", "key_points": ["尝味"]}
+                    ],
+                    "tips": "缺失食材不要强行写入配料行。",
+                    "scene_tags": ["家常菜"],
+                },
             }
             output = tool_handler("recipe.create_draft", {"draft": draft})
             return ChatProviderResult(

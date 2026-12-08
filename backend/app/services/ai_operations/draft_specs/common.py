@@ -22,8 +22,8 @@ from app.services.ai_operations.registry_types import (
 
 DRAFT_APPROVAL_BASE_CONFIGS: dict[str, dict[str, str]] = {
     "recipe": {
-        "value_key": "recipe",
-        "widget": "recipe_draft_editor",
+        "value_key": "draft",
+        "widget": "textarea",
         "approval_type": "recipe.create",
         "operation_type": "recipe.create",
         "business_entity_type": "Recipe",
@@ -283,10 +283,9 @@ def _validate_single_target_operation_value(original: Any, submitted: Any) -> No
 
 
 def _validate_ingredient_profile_value(original: Any, submitted: Any) -> None:
-    if isinstance(original, dict) and isinstance(original.get("operations"), list):
-        _validate_operation_list_value(original, submitted)
-        return
-    _validate_single_target_operation_value(original, submitted)
+    if not isinstance(original, dict) or not isinstance(original.get("operations"), list) or not original["operations"]:
+        raise ValueError("食材档案草稿仅支持 ingredient_profile_operation.v1，请提供非空 operations 列表")
+    _validate_operation_list_value(original, submitted)
 
 
 def _is_update_like_action(action: str) -> bool:

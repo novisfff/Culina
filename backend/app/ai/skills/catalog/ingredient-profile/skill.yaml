@@ -20,7 +20,7 @@ draft_types:
 - ingredient_profile
 draft_contract:
   ingredient_profile:
-    schema_version: ingredient_profile.v1
+    schema_version: ingredient_profile_operation.v1
     approval_config_key: ingredient_profile
     commit_handler_key: ingredient_profile
 route_hints:

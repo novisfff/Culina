@@ -26,7 +26,7 @@ import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
 import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from './draft-ui/AiDraftVisualBadge';
 import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from './draft-ui/mealTypeOptions';
 import { validateFamilyMemoryDraftForSubmit } from './draft-ui/views/AiFamilyMemoryDraftView';
-import { RECIPE_DIFFICULTY_OPTIONS as DIFFICULTY_OPTIONS, recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
+import { recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
 import {
   applyLatestConflictState,
   buildChangesetSubmitValues,
@@ -63,50 +63,6 @@ const AI_RESOURCE_IMAGE_FALLBACK = '/assets/ai-food-ingredient-placeholder.png';
 const EMPTY_FOODS: Food[] = [];
 const EMPTY_INGREDIENTS: Ingredient[] = [];
 
-function cloneRecipeDraft(value: AiGeneratedRecipeDraft): AiGeneratedRecipeDraft {
-  return JSON.parse(JSON.stringify(value)) as AiGeneratedRecipeDraft;
-}
-
-function blankRecipeDraft(): AiGeneratedRecipeDraft {
-  return {
-    title: '',
-    servings: 2,
-    prep_minutes: 20,
-    difficulty: 'easy',
-    ingredient_items: [
-      {
-        ingredient_id: null,
-        ingredient_name: '',
-        quantity: 1,
-        unit: '份',
-        note: '',
-      },
-    ],
-    steps: [
-      {
-        title: '备菜',
-        text: '',
-        icon: 'pan',
-        summary: '',
-        estimated_minutes: 5,
-        tip: '',
-        key_points: [],
-      },
-    ],
-    tips: '',
-    scene_tags: [],
-    media_ids: [],
-  };
-}
-
-function getApprovalRecipe(approval: AiApprovalRequest): AiGeneratedRecipeDraft {
-  return approval.submitted_values.recipe ?? approval.initial_values.recipe ?? blankRecipeDraft();
-}
-
-function isRecipeApproval(approval: AiApprovalRequest) {
-  return approval.field_schema.some((field) => field.name === 'recipe' || field.widget === 'recipe_draft_editor');
-}
-
 function getApprovalDraft(approval: AiApprovalRequest): Record<string, unknown> {
   const value = approval.submitted_values.draft ?? approval.initial_values.draft ?? {};
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
@@ -119,11 +75,13 @@ function cloneDraftRecord(value: Record<string, unknown>): Record<string, unknow
 function getDraftType(approval: AiApprovalRequest, draft: Record<string, unknown>) {
   const explicit = typeof draft.draftType === 'string' ? draft.draftType : '';
   if (explicit) return explicit;
+  if (approval.approval_type === 'recipe.cook') return 'recipe_cook';
+  if (approval.approval_type.startsWith('recipe.')) return 'recipe';
   if (approval.approval_type.startsWith('meal_plan.')) return 'meal_plan';
   if (approval.approval_type.startsWith('shopping_list.')) return 'shopping_list';
   if (approval.approval_type.startsWith('inventory_intake.')) return 'inventory_intake';
   if (approval.approval_type.startsWith('meal_log.')) return 'meal_log';
-  if (approval.approval_type.startsWith('food_profile.')) return 'food_profile';
+  if (approval.approval_type.startsWith('food_profile.') || approval.approval_type.startsWith('food.')) return 'food_profile';
   if (approval.approval_type.startsWith('ingredient.')) return 'ingredient_profile';
   if (approval.approval_type.startsWith('inventory.')) return 'inventory_operation';
   if (approval.approval_type.startsWith('family_memory.')) return 'family_memory';
@@ -191,13 +149,6 @@ function validateRecipeDraftForSubmit(recipe: AiGeneratedRecipeDraft) {
 
 function validateRecipeOperationDraftForSubmit(draft: Record<string, unknown>) {
   const action = asText(draft.action);
-  if (
-    !action
-    && asText(draft.schemaVersion) !== 'recipe_operation.v1'
-    && (asText(draft.schemaVersion) === 'recipe.v1' || 'title' in draft || 'ingredient_items' in draft)
-  ) {
-    return validateRecipeDraftForSubmit(recipeDraftFromRecord(draft));
-  }
   const payload = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {};
   const before = typeof draft.before === 'object' && draft.before !== null && !Array.isArray(draft.before) ? (draft.before as Record<string, unknown>) : {};
   if (!['create', 'update', 'delete'].includes(action)) return '这份菜谱变更无法识别，请重新生成后再试';
@@ -206,25 +157,23 @@ function validateRecipeOperationDraftForSubmit(draft: Record<string, unknown>) {
 }
 
 function validateIngredientProfileDraftForSubmit(draft: Record<string, unknown>) {
-  if (asText(draft.action) === 'transition_tracking_mode') {
+  const operations = asDraftArray(draft.operations);
+  if (operations.length === 0) return '食材档案至少需要 1 项操作';
+  if (operations.length > 5) return '一次最多处理 5 项食材';
+  if (operations.some((op) => asText(op.action) === 'transition_tracking_mode')) {
+    if (operations.length > 1) return '切换库存管理方式仅支持单条食材操作';
     return validateIngredientTrackingTransitionForSubmit(draft);
   }
-  const operations = asDraftArray(draft.operations);
-  if (operations.length > 0) {
-    if (operations.length < 2) return '批量添加食材至少需要 2 项';
-    if (operations.length > 5) return '一次最多添加 5 项食材';
-    for (const [index, operation] of operations.entries()) {
-      if (asText(operation.action) !== 'create') {
-        return `第 ${index + 1} 项食材需要选择“新增”`;
-      }
-      const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
-      const error = validateIngredientProfilePayloadForSubmit(payload);
-      if (error) return `第 ${index + 1} 项食材：${error}`;
+  for (const [index, operation] of operations.entries()) {
+    const opAction = asText(operation.action);
+    if (!['create', 'update'].includes(opAction)) {
+      return operations.length > 1 ? `第 ${index + 1} 项食材操作无法识别` : '这份食材档案操作无法识别，请重新生成后再试';
     }
-    return '';
+    const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
+    const error = validateIngredientProfilePayloadForSubmit(payload);
+    if (error) return operations.length > 1 ? `第 ${index + 1} 项食材：${error}` : error;
   }
-  const payload = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : draft;
-  return validateIngredientProfilePayloadForSubmit(payload);
+  return '';
 }
 
 function validateIngredientProfilePayloadForSubmit(payload: Record<string, unknown>) {
@@ -448,11 +397,13 @@ function validateFoodProfilePayloadForSubmit(
 
 function validateFoodProfileDraftForSubmit(draft: Record<string, unknown>) {
   const action = asText(draft.action);
+  if (!['create', 'update', 'set_favorite'].includes(action)) {
+    return '这份食物资料变更无法识别，请重新生成后再试';
+  }
+  const payload = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {};
   if (action === 'set_favorite') {
-    const payload = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {};
     return typeof payload.favorite === 'boolean' ? '' : '请选择是否收藏';
   }
-  const payload = action ? (typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {}) : draft;
   const before = typeof draft.before === 'object' && draft.before !== null && !Array.isArray(draft.before) ? (draft.before as Record<string, unknown>) : {};
   return validateFoodProfilePayloadForSubmit(payload, before);
 }
@@ -647,7 +598,6 @@ export function ApprovalPanel({
   submitDisabledReason?: string;
   queuePosition?: AiApprovalQueuePosition;
 }) {
-  const [recipe, setRecipe] = useState<AiGeneratedRecipeDraft>(() => cloneRecipeDraft(getApprovalRecipe(approval)));
   const [structuredDraft, setStructuredDraft] = useState<Record<string, unknown>>(() => cloneDraftRecord(getApprovalDraft(approval)));
   const [changesetBundle, setChangesetBundle] = useState<AiChangesetBundle | null>(() => (
     isChangesetApproval(approval) ? cloneChangesetBundle(getApprovalChangeset(approval)) : null
@@ -697,8 +647,6 @@ export function ApprovalPanel({
       setIsCommentOpen(Boolean(approval.comment?.trim() || approval.require_reject_comment));
       if (isChangesetApproval(approval)) {
         setChangesetBundle(cloneChangesetBundle(getApprovalChangeset(approval)));
-      } else if (isRecipeApproval(approval)) {
-        setRecipe(cloneRecipeDraft(getApprovalRecipe(approval)));
       } else {
         const nextDraft = cloneDraftRecord(getApprovalDraft(approval));
         setStructuredDraft(nextDraft);
@@ -715,7 +663,6 @@ export function ApprovalPanel({
   const pendingButLocked = currentApproval.status === 'pending' && !canSubmit;
   const readonly = currentApproval.status !== 'pending' || pendingButLocked;
   const changesetApproval = isChangesetApproval(currentApproval);
-  const recipeApproval = !changesetApproval && isRecipeApproval(currentApproval);
   const failureSummary = getApprovalFailureSummary(currentApproval);
   const approvalInstruction = approvalFailureCopy(displayApprovalInstruction, '请核对下面的内容后再确认。');
   const draftType = changesetApproval ? 'changeset_bundle' : getDraftType(currentApproval, structuredDraft);
@@ -827,13 +774,6 @@ export function ApprovalPanel({
         return;
       }
       values = buildChangesetSubmitValues(changesetBundle);
-    } else if (recipeApproval) {
-      const recipeError = validateRecipeDraftForSubmit(recipe);
-      if (recipeError) {
-        setError(recipeError);
-        return;
-      }
-      values = { recipe };
     } else if (usesStructuredDraftEditor) {
       if (draftType === 'recipe') {
         const recipeOperationError = validateRecipeOperationDraftForSubmit(structuredDraft);
@@ -942,13 +882,6 @@ export function ApprovalPanel({
     if (changesetApproval && changesetBundle) {
       return summarizeChangesetBundle(changesetBundle);
     }
-    if (recipeApproval) {
-      const servings = recipe.servings ? `${recipe.servings} 人份` : '';
-      const time = recipe.prep_minutes ? `${recipe.prep_minutes} 分钟` : '';
-      const difficulty = recipe.difficulty ? DIFFICULTY_OPTIONS.find((o) => o.value === recipe.difficulty)?.label || recipe.difficulty : '';
-      const ingrCount = recipe.ingredient_items?.length ? `${recipe.ingredient_items.length} 种食材` : '';
-      return [servings, time, difficulty, ingrCount].filter(Boolean).join(' · ');
-    }
     if (usesStructuredDraftEditor) {
       if (draftType === 'meal_plan') {
         const operations = asDraftArray(structuredDraft.operations);
@@ -1018,25 +951,37 @@ export function ApprovalPanel({
         return [asText(structuredDraft.title), `${asNumber(structuredDraft.servings, 1)} 份`, mealLabel, shortages ? `缺少食材 ${shortages} 项` : '库存可做'].filter(Boolean).join(' · ');
       }
       if (draftType === 'food_profile') {
-        const record = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : structuredDraft;
-        const action = asText(structuredDraft.action);
-        if (action) {
-          const name = asText(record.name) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.name);
-          const actionLabel = action === 'create' ? '新增' : action === 'update' ? '修改' : '收藏';
-          return [actionLabel, name].filter(Boolean).join(' · ');
-        }
-        const name = asText(structuredDraft.name);
-        const type = asText(structuredDraft.type);
-        const typeLabel = FOOD_TYPE_OPTIONS.find((o) => o.value === type)?.label || foodTypeText(type);
-        const category = asText(structuredDraft.category);
-        return [name, typeLabel, category].filter(Boolean).join(' · ');
-      }
-      if (draftType === 'ingredient_profile') {
-        const record = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : structuredDraft;
+        const record = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : {};
         const action = asText(structuredDraft.action, 'create');
         const name = asText(record.name) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.name);
-        const category = asText(record.category) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.category);
-        const unit = asText(record.default_unit) || asText((structuredDraft.before as Record<string, unknown> | undefined)?.default_unit);
+        if (action === 'create') {
+          const type = asText(record.type);
+          const typeLabel = FOOD_TYPE_OPTIONS.find((o) => o.value === type)?.label || foodTypeText(type);
+          const category = asText(record.category);
+          return [name, typeLabel, category].filter(Boolean).join(' · ');
+        }
+        const actionLabel = action === 'update' ? '修改' : '收藏';
+        return [actionLabel, name].filter(Boolean).join(' · ');
+      }
+      if (draftType === 'ingredient_profile') {
+        const operations = asDraftArray(structuredDraft.operations);
+        if (operations.length > 1) {
+          const names = operations
+            .map((op) => {
+              const opPayload = typeof op.payload === 'object' && op.payload !== null && !Array.isArray(op.payload) ? (op.payload as Record<string, unknown>) : {};
+              const opBefore = typeof op.before === 'object' && op.before !== null && !Array.isArray(op.before) ? (op.before as Record<string, unknown>) : {};
+              return asText(opPayload.name) || asText(opBefore.name);
+            })
+            .filter(Boolean);
+          return `${operations.length} 项食材${names.length ? ` · ${names.join('、')}` : ''}`;
+        }
+        const singleOp = operations[0] ?? {};
+        const record = typeof singleOp.payload === 'object' && singleOp.payload !== null && !Array.isArray(singleOp.payload) ? (singleOp.payload as Record<string, unknown>) : {};
+        const before = typeof singleOp.before === 'object' && singleOp.before !== null && !Array.isArray(singleOp.before) ? (singleOp.before as Record<string, unknown>) : {};
+        const action = asText(singleOp.action, 'create');
+        const name = asText(record.name) || asText(before.name);
+        const category = asText(record.category) || asText(before.category);
+        const unit = asText(record.default_unit) || asText(before.default_unit);
         const actionLabel = action === 'update'
           ? '修改'
           : action === 'transition_tracking_mode'
@@ -1045,7 +990,7 @@ export function ApprovalPanel({
         return [name, actionLabel, category, unit ? `单位：${unit}` : ''];
       }
       if (draftType === 'recipe') {
-        const action = asText(structuredDraft.action);
+        const action = asText(structuredDraft.action, 'create');
         const payload = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : {};
         const before = typeof structuredDraft.before === 'object' && structuredDraft.before !== null && !Array.isArray(structuredDraft.before) ? (structuredDraft.before as Record<string, unknown>) : {};
         const title = asText(payload.title) || asText(before.title);
@@ -1067,7 +1012,7 @@ export function ApprovalPanel({
       }
     }
     return '';
-  }, [changesetApproval, changesetBundle, recipeApproval, recipe, usesStructuredDraftEditor, draftType, structuredDraft, inventoryOperationDraft]);
+  }, [changesetApproval, changesetBundle, usesStructuredDraftEditor, draftType, structuredDraft, inventoryOperationDraft]);
   const briefSummaryParts = Array.isArray(briefSummary) ? briefSummary : briefSummary ? [briefSummary] : [];
   const isIngredientProfileBrief = draftType === 'ingredient_profile' && Array.isArray(briefSummary);
   const ingredientProfileBriefPartClasses = ['part-name', 'part-action', 'part-category', 'part-unit'];
@@ -1082,15 +1027,14 @@ export function ApprovalPanel({
   const headInstructionText = isQueuedLocked && !isExpanded && submitDisabledReason
     ? submitDisabledReason
     : approvalInstruction;
+  const ingredientOps = draftType === 'ingredient_profile' ? asDraftArray(structuredDraft.operations) : [];
   const headerIconKind: AiDraftIconKind = changesetApproval
     ? 'changeset'
-    : recipeApproval
-      ? 'recipe'
-      : draftType === 'ingredient_profile' && asText(structuredDraft.action) === 'transition_tracking_mode'
-        ? 'tracking_transition'
-        : draftType === 'meal_log' && asText(structuredDraft.action) === 'update_composition'
-          ? 'meal_composition'
-          : draftTypeToIconKind(draftType);
+    : draftType === 'ingredient_profile' && ingredientOps.length === 1 && asText(ingredientOps[0].action) === 'transition_tracking_mode'
+      ? 'tracking_transition'
+      : draftType === 'meal_log' && asText(structuredDraft.action) === 'update_composition'
+        ? 'meal_composition'
+        : draftTypeToIconKind(draftType);
 
   return (
     <section className={`ai-approval-panel${isExpanded ? ' is-expanded' : ' is-collapsed'}${isQueuedLocked ? ' is-queued-locked' : ''}`}>
@@ -1191,15 +1135,13 @@ export function ApprovalPanel({
               </section>
             </AiDraftImpactNote>
           )}
-          {changesetApproval || recipeApproval || usesStructuredDraftEditor ? (
+          {changesetApproval || usesStructuredDraftEditor ? (
             <AiDraftRenderer
               approval={currentApproval}
               draftType={draftType}
-              recipeApproval={recipeApproval}
               changesetApproval={changesetApproval}
               changesetBundle={changesetBundle}
               commitConflict={commitConflict}
-              recipe={recipe}
               structuredDraft={structuredDraft}
               readonly={readonly}
               foodOptions={foodOptions}
@@ -1208,7 +1150,6 @@ export function ApprovalPanel({
               ingredients={ingredients}
               recipeCookSchemaVersion={recipeCookSchemaVersion}
               recipeCookRequiresRegeneration={recipeCookRequiresRegeneration}
-              onRecipeChange={setRecipe}
               onStructuredDraftChange={setStructuredDraft}
               onChangesetBundleChange={(next) => {
                 setChangesetBundle(next);

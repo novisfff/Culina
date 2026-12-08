@@ -20,7 +20,7 @@ draft_types:
 - food_profile
 draft_contract:
   food_profile:
-    schema_version: food_profile.v1
+    schema_version: food_profile_operation.v1
     approval_config_key: food_profile
     commit_handler_key: food_profile
 route_hints:

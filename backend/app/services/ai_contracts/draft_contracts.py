@@ -89,24 +89,18 @@ def require_recipe_cook_schema_version(payload: dict) -> str:
 
 def default_draft_schema_version(draft_type: str, payload: dict | None = None) -> str:
     """Resolve canonical fallback schemaVersion for a draft_type when omitted."""
-    data = payload if isinstance(payload, dict) else {}
+    del payload
     if draft_type == "recipe_cook":
         return RECIPE_COOK_GENERATED_VERSION
     if draft_type in {"inventory_intake", "inventory_operation", "family_memory"}:
         return f"{draft_type}.v1"
-    if draft_type in {"shopping_list", "meal_plan", "meal_log"}:
+    if draft_type in {
+        "shopping_list",
+        "meal_plan",
+        "meal_log",
+        "food_profile",
+        "ingredient_profile",
+        "recipe",
+    }:
         return f"{draft_type}_operation.v1"
-    has_operations = isinstance(data.get("operations"), list) and len(data.get("operations") or []) > 0
-    action = str(data.get("action") or "").strip()
-    nested_payload = data.get("payload")
-    has_nested_payload = isinstance(nested_payload, dict) and bool(nested_payload)
-    if draft_type == "ingredient_profile":
-        return (
-            "ingredient_profile_operation.v1"
-            if has_operations or action in {"update", "transition_tracking_mode"}
-            else "ingredient_profile.v1"
-        )
-    if draft_type in {"food_profile", "recipe"}:
-        is_op = (action and action != "create") or (action == "create" and has_nested_payload)
-        return f"{draft_type}_operation.v1" if is_op else f"{draft_type}.v1"
     return f"{draft_type}.v1"
