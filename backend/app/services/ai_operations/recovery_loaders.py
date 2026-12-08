@@ -17,7 +17,7 @@ from app.services.serializers import (
 )
 
 
-_MEAL_TYPE_LABELS = {
+MEAL_TYPE_LABELS = {
     "breakfast": "早餐",
     "lunch": "午餐",
     "dinner": "晚餐",
@@ -39,7 +39,7 @@ def build_meal_plan_current_value(
     payload = serialize_food_plan_item(item)
     raw_meal_type = str(payload.get("meal_type") or "")
     raw_status = str(payload.get("status") or "")
-    meal_part = _MEAL_TYPE_LABELS.get(raw_meal_type, raw_meal_type) if localize_labels else raw_meal_type
+    meal_part = MEAL_TYPE_LABELS.get(raw_meal_type, raw_meal_type) if localize_labels else raw_meal_type
     status_part = _MEAL_PLAN_STATUS_LABELS.get(raw_status, raw_status) if localize_labels else raw_status
     return {
         "id": item.id,

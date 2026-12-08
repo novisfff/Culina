@@ -68,6 +68,7 @@ from app.services.ai_operations.drafts import (
     normalize_ai_draft_payload,
 )
 from app.services.ai_operations.recovery_loaders import (
+    MEAL_TYPE_LABELS as _MEAL_TYPE_LABELS,
     build_ingredient_profile_current_value,
     build_meal_plan_current_value,
     build_shopping_list_current_value,

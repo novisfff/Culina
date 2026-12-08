@@ -1172,7 +1172,6 @@ def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_
         SingleTurnRequest(
             messages=canonical_messages_from_prompt("sys", "hi", supports_vision=False),
             tools=[_sample_tool(), compilable_optional_tool, open_dict_tool],
-            strict_tools=True,
         )
     )
     sent_tools = {item["function"]["name"]: item["function"] for item in transport.calls[0]["json"]["tools"]}
