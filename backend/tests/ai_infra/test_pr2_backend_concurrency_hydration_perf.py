@@ -50,8 +50,10 @@ from app.services.ai_client_projection import project_ai_chat_response
 from app.services.ai_contracts.draft_contracts import DraftContractCapabilities
 from app.services.ai_contracts.draft_validation import normalize_inventory_operation_draft
 from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_contracts.occ import is_database_lock_conflict
 from app.services.ai_operations.artifacts import operation_result_entity_type
-from app.services.ai_operations.changeset_commit import apply_changeset_approval_decision
+from app.services.ai_operations.changeset_commit import apply_changeset_approval_decision, revert_changeset
+from app.services.ai_revert.errors import AIRevertError
 from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator, derive_draft_payload_hash
 from app.services.ai_operations.draft_specs.profiles import _preview_ingredient_profile
 from app.services.ai_operations.experience import record_recommendation_selection_for_card
@@ -576,6 +578,142 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
                         persist_message_result=False,
                     )
                 mock_recover.assert_not_called()
+
+            # 3) Simulate real MySQL 1213 inside nested savepoints where savepoint cleanup
+            # raises 1305 ("SAVEPOINT does not exist") and buries 1213 in __context__.
+            def _make_1305_on_savepoint_rollback(_connection, name: str) -> None:
+                raise OperationalError(
+                    f"ROLLBACK TO SAVEPOINT {name}",
+                    {},
+                    _FakeMySQLDeadlockError(1305, f"SAVEPOINT {name} does not exist"),
+                )
+
+            standalone_1305 = OperationalError(
+                "ROLLBACK TO SAVEPOINT sa_savepoint_1",
+                {},
+                _FakeMySQLDeadlockError(1305, "SAVEPOINT sa_savepoint_1 does not exist"),
+            )
+            self.assertFalse(is_database_lock_conflict(standalone_1305))
+
+            chained_1305 = OperationalError(
+                "ROLLBACK TO SAVEPOINT sa_savepoint_1",
+                {},
+                _FakeMySQLDeadlockError(1305, "SAVEPOINT sa_savepoint_1 does not exist"),
+            )
+            chained_1305.__context__ = deadlock_exc
+            self.assertTrue(is_database_lock_conflict(chained_1305))
+
+            dialect = db.get_bind().dialect
+            with (
+                patch.object(DraftCommitCoordinator, "_commit_inside_savepoint", side_effect=deadlock_exc),
+                patch.object(dialect, "do_rollback_to_savepoint", side_effect=_make_1305_on_savepoint_rollback),
+            ):
+                with self.assertRaises(AIConflictError) as ctx_1305:
+                    apply_changeset_approval_decision(
+                        db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id=conv.id,
+                        approval_id=approval.id,
+                        decision="approved",
+                        changeset_version=1,
+                        values=approval.initial_values,
+                        resolve_user_id=lambda _cid: self.user.id,
+                        comment=None,
+                    )
+            self.assertIn("并发修改冲突", str(ctx_1305.exception))
+            # Session must still be usable after clean rollback and rows remain pending.
+            after_1305_approval = db.scalar(
+                select(AIApprovalRequest)
+                .where(AIApprovalRequest.id == approval.id)
+                .execution_options(populate_existing=True)
+            )
+            assert after_1305_approval is not None
+            self.assertEqual(after_1305_approval.status, "pending")
+
+            # 4) Same 1213 -> 1305 savepoint chain inside revert_changeset must roll back and raise 409 revert_lock_conflict.
+            cs_rev = AIRunChangeset(
+                id="cs-pr2-rev-lock",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                status="committed",
+                version=1,
+                summary="测试撤销死锁",
+                idempotency_key="cs-idem-pr2-rev-lock",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            draft_rev = AITaskDraft(
+                id="draft-pr2-rev-lock",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                source_run_id=run.id,
+                changeset_id=cs_rev.id,
+                changeset_seq=1,
+                draft_type="food_profile",
+                schema_version="food_profile_operation.v1",
+                status="executed",
+                payload=draft_payload,
+                payload_hash=derive_draft_payload_hash(draft_payload),
+                idempotency_key="idem-pr2-rev-lock",
+                version=1,
+                selected_for_commit=True,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            op_rev = AIOperation(
+                id="op-pr2-rev-lock",
+                family_id=self.family.id,
+                draft_id=draft_rev.id,
+                run_id=run.id,
+                operation_type="food.set_favorite",
+                status="completed",
+                execution_mode="manual_approval",
+                actor_user_id=self.user.id,
+                authorization_source="approval_request",
+                authorization_snapshot_json={"source": "approval_request"},
+                committed_payload_json=draft_payload,
+                result_json={"cache_scopes": ["food", "ai_conversation"]},
+                idempotency_key="op-idem-pr2-rev-lock",
+                revert_adapter_key="food.favorite.v1",
+                revert_context_json={
+                    "schema_version": 1,
+                    "food_id": food.id,
+                    "before_favorite": False,
+                    "after_favorite": True,
+                    "after_row_version": 1,
+                },
+                revertible_until=utcnow() + timedelta(minutes=30),
+                completed_at=utcnow(),
+            )
+            db.add_all([cs_rev, draft_rev, op_rev])
+            db.commit()
+
+            with (
+                patch.object(AIRevertCoordinator, "revert", side_effect=deadlock_exc),
+                patch.object(dialect, "do_rollback_to_savepoint", side_effect=_make_1305_on_savepoint_rollback),
+            ):
+                with self.assertRaises(AIRevertError) as rev_ctx:
+                    revert_changeset(
+                        db,
+                        family_id=self.family.id,
+                        actor_user_id=self.user.id,
+                        actor_role=UserRole.OWNER,
+                        changeset_id=cs_rev.id,
+                        client_request_id="req-cs-rev-1305",
+                        now=utcnow(),
+                    )
+            self.assertEqual(rev_ctx.exception.code, "revert_lock_conflict")
+            self.assertEqual(rev_ctx.exception.status_code, 409)
+            self.assertFalse(rev_ctx.exception.permanent_block)
+            refreshed_cs_rev = db.scalar(
+                select(AIRunChangeset)
+                .where(AIRunChangeset.id == cs_rev.id)
+                .execution_options(populate_existing=True)
+            )
+            assert refreshed_cs_rev is not None
+            self.assertEqual(refreshed_cs_rev.status, "committed")
 
     def test_ingredient_dispose_unit_conversion_and_precision_validation(self) -> None:
         with self.SessionLocal() as db:
