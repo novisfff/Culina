@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from threading import Event, Thread
 from typing import Protocol
 from uuid import uuid4
@@ -24,7 +24,7 @@ from app.core.enums import (
     FamilyModelResourceOperationType,
     FamilyModelSearchProfileStatus,
 )
-from app.core.utils import utcnow
+from app.core.utils import as_utc as _as_utc, utcnow
 from app.db.session import SessionLocal
 from app.models.domain import Family
 from app.models.family_model_settings import (
@@ -100,12 +100,6 @@ class ResourceOperationProcessingStats:
     completed: int = 0
     retried: int = 0
     suppressed: int = 0
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None or value.utcoffset() is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def queue_expired_search_profile_cleanup_tombstones(

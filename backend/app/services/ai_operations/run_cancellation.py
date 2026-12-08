@@ -550,29 +550,13 @@ def finalize_run_cancellation(db: Session, *, run: AIAgentRun) -> None:
                 )
                 if message is None:
                     continue
-                part_id = next(
-                    (
-                        str(part.get("id") or "")
-                        for part in (message.parts or [])
-                        if isinstance(part, dict)
-                        and part.get("type") == "approval_request"
-                        and isinstance(part.get("approval"), dict)
-                        and str(part["approval"].get("id") or "") == cs_approval.id
-                    ),
-                    f"approval-part-{cs_approval.id}",
-                )
-                timeline.upsert_part(
-                    family_id=message.family_id,
-                    conversation_id=message.conversation_id,
-                    message_id=message.id,
-                    run_id=message.run_id,
-                    part={
-                        "id": part_id,
-                        "type": "approval_request",
-                        "approval": jsonable_encoder(serialize_ai_approval_request(cs_approval)),
-                    },
+                from app.services.ai_operations.messages import upsert_message_approval_part
+
+                upsert_message_approval_part(
+                    db,
+                    approval=cs_approval,
                     created_by=actor_id,
-                    allow_after_terminal=True,
+                    message=message,
                 )
 
     drop_unconsumed_steers_for_run(db, family_id=run.family_id, run_id=run.id)
@@ -585,10 +569,11 @@ def _finalize_waiting_run_cancellation(
     request: AIRunCancelRequest,
     requested_by: str,
 ) -> list[AIRunEvent]:
-    from fastapi.encoders import jsonable_encoder
     from app.models.domain import AIRunChangeset
-    from app.services.ai_operations.messages import sync_message_approval_parts
-    from app.services.serializers import serialize_ai_approval_request
+    from app.services.ai_operations.messages import (
+        sync_message_approval_parts,
+        upsert_message_approval_part,
+    )
 
     cancelled_at = utcnow()
     timeline = AITimelineService(db)
@@ -676,29 +661,11 @@ def _finalize_waiting_run_cancellation(
         if draft is not None:
             sync_message_approval_parts(db, draft=draft, approval=approval)
         elif approval.changeset_id and message is not None:
-            part_id = next(
-                (
-                    str(part.get("id") or "")
-                    for part in (message.parts or [])
-                    if isinstance(part, dict)
-                    and part.get("type") == "approval_request"
-                    and isinstance(part.get("approval"), dict)
-                    and str(part["approval"].get("id") or "") == approval.id
-                ),
-                f"approval-part-{approval.id}",
-            )
-            timeline.upsert_part(
-                family_id=message.family_id,
-                conversation_id=message.conversation_id,
-                message_id=message.id,
-                run_id=message.run_id,
-                part={
-                    "id": part_id,
-                    "type": "approval_request",
-                    "approval": jsonable_encoder(serialize_ai_approval_request(approval)),
-                },
+            upsert_message_approval_part(
+                db,
+                approval=approval,
                 created_by=requested_by,
-                allow_after_terminal=True,
+                message=message,
             )
 
     pending_input = (

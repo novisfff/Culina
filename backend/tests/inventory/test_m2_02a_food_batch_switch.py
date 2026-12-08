@@ -12,7 +12,6 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.ai.kitchen.context import load_agent_context
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.inventory import (
     INVENTORY_SUMMARY_OUTPUT,
@@ -796,16 +795,7 @@ def test_recommendations_search_signals_deletion_guards_and_ai_tools_for_food_ba
             assert signals[("food", food_all_exp["id"])].inventory_available is False
             assert signals[("food", food_all_exp["id"])].days_until_expiry == -7
 
-            # 4. AI read tools + load_agent_context + schema validation
-            agent_ctx = load_agent_context(
-                db,
-                family_id=ids["family_id"],
-                subject={},
-                include_inventory=True,
-                include_meal_logs=False,
-            )
-            assert len(agent_ctx.inventory_items) == 3
-
+            # 4. AI read tools + schema validation
             tool_ctx = ToolContext(
                 db=db,
                 family_id=ids["family_id"],

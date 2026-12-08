@@ -17,6 +17,41 @@ from app.services.serializers import (
 )
 
 
+MEAL_TYPE_LABELS = {
+    "breakfast": "早餐",
+    "lunch": "午餐",
+    "dinner": "晚餐",
+    "snack": "加餐",
+}
+
+_MEAL_PLAN_STATUS_LABELS = {
+    "planned": "计划中",
+    "cooked": "已完成",
+    "skipped": "已跳过",
+}
+
+
+def build_meal_plan_current_value(
+    item: FoodPlanItem,
+    *,
+    localize_labels: bool = False,
+) -> dict[str, Any]:
+    payload = serialize_food_plan_item(item)
+    raw_meal_type = str(payload.get("meal_type") or "")
+    raw_status = str(payload.get("status") or "")
+    meal_part = MEAL_TYPE_LABELS.get(raw_meal_type, raw_meal_type) if localize_labels else raw_meal_type
+    status_part = _MEAL_PLAN_STATUS_LABELS.get(raw_status, raw_status) if localize_labels else raw_status
+    return {
+        "id": item.id,
+        "label": str(payload.get("food_name") or "当前计划"),
+        "summary": " · ".join(
+            [part for part in (str(payload.get("plan_date") or ""), meal_part, status_part) if part]
+        ),
+        "row_version": int(item.row_version),
+        "payload": payload,
+    }
+
+
 def load_meal_plan_current_value(db: Session, *, family_id: str, target_id: str) -> dict[str, Any] | None:
     item = db.scalar(
         select(FoodPlanItem)
@@ -25,17 +60,17 @@ def load_meal_plan_current_value(db: Session, *, family_id: str, target_id: str)
     )
     if item is None:
         return {"id": target_id, "label": "当前计划已不存在", "summary": "该计划可能已被删除或移出当前范围", "payload": None}
-    payload = serialize_food_plan_item(item)
+    return build_meal_plan_current_value(item, localize_labels=False)
+
+
+def build_shopping_list_current_value(item: ShoppingListItem) -> dict[str, Any]:
+    payload = serialize_shopping_item(item)
+    status = "已完成" if payload.get("done") else "待购买"
     return {
         "id": item.id,
-        "label": payload.get("food_name") or "当前计划",
-        "summary": " · ".join(
-            [
-                str(payload.get("plan_date") or ""),
-                str(payload.get("meal_type") or ""),
-                str(payload.get("status") or ""),
-            ]
-        ).strip(" · "),
+        "label": str(payload.get("title") or "当前购物项"),
+        "summary": f"{payload.get('quantity')} {payload.get('unit')} · {status}",
+        "row_version": int(item.row_version),
         "payload": payload,
     }
 
@@ -44,14 +79,7 @@ def load_shopping_list_current_value(db: Session, *, family_id: str, target_id: 
     item = db.scalar(select(ShoppingListItem).where(ShoppingListItem.family_id == family_id, ShoppingListItem.id == target_id))
     if item is None:
         return {"id": target_id, "label": "当前购物项已不存在", "summary": "该购物项可能已被删除", "payload": None}
-    payload = serialize_shopping_item(item)
-    status = "已完成" if payload.get("done") else "待购买"
-    return {
-        "id": item.id,
-        "label": str(payload.get("title") or "当前购物项"),
-        "summary": f"{payload.get('quantity')} {payload.get('unit')} · {status}",
-        "payload": payload,
-    }
+    return build_shopping_list_current_value(item)
 
 
 def load_meal_log_current_value(db: Session, *, family_id: str, target_id: str) -> dict[str, Any] | None:
@@ -89,18 +117,30 @@ def load_food_profile_current_value(db: Session, *, family_id: str, target_id: s
     }
 
 
-def load_ingredient_profile_current_value(db: Session, *, family_id: str, target_id: str) -> dict[str, Any] | None:
-    item = db.scalar(select(Ingredient).where(Ingredient.family_id == family_id, Ingredient.id == target_id))
-    if item is None:
-        return {"id": target_id, "label": "当前食材档案已不存在", "summary": "该食材可能已被删除", "payload": None}
+def build_ingredient_profile_current_value(
+    db: Session,
+    *,
+    family_id: str,
+    item: Ingredient,
+) -> dict[str, Any]:
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="ingredient", entity_ids=[item.id]))
     payload = serialize_ingredient(item, media_map)
     return {
         "id": item.id,
         "label": str(payload.get("name") or "当前食材"),
-        "summary": " · ".join([str(payload.get("category") or ""), str(payload.get("default_unit") or "")]).strip(" · "),
+        "summary": " · ".join(
+            [part for part in (str(payload.get("category") or ""), str(payload.get("default_unit") or "")) if part]
+        ),
+        "row_version": int(item.row_version),
         "payload": payload,
     }
+
+
+def load_ingredient_profile_current_value(db: Session, *, family_id: str, target_id: str) -> dict[str, Any] | None:
+    item = db.scalar(select(Ingredient).where(Ingredient.family_id == family_id, Ingredient.id == target_id))
+    if item is None:
+        return {"id": target_id, "label": "当前食材档案已不存在", "summary": "该食材可能已被删除", "payload": None}
+    return build_ingredient_profile_current_value(db, family_id=family_id, item=item)
 
 
 def load_recipe_current_value(db: Session, *, family_id: str, target_id: str) -> dict[str, Any] | None:

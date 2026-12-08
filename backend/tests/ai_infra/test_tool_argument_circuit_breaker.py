@@ -14,7 +14,6 @@ from app.ai.runtime.tool_argument_guard import (
     ToolArgumentCircuitBreaker,
     is_argument_failure,
 )
-from app.ai.runtime.tool_loop import run_single_turn_tool_loop
 from app.models.domain import AIAgentRun, AIRunSteerMessage
 from tests.ai_infra.test_agent_loop_engine import (
     _memory_session_factory,
@@ -363,62 +362,3 @@ def test_engine_skips_trailing_synthetic_bad_args_after_interrupt() -> None:
         assert _guard_state(sf, run_id) == {}
     finally:
         engine_db.dispose()
-
-
-# --- Legacy in-process tool loop -----------------------------------------------
-
-
-def _drive(generator):
-    try:
-        while True:
-            next(generator)
-    except StopIteration as stop:
-        return stop.value
-
-
-def test_legacy_tool_loop_applies_same_breaker() -> None:
-    handler_calls: list[str] = []
-    provider = _ScriptedSingleTurnProvider(
-        [SingleTurnResult(text="", tool_calls=[_call(f"c{i}")]) for i in range(1, 5)]
-        + [SingleTurnResult(text="文字推荐")]
-    )
-    result = _drive(
-        run_single_turn_tool_loop(
-            provider,
-            system="SYS",
-            user="今晚吃什么",
-            tools=lambda: [_tool_def(TOOL)],
-            tool_handler=_failing_handler(handler_calls),
-            max_rounds=8,
-        )
-    )
-
-    assert result.status == "completed"
-    assert handler_calls == ["c1", "c2", "c3"]
-    tool_messages = [m for m in provider.requests[-1].messages if m.get("role") == "tool"]
-    assert '"circuitOpen": true' in tool_messages[2]["content"]
-    assert error_codes.TOOL_CIRCUIT_OPEN in tool_messages[3]["content"]
-
-
-def test_legacy_tool_loop_reports_unparseable_arguments() -> None:
-    handler_calls: list[str] = []
-    provider = _ScriptedSingleTurnProvider(
-        [
-            SingleTurnResult(text="", tool_calls=[_call("c1", args_error="Expecting value (char 0 of 3)")]),
-            SingleTurnResult(text="好"),
-        ]
-    )
-    result = _drive(
-        run_single_turn_tool_loop(
-            provider,
-            system="SYS",
-            user="hi",
-            tools=lambda: [_tool_def(TOOL)],
-            tool_handler=_failing_handler(handler_calls),
-        )
-    )
-
-    assert result.status == "completed"
-    assert handler_calls == []
-    tool_message = next(m for m in provider.requests[-1].messages if m.get("role") == "tool")
-    assert error_codes.TOOL_ARGUMENTS_INVALID_JSON in tool_message["content"]

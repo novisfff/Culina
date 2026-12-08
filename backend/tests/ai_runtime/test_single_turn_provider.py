@@ -28,9 +28,11 @@ from app.ai.runtime.single_turn import (
     OpenAIChatSingleTurnProvider,
     OpenAIResponsesSingleTurnProvider,
     SingleTurnRequest,
+    canonical_messages_from_prompt,
     filter_reasoning_items_for_protocol,
     infer_model_capabilities,
 )
+from tests.ai_infra._support import run_provider_in_agent_loop
 from app.ai.runtime.types import BaseChatProvider, ChatProviderResult
 from app.ai.tools.base import ToolDefinition
 from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
@@ -439,7 +441,8 @@ def test_responses_encrypted_reasoning_items_roundtrip_and_strip_on_other_protoc
         resolve_dispatch_credential=_credential_resolver(),
     )
 
-    result = provider.generate_with_tools(
+    result = run_provider_in_agent_loop(
+        provider,
         system="sys",
         user="查一下库存",
         tools=lambda: [_sample_tool()],
@@ -922,7 +925,8 @@ def test_responses_strips_unencrypted_reasoning_items_and_supports_non_streaming
         transport=transport,  # type: ignore[arg-type]
         resolve_dispatch_credential=_credential_resolver(),
     )
-    result = provider.generate_with_tools(
+    result = run_provider_in_agent_loop(
+        provider,
         system="sys",
         user="hi",
         tools=lambda: [_sample_tool()],
@@ -1071,7 +1075,8 @@ def test_chat_multi_round_missing_tool_call_ids_are_unique_and_cross_protocol_ra
         seen_call_ids.append(call_id)
         return {"items": []}
 
-    result = provider.generate_with_tools(
+    result = run_provider_in_agent_loop(
+        provider,
         system="sys",
         user="hi",
         tools=lambda: [_sample_tool()],
@@ -1163,11 +1168,11 @@ def test_strict_tools_gates_per_tool_schema_compatibility_and_cache_key_matches_
         transport=transport,  # type: ignore[arg-type]
         resolve_dispatch_credential=_credential_resolver(),
     )
-    provider.generate_with_tools(
-        system="sys",
-        user="hi",
-        tools=lambda: [_sample_tool(), compilable_optional_tool, open_dict_tool],
-        tool_handler=lambda _n, _a: {},
+    provider.complete_turn(
+        SingleTurnRequest(
+            messages=canonical_messages_from_prompt("sys", "hi", supports_vision=False),
+            tools=[_sample_tool(), compilable_optional_tool, open_dict_tool],
+        )
     )
     sent_tools = {item["function"]["name"]: item["function"] for item in transport.calls[0]["json"]["tools"]}
     assert sent_tools["inventory_read_available_items"]["strict"] is True
@@ -1245,7 +1250,8 @@ def test_openai_chat_strict_tool_call_strips_optional_nulls_without_frozen_error
         transport=transport,  # type: ignore[arg-type]
         resolve_dispatch_credential=_credential_resolver(),
     )
-    result = provider.generate_with_tools(
+    result = run_provider_in_agent_loop(
+        provider,
         system="sys",
         user="hi",
         tools=lambda: [compilable_optional_tool],
@@ -1292,7 +1298,8 @@ def test_execution_lease_lost_propagates_and_dispatch_guard_covers_retries_and_c
         resolve_dispatch_credential=_credential_resolver(),
     )
     with pytest.raises(ExecutionLeaseLost):
-        provider.generate_with_tools(
+        run_provider_in_agent_loop(
+            provider,
             system="sys",
             user="hi",
             tools=lambda: [_sample_tool()],
@@ -1713,7 +1720,8 @@ def test_round2_lease_loss_propagates_cleanly_across_orchestrator_tool_loop_and_
         raise ExecutionLeaseLost("lease_lost_mid_stream")
 
     with pytest.raises(ExecutionLeaseLost):
-        facade.generate_with_tools(
+        run_provider_in_agent_loop(
+            facade,
             system="sys",
             user="hi",
             tools=lambda: [],
@@ -2105,3 +2113,224 @@ def test_round2_strict_tool_schema_guard_and_qualified_openai_constructor_invent
     )
     hits = provider_network_constructor_inventory(tmp_path)
     assert hits == ["bad_runtime.py:openai.AsyncOpenAI", "bad_runtime.py:openai.OpenAI"]
+
+
+def test_chat_and_responses_facades_forbid_legacy_generate_with_tools() -> None:
+    chat = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=_ScriptedTransport([]),  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    responses = OpenAIResponsesChatProvider(
+        binding=_binding(model="gpt-5-mini", options={"runtime_protocol": "responses"}),
+        transport=_ScriptedTransport([]),  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+    )
+    with pytest.raises(NotImplementedError):
+        chat.generate_with_tools(
+            system="sys",
+            user="hi",
+            tools=lambda: [],
+            tool_handler=lambda _n, _a: {},
+        )
+    with pytest.raises(NotImplementedError):
+        responses.generate_with_tools(
+            system="sys",
+            user="hi",
+            tools=lambda: [],
+            tool_handler=lambda _n, _a: {},
+        )
+
+
+def test_recipe_draft_runner_drives_real_single_turn_provider_multi_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from sqlalchemy import select
+    from app.core.enums import IngredientExpiryMode, IngredientQuantityTrackingMode
+    from app.models.domain import AIRunLLMExchange, Ingredient
+
+    monkeypatch.setattr(
+        "app.ai.observability.llm_exchange.get_settings",
+        lambda: SimpleNamespace(
+            ai_trace_enabled=True,
+            ai_trace_capture_llm_exchanges=True,
+            ai_trace_capture_stream_chunks=False,
+            ai_trace_capture_image_bytes=False,
+            ai_trace_capture_message_content=True,
+            ai_trace_payload_mode="redacted",
+            ai_trace_max_request_bytes=1024 * 1024,
+            ai_trace_max_response_bytes=1024 * 1024,
+            ai_otel_enabled=False,
+        ),
+    )
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False, future=True)
+
+    create_args = json.dumps(
+        {
+            "draft": {
+                "draftType": "recipe",
+                "schemaVersion": "recipe_operation.v1",
+                "action": "create",
+                "payload": {
+                    "title": "番茄炒蛋",
+                    "servings": 2,
+                    "prep_minutes": 15,
+                    "difficulty": "easy",
+                    "ingredient_items": [
+                        {
+                            "ingredient_id": "ingredient-tomato",
+                            "ingredient_name": "番茄",
+                            "quantity": 2,
+                            "unit": "个",
+                            "note": "切块",
+                        }
+                    ],
+                    "steps": [
+                        {
+                            "title": "备菜",
+                            "text": "番茄洗净切块，保持大小均匀。切好后放在手边，方便后续连续操作。",
+                            "icon": "tomato",
+                            "summary": "处理番茄",
+                            "estimated_minutes": 5,
+                            "tip": "番茄切均匀。",
+                            "key_points": ["切块"],
+                        },
+                        {
+                            "title": "炒制",
+                            "text": "锅中少油，中火下番茄翻炒 3 分钟。看到番茄出汁变软后继续小火收 2 分钟。",
+                            "icon": "pan",
+                            "summary": "炒出汁水",
+                            "estimated_minutes": 7,
+                            "tip": "保持中火。",
+                            "key_points": ["炒出汁"],
+                        },
+                        {
+                            "title": "装盘",
+                            "text": "确认番茄软烂、汤汁略浓后调味。关火装盘，趁热食用口感更好。",
+                            "icon": "plate",
+                            "summary": "调味装盘",
+                            "estimated_minutes": 3,
+                            "tip": "出锅前尝味。",
+                            "key_points": ["尝味"],
+                        },
+                    ],
+                    "tips": "缺失食材不要强行写入配料行。",
+                    "scene_tags": ["家常菜"],
+                },
+            }
+        },
+        ensure_ascii=False,
+    )
+    transport = _ScriptedTransport(
+        [
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call_search_1",
+                                                "function": {
+                                                    "name": "ingredient_search",
+                                                    "arguments": '{"query":"番茄"}',
+                                                },
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                ),
+            ),
+            ProviderResponse(
+                status_code=200,
+                headers={"content-type": "text/event-stream"},
+                content=_sse_payload(
+                    [
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": 0,
+                                                "id": "call_draft_2",
+                                                "function": {
+                                                    "name": "recipe_create_draft",
+                                                    "arguments": create_args,
+                                                },
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    ]
+                ),
+            ),
+        ]
+    )
+    provider = OpenAICompatibleChatProvider(
+        binding=_binding(model="gpt-4o"),
+        transport=transport,  # type: ignore[arg-type]
+        resolve_dispatch_credential=_credential_resolver(),
+        usage_session_factory=SessionLocal,
+    )
+    try:
+        with SessionLocal() as db:
+            family = Family(id="fam-recipe-draft", name="菜谱测试家")
+            user = User(id="user-recipe-draft", username="draft_user", display_name="小厨")
+            tomato = Ingredient(
+                id="ingredient-tomato",
+                family_id=family.id,
+                name="番茄",
+                category="蔬菜",
+                default_unit="个",
+                unit_conversions=[],
+                quantity_tracking_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+                default_storage="冷藏",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                notes="",
+                created_by=user.id,
+                updated_by=user.id,
+            )
+            db.add_all([family, user, tomato])
+            db.commit()
+
+            service = AIApplicationService(db, provider_factory=FixedChatProviderFactory(provider))
+            outcome = service.generate_recipe_draft(
+                family_id=family.id,
+                user_id=user.id,
+                prompt="帮我做一份番茄炒蛋菜谱",
+                subject={},
+                generate_image=False,
+            )
+            db.commit()
+
+            assert outcome["status"] == "completed"
+            assert outcome["draft"] is not None
+            assert outcome["draft"]["title"] == "番茄炒蛋"
+            assert len(transport.calls) == 2
+            exchanges = list(
+                db.scalars(
+                    select(AIRunLLMExchange).where(AIRunLLMExchange.run_id == outcome["agent_run_id"])
+                )
+            )
+            assert len(exchanges) == 2
+    finally:
+        engine.dispose()

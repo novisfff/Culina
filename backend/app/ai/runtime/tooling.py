@@ -387,3 +387,18 @@ def dedupe_responses_tool_calls(calls: list[dict[str, Any]]) -> list[dict[str, A
         seen.add(key)
         deduped.append(call)
     return deduped
+
+
+def model_tools_for_cache_options(
+    single_turn_provider: Any,
+    tools: list[Any],
+    *,
+    strict_tools: bool,
+) -> list[dict[str, Any]]:
+    effective_strict = single_turn_provider.effective_strict_tools(strict_tools)
+    if single_turn_provider.capabilities.protocol == "openai_responses":
+        return sorted(
+            [responses_tool_definition_to_model_tool(tool, strict=effective_strict) for tool in tools],
+            key=lambda item: str(item.get("name") or ""),
+        )
+    return [chat_tool_definition_to_model_tool(tool, strict=effective_strict) for tool in tools]

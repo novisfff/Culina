@@ -64,11 +64,7 @@ from app.ai.runtime.tool_argument_guard import (
     invalid_arguments_output,
     is_argument_failure,
 )
-from app.ai.runtime.tool_loop import (
-    MAX_ROUNDS_FINALIZATION_PROMPT,
-    _IMAGE_PRESERVING_PREREAD_TOOLS,
-    _model_tools_for_cache_options,
-)
+from app.ai.runtime.tooling import model_tools_for_cache_options as _model_tools_for_cache_options
 from app.ai.runtime.types import (
     AssistantMessageHandler,
     ProviderUserContent,
@@ -85,6 +81,35 @@ from app.services.model_usage.errors import ModelUsageError
 from app.services.model_usage.types import UsageAttribution
 
 logger = logging.getLogger(__name__)
+
+MAX_ROUNDS_FINALIZATION_PROMPT = (
+    "工具调用轮次已经达到上限。请不要继续调用工具；请基于已有工具结果给用户自然总结，"
+    "说明已经完成的部分、尚未继续处理的部分，并提示用户可以发送“继续”来开启下一轮。"
+)
+
+# Pure skill-routing and context pre-read tools do not consume/extract visual
+# content. Keep current-turn images across rounds that emit no text and only
+# invoke these tools so multimodal tasks (e.g. skill.inject -> vision extraction)
+# still see the uploaded photo once the domain skill is loaded.
+_IMAGE_PRESERVING_PREREAD_TOOLS = frozenset(
+    {
+        "skill.inject",
+        "kitchen.read_planning_snapshot",
+        "family.read_context",
+        "shopping.read",
+        "inventory.read",
+        "meal_plan.read_existing",
+        "meal_log.read_recent",
+        "recipe.read_by_id",
+        "recipe.search",
+        "recipe.preview_cook",
+        "recipe.batch_preview_cook",
+        "food.read_by_id",
+        "food.search",
+        "ingredient.read_by_id",
+        "ingredient.search",
+    }
+)
 
 NO_PROGRESS_CORRECTION_NOTE = (
     "已连续多步工具调用失败或未产生新进展。请不要重复相同调用；请更换查询或处理策略、"

@@ -27,7 +27,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, AIConversationVisibility, UserRole
-from app.core.utils import create_id, utcnow
+from app.core.utils import as_utc as _as_utc, create_id, utcnow
 from app.models.domain import AIConversation, FamilyMemory, Membership
 from app.services.activity import log_activity
 from app.services.clock import family_timezone
@@ -105,12 +105,6 @@ class FamilyMemoryConflictError(FamilyMemoryError):
 class ConversationAudience:
     scope: AudienceScope
     subject_user_id: str | None
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def parse_memory_expires_at(

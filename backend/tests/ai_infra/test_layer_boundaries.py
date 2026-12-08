@@ -721,3 +721,8 @@ def test_takeout_dinner_planning_routes_to_meal_plan_without_food_profile_confli
     for hint in ("安排外卖晚餐", "外卖安排"):
         assert profile.initial_skill_keys_for(quick_task=hint, subject=None) == ["meal_plan"]
         assert profile.initial_skill_keys_for(quick_task=None, subject={"extra": {"routeHint": hint}}) == ["meal_plan"]
+
+
+def test_legacy_second_tool_loop_module_is_deleted() -> None:
+    """PR 7a invariant: AgentLoopEngine + SingleTurnModelProvider is the single tool-loop track."""
+    assert not (APP_DIR / "ai" / "runtime" / "tool_loop.py").exists()

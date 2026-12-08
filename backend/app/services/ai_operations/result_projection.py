@@ -365,36 +365,6 @@ def _upsert_message_artifacts(
     message: AIMessage,
     artifacts: tuple[dict[str, Any], ...],
 ) -> None:
-    encoded_artifacts = [jsonable_encoder(artifact) for artifact in artifacts if isinstance(artifact, dict)]
-    if not encoded_artifacts:
-        return
+    from app.services.ai_operations.messages import persist_message_artifacts
 
-    def merge_artifacts(metadata: dict[str, Any]) -> dict[str, Any]:
-        next_metadata = copy.deepcopy(metadata)
-        existing = [item for item in next_metadata.get("artifacts") or [] if isinstance(item, dict)]
-        positions = {
-            str(item.get("id") or ""): index
-            for index, item in enumerate(existing)
-            if str(item.get("id") or "")
-        }
-        for artifact in encoded_artifacts:
-            artifact_id = str(artifact.get("id") or "")
-            if not artifact_id:
-                continue
-            if artifact_id in positions:
-                existing[positions[artifact_id]] = artifact
-            else:
-                positions[artifact_id] = len(existing)
-                existing.append(artifact)
-        next_metadata["artifacts"] = existing
-        return next_metadata
-
-    AITimelineService(db).update_message_metadata(
-        family_id=message.family_id,
-        conversation_id=message.conversation_id,
-        message_id=message.id,
-        run_id=message.run_id,
-        updater=merge_artifacts,
-        created_by=message.created_by,
-        allow_after_terminal=True,
-    )
+    persist_message_artifacts(db, message=message, artifacts=artifacts)

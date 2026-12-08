@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.enums import UserRole
+from app.core.utils import as_utc as _as_utc
 from app.models.domain import AIOperation, AIRunChangeset, AITaskDraft
 from app.services.ai_auto_execution.policy_types import AICacheScope, normalize_ai_cache_scopes
 from app.services.ai_operations.changeset_commit import _has_overlapping_revert_targets
@@ -36,12 +37,6 @@ _DEFAULT_CACHE_SCOPES_BY_ADAPTER: dict[str, tuple[AICacheScope, ...]] = {
     "recipe_cook.v1": ("recipe", "meal_log", "ai_conversation"),
     "family_memory.v1": ("family_memories", "ai_conversation"),
 }
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _is_operation_structurally_revertible(operation: AIOperation, *, now: datetime) -> bool:

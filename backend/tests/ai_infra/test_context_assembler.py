@@ -42,6 +42,7 @@ from app.services.family_model_settings.types import (
     ResolvedCapabilityBinding,
     ResolvedProviderEndpoint,
 )
+from tests.ai_infra._support import run_provider_in_agent_loop
 
 
 def _skill_context(
@@ -386,7 +387,8 @@ def test_stepwise_image_offloading_in_tool_loop_for_chat_and_responses() -> None
         transport=chat_transport,  # type: ignore[arg-type]
         resolve_dispatch_credential=_resolve_cred,
     )
-    res = chat_provider.generate_with_tools(
+    res = run_provider_in_agent_loop(
+        chat_provider,
         system="SYS",
         user=user_input,
         tools=lambda: [skill_tool, recipe_read_tool, resolve_tool],
@@ -512,7 +514,8 @@ def test_stepwise_image_offloading_in_tool_loop_for_chat_and_responses() -> None
         transport=resp_transport,  # type: ignore[arg-type]
         resolve_dispatch_credential=_resolve_cred,
     )
-    resp_res = resp_provider.generate_with_tools(
+    resp_res = run_provider_in_agent_loop(
+        resp_provider,
         system="SYS",
         user=user_input,
         tools=lambda: [skill_tool, resolve_tool],

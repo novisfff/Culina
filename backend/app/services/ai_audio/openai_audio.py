@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from decimal import Decimal
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -20,8 +19,14 @@ from app.services.ai_audio.config import (
     binding_endpoint_url,
 )
 from app.services.ai_audio.providers import (
+    CONFIRMED_NOT_EXECUTED_STATUS_CODES as _CONFIRMED_NOT_EXECUTED_STATUS_CODES,
+    AmbiguousAudioProviderFailure as _AmbiguousAudioProviderFailure,
     AudioProviderDependencies,
+    ConfirmedAudioProviderFailure as _ConfirmedAudioProviderFailure,
     audio_provider_error,
+    content_type_for_audio_format,
+    provider_request_id as _provider_request_id,
+    required_measured_duration as _required_measured_duration,
 )
 from app.services.ai_audio.schemas import (
     SpeechRequest,
@@ -40,21 +45,6 @@ from app.services.model_usage.simple_recorder import (
     simple_meter,
 )
 from app.services.model_usage.types import UsageAttribution
-
-
-_CONFIRMED_NOT_EXECUTED_STATUS_CODES = frozenset(
-    {400, 401, 403, 404, 405, 406, 413, 415, 422, 429}
-)
-
-
-class _ConfirmedAudioProviderFailure(RuntimeError):
-    def __init__(self, *, status_code: int) -> None:
-        self.status_code = status_code
-        super().__init__(f"audio provider returned HTTP {status_code}")
-
-
-class _AmbiguousAudioProviderFailure(RuntimeError):
-    pass
 
 
 class _KnownNoSendAudioFailure(RuntimeError):
@@ -215,7 +205,8 @@ class OpenAIAudioProvider:
             raise audio_provider_error(code="audio_speech_invalid")
         return SpeechResult(
             content_type=(
-                response.header("content-type") or _content_type_for_format(output_format)
+                response.header("content-type")
+                or content_type_for_audio_format(output_format, default="application/octet-stream")
             ).split(";", 1)[0],
             audio_bytes=response.content,
             audio_stream=None,
@@ -301,29 +292,3 @@ def _multipart_form(
         )
     )
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
-
-
-def _content_type_for_format(audio_format: str) -> str:
-    return {
-        "mp3": "audio/mpeg",
-        "mpeg": "audio/mpeg",
-        "wav": "audio/wav",
-        "ogg": "audio/ogg",
-        "opus": "audio/ogg",
-        "aac": "audio/aac",
-        "flac": "audio/flac",
-        "mp4": "audio/mp4",
-        "pcm": "audio/wav",
-    }.get(audio_format.lower(), "application/octet-stream")
-
-
-def _required_measured_duration(request: TranscriptionRequest) -> Decimal:
-    duration = request.measured_duration_seconds
-    if not isinstance(duration, Decimal) or duration <= 0:
-        raise ModelUsageContractError("audio_stt_server_duration_required")
-    return duration
-
-
-def _provider_request_id(response: ProviderResponse) -> str | None:
-    value = response.header("x-request-id") or response.header("request-id")
-    return value if isinstance(value, str) and value else None

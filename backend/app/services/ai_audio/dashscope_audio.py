@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
-from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -28,8 +27,14 @@ from app.services.ai_audio.dashscope_protocols import (
     tts_default_voice,
 )
 from app.services.ai_audio.providers import (
+    CONFIRMED_NOT_EXECUTED_STATUS_CODES as _CONFIRMED_NOT_EXECUTED_STATUS_CODES,
+    AmbiguousAudioProviderFailure as _AmbiguousAudioProviderFailure,
     AudioProviderDependencies,
+    ConfirmedAudioProviderFailure as _ConfirmedAudioProviderFailure,
     audio_provider_error,
+    content_type_for_audio_format as _content_type_for_format,
+    provider_request_id as _provider_request_id,
+    required_measured_duration as _required_measured_duration,
 )
 from app.services.ai_audio.schemas import (
     SpeechRequest,
@@ -50,22 +55,9 @@ from app.services.model_usage.simple_recorder import (
 from app.services.model_usage.types import UsageAttribution
 
 
-_CONFIRMED_NOT_EXECUTED_STATUS_CODES = frozenset(
-    {400, 401, 403, 404, 405, 406, 413, 415, 422, 429}
-)
 _DEFAULT_INPUT_SAMPLE_RATE = 16000
 _DEFAULT_OUTPUT_SAMPLE_RATE = 24000
 _DEFAULT_TTS_LANGUAGE_TYPE = "Chinese"
-
-
-class _ConfirmedAudioProviderFailure(RuntimeError):
-    def __init__(self, *, status_code: int) -> None:
-        self.status_code = status_code
-        super().__init__(f"audio provider returned HTTP {status_code}")
-
-
-class _AmbiguousAudioProviderFailure(RuntimeError):
-    pass
 
 
 class DashScopeAudioProvider:
@@ -408,29 +400,6 @@ def _extract_dashscope_audio_url(body: dict[str, Any]) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ""
-
-
-def _content_type_for_format(audio_format: str) -> str:
-    return {
-        "mp3": "audio/mpeg",
-        "wav": "audio/wav",
-        "ogg": "audio/ogg",
-        "flac": "audio/flac",
-        "mp4": "audio/mp4",
-        "pcm": "audio/wav",
-    }.get(audio_format.lower(), "audio/mpeg")
-
-
-def _required_measured_duration(request: TranscriptionRequest) -> Decimal:
-    duration = request.measured_duration_seconds
-    if not isinstance(duration, Decimal) or duration <= 0:
-        raise ModelUsageContractError("audio_stt_server_duration_required")
-    return duration
-
-
-def _provider_request_id(response: ProviderResponse) -> str | None:
-    value = response.header("x-request-id") or response.header("request-id")
-    return value if isinstance(value, str) and value else None
 
 
 def _metadata_sample_rate(metadata: dict[str, object], fallback: int) -> int:

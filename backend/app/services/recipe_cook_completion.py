@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -24,7 +24,7 @@ from app.core.enums import (
     MealType,
     RecipeCookLogStatus,
 )
-from app.core.utils import create_id, utcnow
+from app.core.utils import as_utc_optional as _as_utc, create_id, utcnow
 from app.models.domain import (
     Food,
     FoodPlanItem,
@@ -103,14 +103,6 @@ COMPLETION_RESULT_VERSION_UNSUPPORTED_CODE = "completion_result_version_unsuppor
 COMPLETION_RESULT_VERSION_UNSUPPORTED_MESSAGE = "完成结果版本不受支持，无法安全重放"
 INVENTORY_TARGETS_CHANGED_CODE = "inventory_targets_changed"
 INVENTORY_TARGETS_CHANGED_MESSAGE = "库存目标已变化，请刷新后重试"
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def _cook_log_is_within_revert_window(cook_log: RecipeCookLog, *, now: datetime) -> bool:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 import logging
 from threading import Event, Thread
 from typing import Any, Literal
@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.utils import utcnow
+from app.core.utils import as_utc as _as_utc, utcnow
 from app.db.session import SessionLocal
 from app.models.domain import AIImageGenerationJob, AIMessage, MediaAsset
 from app.services.media import (
@@ -37,12 +37,6 @@ class MediaGcSweepResult:
     skipped_shared_objects: int = 0
     failed_objects: int = 0
     reattached_assets: int = 0
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _variant_object_keys(variants: dict[str, Any] | None) -> set[str]:

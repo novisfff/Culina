@@ -8,8 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.domain import AIApprovalRequest, AIMessage, AITaskDraft
-from app.services.ai_operations.registry import draft_operation_registry
-from app.services.ai_operations.result_projection import upsert_message_operation_result
 from app.services.ai_timeline import AITimelineService
 from app.services.ai_operations.artifacts import approval_decision_artifacts
 from app.services.serializers import serialize_ai_approval_request, serialize_ai_task_draft
@@ -108,18 +106,69 @@ def append_message_approval_part(db: Session, *, approval: AIApprovalRequest) ->
     )
 
 
-def persist_message_artifacts(db: Session, *, message_id: str | None, artifacts: list[dict[str, Any]]) -> None:
-    if not message_id or not artifacts:
+def upsert_message_approval_part(
+    db: Session,
+    *,
+    approval: AIApprovalRequest,
+    created_by: str | None = None,
+    message: AIMessage | None = None,
+) -> None:
+    target_message = message
+    if target_message is None:
+        if not approval.message_id:
+            return
+        target_message = db.get(AIMessage, approval.message_id)
+    if target_message is None:
         return
-    message = db.get(AIMessage, message_id)
-    if message is None:
+    approval_record = jsonable_encoder(serialize_ai_approval_request(approval))
+    part_id = next(
+        (
+            str(part.get("id") or "")
+            for part in (target_message.parts or [])
+            if isinstance(part, dict)
+            and part.get("type") == "approval_request"
+            and isinstance(part.get("approval"), dict)
+            and str(part["approval"].get("id") or "") == approval.id
+        ),
+        f"approval-part-{approval.id}",
+    )
+    AITimelineService(db).upsert_part(
+        family_id=target_message.family_id,
+        conversation_id=target_message.conversation_id,
+        message_id=target_message.id,
+        run_id=target_message.run_id,
+        part={
+            "id": part_id,
+            "type": "approval_request",
+            "approval": approval_record,
+        },
+        created_by=created_by if created_by is not None else approval.updated_by,
+        allow_after_terminal=True,
+    )
+
+
+def persist_message_artifacts(
+    db: Session,
+    *,
+    message_id: str | None = None,
+    artifacts: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    message: AIMessage | None = None,
+) -> None:
+    if not artifacts:
+        return
+    target_message = message
+    if target_message is None:
+        if not message_id:
+            return
+        target_message = db.get(AIMessage, message_id)
+    if target_message is None:
         return
     encoded_artifacts = [jsonable_encoder(artifact) for artifact in artifacts if isinstance(artifact, dict)]
     if not encoded_artifacts:
         return
 
     def merge_artifacts(metadata: dict[str, Any]) -> dict[str, Any]:
-        next_metadata = dict(metadata)
+        next_metadata = copy.deepcopy(metadata)
         existing = [artifact for artifact in next_metadata.get("artifacts") or [] if isinstance(artifact, dict)]
         positions = {
             str(item.get("id") or ""): index
@@ -139,12 +188,12 @@ def persist_message_artifacts(db: Session, *, message_id: str | None, artifacts:
         return next_metadata
 
     AITimelineService(db).update_message_metadata(
-        family_id=message.family_id,
-        conversation_id=message.conversation_id,
-        message_id=message.id,
-        run_id=message.run_id,
+        family_id=target_message.family_id,
+        conversation_id=target_message.conversation_id,
+        message_id=target_message.id,
+        run_id=target_message.run_id,
         updater=merge_artifacts,
-        created_by=message.created_by,
+        created_by=target_message.created_by,
         # Artifact projection can be refreshed by a revert after the run is
         # terminal; it is still a canonical metadata event, never an ORM-only
         # mutation.

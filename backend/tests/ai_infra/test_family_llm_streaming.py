@@ -10,6 +10,7 @@ from app.ai.runtime.dashscope_chat import DashScopeChatProvider
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
 from app.ai.runtime.openai_responses import OpenAIResponsesChatProvider
+from app.ai.runtime.single_turn import SingleTurnRequest, canonical_messages_from_prompt
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.services.model_usage.types import UsageAttribution
 from tests.family_model_settings.test_provider_streaming import FIRST, TAIL, deferred, gated_server, local_transport
@@ -68,14 +69,20 @@ def test_provider_delivers_real_network_delta_before_tail_and_records_final_usag
 
         def invoke():
             if mode == "tools":
-                return provider.generate_with_tools(
-                    system="test",
-                    user="test",
-                    tools=lambda: [],
-                    tool_handler=lambda *_: {},
-                    message_handler=message,
-                    usage_attribution=ATTRIBUTION,
-                )
+                final_result = None
+                for event in provider.stream_turn(
+                    SingleTurnRequest(
+                        messages=canonical_messages_from_prompt("test", "test", supports_vision=False),
+                        tools=[],
+                        stream=True,
+                        usage_attribution=ATTRIBUTION,
+                    )
+                ):
+                    if event.kind == "text_delta" and event.text:
+                        message(event.text)
+                    elif event.kind == "turn_completed":
+                        final_result = event.result
+                return final_result
             for delta in provider.stream_generate(
                 system="test",
                 user="test",
@@ -95,7 +102,7 @@ def test_provider_delivers_real_network_delta_before_tail_and_records_final_usag
             finally:
                 release.set()
         if mode == "tools":
-            assert result.status == "completed"
+            assert result is not None and result.text == "A"
         assert len(recorded) == 1
         assert len(calls) == 1
 
@@ -117,14 +124,15 @@ def test_network_eof_never_replays_an_ambiguous_call(monkeypatch, protocol, part
         transport, _ = local_transport(monkeypatch, port)
         provider = provider_for(transport, protocol)
         release.set()
-        result = provider.generate_with_tools(
-            system="test",
-            user="test",
-            tools=lambda: [],
-            tool_handler=lambda *_: {},
-            usage_attribution=ATTRIBUTION,
-        )
-        assert result.status == "failed"
+        with pytest.raises(Exception):
+            provider.complete_turn(
+                SingleTurnRequest(
+                    messages=canonical_messages_from_prompt("test", "test", supports_vision=False),
+                    tools=[],
+                    stream=True,
+                    usage_attribution=ATTRIBUTION,
+                )
+            )
         assert len(calls) == 1
         assert recorded == []
 
@@ -148,16 +156,20 @@ def test_guarded_run_cancels_idle_network_stream(monkeypatch, protocol, proxy):
             lambda: guard_calls.append("dispatch-check"),
             cancel_check=check_cancel,
         )
+        def consume_guarded():
+            for event in guarded.stream_turn(
+                SingleTurnRequest(
+                    messages=canonical_messages_from_prompt("test", "test", supports_vision=False),
+                    tools=[],
+                    stream=True,
+                    usage_attribution=ATTRIBUTION,
+                )
+            ):
+                if event.kind == "text_delta" and event.text:
+                    consumed.set()
+
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(
-                guarded.generate_with_tools,
-                system="test",
-                user="test",
-                tools=lambda: [],
-                tool_handler=lambda *_: {},
-                message_handler=lambda _: consumed.set(),
-                usage_attribution=ATTRIBUTION,
-            )
+            future = pool.submit(consume_guarded)
             try:
                 assert consumed.wait(2)
                 checks_before_cancel = len(guard_calls)

@@ -22,7 +22,7 @@ from typing import Any
 from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.services.ai_contracts.errors import ApprovalRequired
-from app.ai.runtime.tool_loop import _IMAGE_PRESERVING_PREREAD_TOOLS
+from app.ai.harness.engine import _IMAGE_PRESERVING_PREREAD_TOOLS
 from app.ai.tools.argument_repair import repair_tool_arguments
 from app.ai.runtime.tooling import (
     build_model_tool_parameters,

@@ -8,7 +8,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
@@ -24,7 +24,7 @@ from app.core.enums import (
 )
 from app.core.enums import ActivityAction, MembershipStatus, UserRole
 from app.core.security import verify_password
-from app.core.utils import create_id, utcnow
+from app.core.utils import as_utc as _as_utc, create_id, utcnow
 from app.models.domain import Membership, UserCredential
 from app.models.family_model_settings import (
     FamilyModelOperationReceipt,
@@ -651,10 +651,6 @@ def rotate_profile_secret(
     )
     db.flush()
     return result
-
-
-def _as_utc(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def secret_can_be_destroyed(

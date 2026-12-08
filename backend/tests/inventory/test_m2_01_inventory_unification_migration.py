@@ -23,7 +23,6 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
-from app.ai.kitchen.context import load_agent_context
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.inventory import (
     inventory_read_available_items,
@@ -823,19 +822,6 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
             if row["source_type"] == "food"
         }
         assert ids["food_batch_id"] in food_row_ids
-
-        agent_ctx = load_agent_context(
-            db,
-            family_id=ids["family_id"],
-            subject={},
-            include_inventory=True,
-            include_meal_logs=False,
-        )
-        assert {item.id for item in agent_ctx.inventory_items} == {
-            ids["ing_batch_id"],
-            ids["food_batch_id"],
-            "inv-m2-01-food-expired",
-        }
 
         tool_ctx = ToolContext(
             db=db,

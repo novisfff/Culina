@@ -2031,3 +2031,60 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             )
             self.assertFalse(submit_out["submitted"])
             self.assertEqual(submit_out["reason"], "pending_steer")
+
+    def test_dry_run_meal_plan_duplicate_slot_emits_localized_warning(self) -> None:
+        from app.core.enums import MealType
+        from app.models.domain import Food
+        from app.services.ai_operations.staging_changeset import run_draft_dry_run
+
+        target_day = date.today() + timedelta(days=2)
+        with self.SessionLocal() as db:
+            food = db.scalar(select(Food).where(Food.family_id == self.family.id))
+            assert food is not None
+            existing = FoodPlanItem(
+                id="plan-dup-slot-1",
+                family_id=self.family.id,
+                plan_date=target_day,
+                meal_type=MealType.DINNER,
+                food_id=food.id,
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(existing)
+            db.flush()
+            existing.note = "updated"
+            db.flush()
+
+            report = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-dup-slot",
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-dup-1",
+                            "action": "create",
+                            "payload": {
+                                "date": target_day.isoformat(),
+                                "mealType": "dinner",
+                                "foodId": food.id,
+                                "title": food.name,
+                            },
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(report.status, "warning")
+            self.assertEqual(len(report.diagnostics), 1)
+            diag = report.diagnostics[0]
+            self.assertEqual(diag["code"], "duplicate_meal_plan_slot")
+            self.assertEqual(diag["severity"], "warning")
+            self.assertIn("晚餐", diag["message"])
+            self.assertEqual(diag["targetId"], existing.id)
+            self.assertEqual(diag["currentRowVersion"], 2)
+            self.assertEqual(diag["currentValue"]["row_version"], 2)

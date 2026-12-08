@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.runtime.family_transport import closing_provider_stream
 from app.ai.runtime.prompt_cache import prompt_cache_request_options
 from app.ai.runtime.single_turn import (
@@ -15,8 +16,8 @@ from app.ai.runtime.single_turn import (
     SingleTurnModelProvider,
     SingleTurnRequest,
     SingleTurnResult,
+    canonical_messages_from_prompt,
 )
-from app.ai.runtime.tool_loop import run_single_turn_tool_loop
 from app.ai.runtime.tooling import responses_tool_definition_to_model_tool
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.ai.runtime.types import (
@@ -34,6 +35,7 @@ from app.services.family_model_settings.types import (
     DispatchCredential,
     ResolvedCapabilityBinding,
 )
+from app.services.model_usage.errors import ModelUsageError
 from app.services.model_usage.simple_recorder import record_simple_usage
 from app.services.model_usage.types import UsageAttribution
 
@@ -120,15 +122,54 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         trace_request_options: dict[str, Any] | None = None,
         usage_attribution: UsageAttribution | None = None,
     ) -> ChatProviderResult:
-        return self.generate_with_tools(
-            system=system,
-            user=user,
-            tools=lambda: [],
-            tool_handler=lambda _name, _payload, _event_id=None: {},
-            trace_recorder=trace_recorder,
-            trace_request_options=trace_request_options,
-            max_rounds=1,
-            usage_attribution=usage_attribution,
+        messages = canonical_messages_from_prompt(system, user, supports_vision=self.supports_vision)
+        cache_options = self._responses_cache_request_options(system, user, [])
+        try:
+            result: SingleTurnResult = self.single_turn.complete_turn(
+                SingleTurnRequest(
+                    messages=messages,
+                    tools=[],
+                    temperature=0.0,
+                    stream=True,
+                    prompt_cache_options=cache_options,
+                    trace_recorder=trace_recorder,
+                    trace_mode="responses_generate",
+                    trace_round=1,
+                    trace_attempt=1,
+                    trace_request_options=dict(trace_request_options or {}),
+                    usage_attribution=usage_attribution,
+                )
+            )
+        except ModelUsageError as exc:
+            return ChatProviderResult(
+                text=None,
+                status="failed",
+                model=self.model_name,
+                error=exc.code,
+            )
+        except (AIExecutionCancelled, ExecutionLeaseLost):
+            raise
+        except Exception as exc:  # pragma: no cover - network/provider failure
+            logger.warning("AI responses provider generate failed model=%s error=%s", self.model_name, exc, exc_info=True)
+            return ChatProviderResult(
+                text=None,
+                status="failed",
+                model=self.model_name,
+                error=str(exc),
+            )
+        text = result.text.strip()
+        if text:
+            return ChatProviderResult(
+                text=text,
+                status="completed",
+                model=self.model_name,
+            )
+        logger.warning("AI responses provider returned empty response model=%s", self.model_name)
+        return ChatProviderResult(
+            text=None,
+            status="failed",
+            model=self.model_name,
+            error="empty model response",
         )
 
     def generate_with_tools(
@@ -145,26 +186,21 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         trace_request_options: dict[str, Any] | None = None,
         usage_attribution: UsageAttribution | None = None,
     ) -> ChatProviderResult:
-        events = run_single_turn_tool_loop(
-            self.single_turn,
-            system=system,
-            user=user,
-            tools=tools,
-            tool_handler=tool_handler,
-            message_handler=message_handler,
-            tool_preview_handler=tool_preview_handler,
-            max_rounds=max_rounds,
-            trace_recorder=trace_recorder,
-            trace_request_options=trace_request_options,
-            usage_attribution=usage_attribution,
-            temperature=0.0,
+        del (
+            system,
+            user,
+            tools,
+            tool_handler,
+            message_handler,
+            tool_preview_handler,
+            max_rounds,
+            trace_recorder,
+            trace_request_options,
+            usage_attribution,
         )
-        with closing_provider_stream(events):
-            while True:
-                try:
-                    next(events)
-                except StopIteration as completed:
-                    return completed.value
+        raise NotImplementedError(
+            "OpenAIResponsesChatProvider multi-turn tool calls must run via AgentLoopEngine or SingleTurnModelProvider"
+        )
 
     def stream_generate(
         self,
@@ -174,37 +210,39 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         trace_recorder: Any | None = None,
         usage_attribution: UsageAttribution | None = None,
     ) -> Iterator[str]:
+        messages = canonical_messages_from_prompt(system, user, supports_vision=self.supports_vision)
+        cache_options = self._responses_cache_request_options(system, user, [])
         emitted = False
-        events = run_single_turn_tool_loop(
-            self.single_turn,
-            system=system,
-            user=user,
-            tools=lambda: [],
-            tool_handler=lambda _name, _payload, _event_id=None: {},
-            trace_recorder=trace_recorder,
-            max_rounds=1,
-            usage_attribution=usage_attribution,
-            temperature=0.0,
+        final_result: SingleTurnResult | None = None
+        stream = self.single_turn.stream_turn(
+            SingleTurnRequest(
+                messages=messages,
+                tools=[],
+                temperature=0.0,
+                stream=True,
+                prompt_cache_options=cache_options,
+                trace_recorder=trace_recorder,
+                trace_mode="responses_stream_generate",
+                trace_round=1,
+                trace_attempt=1,
+                usage_attribution=usage_attribution,
+            )
         )
-        with closing_provider_stream(events):
-            while True:
-                try:
-                    delta = next(events)
-                except StopIteration as completed:
-                    result = completed.value
-                    break
-                emitted = True
-                try:
-                    yield delta
-                except ExecutionLeaseLost as lease_exc:
-                    throw_fn = getattr(events, "throw", None)
-                    if callable(throw_fn):
-                        try:
-                            throw_fn(lease_exc)
-                        except ExecutionLeaseLost:
-                            pass
-                    raise
-        if result.status == "failed":
-            raise RuntimeError(result.error or "provider_stream_failed")
-        if not emitted and result.text:
-            yield result.text
+        with closing_provider_stream(stream):
+            for event in stream:
+                if event.kind == "text_delta" and event.text:
+                    emitted = True
+                    try:
+                        yield event.text
+                    except ExecutionLeaseLost as lease_exc:
+                        throw_fn = getattr(stream, "throw", None)
+                        if callable(throw_fn):
+                            try:
+                                throw_fn(lease_exc)
+                            except ExecutionLeaseLost:
+                                pass
+                        raise
+                elif event.kind == "turn_completed" and event.result is not None:
+                    final_result = event.result
+        if not emitted and final_result is not None and final_result.text:
+            yield final_result.text
