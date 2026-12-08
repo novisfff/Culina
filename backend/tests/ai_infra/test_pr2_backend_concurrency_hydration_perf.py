@@ -557,7 +557,7 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
                 committed_payload=draft.payload,
                 execution_mode="manual_approval",
                 authorization_source="approval_request",
-                authorization_snapshot={"approval_request_id": approval.id},
+                authorization_snapshot={"approval_request_id": approval.id, "draft_version": 1},
                 approval_request_id=approval.id,
                 policy_key=None,
                 policy_version=None,
@@ -631,7 +631,9 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
             assert after_1305_approval is not None
             self.assertEqual(after_1305_approval.status, "pending")
 
-            # 4) Same 1213 -> 1305 savepoint chain inside revert_changeset must roll back and raise 409 revert_lock_conflict.
+            # 4) Same 1213 -> 1305 savepoint chain inside revert_changeset must execute SQL
+            # inside nested savepoints so do_rollback_to_savepoint ACTUALLY fires (raising 1305
+            # wrapping 1213), roll back cleanly, and raise 409 revert_lock_conflict.
             cs_rev = AIRunChangeset(
                 id="cs-pr2-rev-lock",
                 family_id=self.family.id,
@@ -690,9 +692,21 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
             db.add_all([cs_rev, draft_rev, op_rev])
             db.commit()
 
+            food_fav_adapter = AIRevertCoordinator.registry.require("food.favorite.v1")
+
+            def _adapter_sql_then_deadlock(revert_ctx):
+                # Touch the DB inside nested savepoints so SQLAlchemy materializes
+                # savepoints and triggers do_rollback_to_savepoint on unwind.
+                revert_ctx.db.execute(text("SELECT 1"))
+                raise deadlock_exc
+
             with (
-                patch.object(AIRevertCoordinator, "revert", side_effect=deadlock_exc),
-                patch.object(dialect, "do_rollback_to_savepoint", side_effect=_make_1305_on_savepoint_rollback),
+                patch.object(food_fav_adapter, "revert", side_effect=_adapter_sql_then_deadlock),
+                patch.object(
+                    dialect,
+                    "do_rollback_to_savepoint",
+                    side_effect=_make_1305_on_savepoint_rollback,
+                ) as mock_rev_sp_rollback,
             ):
                 with self.assertRaises(AIRevertError) as rev_ctx:
                     revert_changeset(
@@ -704,6 +718,10 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
                         client_request_id="req-cs-rev-1305",
                         now=utcnow(),
                     )
+            self.assertGreaterEqual(mock_rev_sp_rollback.call_count, 1)
+            self.assertIsInstance(rev_ctx.exception.__cause__, OperationalError)
+            self.assertIn("SAVEPOINT", str(rev_ctx.exception.__cause__))
+            self.assertTrue(is_database_lock_conflict(rev_ctx.exception.__cause__))
             self.assertEqual(rev_ctx.exception.code, "revert_lock_conflict")
             self.assertEqual(rev_ctx.exception.status_code, 409)
             self.assertFalse(rev_ctx.exception.permanent_block)
@@ -714,6 +732,206 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
             )
             assert refreshed_cs_rev is not None
             self.assertEqual(refreshed_cs_rev.status, "committed")
+
+    def test_single_draft_commit_1213_to_1305_forces_full_rollback_and_relock(self) -> None:
+        with self.SessionLocal() as db:
+            conv = self._create_conversation(db, conv_id="conv-pr2-single-1305")
+            run = self._create_run(db, run_id="run-pr2-single-1305", conv_id=conv.id, status="waiting_approval")
+            food = Food(
+                id="food-pr2-single-1305",
+                family_id=self.family.id,
+                name="麻婆豆腐",
+                type=FoodType.SELF_MADE.value,
+                category="家常菜",
+                favorite=False,
+                row_version=1,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(food)
+            db.flush()
+
+            draft_payload = {
+                "draftType": "food_profile",
+                "schemaVersion": "food_profile_operation.v1",
+                "action": "set_favorite",
+                "targetId": food.id,
+                "expectedRowVersion": 1,
+                "payload": {"favorite": True},
+            }
+            draft = AITaskDraft(
+                id="draft-pr2-single-1305",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                source_run_id=run.id,
+                draft_type="food_profile",
+                schema_version="food_profile_operation.v1",
+                status="pending_confirmation",
+                payload=draft_payload,
+                payload_hash=derive_draft_payload_hash(draft_payload),
+                idempotency_key="idem-pr2-single-1305",
+                version=1,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            approval = AIApprovalRequest(
+                id="apr-pr2-single-1305",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                draft_id=draft.id,
+                draft_version=1,
+                draft_schema_version="food_profile_operation.v1",
+                approval_type="food.set_favorite",
+                status="pending",
+                request_payload={"title": "确认收藏", "instruction": "确认收藏"},
+                field_schema=[],
+                initial_values={"draft": draft_payload},
+                submitted_values={},
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([draft, approval])
+            db.commit()
+
+            deadlock_exc = OperationalError("UPDATE foods ...", {}, _FakeMySQLDeadlockError(1213))
+
+            def _make_1305(_connection, name: str) -> None:
+                raise OperationalError(
+                    f"ROLLBACK TO SAVEPOINT {name}",
+                    {},
+                    _FakeMySQLDeadlockError(1305, f"SAVEPOINT {name} does not exist"),
+                )
+
+            # 1) manual_approval: MySQL 1213 -> 1305 leaves SQLAlchemy root transaction.is_active == True,
+            # while a concurrent session rejects the approval. Recovery MUST force db.rollback() +
+            # _relock_after_full_rollback() and fail with AIConflictError instead of overwriting the rejected draft.
+            def _deadlock_after_concurrent_reject(*_args, **_kwargs):
+                db.execute(text("SELECT 1"))
+                with self.SessionLocal() as other_db:
+                    other_apr = other_db.get(AIApprovalRequest, approval.id)
+                    other_draft = other_db.get(AITaskDraft, draft.id)
+                    assert other_apr is not None and other_draft is not None
+                    other_apr.status = "rejected"
+                    other_apr.decision = "rejected"
+                    other_draft.status = "rejected"
+                    other_db.commit()
+                raise deadlock_exc
+
+            manual_req = DraftCommitRequest(
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=run.id,
+                draft_id=draft.id,
+                draft_version=1,
+                committed_payload=draft_payload,
+                execution_mode="manual_approval",
+                authorization_source="approval_request",
+                authorization_snapshot={"approval_request_id": approval.id, "draft_version": 1},
+                approval_request_id=approval.id,
+                policy_key=None,
+                policy_version=None,
+                policy_reason_codes=(),
+                committed_at=utcnow(),
+            )
+            # Simulate approval_decisions.py marking approval approved in the uncommitted
+            # outer transaction before invoking commit_locked.
+            approval.status = "approved"
+            approval.decision = "approved"
+            approval.updated_by = self.user.id
+            db.flush()
+
+            dialect = db.get_bind().dialect
+            with (
+                patch.object(DraftCommitCoordinator, "_commit_inside_savepoint", side_effect=_deadlock_after_concurrent_reject),
+                patch.object(dialect, "do_rollback_to_savepoint", side_effect=_make_1305) as mock_manual_sp,
+            ):
+                with self.assertRaisesRegex(AIConflictError, "已处理"):
+                    DraftCommitCoordinator.commit_locked(
+                        db,
+                        request=manual_req,
+                        locked_run=run,
+                        locked_draft=draft,
+                    )
+            self.assertGreaterEqual(mock_manual_sp.call_count, 1)
+            refreshed_draft = db.scalar(
+                select(AITaskDraft).where(AITaskDraft.id == draft.id).execution_options(populate_existing=True)
+            )
+            assert refreshed_draft is not None
+            self.assertEqual(refreshed_draft.status, "rejected")
+
+            # 2) policy_auto: uncommitted draft created inside outer txn vanishes when MySQL 1213 rolls back.
+            # Recovery MUST force db.rollback(), persist durable run-level auto_execution block, and raise AIConflictError.
+            policy_run = self._create_run(db, run_id="run-pr2-policy-1305", conv_id=conv.id, status="running")
+            db.commit()
+
+            policy_draft = AITaskDraft(
+                id="draft-pr2-policy-uncommitted",
+                family_id=self.family.id,
+                conversation_id=conv.id,
+                source_run_id=policy_run.id,
+                draft_type="food_profile",
+                schema_version="food_profile_operation.v1",
+                status="pending_confirmation",
+                execution_route="policy_auto",
+                payload=draft_payload,
+                payload_hash=derive_draft_payload_hash(draft_payload),
+                idempotency_key="idem-pr2-policy-uncommitted",
+                version=1,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            policy_run.auto_execution_attempted = True
+            db.add(policy_draft)
+            db.flush()  # Intentionally uncommitted, matching routing.py:216!
+
+            policy_req = DraftCommitRequest(
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                conversation_id=conv.id,
+                run_id=policy_run.id,
+                draft_id=policy_draft.id,
+                draft_version=1,
+                committed_payload=draft_payload,
+                execution_mode="policy_auto",
+                authorization_source="catalog_default",
+                authorization_snapshot={"source": "catalog_default"},
+                approval_request_id=None,
+                policy_key="food.favorite.v1",
+                policy_version="1",
+                policy_reason_codes=(),
+                committed_at=utcnow(),
+            )
+
+            def _policy_sql_then_deadlock(*_args, **_kwargs):
+                db.execute(text("SELECT 1"))
+                raise deadlock_exc
+
+            with (
+                patch.object(DraftCommitCoordinator, "_commit_inside_savepoint", side_effect=_policy_sql_then_deadlock),
+                patch.object(dialect, "do_rollback_to_savepoint", side_effect=_make_1305) as mock_policy_sp,
+                patch(
+                    "app.services.ai_operations.commit_coordinator.persist_run_auto_execution_blocked_after_rollback",
+                    return_value=True,
+                ) as mock_persist_block,
+            ):
+                with self.assertRaises(AIConflictError):
+                    DraftCommitCoordinator.commit_locked(
+                        db,
+                        request=policy_req,
+                        locked_run=policy_run,
+                        locked_draft=policy_draft,
+                    )
+            self.assertGreaterEqual(mock_policy_sp.call_count, 1)
+            mock_persist_block.assert_called_once()
+            self.assertIsNone(
+                db.scalar(
+                    select(AITaskDraft)
+                    .where(AITaskDraft.id == policy_draft.id)
+                    .execution_options(populate_existing=True)
+                )
+            )
 
     def test_ingredient_dispose_unit_conversion_and_precision_validation(self) -> None:
         with self.SessionLocal() as db:
