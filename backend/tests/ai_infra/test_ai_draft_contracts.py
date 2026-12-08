@@ -1424,6 +1424,91 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             self.assertEqual(runtime_conflict["expectedRowVersion"], stale_z_rv)
             self.assertEqual(runtime_conflict["currentRowVersion"], int(ing_z.row_version))
 
+            # Non-syncable conflicts (transition_tracking_mode stale & ingredient_archived) MUST omit
+            # currentRowVersion / currentValue so frontend never offers broken in-place sync.
+            stale_transition_payload = {
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-stale-tr",
+                        "action": "transition_tracking_mode",
+                        "targetId": ing_z.id,
+                        "expectedRowVersion": stale_z_rv,
+                        "before": {"name": "测试食材Z", "quantity_tracking_mode": "track_quantity"},
+                        "payload": {
+                            "expected_ingredient_row_version": stale_z_rv,
+                            "target_mode": "not_track_quantity",
+                            "expected_state_row_version": None,
+                            "observed_batches": [],
+                            "presence_resolution": {
+                                "availability_level": "sufficient",
+                                "inventory_status": "fresh",
+                                "storage_location": "冷藏",
+                            },
+                        },
+                    }
+                ],
+            }
+            tr_dry_run = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-dry-run-ing",
+                draft_type="ingredient_profile",
+                payload=stale_transition_payload,
+                phase="approval",
+                locked=True,
+            )
+            self.assertEqual(tr_dry_run.status, "error")
+            self.assertEqual(tr_dry_run.diagnostics[0]["code"], "stale_row_version")
+            self.assertNotIn("currentRowVersion", tr_dry_run.diagnostics[0])
+            self.assertNotIn("currentValue", tr_dry_run.diagnostics[0])
+            self.assertNotIn("应用最新状态", tr_dry_run.diagnostics[0]["recoveryHint"])
+
+            tr_runtime_conflict = _build_runtime_conflict_entry(
+                db,
+                family_id=self.family.id,
+                draft=fake_draft,
+                payload=stale_transition_payload,
+                error_code="draft_commit_domain_conflict",
+                error_message="目标状态已变化，请刷新最新状态后重试",
+            )
+            self.assertNotIn("currentRowVersion", tr_runtime_conflict)
+            self.assertNotIn("currentValue", tr_runtime_conflict)
+            self.assertNotIn("应用最新状态", tr_runtime_conflict["recoveryHint"])
+
+            from app.core.utils import utcnow
+
+            ing_z.archived_at = utcnow()
+            db.commit()
+            archived_dry_run = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-dry-run-ing",
+                draft_type="ingredient_profile",
+                payload=stale_multi_payload,
+                phase="approval",
+                locked=True,
+            )
+            archived_diags = [d for d in archived_dry_run.diagnostics if d.get("code") == "ingredient_archived"]
+            self.assertEqual(len(archived_diags), 1)
+            self.assertNotIn("currentRowVersion", archived_diags[0])
+            self.assertNotIn("currentValue", archived_diags[0])
+            archived_runtime_conflict = _build_runtime_conflict_entry(
+                db,
+                family_id=self.family.id,
+                draft=fake_draft,
+                payload=stale_multi_payload,
+                error_code="ingredient_archived",
+                error_message="目标已归档",
+            )
+            self.assertEqual(archived_runtime_conflict["operationId"], "op-stale-z")
+            self.assertNotIn("currentRowVersion", archived_runtime_conflict)
+            self.assertNotIn("currentValue", archived_runtime_conflict)
+            self.assertNotIn("应用最新状态", archived_runtime_conflict["recoveryHint"])
+
         # 3. Result entity labels for transition_tracking_mode, .retry, and mixed [create, update].
         transition_entities = build_operation_result_entities(
             draft_type="ingredient_profile",

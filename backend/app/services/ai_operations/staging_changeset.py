@@ -248,13 +248,10 @@ def _dry_run_ingredient_profile(
                     recovery_hint="请先恢复该食材或取消勾选此项后再提交。",
                     target_id=target_id,
                     operation_id=op_id,
-                    current_row_version=int(ingredient_row.row_version),
-                    current_value=_ingredient_profile_current_value(
-                        db, family_id=family_id, ingredient_row=ingredient_row
-                    ),
                 )
             )
             continue
+        can_sync_in_place = action == "update"
         expected_rv, rv_error = _parse_optional_row_version(op)
         if rv_error is not None:
             diagnostics.append(
@@ -262,12 +259,20 @@ def _dry_run_ingredient_profile(
                     severity="error",
                     code="invalid_row_version",
                     message=rv_error,
-                    recovery_hint="请刷新最新状态或取消勾选此项。",
+                    recovery_hint=(
+                        "请刷新最新状态或取消勾选此项。"
+                        if can_sync_in_place
+                        else "切换数量记录方式需要基于最新库存批次重新生成草稿，请取消勾选此项后重新发起。"
+                    ),
                     target_id=target_id,
                     operation_id=op_id,
-                    current_row_version=int(ingredient_row.row_version),
-                    current_value=_ingredient_profile_current_value(
-                        db, family_id=family_id, ingredient_row=ingredient_row
+                    current_row_version=int(ingredient_row.row_version) if can_sync_in_place else None,
+                    current_value=(
+                        _ingredient_profile_current_value(
+                            db, family_id=family_id, ingredient_row=ingredient_row
+                        )
+                        if can_sync_in_place
+                        else None
                     ),
                 )
             )
@@ -278,13 +283,21 @@ def _dry_run_ingredient_profile(
                     severity="error",
                     code="stale_row_version",
                     message=f"食材「{ingredient_row.name}」已被其他成员更新，版本号已变化。",
-                    recovery_hint="可点击「应用最新状态」同步版本号，或取消勾选此项后重试。",
+                    recovery_hint=(
+                        "可点击「应用最新状态」同步版本号，或取消勾选此项后重试。"
+                        if can_sync_in_place
+                        else "切换数量记录方式需要基于最新库存批次重新生成草稿，请取消勾选此项后重新发起。"
+                    ),
                     target_id=target_id,
                     operation_id=op_id,
                     expected_row_version=expected_rv,
-                    current_row_version=int(ingredient_row.row_version),
-                    current_value=_ingredient_profile_current_value(
-                        db, family_id=family_id, ingredient_row=ingredient_row
+                    current_row_version=int(ingredient_row.row_version) if can_sync_in_place else None,
+                    current_value=(
+                        _ingredient_profile_current_value(
+                            db, family_id=family_id, ingredient_row=ingredient_row
+                        )
+                        if can_sync_in_place
+                        else None
                     ),
                 )
             )

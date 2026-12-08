@@ -1669,6 +1669,7 @@ def _build_runtime_conflict_entry(
             return raw_val
         return None
 
+    matched_action = str(payload.get("action") or "").strip()
     preloaded_current_value: dict[str, Any] | None = None
     has_preloaded_current = False
     if isinstance(operations, list):
@@ -1725,6 +1726,7 @@ def _build_runtime_conflict_entry(
                 preloaded_current_value = fallback_current
                 has_preloaded_current = has_fallback_current
         if matched_spec is not None:
+            matched_action = str(matched_spec.get("action") or "").strip()
             raw_op_id = str(matched_spec.get("operationId") or "").strip()
             if raw_op_id:
                 operation_id = raw_op_id
@@ -1751,13 +1753,25 @@ def _build_runtime_conflict_entry(
             if target_id
             else None
         )
+    current_payload = current_value.get("payload") if isinstance(current_value, dict) else None
+    is_archived_target = isinstance(current_payload, dict) and current_payload.get("archived_at") is not None
+    is_non_syncable_transition = (
+        draft.draft_type == "ingredient_profile" and matched_action == "transition_tracking_mode"
+    )
+    can_sync_in_place = not is_archived_target and not is_non_syncable_transition
+    if is_archived_target:
+        recovery_hint = "该目标已归档，请先恢复后再编辑，或取消勾选此项后再提交。"
+    elif is_non_syncable_transition:
+        recovery_hint = "切换数量记录方式需要基于最新库存批次重新生成草稿，请取消勾选此项后重新发起。"
+    else:
+        recovery_hint = "请取消勾选冲突项，或应用最新状态后再确认提交。"
     entry: dict[str, Any] = {
         "draftId": draft.id,
         "draftType": draft.draft_type,
         "seq": int(draft.changeset_seq or 0),
         "code": str(error_code or "draft_commit_domain_conflict"),
         "message": str(error_message or "目标状态已变化，整包事务已回滚"),
-        "recoveryHint": "请取消勾选冲突项，或应用最新状态后再确认提交。",
+        "recoveryHint": recovery_hint,
     }
     if operation_id:
         entry["operationId"] = operation_id
@@ -1765,7 +1779,7 @@ def _build_runtime_conflict_entry(
         entry["targetId"] = target_id
     if expected_rv is not None:
         entry["expectedRowVersion"] = expected_rv
-    if current_value is not None:
+    if current_value is not None and can_sync_in_place:
         encoded_current = jsonable_encoder(current_value)
         entry["currentValue"] = encoded_current
         raw_curr_rv = encoded_current.get("row_version") if isinstance(encoded_current, dict) else None
