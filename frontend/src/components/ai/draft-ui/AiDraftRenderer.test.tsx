@@ -64,10 +64,10 @@ describe('AiDraftRenderer', () => {
     const supportedDrafts = [
       { draftType: 'recipe', structuredDraft: { draftType: 'recipe', action: 'create', payload: { title: '番茄炒蛋' } } },
       { draftType: 'recipe_cook', structuredDraft: { draftType: 'recipe_cook', title: '番茄炒蛋', date: '2026-06-10', mealType: 'dinner', servings: 2, previewItems: [], shortages: [] } },
-      { draftType: 'meal_plan', structuredDraft: { draftType: 'meal_plan', operations: [] } },
-      { draftType: 'shopping_list', structuredDraft: { draftType: 'shopping_list', items: [{ title: '鸡蛋', quantity: 1, unit: '盒' }] } },
+      { draftType: 'meal_plan', structuredDraft: { draftType: 'meal_plan', schemaVersion: 'meal_plan_operation.v1', operations: [{ operationId: 'op-plan-1', action: 'create', payload: { date: '2026-06-10', mealType: 'dinner', title: '番茄炒蛋', foodId: 'food-1' } }] } },
+      { draftType: 'shopping_list', structuredDraft: { draftType: 'shopping_list', schemaVersion: 'shopping_list_operation.v1', operations: [{ operationId: 'op-shop-1', action: 'create', payload: { title: '鸡蛋', quantity: 1, unit: '盒' } }] } },
       { draftType: 'inventory_intake', structuredDraft: { draftType: 'inventory_intake', intakeDate: '2026-06-10', items: [] } },
-      { draftType: 'meal_log', structuredDraft: { draftType: 'meal_log', date: '2026-06-10', mealType: 'dinner', foods: [] } },
+      { draftType: 'meal_log', structuredDraft: { draftType: 'meal_log', schemaVersion: 'meal_log_operation.v1', action: 'create', payload: { date: '2026-06-10', mealType: 'dinner', foods: [{ foodId: 'food-1', name: '番茄炒蛋', servings: 1 }] } } },
       { draftType: 'food_profile', structuredDraft: { draftType: 'food_profile', name: '蓝莓酸奶', type: 'readyMade', category: '饮品' } },
       { draftType: 'ingredient_profile', structuredDraft: { draftType: 'ingredient_profile', action: 'create', payload: { name: '鸡蛋', default_unit: '盒', default_storage: '冷藏', default_expiry_mode: 'none', unit_conversions: [] } } },
       { draftType: 'inventory_operation', structuredDraft: { draftType: 'inventory_operation', operations: [{ action: 'consume', ingredientName: '番茄', quantity: 1, unit: '个' }] } },

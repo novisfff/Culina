@@ -594,6 +594,30 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
         cloned["draftType"] = draft_type
     if not str(cloned.get("schemaVersion") or "").strip():
         cloned["schemaVersion"] = _default_deferred_schema_version(draft_type, cloned)
+    if draft_type in {"meal_plan", "shopping_list"} and isinstance(cloned.get("operations"), list):
+        existing_op_ids: set[str] = set()
+        for op in cloned["operations"]:
+            if not isinstance(op, dict):
+                continue
+            if "operation_id" in op:
+                if not str(op.get("operationId") or "").strip():
+                    op["operationId"] = op["operation_id"]
+                op.pop("operation_id", None)
+            raw_op_id = str(op.get("operationId") or "").strip()
+            if raw_op_id:
+                op["operationId"] = raw_op_id
+                existing_op_ids.add(raw_op_id)
+        next_op_seq = 1
+        for op in cloned["operations"]:
+            if not isinstance(op, dict):
+                continue
+            if not str(op.get("operationId") or "").strip():
+                while f"op-{next_op_seq}" in existing_op_ids:
+                    next_op_seq += 1
+                generated_id = f"op-{next_op_seq}"
+                op["operationId"] = generated_id
+                existing_op_ids.add(generated_id)
+                next_op_seq += 1
     if draft_type == "meal_plan":
         def _norm_mp_entry(entry: Any) -> None:
             if not isinstance(entry, dict):

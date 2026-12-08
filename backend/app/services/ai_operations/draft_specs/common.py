@@ -156,6 +156,37 @@ def _version_identity(value: Any) -> tuple[type, Any]:
     return (type(value), repr(value))
 
 
+def is_pure_create_operation_list(operations: list[Any]) -> bool:
+    return bool(operations) and all(
+        isinstance(op, dict) and op.get("action") == "create"
+        for op in operations
+    )
+
+
+def validate_pure_create_operations(submitted_operations: list[Any]) -> None:
+    seen_op_ids: set[str] = set()
+    for op in submitted_operations:
+        if not isinstance(op, dict):
+            raise ValueError("操作草稿项格式不正确")
+        if (
+            "target_id" in op
+            or "operation_id" in op
+            or op.get("action") != "create"
+            or bool(op.get("targetId"))
+            or op.get("expectedRowVersion") is not None
+            or op.get("expected_row_version") is not None
+            or op.get("before") is not None
+        ):
+            raise ValueError("确认阶段不能修改操作标识、类型、目标或版本基线")
+        raw_op_id = op.get("operationId")
+        if raw_op_id is not None:
+            if not isinstance(raw_op_id, str) or not raw_op_id.strip():
+                raise ValueError("操作草稿项格式不正确")
+            if raw_op_id in seen_op_ids:
+                raise ValueError("确认阶段不能包含重复的操作标识")
+            seen_op_ids.add(raw_op_id)
+
+
 def _validate_operation_list_value(
     original: Any,
     submitted: Any,
@@ -178,33 +209,8 @@ def _validate_operation_list_value(
 
     orig_ops = original["operations"]
     sub_ops = submitted["operations"]
-    is_pure_create = (
-        allow_pure_create_edits
-        and bool(orig_ops)
-        and all(isinstance(op, dict) and op.get("action") == "create" for op in orig_ops)
-    )
-    if is_pure_create:
-        seen_op_ids: set[str] = set()
-        for op in sub_ops:
-            if not isinstance(op, dict):
-                raise ValueError("操作草稿项格式不正确")
-            if (
-                "target_id" in op
-                or "operation_id" in op
-                or op.get("action") != "create"
-                or bool(op.get("targetId"))
-                or op.get("expectedRowVersion") is not None
-                or op.get("expected_row_version") is not None
-                or op.get("before") is not None
-            ):
-                raise ValueError("确认阶段不能修改操作标识、类型、目标或版本基线")
-            raw_op_id = op.get("operationId")
-            if raw_op_id is not None:
-                if not isinstance(raw_op_id, str) or not raw_op_id.strip():
-                    raise ValueError("操作草稿项格式不正确")
-                if raw_op_id in seen_op_ids:
-                    raise ValueError("确认阶段不能包含重复的操作标识")
-                seen_op_ids.add(raw_op_id)
+    if allow_pure_create_edits and is_pure_create_operation_list(orig_ops):
+        validate_pure_create_operations(sub_ops)
         return
 
     def operation_key(operation: Any) -> tuple[str, str, str, tuple[type, Any], tuple[type, Any]]:

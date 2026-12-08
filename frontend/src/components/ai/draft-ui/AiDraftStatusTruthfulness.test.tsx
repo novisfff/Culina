@@ -48,7 +48,15 @@ const sampleChangesetBundle: AiChangesetBundle = {
       selected: true,
       previewSummary: '周一晚餐：番茄炒蛋',
       dryRunStatus: 'ok',
-      payload: { items: [{ date: '2026-12-07', mealType: 'dinner', title: '番茄炒蛋', foodId: 'food-1' }] },
+      payload: {
+        draftType: 'meal_plan',
+        schemaVersion: 'meal_plan_operation.v1',
+        operations: [{
+          operationId: 'op-cs-plan-1',
+          action: 'create',
+          payload: { date: '2026-12-07', mealType: 'dinner', title: '番茄炒蛋', foodId: 'food-1' },
+        }],
+      },
     },
     {
       draftId: 'draft-2',
@@ -58,7 +66,15 @@ const sampleChangesetBundle: AiChangesetBundle = {
       selected: false,
       previewSummary: '采购番茄 4 个',
       dryRunStatus: 'ok',
-      payload: { items: [{ title: '番茄', quantity: 4, unit: '个' }] },
+      payload: {
+        draftType: 'shopping_list',
+        schemaVersion: 'shopping_list_operation.v1',
+        operations: [{
+          operationId: 'op-cs-shop-1',
+          action: 'create',
+          payload: { title: '番茄', quantity: 4, unit: '个' },
+        }],
+      },
     },
   ],
 };
@@ -111,14 +127,26 @@ const DRAFT_CASES: DraftCase[] = [
     name: 'meal_plan',
     draftType: 'meal_plan',
     structuredDraft: {
-      items: [{ date: '2026-12-03', mealType: 'dinner', title: '番茄炒蛋', foodId: 'food-1' }],
+      draftType: 'meal_plan',
+      schemaVersion: 'meal_plan_operation.v1',
+      operations: [{
+        operationId: 'op-plan-1',
+        action: 'create',
+        payload: { date: '2026-12-03', mealType: 'dinner', title: '番茄炒蛋', foodId: 'food-1' },
+      }],
     },
   },
   {
     name: 'shopping_list',
     draftType: 'shopping_list',
     structuredDraft: {
-      items: [{ title: '番茄', quantity: 4, unit: '个' }],
+      draftType: 'shopping_list',
+      schemaVersion: 'shopping_list_operation.v1',
+      operations: [{
+        operationId: 'op-shop-1',
+        action: 'create',
+        payload: { title: '番茄', quantity: 4, unit: '个' },
+      }],
     },
   },
   {
@@ -158,9 +186,14 @@ const DRAFT_CASES: DraftCase[] = [
     name: 'meal_log',
     draftType: 'meal_log',
     structuredDraft: {
-      date: '2026-12-03',
-      mealType: 'dinner',
-      foods: [{ foodId: 'food-1', name: '番茄炒蛋', servings: 1 }],
+      draftType: 'meal_log',
+      schemaVersion: 'meal_log_operation.v1',
+      action: 'create',
+      payload: {
+        date: '2026-12-03',
+        mealType: 'dinner',
+        foods: [{ foodId: 'food-1', name: '番茄炒蛋', servings: 1 }],
+      },
     },
   },
   {

@@ -86,6 +86,8 @@ from app.services.ai_operations.recovery import (
     load_operation_current_value,
 )
 from app.services.ai_operations.draft_specs.common import (
+    is_pure_create_operation_list,
+    validate_pure_create_operations,
     validate_shopping_list_set_done_no_flip,
 )
 from app.services.ai_operations.registry import draft_operation_registry
@@ -259,6 +261,10 @@ def _validate_changeset_item_approval_value(
 
         orig_ops = original["operations"]
         sub_ops = submitted["operations"]
+        if draft_type in {"shopping_list", "meal_plan"} and is_pure_create_operation_list(orig_ops):
+            validate_pure_create_operations(sub_ops)
+            return
+
         allowed = Counter(op_identity(op) for op in orig_ops)
         requested = Counter(op_identity(op) for op in sub_ops)
         if any(not op_id or not action for op_id, action, _ in requested):

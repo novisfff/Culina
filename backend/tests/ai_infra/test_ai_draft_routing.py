@@ -969,17 +969,21 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": tomato.name,
-                            "ingredient_id": tomato.id,
-                            "food_id": None,
-                            "quantity": 2,
-                            "unit": "个",
-                            "quantity_mode": "track_quantity",
-                            "display_label": None,
-                            "reason": "",
+                            "operationId": "op-conj-1",
+                            "action": "create",
+                            "payload": {
+                                "title": tomato.name,
+                                "ingredient_id": tomato.id,
+                                "food_id": None,
+                                "quantity": 2,
+                                "unit": "个",
+                                "quantity_mode": "track_quantity",
+                                "display_label": None,
+                                "reason": "",
+                            },
                         }
                     ],
                     "sourceDraftId": None,
@@ -988,13 +992,13 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                     "intentClarity": "explicit_complete",
                     "sourceQuotes": [
                         {
-                            "fields": ["action", "items[0].quantity", "items[0].unit"],
+                            "fields": ["action", "operations[0].payload.quantity", "operations[0].payload.unit"],
                             "text": "买番茄和 2 个苹果",
                         }
                     ],
                     "resolutionSources": [
                         {
-                            "fields": ["items[0].ingredient_id"],
+                            "fields": ["operations[0].payload.ingredient_id"],
                             "kind": "tool_result",
                             "referenceId": "call-resolve-tomato",
                             "entityId": tomato.id,
@@ -1004,7 +1008,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
                     "ambiguityCodes": [],
                     "defaultedFields": [],
                 },
-                schema_version="shopping_list.v1",
+                schema_version="shopping_list_operation.v1",
                 tool_name="shopping.create_draft",
                 skill_approval_policy="draft_then_policy",
                 current_message="买番茄和 2 个苹果",
@@ -1023,6 +1027,9 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
         outcome = self._route(request)
         self.assertEqual(outcome.status, "waiting_approval")
         with self.SessionLocal() as db:
+            draft = db.get(AITaskDraft, outcome.draft_id)
+            assert draft is not None
+            self.assertNotIn("action_not_allowed", draft.policy_reason_codes)
             self.assertEqual(
                 db.scalar(
                     select(func.count(ShoppingListItem.id)).where(

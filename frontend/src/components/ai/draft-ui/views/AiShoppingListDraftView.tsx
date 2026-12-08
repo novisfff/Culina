@@ -318,9 +318,9 @@ export function AiShoppingListDraftView(props: {
             className="ghost-button"
             type="button"
             onClick={() => patchItem({
-              ingredientId: '',
+              ingredientId: null,
               ingredient_id: null,
-              foodId: '',
+              foodId: null,
               food_id: null,
             })}
           >
@@ -397,7 +397,7 @@ export function AiShoppingListDraftView(props: {
               patchItem({
                 ingredientId: option.id,
                 ingredient_id: option.id,
-                foodId: '',
+                foodId: null,
                 food_id: null,
                 title: option.label,
                 unit: option.unit || record.unit,
