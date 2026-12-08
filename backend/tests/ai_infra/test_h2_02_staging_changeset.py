@@ -2088,3 +2088,187 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             self.assertEqual(diag["targetId"], existing.id)
             self.assertEqual(diag["currentRowVersion"], 2)
             self.assertEqual(diag["currentValue"]["row_version"], 2)
+
+    def test_dry_run_batch_preloads_without_n_plus_one_queries(self) -> None:
+        from sqlalchemy import event
+        from app.models.domain import Food, Ingredient
+        from app.services.ai_operations.changeset_dry_run import (
+            _dry_run_meal_plan,
+            _dry_run_shopping_list,
+        )
+
+        with self.SessionLocal() as db:
+            food = db.scalar(select(Food).where(Food.family_id == self.family.id))
+            ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id))
+            assert food is not None and ingredient is not None
+
+            base_day = date.today() + timedelta(days=3)
+            meal_ops = [
+                {
+                    "operationId": f"op-mp-{i}",
+                    "action": "create",
+                    "payload": {
+                        "date": (base_day + timedelta(days=i)).isoformat(),
+                        "mealType": "dinner",
+                        "foodId": food.id,
+                        "title": food.name,
+                    },
+                }
+                for i in range(12)
+            ]
+            shop_ops = [
+                {
+                    "operationId": f"op-shop-{i}",
+                    "action": "create",
+                    "payload": {
+                        "ingredientId": ingredient.id,
+                        "title": ingredient.name,
+                        "quantity": 1 + i,
+                        "unit": "个",
+                    },
+                }
+                for i in range(12)
+            ]
+
+            bind = db.get_bind()
+            queries: list[str] = []
+
+            def _count_sql(_conn, _cursor, statement, *_args):
+                if statement.lstrip().upper().startswith("SELECT"):
+                    queries.append(statement)
+
+            event.listen(bind, "before_cursor_execute", _count_sql)
+            try:
+                mp_diags = _dry_run_meal_plan(
+                    db,
+                    family_id=self.family.id,
+                    payload={"operations": meal_ops},
+                    locked=False,
+                )
+                mp_query_count = len(queries)
+                queries.clear()
+                shop_diags = _dry_run_shopping_list(
+                    db,
+                    family_id=self.family.id,
+                    payload={"operations": shop_ops},
+                    locked=False,
+                )
+                shop_query_count = len(queries)
+            finally:
+                event.remove(bind, "before_cursor_execute", _count_sql)
+
+            self.assertEqual(mp_diags, [])
+            self.assertEqual(shop_diags, [])
+            # 12 operations must stay O(1) batched (<= 3 SELECTs each), never 24+ N+1 queries
+            self.assertLessEqual(mp_query_count, 3)
+            self.assertLessEqual(shop_query_count, 3)
+
+    def test_locked_dry_run_uses_primary_index_without_cross_index_or_for_update(self) -> None:
+        import typing
+        from sqlalchemy.dialects import mysql
+        from app.models.domain import Food, Ingredient
+        from app.services.ai_operations.changeset_dry_run import (
+            _dry_run_meal_plan,
+            _dry_run_shopping_list,
+        )
+        from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator
+
+        # Verify commit_coordinator type hints resolve cleanly (e.g. `now: datetime`).
+        hints = typing.get_type_hints(DraftCommitCoordinator.retry_pending_locked)
+        self.assertIn("now", hints)
+
+        with self.SessionLocal() as db:
+            food = db.scalar(select(Food).where(Food.family_id == self.family.id))
+            ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id))
+            assert food is not None and ingredient is not None
+            shop_row = ShoppingListItem(
+                id="shop-lock-check-1",
+                family_id=self.family.id,
+                ingredient_id=ingredient.id,
+                title=ingredient.name,
+                quantity=2,
+                unit="个",
+                done=False,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(shop_row)
+            db.flush()
+
+            compiled_for_update: list[str] = []
+            mysql_dialect = mysql.dialect()
+            orig_scalars = db.scalars
+
+            def _capture_scalars(stmt, *args, **kwargs):
+                sql = str(stmt.compile(dialect=mysql_dialect))
+                if "FOR UPDATE" in sql.upper():
+                    compiled_for_update.append(sql)
+                return orig_scalars(stmt, *args, **kwargs)
+
+            with patch.object(db, "scalars", side_effect=_capture_scalars):
+                _dry_run_shopping_list(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "operations": [
+                            {
+                                "operationId": "op-s-1",
+                                "action": "update",
+                                "targetId": shop_row.id,
+                                "expectedRowVersion": int(shop_row.row_version),
+                                "payload": {"title": ingredient.name, "quantity": 3, "unit": "个"},
+                            },
+                            {
+                                "operationId": "op-s-2",
+                                "action": "create",
+                                "payload": {
+                                    "ingredientId": ingredient.id,
+                                    "title": ingredient.name,
+                                    "quantity": 1,
+                                    "unit": "个",
+                                },
+                            },
+                            {
+                                "operationId": "op-s-3",
+                                "action": "create",
+                                "payload": {
+                                    "foodId": food.id,
+                                    "title": food.name,
+                                    "quantity": 1,
+                                    "unit": "份",
+                                },
+                            },
+                        ]
+                    },
+                    locked=True,
+                )
+                _dry_run_meal_plan(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "operations": [
+                            {
+                                "operationId": "op-m-1",
+                                "action": "create",
+                                "payload": {
+                                    "date": (date.today() + timedelta(days=4)).isoformat(),
+                                    "mealType": "dinner",
+                                    "foodId": food.id,
+                                    "title": food.name,
+                                },
+                            },
+                            {
+                                "operationId": "op-m-2",
+                                "action": "delete",
+                                "targetId": "missing-plan-id",
+                            },
+                        ]
+                    },
+                    locked=True,
+                )
+
+            self.assertGreaterEqual(len(compiled_for_update), 4)
+            for sql in compiled_for_update:
+                upper = sql.upper()
+                self.assertIn("FORCE INDEX (PRIMARY)", upper, sql)
+                self.assertNotIn(" OR ", upper, sql)
