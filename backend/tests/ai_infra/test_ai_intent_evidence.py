@@ -1891,14 +1891,18 @@ def test_successful_artifact_read_copies_only_allowlisted_canonical_facts() -> N
                 "version": 4,
                 "payload": {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "ingredient_id": "ingredient-tomato",
-                            "quantity": 2,
-                            "unit": "个",
-                            "title": "番茄",
-                            "untrustedDocument": {"quantity": 999},
+                            "operationId": "op-0",
+                            "action": "create",
+                            "payload": {
+                                "ingredient_id": "ingredient-tomato",
+                                "quantity": 2,
+                                "unit": "个",
+                                "title": "番茄",
+                                "untrustedDocument": {"quantity": 999},
+                            },
                         }
                     ],
                     "arbitrarySecret": "must-not-copy",
@@ -1914,10 +1918,10 @@ def test_successful_artifact_read_copies_only_allowlisted_canonical_facts() -> N
         "quantity": 2,
         "unit": "个",
         "text": "番茄",
-        "items[0].quantity": 2,
-        "items[0].unit": "个",
-        "items[0].title": "番茄",
-        "items[0].ingredient_id": "ingredient-tomato",
+        "operations[0].payload.quantity": 2,
+        "operations[0].payload.unit": "个",
+        "operations[0].payload.title": "番茄",
+        "operations[0].payload.ingredient_id": "ingredient-tomato",
     }
     assert sources["call-artifact-1"].entity_values == source.entity_values
 
@@ -1934,10 +1938,10 @@ def test_artifact_facts_keep_concrete_array_paths_for_repeated_entities() -> Non
                 "version": 2,
                 "payload": {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
-                        {"ingredient_id": "ingredient-tomato", "quantity": 1, "unit": "个"},
-                        {"ingredient_id": "ingredient-tomato", "quantity": 2, "unit": "个"},
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-0", "action": "create", "payload": {"ingredient_id": "ingredient-tomato", "quantity": 1, "unit": "个"}},
+                        {"operationId": "op-1", "action": "create", "payload": {"ingredient_id": "ingredient-tomato", "quantity": 2, "unit": "个"}},
                     ],
                 },
             }
@@ -1947,7 +1951,7 @@ def test_artifact_facts_keep_concrete_array_paths_for_repeated_entities() -> Non
         clarity="explicit_context_resolved",
         sources=[
             {
-                "fields": ["items[0].quantity", "items[1].quantity"],
+                "fields": ["operations[0].payload.quantity", "operations[1].payload.quantity"],
                 "kind": "conversation_artifact",
                 "referenceId": "ai-draft-repeat",
                 "entityId": "ingredient-tomato",
@@ -1961,14 +1965,14 @@ def test_artifact_facts_keep_concrete_array_paths_for_repeated_entities() -> Non
         current_message="按之前的两项加入",
         family_id="family-ai",
         requirements=(
-            CriticalEvidenceRequirement("items[0].quantity", 1, "quantity"),
-            CriticalEvidenceRequirement("items[1].quantity", 2, "quantity"),
+            CriticalEvidenceRequirement("operations[0].payload.quantity", 1, "quantity"),
+            CriticalEvidenceRequirement("operations[1].payload.quantity", 2, "quantity"),
         ),
         trusted_sources=sources,
     )
 
     assert validation.reason_codes == ()
-    assert validation.verified_fields == frozenset({"items[0].quantity", "items[1].quantity"})
+    assert validation.verified_fields == frozenset({"operations[0].payload.quantity", "operations[1].payload.quantity"})
 
 
 def test_artifact_generic_fact_cannot_prove_a_different_concrete_array_path() -> None:

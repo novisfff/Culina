@@ -176,11 +176,14 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             suffix="meal-log",
             draft_payload={
                 "draftType": "meal_log",
-                "schemaVersion": "meal_log.v1",
-                "date": date.today().isoformat(),
-                "mealType": "dinner",
-                "foods": [{"foodId": "food-tomato", "name": "任意", "servings": 1, "note": ""}],
-                "notes": "",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": date.today().isoformat(),
+                    "mealType": "dinner",
+                    "foods": [{"foodId": "food-tomato", "name": "任意", "servings": 1, "note": ""}],
+                    "notes": "",
+                },
             },
         )
 
@@ -191,13 +194,17 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             suffix="meal-plan",
             draft_payload={
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
-                "items": [
+                "schemaVersion": "meal_plan_operation.v1",
+                "operations": [
                     {
-                        "date": date.today().isoformat(),
-                        "mealType": "dinner",
-                        "title": "任意",
-                        "foodId": "food-tomato",
+                        "operationId": "op-contract-plan-1",
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": "dinner",
+                            "title": "任意",
+                            "foodId": "food-tomato",
+                        },
                     }
                 ],
             },
@@ -210,13 +217,17 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             suffix="shopping",
             draft_payload={
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
-                "items": [
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [
                     {
-                        "title": "任意",
-                        "ingredient_id": "ingredient-tomato",
-                        "quantity": 1,
-                        "unit": "个",
+                        "operationId": "op-contract-shop-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "任意",
+                            "ingredient_id": "ingredient-tomato",
+                            "quantity": 1,
+                            "unit": "个",
+                        },
                     }
                 ],
             },
@@ -705,6 +716,178 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
             self.assertEqual(retry["business_entity"]["cook_log_id"], cook_log.id)
             self.assertEqual(db.scalar(select(func.count()).select_from(RecipeCookLog)), 1)
             self.assertEqual(db.scalar(select(func.count()).select_from(MealLog)), 1)
+
+    def test_pr5a_planning_domains_reject_legacy_v1_and_preserve_pure_create_approval_edits(self) -> None:
+        from app.services.ai_contracts.draft_validation import (
+            normalize_meal_log_draft,
+            normalize_meal_plan_draft,
+            normalize_shopping_list_draft,
+        )
+        from app.services.ai_operations.registry import draft_operation_registry
+
+        with self.SessionLocal() as db:
+            # 1. Legacy v1 schemas & flat/items shapes are strictly rejected across all 3 domains.
+            with self.assertRaisesRegex(ValueError, "shopping_list_operation.v1"):
+                normalize_shopping_list_draft(
+                    db,
+                    family_id=self.family.id,
+                    conversation_id="conv-pr5a-legacy",
+                    payload={
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list.v1",
+                        "items": [{"title": "番茄", "ingredient_id": "ingredient-tomato", "quantity": 1, "unit": "个"}],
+                    },
+                )
+            with self.assertRaisesRegex(ValueError, "meal_plan_operation.v1"):
+                normalize_meal_plan_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "meal_plan",
+                        "schemaVersion": "meal_plan.v1",
+                        "items": [
+                            {"date": date.today().isoformat(), "mealType": "dinner", "title": "番茄小炒", "foodId": "food-tomato"}
+                        ],
+                    },
+                )
+            with self.assertRaisesRegex(ValueError, "meal_log_operation.v1"):
+                normalize_meal_log_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log.v1",
+                        "date": date.today().isoformat(),
+                        "mealType": "dinner",
+                        "foods": [{"foodId": "food-tomato", "servings": 1}],
+                    },
+                )
+
+        # 2. Pure-create shopping_list & meal_plan approvals allow adding/removing create operations.
+        pure_shop_orig = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {"operationId": "op-1", "action": "create", "payload": {"title": "番茄", "quantity": 1, "unit": "个"}}
+            ],
+        }
+        pure_shop_added = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {"operationId": "op-1", "action": "create", "payload": {"title": "番茄", "quantity": 1, "unit": "个"}},
+                {"action": "create", "payload": {"title": "鸡蛋", "quantity": 6, "unit": "个"}},
+            ],
+        }
+        draft_operation_registry.validate_approval_value("shopping_list", pure_shop_orig, pure_shop_added)
+
+        # Pure-create cannot inject a mutation action or targetId during approval.
+        with self.assertRaisesRegex(ValueError, "确认阶段不能修改"):
+            draft_operation_registry.validate_approval_value(
+                "shopping_list",
+                pure_shop_orig,
+                {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-1", "action": "delete", "targetId": "shop-1", "payload": {}}
+                    ],
+                },
+            )
+        with self.assertRaisesRegex(ValueError, "确认阶段不能修改"):
+            draft_operation_registry.validate_approval_value(
+                "shopping_list",
+                pure_shop_orig,
+                {
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"action": "create", "targetId": "shop-1", "payload": {"title": "番茄", "quantity": 1, "unit": "个"}}
+                    ],
+                },
+            )
+
+        pure_plan_orig = {
+            "draftType": "meal_plan",
+            "schemaVersion": "meal_plan_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-plan-1",
+                    "action": "create",
+                    "payload": {"date": date.today().isoformat(), "mealType": "dinner", "foodId": "food-tomato"},
+                }
+            ],
+        }
+        pure_plan_added = {
+            "draftType": "meal_plan",
+            "schemaVersion": "meal_plan_operation.v1",
+            "operations": [
+                *pure_plan_orig["operations"],
+                {
+                    "action": "create",
+                    "payload": {"date": date.today().isoformat(), "mealType": "lunch", "foodId": "food-tomato"},
+                },
+            ],
+        }
+        draft_operation_registry.validate_approval_value("meal_plan", pure_plan_orig, pure_plan_added)
+
+        # Mutation drafts strictly forbid adding/removing operations or altering targetId/version.
+        mut_plan_orig = {
+            "draftType": "meal_plan",
+            "schemaVersion": "meal_plan_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-upd-1",
+                    "action": "update",
+                    "targetId": "plan-1",
+                    "expectedRowVersion": 1,
+                    "payload": {"date": date.today().isoformat(), "mealType": "dinner", "foodId": "food-tomato"},
+                }
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "操作草稿项格式不正确"):
+            draft_operation_registry.validate_approval_value(
+                "meal_plan",
+                mut_plan_orig,
+                {
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        *mut_plan_orig["operations"],
+                        {
+                            "action": "create",
+                            "payload": {"date": date.today().isoformat(), "mealType": "lunch", "foodId": "food-tomato"},
+                        },
+                    ],
+                },
+            )
+        with self.assertRaisesRegex(ValueError, "确认阶段不能修改"):
+            draft_operation_registry.validate_approval_value(
+                "meal_plan",
+                mut_plan_orig,
+                {
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        *mut_plan_orig["operations"],
+                        {
+                            "operationId": "op-extra-2",
+                            "action": "create",
+                            "payload": {"date": date.today().isoformat(), "mealType": "lunch", "foodId": "food-tomato"},
+                        },
+                    ],
+                },
+            )
+
+        # 3. meal_log approval validator fails closed on legacy flat meal_log.v1 payloads.
+        with self.assertRaisesRegex(ValueError, "meal_log_operation.v1"):
+            draft_operation_registry.validate_approval_value(
+                "meal_log",
+                {"draftType": "meal_log", "schemaVersion": "meal_log.v1", "foods": []},
+                {"draftType": "meal_log", "schemaVersion": "meal_log.v1", "foods": []},
+            )
 
 
 if __name__ == "__main__":

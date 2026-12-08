@@ -69,32 +69,40 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 assert assistant_message is not None
                 meal_plan_payload = {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": date.today().isoformat(),
-                            "mealType": "dinner",
-                            "title": "番茄小炒",
-                            "foodId": "food-tomato",
-                            "recipeId": None,
-                            "reason": "测试多草稿",
-                            "usedInventory": ["番茄"],
-                            "missingIngredients": ["鸡蛋"],
+                            "operationId": "op-multi-plan-1",
+                            "action": "create",
+                            "payload": {
+                                "date": date.today().isoformat(),
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                                "recipeId": None,
+                                "reason": "测试多草稿",
+                                "usedInventory": ["番茄"],
+                                "missingIngredients": ["鸡蛋"],
+                            },
                         }
                     ],
                     "source": {"days": 1, "mealTypes": ["dinner"]},
                 }
                 shopping_payload = {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                "items": [
-                    {
-                        "ingredientId": "ingredient-tomato",
-                        "title": "番茄",
-                        "quantity": 2,
-                        "unit": "个",
-                        "reason": "用于番茄鸡蛋面",
-                            "sourceMeals": ["番茄鸡蛋面"],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-multi-shop-1",
+                            "action": "create",
+                            "payload": {
+                                "ingredientId": "ingredient-tomato",
+                                "title": "番茄",
+                                "quantity": 2,
+                                "unit": "个",
+                                "reason": "用于番茄鸡蛋面",
+                                "sourceMeals": ["番茄鸡蛋面"],
+                            },
                         }
                     ],
                     "sourceDraftId": None,
@@ -112,8 +120,8 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                     SkillResult(
                         text="生成了两份草稿。",
                         drafts=[
-                            {"draft_type": "meal_plan", "payload": meal_plan_payload, "schema_version": "meal_plan.v1"},
-                            {"draft_type": "shopping_list", "payload": shopping_payload, "schema_version": "shopping_list.v1"},
+                            {"draft_type": "meal_plan", "payload": meal_plan_payload, "schema_version": "meal_plan_operation.v1"},
+                            {"draft_type": "shopping_list", "payload": shopping_payload, "schema_version": "shopping_list_operation.v1"},
                         ],
                         model="fake-model",
                     ),
@@ -124,9 +132,9 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 draft_parts = [part for part in message.parts if part.get("type") == "draft"]
                 approval_parts = [part for part in message.parts if part.get("type") == "approval_request"]
                 self.assertEqual([part["draft"]["draft_type"] for part in draft_parts], ["meal_plan", "shopping_list"])
-                self.assertEqual([part["approval"]["approval_type"] for part in approval_parts], ["meal_plan.create", "shopping_list.create"])
+                self.assertEqual([part["approval"]["approval_type"] for part in approval_parts], ["meal_plan.apply", "shopping_list.apply"])
                 self.assertEqual([draft["draft_type"] for draft in response["included"]["drafts"]], ["meal_plan", "shopping_list"])
-                self.assertEqual([approval["approval_type"] for approval in response["included"]["approvals"]], ["meal_plan.create", "shopping_list.create"])
+                self.assertEqual([approval["approval_type"] for approval in response["included"]["approvals"]], ["meal_plan.apply", "shopping_list.apply"])
                 self.assertEqual(response["included"]["result_cards"], [])
                 self.assertEqual(response["run"]["status"], "waiting_approval")
 
@@ -264,17 +272,21 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                             {
                                 "draft": {
                                     "draftType": "meal_plan",
-                                    "schemaVersion": "meal_plan.v1",
-                                    "items": [
+                                    "schemaVersion": "meal_plan_operation.v1",
+                                    "operations": [
                                         {
-                                            "date": date.today().isoformat(),
-                                            "mealType": "dinner",
-                                            "title": "番茄小炒",
-                                            "foodId": "food-tomato",
-                                            "recipeId": None,
-                                            "reason": "测试模型降级后的草稿审批",
-                                            "usedInventory": ["番茄"],
-                                            "missingIngredients": ["鸡蛋"],
+                                            "operationId": "op-fallback-plan-1",
+                                            "action": "create",
+                                            "payload": {
+                                                "date": date.today().isoformat(),
+                                                "mealType": "dinner",
+                                                "title": "番茄小炒",
+                                                "foodId": "food-tomato",
+                                                "recipeId": None,
+                                                "reason": "测试模型降级后的草稿审批",
+                                                "usedInventory": ["番茄"],
+                                                "missingIngredients": ["鸡蛋"],
+                                            },
                                         }
                                     ],
                                 }

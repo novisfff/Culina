@@ -483,28 +483,36 @@ def test_mysql_stale_snapshot_partial_untracked_create_routes_to_manual_confirma
         # Partial satisfaction MUST degrade to manual_confirmation (0 tomatoes auto-written).
         payload = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
+            "schemaVersion": "shopping_list_operation.v1",
             "sourceDraftId": None,
-            "items": [
+            "operations": [
                 {
-                    "title": "食盐",
-                    "quantity": 1,
-                    "unit": "袋",
-                    "ingredient_id": "ingredient-mysql-salt",
-                    "food_id": None,
-                    "quantity_mode": "not_track_quantity",
-                    "display_label": "需要补充",
-                    "reason": "做饭用",
+                    "operationId": "op-mysql-salt",
+                    "action": "create",
+                    "payload": {
+                        "title": "食盐",
+                        "quantity": 1,
+                        "unit": "袋",
+                        "ingredient_id": "ingredient-mysql-salt",
+                        "food_id": None,
+                        "quantity_mode": "not_track_quantity",
+                        "display_label": "需要补充",
+                        "reason": "做饭用",
+                    },
                 },
                 {
-                    "title": "番茄",
-                    "quantity": 3,
-                    "unit": "个",
-                    "ingredient_id": "ingredient-mysql-tomato",
-                    "food_id": None,
-                    "quantity_mode": "track_quantity",
-                    "display_label": None,
-                    "reason": "炒蛋",
+                    "operationId": "op-mysql-tomato",
+                    "action": "create",
+                    "payload": {
+                        "title": "番茄",
+                        "quantity": 3,
+                        "unit": "个",
+                        "ingredient_id": "ingredient-mysql-tomato",
+                        "food_id": None,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "炒蛋",
+                    },
                 },
             ],
         }
@@ -520,14 +528,16 @@ def test_mysql_stale_snapshot_partial_untracked_create_routes_to_manual_confirma
                 payload=payload,
                 intent_evidence_input={
                     "intentClarity": "explicit_complete",
-                    "sourceQuotes": [{"fields": ["action"], "text": "加入购物清单"}],
+                    "sourceQuotes": [
+                        {"fields": ["operations[0].action", "operations[1].action"], "text": "加入购物清单"}
+                    ],
                     "resolutionSources": [
                         {
                             "fields": [
-                                "items[0].ingredient_id",
-                                "items[1].ingredient_id",
-                                "items[1].quantity",
-                                "items[1].unit",
+                                "operations[0].payload.ingredient_id",
+                                "operations[1].payload.ingredient_id",
+                                "operations[1].payload.quantity",
+                                "operations[1].payload.unit",
                             ],
                             "kind": "conversation_artifact",
                             "referenceId": "art-mysql-partial",
@@ -538,7 +548,7 @@ def test_mysql_stale_snapshot_partial_untracked_create_routes_to_manual_confirma
                     "ambiguityCodes": [],
                     "defaultedFields": [],
                 },
-                schema_version="shopping_list.v1",
+                schema_version="shopping_list_operation.v1",
                 tool_name="shopping_list.create_draft",
                 skill_approval_policy="draft_then_policy",
                 current_message="把食盐和3个番茄加入购物清单",
@@ -550,10 +560,10 @@ def test_mysql_stale_snapshot_partial_untracked_create_routes_to_manual_confirma
                         entity_versions={"subj-mysql-partial": 1},
                         entity_values={
                             "subj-mysql-partial": {
-                                "items[0].ingredient_id": "ingredient-mysql-salt",
-                                "items[1].ingredient_id": "ingredient-mysql-tomato",
-                                "items[1].quantity": 3,
-                                "items[1].unit": "个",
+                                "operations[0].payload.ingredient_id": "ingredient-mysql-salt",
+                                "operations[1].payload.ingredient_id": "ingredient-mysql-tomato",
+                                "operations[1].payload.quantity": 3,
+                                "operations[1].payload.unit": "个",
                             }
                         },
                     )
@@ -626,18 +636,22 @@ def test_mysql_stale_snapshot_changed_untracked_reason_never_marks_no_change(
 
     payload = {
         "draftType": "shopping_list",
-        "schemaVersion": "shopping_list.v1",
+        "schemaVersion": "shopping_list_operation.v1",
         "sourceDraftId": None,
-        "items": [
+        "operations": [
             {
-                "title": "食盐",
-                "quantity": 1,
-                "unit": "袋",
-                "ingredient_id": "ingredient-mysql-salt",
-                "food_id": None,
-                "quantity_mode": "not_track_quantity",
-                "display_label": "需要补充",
-                "reason": "腌肉",
+                "operationId": "op-mysql-salt-marinate",
+                "action": "create",
+                "payload": {
+                    "title": "食盐",
+                    "quantity": 1,
+                    "unit": "袋",
+                    "ingredient_id": "ingredient-mysql-salt",
+                    "food_id": None,
+                    "quantity_mode": "not_track_quantity",
+                    "display_label": "需要补充",
+                    "reason": "腌肉",
+                },
             }
         ],
     }
@@ -669,10 +683,10 @@ def test_mysql_stale_snapshot_changed_untracked_reason_never_marks_no_change(
                 payload=payload,
                 intent_evidence_input={
                     "intentClarity": "explicit_complete",
-                    "sourceQuotes": [{"fields": ["action"], "text": "加入购物清单"}],
+                    "sourceQuotes": [{"fields": ["operations[0].action"], "text": "加入购物清单"}],
                     "resolutionSources": [
                         {
-                            "fields": ["items[0].ingredient_id"],
+                            "fields": ["operations[0].payload.ingredient_id"],
                             "kind": "conversation_artifact",
                             "referenceId": "art-mysql-marinate",
                             "entityId": "subj-mysql-marinate",
@@ -682,7 +696,7 @@ def test_mysql_stale_snapshot_changed_untracked_reason_never_marks_no_change(
                     "ambiguityCodes": [],
                     "defaultedFields": [],
                 },
-                schema_version="shopping_list.v1",
+                schema_version="shopping_list_operation.v1",
                 tool_name="shopping_list.create_draft",
                 skill_approval_policy="draft_then_policy",
                 current_message="把食盐加入购物清单用于腌肉",
@@ -694,7 +708,7 @@ def test_mysql_stale_snapshot_changed_untracked_reason_never_marks_no_change(
                         entity_versions={"subj-mysql-marinate": 1},
                         entity_values={
                             "subj-mysql-marinate": {
-                                "items[0].ingredient_id": "ingredient-mysql-salt",
+                                "operations[0].payload.ingredient_id": "ingredient-mysql-salt",
                             }
                         },
                     )

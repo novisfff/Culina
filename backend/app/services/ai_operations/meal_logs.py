@@ -9,6 +9,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.services.ai_contracts.drafts.planning import (
+    MEAL_LOG_CREATE_ENVELOPE_FIELDS,
+    MEAL_LOG_CREATE_PAYLOAD_FIELDS,
+    MEAL_LOG_FOOD_ALLOWED_FIELDS,
+    MEAL_LOG_FOOD_REQUIRED_FIELDS,
+)
 from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import ActivityAction, MealType, MembershipStatus
 from app.core.utils import utcnow
@@ -64,32 +70,6 @@ _RATING_FIELDS = {
     "before",
     "payload",
 }
-_SIMPLE_MEAL_FIELDS = {
-    "draftType",
-    "schemaVersion",
-    "date",
-    "mealType",
-    "participantUserIds",
-    "foods",
-    "notes",
-    "mood",
-    "mediaIds",
-    "planItemId",
-    "expectedPlanItemRowVersion",
-}
-_SIMPLE_MEAL_FOOD_REQUIRED_FIELDS = {
-    "foodId",
-    "name",
-    "foodType",
-    "servings",
-    "note",
-    "rating",
-    "deductStock",
-}
-_SIMPLE_MEAL_FOOD_ALLOWED_FIELDS = _SIMPLE_MEAL_FOOD_REQUIRED_FIELDS | {
-    "stockCurrentQuantity",
-    "stockUnit",
-}
 
 
 def _rating_revert_eligible(items: object) -> bool:
@@ -138,11 +118,23 @@ def _validated_simple_meal_participants(raw: object) -> list[str] | None:
 
 
 def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
-    payload = context.payload
-    foods = payload.get("foods")
-    participant_ids = _validated_simple_meal_participants(payload.get("participantUserIds"))
-    raw_plan_item_id = payload.get("planItemId")
-    raw_plan_version = payload.get("expectedPlanItemRowVersion")
+    envelope = context.payload
+    inner = envelope.get("payload")
+    if (
+        context.committed_at is None
+        or context.revertible_until is None
+        or set(envelope) != MEAL_LOG_CREATE_ENVELOPE_FIELDS
+        or envelope.get("draftType") != "meal_log"
+        or envelope.get("schemaVersion") != "meal_log_operation.v1"
+        or envelope.get("action") != "create"
+        or not isinstance(inner, dict)
+        or set(inner) != MEAL_LOG_CREATE_PAYLOAD_FIELDS
+    ):
+        return False
+    foods = inner.get("foods")
+    participant_ids = _validated_simple_meal_participants(inner.get("participantUserIds"))
+    raw_plan_item_id = inner.get("planItemId")
+    raw_plan_version = inner.get("expectedPlanItemRowVersion")
     if raw_plan_item_id is None:
         plan_fields_valid = raw_plan_version is None
         plan_item_id: str | None = None
@@ -155,13 +147,8 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
             and raw_plan_version >= 1
         )
     if (
-        context.committed_at is None
-        or context.revertible_until is None
-        or set(payload) != _SIMPLE_MEAL_FIELDS
-        or payload.get("draftType") != "meal_log"
-        or payload.get("schemaVersion") != "meal_log.v1"
-        or participant_ids is None
-        or payload.get("mediaIds") != []
+        participant_ids is None
+        or inner.get("mediaIds") != []
         or not plan_fields_valid
         or not isinstance(foods, list)
         or not foods
@@ -169,7 +156,7 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
     ):
         return False
     try:
-        meal_date = date.fromisoformat(str(payload.get("date")))
+        meal_date = date.fromisoformat(str(inner.get("date")))
     except (TypeError, ValueError):
         return False
     active_participant_ids = set(
@@ -188,8 +175,8 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
     for item in foods:
         if (
             not isinstance(item, dict)
-            or not _SIMPLE_MEAL_FOOD_REQUIRED_FIELDS.issubset(item)
-            or set(item) - _SIMPLE_MEAL_FOOD_ALLOWED_FIELDS
+            or not MEAL_LOG_FOOD_REQUIRED_FIELDS.issubset(item)
+            or set(item) - MEAL_LOG_FOOD_ALLOWED_FIELDS
             or item.get("deductStock") is not False
         ):
             return False
@@ -235,7 +222,7 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
                 if hasattr(plan_item.meal_type, "value")
                 else str(plan_item.meal_type)
             )
-            != str(payload.get("mealType") or "")
+            != str(inner.get("mealType") or "")
             or plan_item.food_id not in food_ids
         ):
             return False
@@ -247,12 +234,12 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
 
 
 def _simple_meal_record_request(context: DraftExecuteContext) -> RecordMealRequest:
-    payload = context.payload
-    participant_ids = _validated_simple_meal_participants(payload.get("participantUserIds"))
+    inner = context.payload["payload"]
+    participant_ids = _validated_simple_meal_participants(inner.get("participantUserIds"))
     request_data: dict[str, Any] = {
         "client_request_id": f"ai:{context.operation_idempotency_key}",
-        "date": payload["date"],
-        "meal_type": payload["mealType"],
+        "date": inner["date"],
+        "meal_type": inner["mealType"],
         "target": {"kind": "new"},
         "entries": [
             {
@@ -261,19 +248,19 @@ def _simple_meal_record_request(context: DraftExecuteContext) -> RecordMealReque
                 "note": item["note"],
                 "rating": item["rating"],
             }
-            for item in payload["foods"]
+            for item in inner["foods"]
         ],
-        "notes": payload["notes"],
-        "mood": payload["mood"],
+        "notes": inner["notes"],
+        "mood": inner["mood"],
     }
     if participant_ids is not None and participant_ids != [context.user_id]:
         request_data["participant_user_ids"] = participant_ids
-    plan_item_id = payload.get("planItemId")
+    plan_item_id = inner.get("planItemId")
     if isinstance(plan_item_id, str) and plan_item_id.strip():
         request_data["plan_item_completions"] = [
             {
                 "food_plan_item_id": plan_item_id.strip(),
-                "expected_food_plan_item_row_version": int(payload["expectedPlanItemRowVersion"]),
+                "expected_food_plan_item_row_version": int(inner["expectedPlanItemRowVersion"]),
             }
         ]
     return RecordMealRequest.model_validate(request_data)
@@ -581,11 +568,9 @@ def execute_meal_log_draft(
             revert_capture.update(capture_payload)
         return _serialize_meal_log(db, family_id=family_id, meal_log_id=meal_log.id), [meal_log.id]
 
-    effective_payload = (
-        payload.get("payload")
-        if action == "create" and isinstance(payload.get("payload"), dict)
-        else payload
-    )
+    if action != "create" or not isinstance(payload.get("payload"), dict):
+        raise ValueError("餐食记录草稿仅支持 meal_log_operation.v1，请提供有效的 action 与 payload")
+    effective_payload = payload["payload"]
     effective_foods = [item for item in effective_payload.get("foods") or [] if isinstance(item, dict)]
     food_ids = [str(item.get("foodId") or "").strip() for item in effective_foods]
     participant_user_ids = effective_payload.get("participantUserIds") or [user_id]
@@ -812,11 +797,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
         _execution_flags=execution_flags,
     )
     payload = context.payload
-    effective_payload = (
-        payload.get("payload")
-        if payload.get("action") == "create" and isinstance(payload.get("payload"), dict)
-        else payload
-    )
+    effective_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
     scopes: list[AICacheScope] = ["meal_log"]
     if execution_flags.get("affects_recipe") or revert_context.get("cleared_cook_logs"):
         scopes.append("recipe")

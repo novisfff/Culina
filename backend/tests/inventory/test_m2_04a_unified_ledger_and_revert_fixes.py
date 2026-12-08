@@ -1294,6 +1294,7 @@ def test_simple_meal_adapter_non_permanent_errors_and_simple_plan_no_n_plus_1(
             revert_adapter_key="meal_plan.simple_create.v1",
             revert_context_json={
                 "schema_version": 1,
+                "mode": "add",
                 "items": [
                     {"food_plan_item_id": p1.id, "after_row_version": p1_rv},
                     {"food_plan_item_id": p2.id, "after_row_version": p2_rv},

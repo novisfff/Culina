@@ -1613,14 +1613,17 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         draft_type="meal_log",
                         payload={
                             "draftType": "meal_log",
-                            "schemaVersion": "meal_log.v1",
-                            "date": date.today().isoformat(),
-                            "mealType": "dinner",
-                            "foods": [{"foodId": food.id, "name": food.name, "servings": 1, "note": "AI 审计记录"}],
-                            "participantUserIds": [self.user.id],
-                            "notes": "AI 审计创建",
-                            "mood": "",
-                            "mediaIds": [],
+                            "schemaVersion": "meal_log_operation.v1",
+                            "action": "create",
+                            "payload": {
+                                "date": date.today().isoformat(),
+                                "mealType": "dinner",
+                                "foods": [{"foodId": food.id, "name": food.name, "servings": 1, "note": "AI 审计记录"}],
+                                "participantUserIds": [self.user.id],
+                                "notes": "AI 审计创建",
+                                "mood": "",
+                                "mediaIds": [],
+                            },
                         },
                     )
                     meal_log = db.get(MealLog, result["business_entity"]["id"])

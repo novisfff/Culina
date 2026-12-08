@@ -286,27 +286,29 @@ def draft_output_schema(draft_schema: dict[str, Any]) -> dict[str, Any]:
 
 SHOPPING_LIST_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     ShoppingListDraftModel,
-    description="购物清单草稿：新增填 items(shopping_list.v1)，增删改/恢复待买填 operations(shopping_list_operation.v1)；不可提交空草稿。",
+    description="购物清单草稿（shopping_list_operation.v1）：统一通过 operations 表达新增、修改、恢复待买、划掉杂项或删除；不可提交空草稿。",
 )
 
 SHOPPING_LIST_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     ShoppingListInputDraftModel,
     description=(
-        "购物清单草稿输入：纯新增填 items；修改/删除/恢复未完成(set_done 且 done=false)或划掉纯自由文本杂项(done=true)填 operations；不可提交空草稿。"
-        "目录食材/成品食物标记已买到并入库请改用 inventory.create_intake_draft；draftType/schemaVersion 可省略由服务端推导。"
+        "购物清单草稿输入（shopping_list_operation.v1）：统一填 operations（1~100 项）；"
+        "新增填 action=create 与 payload，修改/删除/恢复未完成(set_done 且 done=false)或划掉纯自由文本杂项(done=true)需提供 targetId 与 expectedRowVersion。"
+        "目录食材/成品食物标记已买到并入库请改用 inventory.create_intake_draft；draftType/schemaVersion 可省略。"
     ),
 )
 
 MEAL_PLAN_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     MealPlanDraftModel,
-    description="餐食计划草稿：新增填 items(meal_plan.v1)，增删改/改状态填 operations(meal_plan_operation.v1)；不可提交空草稿。",
+    description="餐食计划草稿（meal_plan_operation.v1）：统一通过 operations 表达新增、修改、改状态或删除；不可提交空草稿。",
 )
 
 MEAL_PLAN_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     MealPlanInputDraftModel,
     description=(
-        "餐食计划草稿输入：纯新增填 items（每项必填 date/mealType/foodId，title 可省略由服务端填充）；"
-        "修改/改状态/删除填 operations（必填 targetId 与 expectedRowVersion）；draftType/schemaVersion 可省略。"
+        "餐食计划草稿输入（meal_plan_operation.v1）：统一填 operations（1~28 项）；"
+        "新增填 action=create 与 payload（必填 date/mealType/foodId，title 可省略由服务端填充）；"
+        "修改/改状态/删除填对应 action、targetId、expectedRowVersion 与 payload；draftType/schemaVersion 可省略。"
     ),
 )
 
@@ -325,13 +327,14 @@ INGREDIENT_PROFILE_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema
 
 MEAL_LOG_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     MealLogDraftModel,
-    description="餐食记录草稿：新增填 date/mealType/foods(meal_log.v1)，操作式填 action+payload(meal_log_operation.v1)；不可提交空草稿。",
+    description="餐食记录草稿（meal_log_operation.v1）：统一通过 action+payload 表达新建、补充详情、评分或更正组成；不可提交空草稿。",
 )
 
 MEAL_LOG_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     MealLogInputDraftModel,
     description=(
-        "餐食记录草稿输入：记录新的一餐填 date/mealType/foods（每项仅 foodId 必填，可放顶层或 action=create 的 payload 内）；"
+        "餐食记录草稿输入（meal_log_operation.v1）：统一填 action 与 payload；"
+        "记录新的一餐填 action=create 与 payload(date/mealType/foods，每项仅 foodId 必填)；"
         "update_details/rate_food/update_composition 必填 targetId、expectedRowVersion 与对应 payload；draftType/schemaVersion 可省略。"
     ),
 )

@@ -117,9 +117,8 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
         verb = "收藏" if favorite is True else ("取消收藏" if favorite is False else "调整收藏")
         return (f"{verb}「{name}」" if name else f"{verb}食物"), ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
     if adapter_key == "shopping_list.safe_write.v1":
-        items = payload.get("items") if isinstance(payload.get("items"), list) else None
-        ops = payload.get("operations") if isinstance(payload.get("operations"), list) else None
-        count = len(items) if items is not None else (len(ops) if ops is not None else 1)
+        ops = payload.get("operations") if isinstance(payload.get("operations"), list) else []
+        count = len(ops) or 1
         mode = (
             str(operation.revert_context_json.get("mode") or "")
             if isinstance(operation.revert_context_json, dict)
@@ -138,30 +137,19 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
         )
     if adapter_key == "meal_log.simple_create.v1":
         nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
-        foods = payload.get("foods") if isinstance(payload.get("foods"), list) else (
-            nested_payload.get("foods") if isinstance(nested_payload.get("foods"), list) else []
-        )
+        foods = nested_payload.get("foods") if isinstance(nested_payload.get("foods"), list) else []
         names = [str(item.get("name") or "").strip() for item in foods if isinstance(item, dict) and str(item.get("name") or "").strip()]
         if names:
             preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
             return f"记录餐食：{preview}", ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
     if adapter_key == "meal_plan.simple_create.v1":
-        items = payload.get("items") if isinstance(payload.get("items"), list) else None
         ops = payload.get("operations") if isinstance(payload.get("operations"), list) else None
         mode = (
             str(operation.revert_context_json.get("mode") or "add")
             if isinstance(operation.revert_context_json, dict)
             else "add"
         )
-        if items is not None:
-            names = [
-                str(item.get("title") or item.get("foodName") or item.get("name") or "").strip()
-                for item in items
-                if isinstance(item, dict)
-                and str(item.get("title") or item.get("foodName") or item.get("name") or "").strip()
-            ]
-            verb = "安排计划"
-        elif ops is not None:
+        if ops is not None:
             names = []
             for op in ops:
                 if not isinstance(op, dict):

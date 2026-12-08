@@ -507,23 +507,36 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={
-                    "date": date.today().isoformat(),
-                    "mealType": "breakfast",
-                    "foods": [{"foodId": food.id, "stockQuantity": 1.0}],
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": date.today().isoformat(),
+                        "mealType": "breakfast",
+                        "foods": [{"foodId": food.id, "stockQuantity": 1.0}],
+                    },
                 },
             )
-            self.assertEqual(ml_norm["foods"][0]["name"], "盒装鲜奶")
-            self.assertEqual(ml_norm["foods"][0]["servings"], 1.0)
+            self.assertEqual(ml_norm["payload"]["foods"][0]["name"], "盒装鲜奶")
+            self.assertEqual(ml_norm["payload"]["foods"][0]["servings"], 1.0)
 
             mp_norm = normalize_meal_plan_draft(
                 db,
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={
-                    "items": [{"date": date.today().isoformat(), "mealType": "breakfast", "foodId": food.id}],
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-opt-title-1",
+                            "action": "create",
+                            "payload": {"date": date.today().isoformat(), "mealType": "breakfast", "foodId": food.id},
+                        }
+                    ],
                 },
             )
-            self.assertEqual(mp_norm["items"][0]["title"], "盒装鲜奶")
+            self.assertEqual(mp_norm["operations"][0]["payload"]["title"], "盒装鲜奶")
 
             # 5. inventory_operation ingredient disposeAll=True parity + family_memory delete with empty/null content.
             op_norm = normalize_inventory_operation_draft(
@@ -592,13 +605,20 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
         registry = build_workspace_tool_registry()
 
         # prepare_tool_payload fills draftType & schemaVersion before ToolExecutor validation.
+        # PR 5a: meal_plan is single-track meal_plan_operation.v1 regardless of shape.
         mp_def = registry.get("meal_plan.create_draft")
-        prepared_items = prepare_tool_payload(
-            payload={"draft": {"items": [{"date": "2026-12-06", "mealType": "dinner", "foodId": "f1"}]}},
+        prepared_create = prepare_tool_payload(
+            payload={
+                "draft": {
+                    "operations": [
+                        {"action": "create", "payload": {"date": "2026-12-06", "mealType": "dinner", "foodId": "f1"}}
+                    ]
+                }
+            },
             execution_definition=mp_def,
         )
-        self.assertEqual(prepared_items.payload["draft"]["draftType"], "meal_plan")
-        self.assertEqual(prepared_items.payload["draft"]["schemaVersion"], "meal_plan.v1")
+        self.assertEqual(prepared_create.payload["draft"]["draftType"], "meal_plan")
+        self.assertEqual(prepared_create.payload["draft"]["schemaVersion"], "meal_plan_operation.v1")
 
         prepared_ops = prepare_tool_payload(
             payload={"draft": {"operations": [{"action": "delete", "targetId": "p1", "expectedRowVersion": 1}]}},
@@ -975,13 +995,16 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                 "meal_log.create_draft",
                 {
                     "draft": {
-                        "date": date.today().isoformat(),
-                        "mealType": "dinner",
-                        "foods": [{"foodId": food.id, "deductStock": True, "stockQuantity": 1}],
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": "dinner",
+                            "foods": [{"foodId": food.id, "deductStock": True, "stockQuantity": 1}],
+                        },
                     }
                 },
             )
-            self.assertEqual(deduct_out["draft"]["foods"][0]["stockUnit"], "袋")
+            self.assertEqual(deduct_out["draft"]["payload"]["foods"][0]["stockUnit"], "袋")
 
     def test_r1_nullable_optional_fields_deferred_refs_and_rational_intake_conversion(self) -> None:
         from app.services.ai_contracts.drafts import validate_draft_input_envelope
@@ -990,8 +1013,14 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
         # 1. Deferred $ref: validation uses Input Draft Models (accepts omitted title, packageConversion sourceQuantity/targetQuantity).
         mp_deferred = {
             "draftType": "meal_plan",
-            "schemaVersion": "meal_plan.v1",
-            "items": [{"date": "2026-12-08", "mealType": "dinner", "foodId": "$ref:food_1"}],
+            "schemaVersion": "meal_plan_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-deferred-1",
+                    "action": "create",
+                    "payload": {"date": "2026-12-08", "mealType": "dinner", "foodId": "$ref:food_1"},
+                }
+            ],
         }
         validate_draft_input_envelope("meal_plan", mp_deferred)
 

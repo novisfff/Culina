@@ -21,13 +21,7 @@ import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftTagInput, normalizeAiDraftTagValues } from '../AiDraftTagInput';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
-
-const MEAL_TYPE_OPTIONS = [
-  { value: 'breakfast', label: '早餐' },
-  { value: 'lunch', label: '午餐' },
-  { value: 'dinner', label: '晚餐' },
-  { value: 'snack', label: '加餐' },
-];
+import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../mealTypeOptions';
 
 const FOOD_TYPE_OPTIONS = [
   { value: 'selfMade', label: '家常菜' },
@@ -112,8 +106,7 @@ function foodTypeText(value: string) {
 }
 
 function mealTypeLabel(value: string) {
-  const normalized = value.replace(/^MealType\./i, '').toLowerCase();
-  return MEAL_TYPE_OPTIONS.find((option) => option.value === normalized)?.label ?? value;
+  return aiMealTypeLabel(value);
 }
 
 function profileRecord(value: Record<string, unknown>, fallback: Record<string, unknown> = {}) {
@@ -552,7 +545,7 @@ export function AiFoodProfileDraftView(props: {
           label="适合餐别"
           values={record.suitableMealTypes}
           disabled={props.readonly}
-          options={MEAL_TYPE_OPTIONS}
+          options={AI_MEAL_TYPE_OPTIONS}
           onChange={(suitableMealTypes) => updatePayload({ suitable_meal_types: suitableMealTypes })}
         />
         <AiDraftTagInput

@@ -414,7 +414,7 @@ def validate_intent_evidence(
                 continue
             if (
                 requirement.matcher_key == "entity_id"
-                and requirement.field.startswith("participantUserIds[")
+                and requirement.field.startswith("payload.participantUserIds[")
             ):
                 display_name = normalize_intent_text(
                     (trusted.entity_values.get(str(canonical)) or {}).get("text")
@@ -430,7 +430,7 @@ def validate_intent_evidence(
                     continue
             if (
                 requirement.matcher_key == "entity_id"
-                and requirement.field == "planItemId"
+                and requirement.field == "payload.planItemId"
                 and _PLAN_LINK_EXCLUSION_PATTERN.search(message)
             ):
                 _append_reason(reason_codes, "source_value_unverifiable")
@@ -2955,31 +2955,15 @@ def _artifact_facts(artifact: dict[str, Any]) -> tuple[dict[str, int | str | Non
         path_prefix="payload",
         identity_path="targetId",
     )
-    for index, item in enumerate(payload.get("foods") or []):
+    nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+    for index, item in enumerate(nested_payload.get("foods") or []):
         if isinstance(item, dict):
             add(
                 item.get("foodId"),
                 item,
-                path_prefix=f"foods[{index}]",
-                identity_path=f"foods[{index}].foodId",
+                path_prefix=f"payload.foods[{index}]",
+                identity_path=f"payload.foods[{index}].foodId",
             )
-    for index, item in enumerate(payload.get("items") or []):
-        if isinstance(item, dict):
-            identity_key = next(
-                (
-                    key
-                    for key in ("foodId", "ingredient_id", "ingredientId")
-                    if item.get(key)
-                ),
-                None,
-            )
-            add(
-                item.get(identity_key) if identity_key else None,
-                item,
-                path_prefix=f"items[{index}]",
-                identity_path=f"items[{index}].{identity_key}" if identity_key else None,
-            )
-    nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
     for index, item in enumerate(nested_payload.get("foodEntryRatings") or []):
         if isinstance(item, dict):
             add(

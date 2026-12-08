@@ -229,15 +229,19 @@ class _ScriptedGenericDagProvider(BaseChatProvider, SingleTurnModelProvider):
                         "dependsOnRefs": ["rec_miso"],
                         "draft": {
                             "draftType": "meal_plan",
-                            "schemaVersion": "meal_plan.v1",
-                            "items": [
+                            "schemaVersion": "meal_plan_operation.v1",
+                            "operations": [
                                 {
-                                    "date": self.plan_date,
-                                    "mealType": "dinner",
-                                    "title": "赤味噌豆腐汤",
-                                    "foodId": "$ref:rec_miso",
-                                    "recipeId": "$ref:rec_miso",
-                                    "reason": "新建菜谱后顺手排进晚餐",
+                                    "operationId": "op-dag-plan-1",
+                                    "action": "create",
+                                    "payload": {
+                                        "date": self.plan_date,
+                                        "mealType": "dinner",
+                                        "title": "赤味噌豆腐汤",
+                                        "foodId": "$ref:rec_miso",
+                                        "recipeId": "$ref:rec_miso",
+                                        "reason": "新建菜谱后顺手排进晚餐",
+                                    },
                                 }
                             ],
                         },
@@ -309,13 +313,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             "meal_plan",
             {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
-                "items": [
+                "schemaVersion": "meal_plan_operation.v1",
+                "operations": [
                     {
-                        "date": "2026-07-20",
-                        "mealType": "dinner",
-                        "title": "番茄炒蛋",
-                        "foodId": "$ref:recipe_1",
+                        "operationId": "op-p1-1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-07-20",
+                            "mealType": "dinner",
+                            "title": "番茄炒蛋",
+                            "foodId": "$ref:recipe_1",
+                        },
                     }
                 ],
             },
@@ -327,7 +335,7 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 "meal_plan",
                 {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
+                    "schemaVersion": "meal_plan_operation.v1",
                     "unexpectedKey": 123,
                 },
             )
@@ -336,13 +344,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 "meal_plan",
                 {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": "2026-07-20",
-                            "mealType": "midnight_invalid",
-                            "title": "番茄炒蛋",
-                            "foodId": "food-1",
+                            "operationId": "op-p1-bad",
+                            "action": "create",
+                            "payload": {
+                                "date": "2026-07-20",
+                                "mealType": "midnight_invalid",
+                                "title": "番茄炒蛋",
+                                "foodId": "food-1",
+                            },
                         }
                     ],
                 },
@@ -468,15 +480,19 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="meal_plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": plan_date,
-                            "mealType": "dinner",
-                            "title": "白味噌豆腐汤",
-                            "foodId": "$ref:recipe_miso",
-                            "recipeId": "$ref:recipe_miso",
-                            "reason": "刚创建的菜谱直接入排期",
+                            "operationId": "op-dag-ooo-plan",
+                            "action": "create",
+                            "payload": {
+                                "date": plan_date,
+                                "mealType": "dinner",
+                                "title": "白味噌豆腐汤",
+                                "foodId": "$ref:recipe_miso",
+                                "recipeId": "$ref:recipe_miso",
+                                "reason": "刚创建的菜谱直接入排期",
+                            },
                         }
                     ],
                 },
@@ -495,14 +511,18 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "白味噌",
-                            "ingredient_id": "$ref:ing_miso",
-                            "quantity": 250,
-                            "unit": "g",
-                            "reason": "做味噌汤用",
+                            "operationId": "op-dag-ooo-shop",
+                            "action": "create",
+                            "payload": {
+                                "title": "白味噌",
+                                "ingredient_id": "$ref:ing_miso",
+                                "quantity": 250,
+                                "unit": "g",
+                                "reason": "做味噌汤用",
+                            },
                         }
                     ],
                 },
@@ -776,8 +796,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "幽灵食材", "ingredient_id": "$ref:nonexistent_ing", "quantity": 1, "unit": "g"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-ghost-1", "action": "create", "payload": {"title": "幽灵食材", "ingredient_id": "$ref:nonexistent_ing", "quantity": 1, "unit": "g"}}
+                    ],
                 },
             )
             with self.assertRaises(ValueError) as ctx:
@@ -827,8 +849,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-kelp-1", "action": "create", "payload": {"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}}
+                    ],
                 },
                 depends_on_refs=["ing_kelp"],
             )
@@ -877,8 +901,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     conversation_id=conv_id3,
                     payload={
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [{"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}],
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": "op-kelp-standalone", "action": "create", "payload": {"title": "昆布", "ingredient_id": "$ref:ing_kelp", "quantity": 50, "unit": "g"}}
+                        ],
                     },
                 )
 
@@ -912,13 +938,17 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "自制回滚菜肴",
-                            "food_id": "$ref:food_rb",
-                            "quantity": 1,
-                            "unit": "份",
+                            "operationId": "op-rb-shop-1",
+                            "action": "create",
+                            "payload": {
+                                "title": "自制回滚菜肴",
+                                "food_id": "$ref:food_rb",
+                                "quantity": 1,
+                                "unit": "份",
+                            },
                         }
                     ],
                 },
@@ -1453,9 +1483,13 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="meal_plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
-                        {"date": plan_date, "mealType": "dinner", "title": "香菇滑鸡", "foodId": "$ref:rec_bad_attr.recipe_id"}
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-bad-attr",
+                            "action": "create",
+                            "payload": {"date": plan_date, "mealType": "dinner", "title": "香菇滑鸡", "foodId": "$ref:rec_bad_attr.recipe_id"},
+                        }
                     ],
                 },
             )
@@ -1513,8 +1547,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-truffle-1", "action": "create", "payload": {"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}}
+                    ],
                 },
             )
             r_ing = StagingChangesetService.stage_draft_item(
@@ -1576,8 +1612,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     "itemDraftId": r_shop["itemDraftId"],
                     "payload": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [{"title": real_ing.name, "ingredient_id": real_ing.id, "quantity": 1, "unit": "ml"}],
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": "op-real-ing-1", "action": "create", "payload": {"title": real_ing.name, "ingredient_id": real_ing.id, "quantity": 1, "unit": "ml"}}
+                        ],
                     },
                 },
             )
@@ -1590,8 +1628,10 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     "itemDraftId": r_shop["itemDraftId"],
                     "payload": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [{"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}],
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": "op-truffle-restore-1", "action": "create", "payload": {"title": "黑松露酱", "ingredient_id": "$ref:ing_truffle", "quantity": 1, "unit": "瓶"}}
+                        ],
                     },
                 },
             )
@@ -1810,3 +1850,177 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             self.assertEqual(quinoa_inv.quantity, Decimal("600"))
             self.assertEqual(oats_inv.quantity, Decimal("3"))
             self.assertEqual(oats_inv.storage_location, "常温")
+
+    def test_pr5a_changeset_deferred_omitted_operation_id_and_pure_create_edits(self) -> None:
+        """PR 5a regression:
+        1) Deferred `$ref:` meal_plan & shopping_list sub-drafts omitting optional `operationId`
+           receive deterministic `operationId` during staging and commit cleanly.
+        2) Pure-create `shopping_list` / `meal_plan` sub-drafts inside a changeset permit adding
+           create operations without `operationId` at approval time, while rejecting injected
+           mutations or targetId/version baseline tampering with HTTP 409.
+        """
+        import copy
+
+        today = date.today().isoformat()
+        conv_id, run_id = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="food_profile",
+                payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile.v1",
+                    "name": "即食西兰花沙拉",
+                    "type": "readyMade",
+                    "category": "轻食",
+                    "mealTypes": ["dinner"],
+                    "defaultServings": 2,
+                },
+                temp_ref_key="food_broc",
+            )
+            mp_receipt = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "date": today,
+                                "mealType": "dinner",
+                                "foodId": "$ref:food_broc",
+                                "title": "即食西兰花沙拉",
+                            },
+                        }
+                    ],
+                },
+                depends_on_refs=["food_broc"],
+            )
+            self.assertEqual(mp_receipt["dryRunStatus"], "valid", mp_receipt)
+            shop_receipt = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="shopping_list",
+                payload={
+                    "draftType": "shopping_list",
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "title": "西兰花",
+                                "quantity": 1,
+                                "unit": "颗",
+                            },
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(shop_receipt["dryRunStatus"], "valid", shop_receipt)
+            cs, app, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+            )
+            db.commit()
+            app_id = app.id
+            cs_ver = int(cs.version)
+            base_values = copy.deepcopy(app.initial_values)
+
+        # Verify staging populated deterministic operationId on deferred meal_plan child.
+        mp_entry_base = next(
+            item for item in base_values["changeset"]["items"] if item["draftType"] == "meal_plan"
+        )
+        self.assertEqual(mp_entry_base["payload"]["operations"][0]["operationId"], "op-1")
+
+        # Tampered pure-create child injecting delete/targetId MUST fail closed with 409.
+        tampered_values = copy.deepcopy(base_values)
+        tampered_shop = next(
+            item for item in tampered_values["changeset"]["items"] if item["draftType"] == "shopping_list"
+        )
+        tampered_shop["payload"]["operations"].append(
+            {"action": "delete", "targetId": "shop-tamper", "payload": {}}
+        )
+        tampered_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": tampered_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(tampered_resp.status_code, 409, tampered_resp.text)
+        self.assertEqual(
+            tampered_resp.json()["detail"]["conflicts"][0]["code"],
+            "approval_value_invalid",
+        )
+
+        # Adding a new pure-create shopping item (without operationId, matching frontend editor)
+        # alongside the deferred `$ref:` meal_plan child MUST commit atomically.
+        edited_values = copy.deepcopy(base_values)
+        edited_shop = next(
+            item for item in edited_values["changeset"]["items"] if item["draftType"] == "shopping_list"
+        )
+        edited_shop["payload"]["operations"].append(
+            {
+                "action": "create",
+                "payload": {
+                    "title": "大蒜",
+                    "ingredientId": None,
+                    "foodId": None,
+                    "quantity": 1,
+                    "unit": "头",
+                    "quantityMode": "track_quantity",
+                    "reason": "前端新增",
+                },
+            }
+        )
+        ok_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": edited_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+        self.assertEqual(ok_resp.json()["changeset"]["status"], "committed")
+        with self.SessionLocal() as db:
+            food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.name == "即食西兰花沙拉"))
+            self.assertIsNotNone(food)
+            assert food is not None
+            plan = db.scalar(
+                select(FoodPlanItem).where(
+                    FoodPlanItem.family_id == self.family.id,
+                    FoodPlanItem.food_id == food.id,
+                )
+            )
+            self.assertIsNotNone(plan)
+            shop_titles = set(
+                db.scalars(
+                    select(ShoppingListItem.title).where(ShoppingListItem.family_id == self.family.id)
+                ).all()
+            )
+            self.assertTrue({"西兰花", "大蒜"} <= shop_titles)

@@ -19,7 +19,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 ## 工作模式
 
 - `query`：使用 `meal_log.read_recent`（可传 `ids=[...]` 精确读取）查询真实记录，只摘要不生成草稿。
-- `create`：食物、日期和餐别明确后生成新记录；`foods[].servings` 必须大于 0，未说明时默认 1 份。
+- `create`：食物、日期和餐别明确后生成新记录（统一使用 `meal_log_operation.v1`，`action="create"` 且所有业务字段放入 `payload` 内）；`payload.foods[].servings` 必须大于 0，未说明时默认 1 份。
 - 已发生的用餐可选联动成品库存，但必须由用户明确提出或在审批表单主动勾选 `deductStock=true`；默认始终为 `false`。
 - 只有 `readyMade`、`instant`、`packaged` Food 可联动库存；扣减项必须填写 Food 当前默认单位（`default_unit`）或其已配置的 `unit_conversions` 副单位作为 `stockUnit`，以及大于 0 的 `stockQuantity`（后端按实时库存批次 FEFO 扣减）。
 - `update`：补充详情使用 `update_details`，评分使用 `rate_food`，纠正实际吃了什么、份数或条目备注使用 `update_composition`；先读取真实记录（获取整数 `rowVersion`），`update_details` / `update_composition` 必须传入 `targetId` 与 `expectedRowVersion`（`rate_food` 可省略，由服务端按目标当前版本归一化）；新增 Food 还必须逐个通过 `food.search` / `food.read_by_id` 绑定当前家庭真实对象。

@@ -1052,15 +1052,25 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
         # through prepare_tool_payload() + validate_json_value().
         minimal_draft_inputs: dict[str, dict[str, Any]] = {
             "shopping.create_draft": {
-                "draft": {"items": [{"title": "鸡蛋", "quantity": 6, "unit": "个"}]}
+                "draft": {
+                    "operations": [{"action": "create", "payload": {"title": "鸡蛋", "quantity": 6, "unit": "个"}}]
+                }
             },
             "meal_plan.create_draft": {
                 "draft": {
-                    "items": [{"date": today_str, "mealType": "dinner", "foodId": "food-1", "title": "番茄炒蛋"}]
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {"date": today_str, "mealType": "dinner", "foodId": "food-1", "title": "番茄炒蛋"},
+                        }
+                    ]
                 }
             },
             "meal_log.create_draft": {
-                "draft": {"date": today_str, "mealType": "dinner", "foods": [{"foodId": "food-1", "servings": 1}]}
+                "draft": {
+                    "action": "create",
+                    "payload": {"date": today_str, "mealType": "dinner", "foods": [{"foodId": "food-1", "servings": 1}]},
+                }
             },
             "ingredient_profile.create_draft": {
                 "draft": {

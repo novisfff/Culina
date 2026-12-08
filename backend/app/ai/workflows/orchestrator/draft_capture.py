@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.ai_contracts.draft_contracts import default_draft_schema_version
 from app.services.ai_contracts.errors import ApprovalRequired, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolDefinition
@@ -151,27 +152,7 @@ def _infer_draft_envelope_defaults(
     if not str(updated.get("draftType") or updated.get("draft_type") or "").strip():
         updated["draftType"] = inferred_type
     if not str(updated.get("schemaVersion") or updated.get("schema_version") or "").strip():
-        has_operations = isinstance(updated.get("operations"), list) and len(updated.get("operations") or []) > 0
-        action = str(updated.get("action") or "").strip()
-        nested_payload = updated.get("payload")
-        has_nested_payload = isinstance(nested_payload, dict) and bool(nested_payload)
-        if inferred_type == "recipe_cook":
-            updated["schemaVersion"] = "recipe_cook_operation.v2"
-        elif inferred_type in {"inventory_intake", "inventory_operation", "family_memory"}:
-            updated["schemaVersion"] = f"{inferred_type}.v1"
-        elif inferred_type in {"shopping_list", "meal_plan"}:
-            updated["schemaVersion"] = f"{inferred_type}_operation.v1" if has_operations else f"{inferred_type}.v1"
-        elif inferred_type == "ingredient_profile":
-            updated["schemaVersion"] = (
-                "ingredient_profile_operation.v1"
-                if has_operations or action in {"update", "transition_tracking_mode"}
-                else "ingredient_profile.v1"
-            )
-        elif inferred_type in {"food_profile", "meal_log", "recipe"}:
-            is_op = (action and action != "create") or (action == "create" and has_nested_payload)
-            updated["schemaVersion"] = f"{inferred_type}_operation.v1" if is_op else f"{inferred_type}.v1"
-        else:
-            updated["schemaVersion"] = f"{inferred_type}.v1"
+        updated["schemaVersion"] = default_draft_schema_version(inferred_type, updated)
     return updated
 
 
@@ -372,7 +353,7 @@ def capture_draft_output(
                 message_id=message_id,
                 draft_type=draft_type,
                 payload=draft,
-                schema_version=str(draft.get("schemaVersion") or f"{draft_type}.v1"),
+                schema_version=str(draft.get("schemaVersion") or default_draft_schema_version(draft_type, draft)),
                 source_tool_call_id=tool_call_id,
                 tool_name=tool_name,
                 temp_ref_key=temp_ref_key,
@@ -417,7 +398,7 @@ def capture_draft_output(
         draft_record = {
             "draft_type": draft_type,
             "payload": draft,
-            "schema_version": str(draft.get("schemaVersion") or f"{draft_type}.v1"),
+            "schema_version": str(draft.get("schemaVersion") or default_draft_schema_version(draft_type, draft)),
             "tool": tool_name,
             **({"source_tool_call_id": str(tool_call_id)} if tool_call_id else {}),
             "skill_approval_policy": skill_approval_policy,

@@ -35,6 +35,12 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
+from app.services.ai_contracts.drafts.planning import (
+    SHOPPING_CREATE_OPERATION_FIELDS,
+    SHOPPING_ITEM_FIELDS,
+    SHOPPING_MUTATION_OPERATION_FIELDS,
+    SHOPPING_OPERATION_TOP_FIELDS,
+)
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
     lock_inventory_targets,
@@ -53,12 +59,6 @@ _READY_FOOD_TYPES = {
     FoodType.INSTANT.value,
     FoodType.PACKAGED.value,
 }
-_TOP_LEVEL_FIELDS = {"draftType", "schemaVersion", "sourceDraftId"}
-_ITEM_FIELDS = {
-    "title", "quantity", "unit", "ingredient_id", "food_id", "quantity_mode", "display_label", "reason",
-}
-_CREATE_OPERATION_FIELDS = {"operationId", "action", "payload"}
-_MUTATION_OPERATION_FIELDS = {"operationId", "action", "targetId", "expectedRowVersion", "before", "payload"}
 
 
 class ShoppingPolicyViolation(ValueError):
@@ -90,7 +90,7 @@ def _create_target(
     *,
     targets: ShoppingServerTargets,
 ) -> tuple[str, str, bool]:
-    _require(set(item) == _ITEM_FIELDS)
+    _require(set(item) == SHOPPING_ITEM_FIELDS)
     ingredient_id = str(item.get("ingredient_id") or "")
     food_id = str(item.get("food_id") or "")
     _require(not (ingredient_id and food_id))
@@ -196,37 +196,8 @@ def shopping_critical_requirements(
 ) -> tuple[CriticalEvidenceRequirement, ...]:
     _require(isinstance(normalized_payload, dict))
     schema_version = normalized_payload.get("schemaVersion")
-    if schema_version == "shopping_list.v1":
-        _require(set(normalized_payload) == _TOP_LEVEL_FIELDS | {"items"})
-        items = normalized_payload.get("items")
-        _require(isinstance(items, list) and bool(items))
-        limit = AUTO_EXECUTION_CATALOG[ShoppingSafeWritePolicy.key].limits["add_or_restore_items"]
-        _require(len(items) <= limit, "batch_limit_exceeded")
-        requirements = [CriticalEvidenceRequirement("action", "create", "explicit_action")]
-        identities: list[str] = []
-        for index, item in enumerate(items):
-            _require(isinstance(item, dict))
-            identity_field, identity_key, tracked = _create_target(item, targets=server_targets)
-            _require(identity_key not in identities)
-            identities.append(identity_key)
-            prefix = f"items[{index}]"
-            if identity_field == "title":
-                requirements.append(
-                    CriticalEvidenceRequirement(f"{prefix}.title", item["title"], "missing_purchasable")
-                )
-            else:
-                requirements.append(
-                    CriticalEvidenceRequirement(f"{prefix}.{identity_field}", identity_key, "entity_id")
-                )
-            if tracked:
-                requirements.extend((
-                    CriticalEvidenceRequirement(f"{prefix}.quantity", item.get("quantity"), "quantity"),
-                    CriticalEvidenceRequirement(f"{prefix}.unit", item.get("unit"), "unit"),
-                ))
-        return tuple(requirements)
-
     _require(schema_version == "shopping_list_operation.v1")
-    _require(set(normalized_payload) == _TOP_LEVEL_FIELDS | {"operations"})
+    _require(set(normalized_payload) == SHOPPING_OPERATION_TOP_FIELDS)
     operations = normalized_payload.get("operations")
     _require(isinstance(operations, list) and bool(operations))
     _require(all(isinstance(item, dict) for item in operations))
@@ -239,7 +210,7 @@ def shopping_critical_requirements(
         _require(len(operations) <= limit, "batch_limit_exceeded")
         identities: list[str] = []
         for index, operation in enumerate(operations):
-            _require(isinstance(operation, dict) and set(operation) == _CREATE_OPERATION_FIELDS)
+            _require(isinstance(operation, dict) and set(operation) == SHOPPING_CREATE_OPERATION_FIELDS)
             item = operation.get("payload")
             _require(isinstance(item, dict))
             _, identity_key, _ = _create_target(item, targets=server_targets)
@@ -258,9 +229,9 @@ def shopping_critical_requirements(
         _require(len(operations) <= limit, "batch_limit_exceeded")
         target_ids: set[str] = set()
         for index, operation in enumerate(operations):
-            _require(isinstance(operation, dict) and set(operation) == _MUTATION_OPERATION_FIELDS)
+            _require(isinstance(operation, dict) and set(operation) == SHOPPING_MUTATION_OPERATION_FIELDS)
             item = operation.get("payload")
-            _require(isinstance(item, dict) and set(item) == _ITEM_FIELDS)
+            _require(isinstance(item, dict) and set(item) == SHOPPING_ITEM_FIELDS)
             target_id = str(operation.get("targetId") or "")
             target = server_targets.shopping_items.get(target_id)
             _require(target is not None and not target.done and target_id not in target_ids)
@@ -316,7 +287,7 @@ def shopping_critical_requirements(
         target_ids: set[str] = set()
         done_values: set[bool] = set()
         for index, operation in enumerate(operations):
-            _require(isinstance(operation, dict) and set(operation) == _MUTATION_OPERATION_FIELDS)
+            _require(isinstance(operation, dict) and set(operation) == SHOPPING_MUTATION_OPERATION_FIELDS)
             target_id = str(operation.get("targetId") or "")
             target = server_targets.shopping_items.get(target_id)
             _require(target is not None and target_id not in target_ids)
@@ -446,7 +417,7 @@ def shopping_critical_requirements(
         _require(len(operations) <= limit, "batch_limit_exceeded")
         target_ids: set[str] = set()
         for index, operation in enumerate(operations):
-            _require(isinstance(operation, dict) and set(operation) == _MUTATION_OPERATION_FIELDS)
+            _require(isinstance(operation, dict) and set(operation) == SHOPPING_MUTATION_OPERATION_FIELDS)
             target_id = str(operation.get("targetId") or "")
             target = server_targets.shopping_items.get(target_id)
             _require(target is not None and not target.done and target_id not in target_ids)
@@ -531,8 +502,6 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
     food_ids: set[str] = set()
     shopping_item_ids: set[str] = set()
     raw_items: list[Any] = []
-    if isinstance(payload.get("items"), list):
-        raw_items.extend(payload["items"])
     if isinstance(payload.get("operations"), list):
         for operation in payload["operations"]:
             if not isinstance(operation, dict):
@@ -641,11 +610,6 @@ def _load_server_targets(db: Session, *, family_id: str, payload: dict[str, Any]
 
 
 def _extract_create_items(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
-    if payload.get("schemaVersion") == "shopping_list.v1":
-        items = payload.get("items")
-        if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
-            return list(items)
-        return None
     if payload.get("schemaVersion") == "shopping_list_operation.v1":
         operations = payload.get("operations")
         if (
@@ -699,7 +663,12 @@ class ShoppingSafeWritePolicy:
     revert_adapter_key = "shopping_list.safe_write.v1"
 
     def matches(self, *, draft_type: str, payload: dict[str, Any]) -> bool:
-        return draft_type == "shopping_list" and payload.get("draftType") == "shopping_list"
+        return (
+            draft_type == "shopping_list"
+            and payload.get("draftType") == "shopping_list"
+            and payload.get("schemaVersion") == "shopping_list_operation.v1"
+            and isinstance(payload.get("operations"), list)
+        )
 
     def concurrency_strategy(
         self,

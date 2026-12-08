@@ -20,7 +20,7 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 
 - `query`：无明确计划范围的“今天吃什么/推荐一餐”使用即时推荐。读取库存、临期、最近餐食并调用 `meal_plan.recommend_today` 返回 1 到 3 个真实候选，不创建审批。
 - 只有本轮 `food.search` 和 `recipe.search` 都实际返回空结果时，才可基于库存中的真实 Ingredient ID 调用 `meal_plan.propose_from_inventory`；该卡片只是餐食想法，不是 Food、Recipe 或正式计划。
-- `create`：有日期、天数、餐别或“安排/制定/生成”语义时进入正式计划，调用 `meal_plan.create_draft`。
+- `create`：有日期、天数、餐别或“安排/制定/生成”语义时进入正式计划，调用 `meal_plan.create_draft`（统一使用 `meal_plan_operation.v1` 的 `operations[]`，新增项填 `action="create"` 与 `payload`）。
 - `update`：修改、删除和状态变更前读取真实目标，草稿带 `action`、`targetId`、`expectedRowVersion`（来自工具返回的 `rowVersion`）；状态变更只能是 `planned`、`skipped`。完成计划交给 `meal_log` 或 `recipe_cook`，关联餐食记录后才能成为 `cooked`。
 - `mealType` 只能是 `breakfast`、`lunch`、`dinner`、`snack`。多日排期直接参考 `kitchen.read_planning_snapshot` 返回的 `upcomingCalendar` 日期星期对照表。
 
@@ -28,7 +28,7 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 
 - 推荐项必须有工具返回的真实 `foodId` 或 `recipeId`；名称、图片、分类、制作时间等由工具按真实 ID 补齐。
 - 正式计划的 `foodId` 来自 `food.search` 或 `food.read_by_id`，标题与 Food 名称一致；`recipeId` 只使用该 Food 已关联的真实菜谱，否则为 `null`。
-- 修改计划用 `meal_plan.read_existing(ids=[...])` 或列表查询定位；历史 artifact 只有摘要时先调用 `workspace.read_artifact` 读取完整 `items`。
+- 修改计划用 `meal_plan.read_existing(ids=[...])` 或列表查询定位；历史 artifact 只有摘要时先调用 `workspace.read_artifact` 读取完整 `operations`。
 - `FoodPlanItem` 是家庭共享计划，读取和修改按当前家庭隔离，日期按家庭时区解释；家庭成员可共同维护，不访问其他家庭的计划。
 
 ## 候选处理

@@ -292,13 +292,17 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                 conversation_id="conv-1",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "title": "番茄",
-                            "ingredient_id": shopping_api_context.ingredient_id,
-                            "quantity": 2,
-                            "unit": "箱",
+                            "operationId": "op-bad-unit",
+                            "action": "create",
+                            "payload": {
+                                "title": "番茄",
+                                "ingredient_id": shopping_api_context.ingredient_id,
+                                "quantity": 2,
+                                "unit": "箱",
+                            },
                         }
                     ],
                 },
@@ -311,18 +315,22 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                 user_id=shopping_api_context.user_id,
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
+                    "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
-                    "items": [
+                    "operations": [
                         {
-                            "title": "番茄",
-                            "ingredient_id": shopping_api_context.ingredient_id,
-                            "food_id": None,
-                            "quantity": 0,
-                            "unit": "个",
-                            "quantity_mode": "track_quantity",
-                            "display_label": None,
-                            "reason": "",
+                            "operationId": "op-zero-qty",
+                            "action": "create",
+                            "payload": {
+                                "title": "番茄",
+                                "ingredient_id": shopping_api_context.ingredient_id,
+                                "food_id": None,
+                                "quantity": 0,
+                                "unit": "个",
+                                "quantity_mode": "track_quantity",
+                                "display_label": None,
+                                "reason": "",
+                            },
                         }
                     ],
                 },
@@ -335,18 +343,22 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                 user_id=shopping_api_context.user_id,
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
+                    "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
-                    "items": [
+                    "operations": [
                         {
-                            "title": "希腊酸奶",
-                            "ingredient_id": None,
-                            "food_id": shopping_api_context.ready_food_id,
-                            "quantity": 1.25,
-                            "unit": "盒",
-                            "quantity_mode": "track_quantity",
-                            "display_label": None,
-                            "reason": "",
+                            "operationId": "op-bad-prec",
+                            "action": "create",
+                            "payload": {
+                                "title": "希腊酸奶",
+                                "ingredient_id": None,
+                                "food_id": shopping_api_context.ready_food_id,
+                                "quantity": 1.25,
+                                "unit": "盒",
+                                "quantity_mode": "track_quantity",
+                                "display_label": None,
+                                "reason": "",
+                            },
                         }
                     ],
                 },
@@ -359,18 +371,22 @@ def test_write_entry_validates_quantity_precision_and_units_for_rest_and_ai(
                 user_id=shopping_api_context.user_id,
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
+                    "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
-                    "items": [
+                    "operations": [
                         {
-                            "title": "希腊酸奶",
-                            "ingredient_id": None,
-                            "food_id": shopping_api_context.ready_food_id,
-                            "quantity": 2,
-                            "unit": "箱",
-                            "quantity_mode": "track_quantity",
-                            "display_label": None,
-                            "reason": "",
+                            "operationId": "op-bad-food-unit",
+                            "action": "create",
+                            "payload": {
+                                "title": "希腊酸奶",
+                                "ingredient_id": None,
+                                "food_id": shopping_api_context.ready_food_id,
+                                "quantity": 2,
+                                "unit": "箱",
+                                "quantity_mode": "track_quantity",
+                                "display_label": None,
+                                "reason": "",
+                            },
                         }
                     ],
                 },
@@ -401,28 +417,36 @@ def test_ai_create_merge_reverts_by_restoring_pre_merge_state_without_deleting_e
         # while egg creates a brand-new row.
         payload = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
+            "schemaVersion": "shopping_list_operation.v1",
             "sourceDraftId": None,
-            "items": [
+            "operations": [
                 {
-                    "title": "番茄",
-                    "quantity": 3,
-                    "unit": "个",
-                    "ingredient_id": shopping_api_context.ingredient_id,
-                    "food_id": None,
-                    "quantity_mode": "track_quantity",
-                    "display_label": None,
-                    "reason": "AI 补菜",
+                    "operationId": "op-merge-tomato",
+                    "action": "create",
+                    "payload": {
+                        "title": "番茄",
+                        "quantity": 3,
+                        "unit": "个",
+                        "ingredient_id": shopping_api_context.ingredient_id,
+                        "food_id": None,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "AI 补菜",
+                    },
                 },
                 {
-                    "title": "鸡蛋",
-                    "quantity": 6,
-                    "unit": "个",
-                    "ingredient_id": egg.id,
-                    "food_id": None,
-                    "quantity_mode": "track_quantity",
-                    "display_label": None,
-                    "reason": "早餐",
+                    "operationId": "op-create-egg",
+                    "action": "create",
+                    "payload": {
+                        "title": "鸡蛋",
+                        "quantity": 6,
+                        "unit": "个",
+                        "ingredient_id": egg.id,
+                        "food_id": None,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "早餐",
+                    },
                 },
             ],
         }
@@ -561,12 +585,6 @@ def test_ai_mixed_batch_excludes_unchanged_untracked_merge_from_revert_context(
             (
                 {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "sourceDraftId": None,
-                    "items": [salt_payload, egg_payload],
-                },
-                {
-                    "draftType": "shopping_list",
                     "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
                     "operations": [
@@ -703,11 +721,7 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
 
         def _eval_payload(payload: dict, facts: dict) -> tuple:
             fact_fields = list(facts.keys())
-            action_fields = (
-                ["action"]
-                if payload["schemaVersion"] == "shopping_list.v1"
-                else [f"operations[{i}].action" for i in range(len(payload["operations"]))]
-            )
+            action_fields = [f"operations[{i}].action" for i in range(len(payload["operations"]))]
             return auto_execution_policy_registry.evaluate_draft(
                 db=db,
                 family_id=shopping_api_context.family_id,
@@ -750,15 +764,6 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
             (
                 {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "sourceDraftId": None,
-                    "items": [salt_item],
-                },
-                {"items[0].ingredient_id": salt.id},
-            ),
-            (
-                {
-                    "draftType": "shopping_list",
                     "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
                     "operations": [{"operationId": "op-1", "action": "create", "payload": salt_item}],
@@ -790,15 +795,18 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
         _, partial_decision = _eval_payload(
             {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [salt_item, tomato_item],
+                "operations": [
+                    {"operationId": "op-p1", "action": "create", "payload": salt_item},
+                    {"operationId": "op-p2", "action": "create", "payload": tomato_item},
+                ],
             },
             {
-                "items[0].ingredient_id": salt.id,
-                "items[1].ingredient_id": shopping_api_context.ingredient_id,
-                "items[1].quantity": 3,
-                "items[1].unit": "个",
+                "operations[0].payload.ingredient_id": salt.id,
+                "operations[1].payload.ingredient_id": shopping_api_context.ingredient_id,
+                "operations[1].payload.quantity": 3,
+                "operations[1].payload.unit": "个",
             },
         )
         assert partial_decision.route == "manual_confirmation"
@@ -807,11 +815,11 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
         _, new_reason_decision = _eval_payload(
             {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [{**salt_item, "reason": "腌肉用"}],
+                "operations": [{"operationId": "op-r1", "action": "create", "payload": {**salt_item, "reason": "腌肉用"}}],
             },
-            {"items[0].ingredient_id": salt.id},
+            {"operations[0].payload.ingredient_id": salt.id},
         )
         assert new_reason_decision.route == "auto_execute"
 
@@ -819,13 +827,13 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
         #    recheck_no_change_under_lock must fail closed to manual_confirmation.
         stale_payload = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
+            "schemaVersion": "shopping_list_operation.v1",
             "sourceDraftId": None,
-            "items": [salt_item],
+            "operations": [{"operationId": "op-s1", "action": "create", "payload": salt_item}],
         }
         stale_evidence, stale_decision = _eval_payload(
             stale_payload,
-            {"items[0].ingredient_id": salt.id},
+            {"operations[0].payload.ingredient_id": salt.id},
         )
         assert stale_decision.route == "no_change"
         salt_row = db.get(ShoppingListItem, existing_salt.id)
@@ -903,18 +911,22 @@ def test_merge_preserves_existing_title_so_revert_restores_exact_pre_merge_row(
 
         payload = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
+            "schemaVersion": "shopping_list_operation.v1",
             "sourceDraftId": None,
-            "items": [
+            "operations": [
                 {
-                    "title": "小番茄",
-                    "quantity": 3,
-                    "unit": "个",
-                    "ingredient_id": shopping_api_context.ingredient_id,
-                    "food_id": None,
-                    "quantity_mode": "track_quantity",
-                    "display_label": None,
-                    "reason": "沙拉",
+                    "operationId": "op-preserve-title",
+                    "action": "create",
+                    "payload": {
+                        "title": "小番茄",
+                        "quantity": 3,
+                        "unit": "个",
+                        "ingredient_id": shopping_api_context.ingredient_id,
+                        "food_id": None,
+                        "quantity_mode": "track_quantity",
+                        "display_label": None,
+                        "reason": "沙拉",
+                    },
                 }
             ],
         }
@@ -970,28 +982,36 @@ def test_manual_draft_merging_duplicate_items_deduplicates_receipt_items(
             user_id=shopping_api_context.user_id,
             payload={
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": "希腊酸奶",
-                        "quantity": 2,
-                        "unit": "盒",
-                        "ingredient_id": None,
-                        "food_id": shopping_api_context.ready_food_id,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "早餐",
+                        "operationId": "op-dup-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "希腊酸奶",
+                            "quantity": 2,
+                            "unit": "盒",
+                            "ingredient_id": None,
+                            "food_id": shopping_api_context.ready_food_id,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "早餐",
+                        },
                     },
                     {
-                        "title": "希腊酸奶",
-                        "quantity": 3,
-                        "unit": "盒",
-                        "ingredient_id": None,
-                        "food_id": shopping_api_context.ready_food_id,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "加餐",
+                        "operationId": "op-dup-2",
+                        "action": "create",
+                        "payload": {
+                            "title": "希腊酸奶",
+                            "quantity": 3,
+                            "unit": "盒",
+                            "ingredient_id": None,
+                            "food_id": shopping_api_context.ready_food_id,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "加餐",
+                        },
                     },
                 ],
             },
@@ -999,10 +1019,10 @@ def test_manual_draft_merging_duplicate_items_deduplicates_receipt_items(
         db.commit()
 
         assert len(entity_ids) == 1
-        assert len(business_entity["items"]) == 1
-        assert business_entity["items"][0]["id"] == entity_ids[0]
-        assert business_entity["items"][0]["quantity"] == 5.0
-        assert business_entity["items"][0]["reason"] == "早餐；加餐"
+        assert len(business_entity["operations"]) == 1
+        assert business_entity["operations"][0]["item"]["id"] == entity_ids[0]
+        assert business_entity["operations"][0]["item"]["quantity"] == 5.0
+        assert business_entity["operations"][0]["item"]["reason"] == "早餐；加餐"
 
 
 def test_reopen_completed_ingredient_item_with_reason_syncs_legacy_unit_and_validates_explicit_unit(

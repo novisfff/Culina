@@ -403,13 +403,18 @@ class MealLogReferencesTestCase(unittest.TestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={
-                        "date": date.today().isoformat(),
-                        "mealType": MealType.DINNER.value,
-                        "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
-                        "participantUserIds": [self.user.id],
-                        "notes": "AI",
-                        "mood": "",
-                        "mediaIds": [],
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": MealType.DINNER.value,
+                            "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
+                            "participantUserIds": [self.user.id],
+                            "notes": "AI",
+                            "mood": "",
+                            "mediaIds": [],
+                        },
                     },
                 )
             db.commit()
@@ -857,12 +862,17 @@ class MealLogReferencesTestCase(unittest.TestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={
-                        "date": date.today().isoformat(),
-                        "mealType": MealType.DINNER.value,
-                        "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
-                        "participantUserIds": [self.user.id],
-                        "planItemId": planned.id,
-                        "expectedPlanItemRowVersion": planned.row_version,
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": MealType.DINNER.value,
+                            "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
+                            "participantUserIds": [self.user.id],
+                            "planItemId": planned.id,
+                            "expectedPlanItemRowVersion": planned.row_version,
+                        },
                     },
                 )
                 self.assertTrue(mocked_lock.called)
@@ -879,12 +889,17 @@ class MealLogReferencesTestCase(unittest.TestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={
-                        "date": date.today().isoformat(),
-                        "mealType": MealType.DINNER.value,
-                        "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
-                        "participantUserIds": [self.user.id],
-                        "planItemId": planned.id,
-                        "expectedPlanItemRowVersion": refreshed.row_version,
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": date.today().isoformat(),
+                            "mealType": MealType.DINNER.value,
+                            "foods": [{"foodId": self.food.id, "name": self.food.name, "servings": 1}],
+                            "participantUserIds": [self.user.id],
+                            "planItemId": planned.id,
+                            "expectedPlanItemRowVersion": refreshed.row_version,
+                        },
                     },
                 )
             message = str(raised.exception)

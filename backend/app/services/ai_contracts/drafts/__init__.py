@@ -32,6 +32,9 @@ from app.services.ai_contracts.drafts.inventory import (
     InventoryOperationInputDraftModel,
 )
 from app.services.ai_contracts.drafts.planning import (
+    MEAL_LOG_CREATE_ENVELOPE_FIELDS,
+    MEAL_PLAN_OPERATION_TOP_FIELDS,
+    SHOPPING_OPERATION_TOP_FIELDS,
     MealLogDraftModel,
     MealLogInputDraftModel,
     MealPlanDraftModel,
@@ -87,25 +90,9 @@ AUTO_EXECUTE_ALLOWLIST_FIELDS: dict[str, frozenset[str]] = {
     "food_profile.set_favorite": frozenset(
         {"draftType", "schemaVersion", "action", "targetId", "expectedRowVersion", "before", "payload"}
     ),
-    "shopping_list.create": frozenset({"draftType", "schemaVersion", "items", "operations", "sourceDraftId"}),
-    "meal_plan.create": frozenset({"draftType", "schemaVersion", "items", "operations", "source"}),
-    "meal_log.create": frozenset(
-        {
-            "draftType",
-            "schemaVersion",
-            "action",
-            "date",
-            "mealType",
-            "participantUserIds",
-            "mood",
-            "mediaIds",
-            "planItemId",
-            "expectedPlanItemRowVersion",
-            "foods",
-            "notes",
-            "payload",
-        }
-    ),
+    "shopping_list.create": SHOPPING_OPERATION_TOP_FIELDS,
+    "meal_plan.create": MEAL_PLAN_OPERATION_TOP_FIELDS,
+    "meal_log.create": MEAL_LOG_CREATE_ENVELOPE_FIELDS,
 }
 
 

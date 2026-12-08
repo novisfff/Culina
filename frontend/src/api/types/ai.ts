@@ -494,7 +494,6 @@ export interface AiResultCardData {
   revert_blocked_code?: string | null;
   server_now?: string;
   cache_scopes?: AiCacheScope[];
-  changeset_id?: string | null;
   changesetId?: string | null;
   childOperations?: AiChangesetChildOperationSummary[];
   [key: string]: unknown;

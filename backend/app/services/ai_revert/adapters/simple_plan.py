@@ -145,10 +145,6 @@ class SimplePlanRevertAdapter:
             or payload["schema_version"] != self.schema_version
         ):
             raise AIRevertAdapterVersionUnsupported()
-        if set(payload) == {"schema_version", "items"}:
-            if not isinstance(payload.get("items"), list) or not payload["items"]:
-                raise AIRevertAdapterVersionUnsupported()
-            return self._revert_add(context, raw_items=payload["items"])
         if set(payload) == {"schema_version", "mode", "items"}:
             if (
                 payload.get("mode") not in {"add", "update", "set_status", "delete"}

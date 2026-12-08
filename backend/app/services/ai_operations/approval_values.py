@@ -24,8 +24,10 @@ def validate_rejection_values(approval: AIApprovalRequest, values: dict[str, Any
 def _inherit_meal_log_stock_baselines(original: Any, submitted: Any) -> Any:
     if not isinstance(original, dict) or not isinstance(submitted, dict):
         return submitted
-    orig_inner = original.get("payload") if original.get("action") == "create" and isinstance(original.get("payload"), dict) else original
-    sub_inner = submitted.get("payload") if submitted.get("action") == "create" and isinstance(submitted.get("payload"), dict) else submitted
+    if original.get("action") != "create" or submitted.get("action") != "create":
+        return submitted
+    orig_inner = original.get("payload")
+    sub_inner = submitted.get("payload")
     if not isinstance(orig_inner, dict) or not isinstance(sub_inner, dict):
         return submitted
     orig_foods = orig_inner.get("foods")
@@ -67,9 +69,7 @@ def _inherit_meal_log_stock_baselines(original: Any, submitted: Any) -> Any:
         next_foods.append(updated)
     if not changed:
         return submitted
-    if submitted.get("action") == "create" and isinstance(submitted.get("payload"), dict):
-        return {**submitted, "payload": {**sub_inner, "foods": next_foods}}
-    return {**submitted, "foods": next_foods}
+    return {**submitted, "payload": {**sub_inner, "foods": next_foods}}
 
 
 def validate_approval_values(

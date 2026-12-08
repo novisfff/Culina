@@ -323,8 +323,11 @@ class RecipeShortageShoppingProvider(BaseChatProvider):
                 {
                     "draft": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": items,
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {"operationId": f"op-shortage-{idx}", "action": "create", "payload": item}
+                            for idx, item in enumerate(items)
+                        ],
                     }
                 },
             )
@@ -627,24 +630,27 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
     def _meal_log_stock_payload(food: Food, *, quantity: str = "1", unit: str = "份") -> dict:
         return {
             "draftType": "meal_log",
-            "schemaVersion": "meal_log.v1",
-            "date": date.today().isoformat(),
-            "mealType": "dinner",
-            "participantUserIds": [],
-            "foods": [
-                {
-                    "foodId": food.id,
-                    "name": food.name,
-                    "servings": 1,
-                    "note": "",
-                    "deductStock": True,
-                    "stockQuantity": quantity,
-                    "stockUnit": unit,
-                }
-            ],
-            "notes": "AI 餐食记录",
-            "mood": "",
-            "mediaIds": [],
+            "schemaVersion": "meal_log_operation.v1",
+            "action": "create",
+            "payload": {
+                "date": date.today().isoformat(),
+                "mealType": "dinner",
+                "participantUserIds": [],
+                "foods": [
+                    {
+                        "foodId": food.id,
+                        "name": food.name,
+                        "servings": 1,
+                        "note": "",
+                        "deductStock": True,
+                        "stockQuantity": quantity,
+                        "stockUnit": unit,
+                    }
+                ],
+                "notes": "AI 餐食记录",
+                "mood": "",
+                "mediaIds": [],
+            },
         }
 
     def test_approved_meal_log_can_consume_ready_food_stock(self) -> None:
@@ -699,7 +705,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 suffix="meal-stock-success",
             )
             self.assertEqual(
-                draft.payload["foods"][0],
+                draft.payload["payload"]["foods"][0],
                 {
                     "foodId": food.id,
                     "name": food.name,
@@ -771,9 +777,9 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
             )
             db.flush()
             payload = self._meal_log_stock_payload(food, unit="盒")
-            payload["foods"][0].pop("deductStock")
-            payload["foods"][0].pop("stockQuantity")
-            payload["foods"][0].pop("stockUnit")
+            payload["payload"]["foods"][0].pop("deductStock")
+            payload["payload"]["foods"][0].pop("stockQuantity")
+            payload["payload"]["foods"][0].pop("stockUnit")
             service, draft, approval = self._create_ai_approval_for_test(
                 db,
                 draft_type="meal_log",
@@ -789,7 +795,7 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 load_food_stock_summary(db, family_id=self.family.id, food=food, today=date.today()).total_quantity,
                 Decimal("6"),
             )
-            self.assertFalse(draft.payload["foods"][0]["deductStock"])
+            self.assertFalse(draft.payload["payload"]["foods"][0]["deductStock"])
 
     def test_meal_log_rejects_ready_food_stock_unit_mismatch(self) -> None:
         with self.SessionLocal() as db:

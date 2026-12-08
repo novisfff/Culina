@@ -380,9 +380,7 @@ function OperationResultCardContent({
   }, []);
   const changesetId = typeof currentCard.data.changesetId === 'string' && currentCard.data.changesetId.trim()
     ? currentCard.data.changesetId.trim()
-    : typeof currentCard.data.changeset_id === 'string' && currentCard.data.changeset_id.trim()
-      ? currentCard.data.changeset_id.trim()
-      : null;
+    : null;
   const childOperations = Array.isArray(currentCard.data.childOperations)
     ? currentCard.data.childOperations
     : [];

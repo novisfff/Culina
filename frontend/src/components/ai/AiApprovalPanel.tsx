@@ -24,6 +24,7 @@ import { foodProfileRecord, normalizeFoodProfileDraftForSubmit } from './draft-u
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
 import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from './draft-ui/AiDraftVisualBadge';
+import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from './draft-ui/mealTypeOptions';
 import { validateFamilyMemoryDraftForSubmit } from './draft-ui/views/AiFamilyMemoryDraftView';
 import { RECIPE_DIFFICULTY_OPTIONS as DIFFICULTY_OPTIONS, recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
 import {
@@ -40,12 +41,6 @@ import {
 export type { AiResourceOptionLoader } from './AiApprovalFields';
 export { approvalStatusText } from './aiApprovalLabels';
 
-const MEAL_TYPE_OPTIONS = [
-  { value: 'breakfast', label: '早餐' },
-  { value: 'lunch', label: '午餐' },
-  { value: 'dinner', label: '晚餐' },
-  { value: 'snack', label: '加餐' },
-];
 const FOOD_TYPE_OPTIONS = [
   { value: 'selfMade', label: '家常菜' },
   { value: 'takeout', label: '外卖' },
@@ -166,11 +161,7 @@ function foodTypeText(value: unknown) {
   }
 }
 
-function mealTypeLabel(value: unknown) {
-  const text = asText(value);
-  const normalized = text.replace(/^MealType\./i, '').toLowerCase();
-  return MEAL_TYPE_OPTIONS.find((option) => option.value === normalized)?.label ?? text;
-}
+const mealTypeLabel = aiMealTypeLabel;
 
 function validateRecipeDraftForSubmit(recipe: AiGeneratedRecipeDraft) {
   if (!recipe.title.trim()) return '菜谱名不能为空';
@@ -294,7 +285,7 @@ function validateRecipeCookDraftForSubmit(draft: Record<string, unknown>, schema
     return '做菜日期不能为空';
   }
   const mealType = asText(draft.mealType);
-  if (!MEAL_TYPE_OPTIONS.some((option) => option.value === mealType)) {
+  if (!AI_MEAL_TYPE_OPTIONS.some((option) => option.value === mealType)) {
     return '请选择早餐、午餐、晚餐或加餐';
   }
   const shortages = asDraftArray(draft.shortages);
@@ -333,7 +324,7 @@ function mealPlanItemRecord(value: Record<string, unknown>) {
 function validateMealPlanItemForSubmit(item: Record<string, unknown>) {
   const record = mealPlanItemRecord(item);
   if (!record.date.trim()) return '每项餐食安排都需要填写日期';
-  if (!MEAL_TYPE_OPTIONS.some((option) => option.value === record.mealType)) {
+  if (!AI_MEAL_TYPE_OPTIONS.some((option) => option.value === record.mealType)) {
     return '请选择餐食安排的餐别';
   }
   if (!record.foodId.trim() || !record.title.trim()) {
@@ -349,29 +340,21 @@ function validateMealPlanItemForSubmit(item: Record<string, unknown>) {
 
 function validateMealPlanDraftForSubmit(draft: Record<string, unknown>) {
   const operations = asDraftArray(draft.operations);
-  if (operations.length > 0) {
-    for (const operation of operations) {
-      const action = asText(operation.action);
-      const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
-      if (action === 'create' || action === 'update') {
-        const itemError = validateMealPlanItemForSubmit(payload);
-        if (itemError) return itemError;
-      } else if (action === 'set_status') {
-        if (asText(payload.status) === 'cooked') return '请通过做菜完成或记录这餐来完成计划';
-        if (!['planned', 'skipped'].includes(asText(payload.status))) {
-          return '请选择计划状态';
-        }
-      } else if (action !== 'delete') {
-        return '这项餐食计划无法识别，请重新生成';
+  if (operations.length === 0) return '餐食计划至少需要 1 项安排';
+  for (const operation of operations) {
+    const action = asText(operation.action);
+    const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
+    if (action === 'create' || action === 'update') {
+      const itemError = validateMealPlanItemForSubmit(payload);
+      if (itemError) return itemError;
+    } else if (action === 'set_status') {
+      if (asText(payload.status) === 'cooked') return '请通过做菜完成或记录这餐来完成计划';
+      if (!['planned', 'skipped'].includes(asText(payload.status))) {
+        return '请选择计划状态';
       }
+    } else if (action !== 'delete') {
+      return '这项餐食计划无法识别，请重新生成';
     }
-    return '';
-  }
-  const items = asDraftArray(draft.items);
-  if (items.length === 0) return '餐食计划至少需要 1 项安排';
-  for (const item of items) {
-    const itemError = validateMealPlanItemForSubmit(item);
-    if (itemError) return itemError;
   }
   return '';
 }
@@ -427,26 +410,18 @@ function validateShoppingListItemForSubmit(item: Record<string, unknown>) {
 
 function validateShoppingListDraftForSubmit(draft: Record<string, unknown>) {
   const operations = asDraftArray(draft.operations);
-  if (operations.length > 0) {
-    for (const operation of operations) {
-      const action = asText(operation.action);
-      const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
-      if (action === 'create' || action === 'update') {
-        const itemError = validateShoppingListItemForSubmit(payload);
-        if (itemError) return itemError;
-      } else if (action === 'set_done') {
-        if (typeof payload.done !== 'boolean') return '请选择采购状态';
-      } else if (action !== 'delete') {
-        return '这项采购清单变更无法识别，请重新生成';
-      }
+  if (operations.length === 0) return '采购清单至少需要 1 项内容';
+  for (const operation of operations) {
+    const action = asText(operation.action);
+    const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
+    if (action === 'create' || action === 'update') {
+      const itemError = validateShoppingListItemForSubmit(payload);
+      if (itemError) return itemError;
+    } else if (action === 'set_done') {
+      if (typeof payload.done !== 'boolean') return '请选择采购状态';
+    } else if (action !== 'delete') {
+      return '这项采购清单变更无法识别，请重新生成';
     }
-    return '';
-  }
-  const items = asDraftArray(draft.items);
-  if (items.length === 0) return '采购清单至少需要 1 项内容';
-  for (const item of items) {
-    const itemError = validateShoppingListItemForSubmit(item);
-    if (itemError) return itemError;
   }
   return '';
 }
@@ -460,7 +435,7 @@ function validateFoodProfilePayloadForSubmit(
   if (!FOOD_TYPE_OPTIONS.some((option) => option.value === record.type)) {
     return '请选择食物类型';
   }
-  const invalidMealType = record.suitableMealTypes.find((mealType) => !MEAL_TYPE_OPTIONS.some((option) => option.value === mealType));
+  const invalidMealType = record.suitableMealTypes.find((mealType) => !AI_MEAL_TYPE_OPTIONS.some((option) => option.value === mealType));
   if (invalidMealType) return '请选择有效的餐别';
   if (record.defaultLowStockThreshold != null && record.defaultLowStockThreshold !== '') {
     const parsedThreshold = parseOptionalFoodThreshold(String(record.defaultLowStockThreshold));
@@ -512,9 +487,10 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
     return invalidRating ? '评分需要在 0.5 到 5 分之间' : '';
   }
   if (action === 'update_details') return '';
-  const record = action === 'create' ? (typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {}) : draft;
+  if (action !== 'create') return '这份餐食记录草稿无法识别，请重新生成';
+  const record = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {};
   if (!asText(record.date).trim()) return '餐食日期不能为空';
-  if (!MEAL_TYPE_OPTIONS.some((option) => option.value === asText(record.mealType))) {
+  if (!AI_MEAL_TYPE_OPTIONS.some((option) => option.value === asText(record.mealType))) {
     return '请选择早餐、午餐、晚餐或加餐';
   }
   const foods = mealLogFoodsFromDraft(record.foods);
@@ -976,32 +952,33 @@ export function ApprovalPanel({
     if (usesStructuredDraftEditor) {
       if (draftType === 'meal_plan') {
         const operations = asDraftArray(structuredDraft.operations);
-        if (operations.length > 0) {
-          const labels = operations.map((item) => {
-            const action = asText(item.action);
-            return action === 'create' ? '新增' : action === 'update' ? '修改' : action === 'set_status' ? '更新状态' : '删除';
-          });
-          return `${operations.length} 项餐食计划变更 · ${Array.from(new Set(labels)).join('、')}`;
+        if (operations.length === 0) return '还没有餐食安排';
+        const isPureCreate = operations.every((op) => asText(op.action) === 'create');
+        if (isPureCreate) {
+          const payloads = operations.map((op) => (
+            typeof op.payload === 'object' && op.payload !== null && !Array.isArray(op.payload)
+              ? (op.payload as Record<string, unknown>)
+              : {}
+          ));
+          const dates = Array.from(new Set(payloads.map((item) => asText(item.date)).filter(Boolean)));
+          const mealTypes = Array.from(
+            new Set(payloads.map((item) => mealTypeLabel(item.mealType)).filter(Boolean)),
+          );
+          const dateStr = dates.length > 1 ? `${dates.length} 天` : dates[0] || '';
+          const mealStr = mealTypes.join('、');
+          return `${operations.length} 项餐食安排${dateStr || mealStr ? `（${[dateStr, mealStr].filter(Boolean).join(' · ')}）` : ''}`;
         }
-        const items = asDraftArray(structuredDraft.items);
-        if (items.length === 0) return '还没有餐食安排';
-        const dates = Array.from(new Set(items.map((item) => asText(item.date)).filter(Boolean)));
-        const mealTypes = Array.from(
-          new Set(
-            items
-              .map((item) => {
-                const type = asText(item.mealType);
-                return MEAL_TYPE_OPTIONS.find((o) => o.value === type)?.label || type;
-              })
-              .filter(Boolean),
-          ),
-        );
-        const dateStr = dates.length > 1 ? `${dates.length} 天` : dates[0] || '';
-        const mealStr = mealTypes.join('、');
-        return `${items.length} 项餐食安排${dateStr || mealStr ? `（${[dateStr, mealStr].filter(Boolean).join(' · ')}）` : ''}`;
+        const labels = operations.map((item) => {
+          const action = asText(item.action);
+          return action === 'create' ? '新增' : action === 'update' ? '修改' : action === 'set_status' ? '更新状态' : '删除';
+        });
+        return `${operations.length} 项餐食计划变更 · ${Array.from(new Set(labels)).join('、')}`;
       }
       if (draftType === 'shopping_list') {
         const operations = asDraftArray(structuredDraft.operations);
+        if (operations.length > 0 && operations.every((op) => asText(op.action) === 'create')) {
+          return `${operations.length} 项采购内容`;
+        }
         if (operations.length > 0) {
           const labels = operations.map((item) => {
             const action = asText(item.action);
@@ -1009,8 +986,7 @@ export function ApprovalPanel({
           });
           return `${operations.length} 项采购清单变更 · ${Array.from(new Set(labels)).join('、')}`;
         }
-        const items = asDraftArray(structuredDraft.items);
-        return `${items.length} 项采购内容`;
+        return '0 项采购内容';
       }
       if (draftType === 'inventory_intake') {
         const items = asDraftArray(structuredDraft.items);
@@ -1019,27 +995,25 @@ export function ApprovalPanel({
         return `${executable.length} 项内容将加入库存${ignored.length ? ` · ${ignored.length} 项已忽略` : ''}`;
       }
       if (draftType === 'meal_log') {
-        const action = asText(structuredDraft.action);
-        if (action) {
-          const before = typeof structuredDraft.before === 'object' && structuredDraft.before !== null && !Array.isArray(structuredDraft.before) ? (structuredDraft.before as Record<string, unknown>) : {};
-          const actionLabel = action === 'update_details'
-            ? '补充'
-            : action === 'rate_food'
-              ? '评分'
-              : action === 'update_composition'
-                ? '纠正组成'
-                : '新增';
-          return [actionLabel, asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ');
+        const action = asText(structuredDraft.action, 'create');
+        const payload = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : {};
+        if (action === 'create') {
+          const date = asText(payload.date);
+          const mealLabel = mealTypeLabel(payload.mealType);
+          const foodsCount = asDraftArray(payload.foods).length;
+          return `${[date, mealLabel].filter(Boolean).join(' ')} · ${foodsCount} 项食物`;
         }
-        const date = asText(structuredDraft.date);
-        const mealType = asText(structuredDraft.mealType);
-        const mealLabel = MEAL_TYPE_OPTIONS.find((o) => o.value === mealType)?.label || mealType;
-        const foodsCount = asDraftArray(structuredDraft.foods).length;
-        return `${[date, mealLabel].filter(Boolean).join(' ')} · ${foodsCount} 项食物`;
+        const before = typeof structuredDraft.before === 'object' && structuredDraft.before !== null && !Array.isArray(structuredDraft.before) ? (structuredDraft.before as Record<string, unknown>) : {};
+        const actionLabel = action === 'update_details'
+          ? '补充'
+          : action === 'rate_food'
+            ? '评分'
+            : '纠正组成';
+        return [actionLabel, asText(before.date), mealTypeLabel(before.mealType)].filter(Boolean).join(' · ');
       }
       if (draftType === 'recipe_cook') {
         const mealType = asText(structuredDraft.mealType);
-        const mealLabel = MEAL_TYPE_OPTIONS.find((o) => o.value === mealType)?.label || mealType;
+        const mealLabel = mealTypeLabel(mealType) || mealType;
         const shortages = asDraftArray(structuredDraft.shortages).length;
         return [asText(structuredDraft.title), `${asNumber(structuredDraft.servings, 1)} 份`, mealLabel, shortages ? `缺少食材 ${shortages} 项` : '库存可做'].filter(Boolean).join(' · ');
       }

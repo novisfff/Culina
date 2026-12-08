@@ -459,26 +459,29 @@ def test_all_four_compound_flows_emit_single_activity_highlight(
             revertible_until=now + timedelta(minutes=10),
             payload={
                 "draftType": "meal_log",
-                "schemaVersion": "meal_log.v1",
-                "date": date.today().isoformat(),
-                "mealType": "lunch",
-                "participantUserIds": [ids["user_id"]],
-                "foods": [
-                    {
-                        "foodId": food_obj.id,
-                        "name": food_obj.name,
-                        "foodType": food_obj.type,
-                        "servings": 1,
-                        "note": "",
-                        "rating": None,
-                        "deductStock": False,
-                    }
-                ],
-                "notes": "",
-                "mood": "",
-                "mediaIds": [],
-                "planItemId": None,
-                "expectedPlanItemRowVersion": None,
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": date.today().isoformat(),
+                    "mealType": "lunch",
+                    "participantUserIds": [ids["user_id"]],
+                    "foods": [
+                        {
+                            "foodId": food_obj.id,
+                            "name": food_obj.name,
+                            "foodType": food_obj.type,
+                            "servings": 1,
+                            "note": "",
+                            "rating": None,
+                            "deductStock": False,
+                        }
+                    ],
+                    "notes": "",
+                    "mood": "",
+                    "mediaIds": [],
+                    "planItemId": None,
+                    "expectedPlanItemRowVersion": None,
+                },
             },
         )
         receipt = execute_meal_log_draft_receipt(ctx)

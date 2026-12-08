@@ -22,7 +22,7 @@ draft_types:
 - meal_log
 draft_contract:
   meal_log:
-    schema_version: meal_log.v1
+    schema_version: meal_log_operation.v1
     approval_config_key: meal_log
     commit_handler_key: meal_log
 route_hints:

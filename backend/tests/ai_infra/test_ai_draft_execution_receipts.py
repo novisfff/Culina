@@ -158,21 +158,24 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                 "meal_log",
                 {
                     "draftType": "meal_log",
-                    "schemaVersion": "meal_log.v1",
-                    "date": date.today().isoformat(),
-                    "mealType": "dinner",
-                    "foods": [
-                        {
-                            "foodId": "food-tomato",
-                            "name": "番茄小炒",
-                            "servings": 1,
-                            "note": "",
-                        }
-                    ],
-                    "participantUserIds": [self.user.id],
-                    "notes": "",
-                    "mood": "",
-                    "mediaIds": [],
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": date.today().isoformat(),
+                        "mealType": "dinner",
+                        "foods": [
+                            {
+                                "foodId": "food-tomato",
+                                "name": "番茄小炒",
+                                "servings": 1,
+                                "note": "",
+                            }
+                        ],
+                        "participantUserIds": [self.user.id],
+                        "notes": "",
+                        "mood": "",
+                        "mediaIds": [],
+                    },
                 },
                 ("meal_log", "ai_conversation"),
             ),
@@ -180,14 +183,18 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                 "meal_plan",
                 {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": (date.today() + timedelta(days=1)).isoformat(),
-                            "mealType": "dinner",
-                            "title": "番茄小炒",
-                            "foodId": "food-tomato",
-                            "reason": "契约测试",
+                            "operationId": "op-receipt-plan-1",
+                            "action": "create",
+                            "payload": {
+                                "date": (date.today() + timedelta(days=1)).isoformat(),
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                                "reason": "契约测试",
+                            },
                         }
                     ],
                 },
@@ -269,14 +276,18 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                 "shopping_list",
                 {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
                         {
-                            "ingredientId": "ingredient-tomato",
-                            "title": "番茄",
-                            "quantity": 1,
-                            "unit": "个",
-                            "reason": "契约测试",
+                            "operationId": "op-receipt-shop-1",
+                            "action": "create",
+                            "payload": {
+                                "ingredientId": "ingredient-tomato",
+                                "title": "番茄",
+                                "quantity": 1,
+                                "unit": "个",
+                                "reason": "契约测试",
+                            },
                         }
                     ],
                 },

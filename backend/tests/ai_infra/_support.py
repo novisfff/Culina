@@ -635,8 +635,8 @@ class FakeChatProvider(BaseChatProvider):
                 )
             draft = {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
-                "items": items,
+                "schemaVersion": "meal_plan_operation.v1",
+                "operations": [{"action": "create", "payload": item} for item in items],
             }
             draft_args = {"draft": draft}
             state_patch = {"activeTask": "meal_plan", "activeDraftType": "meal_plan"}
@@ -708,9 +708,7 @@ class FakeChatProvider(BaseChatProvider):
                 matched = next((food for food in foods if food.get("name") and food["name"] in message), None)
             name = planned_food_name or (matched["name"] if matched else message.replace("今晚吃了", "").replace("今天吃了", "").strip(" ，。"))
             food_id = planned_food_id or (matched["id"] if matched else None)
-            draft = {
-                "draftType": "meal_log",
-                "schemaVersion": "meal_log.v1",
+            meal_payload: dict[str, Any] = {
                 "date": str(plan_payload.get("plan_date") or date.today().isoformat()),
                 "mealType": str(plan_payload.get("meal_type") or "dinner"),
                 "foods": [{"foodId": food_id, "name": name, "servings": 1, "note": "从用户描述中整理"}],
@@ -718,12 +716,18 @@ class FakeChatProvider(BaseChatProvider):
             }
             plan_item_id = str(plan_artifact.get("entityId") or plan_payload.get("id") or "")
             if plan_item_id:
-                draft["planItemId"] = plan_item_id
+                meal_payload["planItemId"] = plan_item_id
             plan_row_version = plan_payload.get("row_version")
             if plan_row_version is None:
                 plan_row_version = plan_payload.get("rowVersion")
             if plan_row_version is not None:
-                draft["expectedPlanItemRowVersion"] = int(plan_row_version)
+                meal_payload["expectedPlanItemRowVersion"] = int(plan_row_version)
+            draft = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": meal_payload,
+            }
             call("meal_log.create_draft", {"draft": draft})
             return self._tool_result(
                 {"text": "我先匹配家庭食物资料和最近记录。", "cards": [], "events": [], "context_summary": {"draftType": "meal_log"}, "state_patch": {}, "requires_clarification": False, "status": "completed", "error": None, "operation": "create"},
@@ -1016,7 +1020,12 @@ class FakeChatProvider(BaseChatProvider):
                 "reason": "用于番茄鸡蛋面",
             }
         ]
-        draft = {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1", "items": items, "sourceDraftId": source_id}
+        draft = {
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [{"action": "create", "payload": item} for item in items],
+            "sourceDraftId": source_id,
+        }
         emit_visible("我根据餐食计划里的缺失食材合并了 1 个购物清单草稿项。")
         call("shopping.create_draft", {"draft": draft})
         return self._tool_result(
@@ -1279,7 +1288,11 @@ class SequenceChatProvider(BaseChatProvider):
                     },
                     tool_names,
                 )
-            draft = {"draftType": "meal_plan", "schemaVersion": "meal_plan.v1", "items": items}
+            draft = {
+                "draftType": "meal_plan",
+                "schemaVersion": "meal_plan_operation.v1",
+                "operations": [{"action": "create", "payload": item} for item in items],
+            }
             call("meal_plan.create_draft", {"draft": draft})
             return self._result(
                 {
@@ -1325,7 +1338,12 @@ class SequenceChatProvider(BaseChatProvider):
                         items = repaired.get("items") if isinstance(repaired.get("items"), list) else []
                         decision = repaired
                 if items:
-                    draft = {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1", "items": items, "sourceDraftId": source_id or None}
+                    draft = {
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [{"action": "create", "payload": item} for item in items],
+                "sourceDraftId": source_id or None,
+            }
                     call("shopping.create_draft", {"draft": draft})
                     return self._result(
                         {
@@ -1357,7 +1375,12 @@ class SequenceChatProvider(BaseChatProvider):
                     },
                     tool_names,
                 )
-            draft = {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1", "items": items, "sourceDraftId": source_id or None}
+            draft = {
+                "draftType": "shopping_list",
+                "schemaVersion": "shopping_list_operation.v1",
+                "operations": [{"action": "create", "payload": item} for item in items],
+                "sourceDraftId": source_id or None,
+            }
             call("shopping.create_draft", {"draft": draft})
             return self._result(
                 {
@@ -2332,14 +2355,17 @@ class AIEvalContext:
                 payload = {
                     "draft": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
                             {
-                                "title": ingredient.name,
-                                "ingredientId": ingredient.id,
-                                "quantity": 1,
-                                "unit": ingredient.default_unit,
-                                "reason": "低库存补货",
+                                "action": "create",
+                                "payload": {
+                                    "title": ingredient.name,
+                                    "ingredientId": ingredient.id,
+                                    "quantity": 1,
+                                    "unit": ingredient.default_unit,
+                                    "reason": "低库存补货",
+                                },
                             }
                         ],
                     }
@@ -2365,7 +2391,18 @@ class AIEvalContext:
                     }
                 }
             else:
-                payload = {"draft": {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1", "items": [{"title": "番茄", "ingredientId": self.aliases["tomato"], "quantity": 1, "unit": "个"}]}}
+                payload = {
+                    "draft": {
+                        "draftType": "shopping_list",
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
+                            {
+                                "action": "create",
+                                "payload": {"title": "番茄", "ingredientId": self.aliases["tomato"], "quantity": 1, "unit": "个"},
+                            }
+                        ],
+                    }
+                }
         elif name == "inventory.create_intake_draft":
             if case.id == "inventory.manual_direct_intake":
                 with self.owner.SessionLocal() as db:
@@ -2690,8 +2727,8 @@ class AIEvalContext:
             payload = {
                 "draft": {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [planned_item],
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [{"action": "create", "payload": planned_item}],
                 }
             }
         elif name == "meal_log.create_draft":
@@ -2726,9 +2763,7 @@ class AIEvalContext:
                 }
                 if deduct_stock:
                     food_entry.update({"stockQuantity": "1", "stockUnit": "袋"})
-                meal_draft: dict[str, Any] = {
-                    "draftType": "meal_log",
-                    "schemaVersion": "meal_log.v1",
+                meal_inner: dict[str, Any] = {
                     "date": (self.EVAL_TODAY - timedelta(days=1)).isoformat() if case.id == "meal.log_linked_to_plan" else today,
                     "mealType": "dinner",
                     "participantUserIds": [self.owner.user.id],
@@ -2740,8 +2775,14 @@ class AIEvalContext:
                         plan_item = db.get(FoodPlanItem, "plan-eval-yesterday-dinner")
                     if plan_item is None:
                         raise AssertionError(f"{case.id}: yesterday plan fixture is missing")
-                    meal_draft["planItemId"] = plan_item.id
-                    meal_draft["expectedPlanItemRowVersion"] = int(plan_item.row_version)
+                    meal_inner["planItemId"] = plan_item.id
+                    meal_inner["expectedPlanItemRowVersion"] = int(plan_item.row_version)
+                meal_draft: dict[str, Any] = {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": meal_inner,
+                }
                 payload = {"draft": meal_draft}
         elif name == "food_profile.create_draft":
             if case.id in {"food.favorite_explicit", "food.favorite_inferred"}:

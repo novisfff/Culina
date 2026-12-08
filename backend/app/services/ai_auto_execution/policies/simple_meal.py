@@ -24,16 +24,16 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
+from app.services.ai_contracts.drafts.planning import (
+    MEAL_LOG_CREATE_ENVELOPE_FIELDS,
+    MEAL_LOG_CREATE_PAYLOAD_FIELDS,
+    MEAL_LOG_FOOD_ALLOWED_FIELDS,
+    MEAL_LOG_FOOD_REQUIRED_FIELDS,
+    MEAL_TYPE_VALUES,
+)
 
 
-_MEAL_TYPES = {"breakfast", "lunch", "dinner", "snack"}
 _MAX_PARTICIPANTS = 20
-_TOP_LEVEL_FIELDS = {
-    "draftType", "schemaVersion", "date", "mealType", "participantUserIds", "foods",
-    "notes", "mood", "mediaIds", "planItemId", "expectedPlanItemRowVersion",
-}
-_FOOD_REQUIRED_FIELDS = {"foodId", "name", "foodType", "servings", "note", "rating", "deductStock"}
-_FOOD_ALLOWED_FIELDS = _FOOD_REQUIRED_FIELDS | {"stockCurrentQuantity", "stockUnit"}
 
 
 def _validated_participant_ids(raw: object) -> list[str] | None:
@@ -61,9 +61,9 @@ class SimpleMealPolicy:
     def matches(self, *, draft_type: str, payload: dict[str, Any]) -> bool:
         return (
             draft_type == "meal_log"
-            and payload.get("schemaVersion") == "meal_log.v1"
-            and "foods" in payload
-            and not payload.get("action")
+            and payload.get("schemaVersion") == "meal_log_operation.v1"
+            and payload.get("action") == "create"
+            and isinstance(payload.get("payload"), dict)
         )
 
     def concurrency_strategy(
@@ -84,39 +84,50 @@ class SimpleMealPolicy:
         payload: dict[str, Any],
     ) -> tuple[CriticalEvidenceRequirement, ...]:
         del db, family_id
+        inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
         requirements = [
             CriticalEvidenceRequirement("action", self.key, "explicit_action"),
-            CriticalEvidenceRequirement("date", payload.get("date"), "date"),
-            CriticalEvidenceRequirement("mealType", payload.get("mealType"), "meal_type"),
+            CriticalEvidenceRequirement("payload.date", inner.get("date"), "date"),
+            CriticalEvidenceRequirement("payload.mealType", inner.get("mealType"), "meal_type"),
         ]
-        foods = payload.get("foods")
+        foods = inner.get("foods")
         for index, item in enumerate(foods if isinstance(foods, list) else []):
             record = item if isinstance(item, dict) else {}
             requirements.extend((
-                CriticalEvidenceRequirement(f"foods[{index}].foodId", record.get("foodId"), "entity_id"),
-                CriticalEvidenceRequirement(f"foods[{index}].servings", record.get("servings"), "servings"),
+                CriticalEvidenceRequirement(f"payload.foods[{index}].foodId", record.get("foodId"), "entity_id"),
+                CriticalEvidenceRequirement(f"payload.foods[{index}].servings", record.get("servings"), "servings"),
             ))
-        participant_ids = _validated_participant_ids(payload.get("participantUserIds"))
+        participant_ids = _validated_participant_ids(inner.get("participantUserIds"))
         if participant_ids is not None and participant_ids != [actor_user_id]:
             for index, uid in enumerate(participant_ids):
                 if uid != actor_user_id:
                     requirements.append(
-                        CriticalEvidenceRequirement(f"participantUserIds[{index}]", uid, "entity_id")
+                        CriticalEvidenceRequirement(f"payload.participantUserIds[{index}]", uid, "entity_id")
                     )
-        plan_item_id = payload.get("planItemId")
+        plan_item_id = inner.get("planItemId")
         if isinstance(plan_item_id, str) and plan_item_id.strip():
             requirements.append(
-                CriticalEvidenceRequirement("planItemId", plan_item_id.strip(), "entity_id")
+                CriticalEvidenceRequirement("payload.planItemId", plan_item_id.strip(), "entity_id")
             )
         return tuple(requirements)
 
     def evaluate(self, context: AutoExecutionPolicyContext) -> ActionPolicyEvaluation:
-        payload = context.payload
-        foods = payload.get("foods")
+        envelope = context.payload
+        inner = envelope.get("payload")
+        if (
+            set(envelope) != MEAL_LOG_CREATE_ENVELOPE_FIELDS
+            or envelope.get("draftType") != "meal_log"
+            or envelope.get("schemaVersion") != "meal_log_operation.v1"
+            or envelope.get("action") != "create"
+            or not isinstance(inner, dict)
+            or set(inner) != MEAL_LOG_CREATE_PAYLOAD_FIELDS
+        ):
+            return denied("domain_constraint_failed")
+        foods = inner.get("foods")
         limit = AUTO_EXECUTION_CATALOG[self.key].limits["foods"]
-        participant_ids = _validated_participant_ids(payload.get("participantUserIds"))
-        raw_plan_item_id = payload.get("planItemId")
-        raw_plan_version = payload.get("expectedPlanItemRowVersion")
+        participant_ids = _validated_participant_ids(inner.get("participantUserIds"))
+        raw_plan_item_id = inner.get("planItemId")
+        raw_plan_version = inner.get("expectedPlanItemRowVersion")
         if raw_plan_item_id is None:
             plan_fields_valid = raw_plan_version is None
             plan_item_id: str | None = None
@@ -133,16 +144,13 @@ class SimpleMealPolicy:
                 and raw_plan_version >= 1
             )
         if (
-            set(payload) != _TOP_LEVEL_FIELDS
-            or payload.get("draftType") != "meal_log"
-            or payload.get("schemaVersion") != "meal_log.v1"
-            or not isinstance(foods, list)
+            not isinstance(foods, list)
             or not foods
             or len(foods) > limit
             or participant_ids is None
-            or payload.get("mediaIds") != []
+            or inner.get("mediaIds") != []
             or not plan_fields_valid
-            or payload.get("mealType") not in _MEAL_TYPES
+            or inner.get("mealType") not in MEAL_TYPE_VALUES
             or not active_actor(context.db, family_id=context.family_id, actor_user_id=context.actor_user_id)
         ):
             reason = (
@@ -163,7 +171,7 @@ class SimpleMealPolicy:
         if active_member_ids != set(participant_ids):
             return denied()
         try:
-            meal_date = date.fromisoformat(str(payload.get("date")))
+            meal_date = date.fromisoformat(str(inner.get("date")))
         except (TypeError, ValueError):
             return denied()
         food_ids: list[str] = []
@@ -171,8 +179,8 @@ class SimpleMealPolicy:
         for item in foods:
             if (
                 not isinstance(item, dict)
-                or not _FOOD_REQUIRED_FIELDS.issubset(item)
-                or set(item) - _FOOD_ALLOWED_FIELDS
+                or not MEAL_LOG_FOOD_REQUIRED_FIELDS.issubset(item)
+                or set(item) - MEAL_LOG_FOOD_ALLOWED_FIELDS
                 or item.get("deductStock") is not False
             ):
                 return denied()
@@ -218,7 +226,7 @@ class SimpleMealPolicy:
                 or plan_item.status != "planned"
                 or plan_item.meal_log_id is not None
                 or plan_item.plan_date != meal_date
-                or enum_value(plan_item.meal_type) != payload.get("mealType")
+                or enum_value(plan_item.meal_type) != inner.get("mealType")
                 or plan_item.food_id not in foods_by_id
                 or int(plan_item.row_version) != raw_plan_version
             ):
@@ -227,7 +235,7 @@ class SimpleMealPolicy:
             db=context.db,
             family_id=context.family_id,
             actor_user_id=context.actor_user_id,
-            payload=payload,
+            payload=envelope,
         )
         if not requirements_verified(context, requirements):
             return denied("intent_evidence_missing")

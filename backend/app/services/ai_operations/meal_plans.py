@@ -10,6 +10,13 @@ from app.core.enums import MealType
 from app.models.domain import FoodPlanItem, RecipeCookLog
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
+from app.services.ai_contracts.drafts.planning import (
+    MEAL_PLAN_ALLOWED_STATUSES,
+    MEAL_PLAN_CREATE_OPERATION_FIELDS,
+    MEAL_PLAN_ITEM_FIELDS,
+    MEAL_PLAN_MUTATION_OPERATION_FIELDS,
+    MEAL_PLAN_OPERATION_TOP_FIELDS,
+)
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.ai_operations.registry_types import DraftExecuteContext
 from app.services.food_plan_locking import (
@@ -28,95 +35,8 @@ from app.services.food_plan_writes import (
 from app.services.serializers import serialize_food_plan_item
 
 
-_SIMPLE_PLAN_FIELDS = {"draftType", "schemaVersion", "items", "source"}
-_PLAN_OPS_FIELDS = {"draftType", "schemaVersion", "operations", "source"}
-_SIMPLE_PLAN_ITEM_FIELDS = {
-    "date",
-    "mealType",
-    "title",
-    "foodId",
-    "recipeId",
-    "reason",
-    "usedInventory",
-    "missingIngredients",
-    "missingIngredientItems",
-    "source",
-}
-_PLAN_CREATE_OP_FIELDS = {"operationId", "action", "payload"}
-_PLAN_MUTATION_OP_FIELDS = {
-    "operationId",
-    "action",
-    "targetId",
-    "expectedRowVersion",
-    "before",
-    "payload",
-}
-_ALLOWED_STATUSES = {"planned", "skipped"}
-
-
 def _meal_type_str(value: Any) -> str:
     return value.value if hasattr(value, "value") else str(value or "")
-
-
-def _simple_plan_revert_eligible(
-    payload: dict[str, Any],
-    business_entity: dict[str, Any],
-    *,
-    in_changeset: bool = False,
-) -> bool:
-    items = payload.get("items")
-    created = business_entity.get("items")
-    max_items = 50 if in_changeset else AUTO_EXECUTION_CATALOG["meal_plan.simple_create"].limits["items"]
-    if (
-        set(payload) != _SIMPLE_PLAN_FIELDS
-        or payload.get("schemaVersion") != "meal_plan.v1"
-        or payload.get("draftType") != "meal_plan"
-        or not isinstance(payload.get("source"), dict)
-        or not isinstance(items, list)
-        or not items
-        or len(items) > max_items
-        or not isinstance(created, list)
-        or len(created) != len(items)
-    ):
-        return False
-    keys: set[tuple[date, str, str]] = set()
-    for item, persisted in zip(items, created, strict=True):
-        if (
-            not isinstance(item, dict)
-            or set(item) != _SIMPLE_PLAN_ITEM_FIELDS
-            or item.get("mealType") not in {member.value for member in MealType}
-            or (
-                not isinstance(item.get("missingIngredients"), list)
-                if in_changeset
-                else item.get("missingIngredients") != []
-            )
-            or (
-                not isinstance(item.get("missingIngredientItems"), list)
-                if in_changeset
-                else item.get("missingIngredientItems") != []
-            )
-            or not isinstance(item.get("usedInventory"), list)
-            or not isinstance(item.get("source"), dict)
-            or not isinstance(persisted, dict)
-        ):
-            return False
-        try:
-            plan_date = date.fromisoformat(str(item.get("date")))
-        except ValueError:
-            return False
-        food_id = str(item.get("foodId") or "")
-        key = (plan_date, str(item["mealType"]), food_id)
-        if not food_id or key in keys:
-            return False
-        keys.add(key)
-        recipe_id = str(item.get("recipeId") or "") or None
-        if (
-            item.get("title") != persisted.get("food_name")
-            or food_id != persisted.get("food_id")
-            or recipe_id != persisted.get("recipe_id")
-        ):
-            return False
-    return True
 
 
 def _meal_plan_operation_safe_mode(
@@ -127,7 +47,7 @@ def _meal_plan_operation_safe_mode(
     if (
         payload.get("draftType") != "meal_plan"
         or payload.get("schemaVersion") != "meal_plan_operation.v1"
-        or set(payload) != _PLAN_OPS_FIELDS
+        or set(payload) != MEAL_PLAN_OPERATION_TOP_FIELDS
         or not isinstance(payload.get("source"), dict)
     ):
         return None
@@ -151,9 +71,9 @@ def _meal_plan_operation_safe_mode(
         for op in operations:
             item = op.get("payload")
             if (
-                set(op) != _PLAN_CREATE_OP_FIELDS
+                set(op) != MEAL_PLAN_CREATE_OPERATION_FIELDS
                 or not isinstance(item, dict)
-                or set(item) != _SIMPLE_PLAN_ITEM_FIELDS
+                or set(item) != MEAL_PLAN_ITEM_FIELDS
                 or item.get("mealType") not in valid_meal_types
                 or (
                     not isinstance(item.get("missingIngredients"), list)
@@ -189,10 +109,10 @@ def _meal_plan_operation_safe_mode(
         for op in operations:
             item = op.get("payload")
             if (
-                set(op) != _PLAN_MUTATION_OP_FIELDS
+                set(op) != MEAL_PLAN_MUTATION_OPERATION_FIELDS
                 or not isinstance(op.get("before"), dict)
                 or not isinstance(item, dict)
-                or set(item) != _SIMPLE_PLAN_ITEM_FIELDS
+                or set(item) != MEAL_PLAN_ITEM_FIELDS
                 or item.get("mealType") not in valid_meal_types
                 or (
                     not isinstance(item.get("missingIngredients"), list)
@@ -224,11 +144,11 @@ def _meal_plan_operation_safe_mode(
         for op in operations:
             item = op.get("payload")
             if (
-                set(op) != _PLAN_MUTATION_OP_FIELDS
+                set(op) != MEAL_PLAN_MUTATION_OPERATION_FIELDS
                 or not isinstance(op.get("before"), dict)
                 or not isinstance(item, dict)
                 or set(item) != {"status", "reason"}
-                or item.get("status") not in _ALLOWED_STATUSES
+                or item.get("status") not in MEAL_PLAN_ALLOWED_STATUSES
                 or item.get("reason") != ""
             ):
                 return None
@@ -239,7 +159,7 @@ def _meal_plan_operation_safe_mode(
         for op in operations:
             item = op.get("payload")
             if (
-                set(op) != _PLAN_MUTATION_OP_FIELDS
+                set(op) != MEAL_PLAN_MUTATION_OPERATION_FIELDS
                 or not isinstance(op.get("before"), dict)
                 or not isinstance(item, dict)
                 or set(item) != {"reason"}
@@ -284,22 +204,16 @@ def execute_meal_plan_draft(
     revert_capture: dict[str, Any] | None = None,
     in_changeset: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
-    if isinstance(payload.get("operations"), list):
-        return _apply_meal_plan_operations(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            payload=payload,
-            concurrency_strategy=concurrency_strategy,
-            revert_capture=revert_capture,
-            in_changeset=in_changeset,
-        )
-    return _create_meal_plan_items_from_payload(
+    if not isinstance(payload.get("operations"), list) or not payload["operations"]:
+        raise ValueError("餐食计划草稿仅支持 meal_plan_operation.v1，请提供非空 operations 列表")
+    return _apply_meal_plan_operations(
         db,
         family_id=family_id,
         user_id=user_id,
         payload=payload,
+        concurrency_strategy=concurrency_strategy,
         revert_capture=revert_capture,
+        in_changeset=in_changeset,
     )
 
 
@@ -397,7 +311,7 @@ def _apply_meal_plan_operations(
                 existing_row is not None
                 and before_identity_matches
                 and existing_row.meal_log_id is None
-                and existing_row.status in _ALLOWED_STATUSES
+                and existing_row.status in MEAL_PLAN_ALLOWED_STATUSES
                 and (existing_row.status != "planned" or _row_food_is_active(existing_row))
             ):
                 before_status = existing_row.status
@@ -406,7 +320,7 @@ def _apply_meal_plan_operations(
             if (
                 existing_row is not None
                 and existing_row.meal_log_id is None
-                and existing_row.status in _ALLOWED_STATUSES
+                and existing_row.status in MEAL_PLAN_ALLOWED_STATUSES
                 and existing_row.id not in cook_referenced_plan_ids
                 and (existing_row.status != "planned" or _row_food_is_active(existing_row))
             ):
@@ -631,57 +545,6 @@ def _apply_locked_food_plan_operation_with_row(
     )
 
 
-def _create_meal_plan_items_from_payload(
-    db: Session,
-    *,
-    family_id: str,
-    user_id: str,
-    payload: dict[str, Any],
-    locked: LockedFoodPlanTargets | None = None,
-    revert_capture: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], list[str]]:
-    items_payload = list(payload.get("items") or [])
-    specs: list[FoodPlanCreateSpec] = []
-    for item_payload in items_payload:
-        food_id = item_payload.get("foodId")
-        if not food_id:
-            raise ValueError("餐食计划草稿必须引用食物库里的食物")
-        specs.append(
-            FoodPlanCreateSpec(
-                food_id=str(food_id),
-                plan_date=date.fromisoformat(str(item_payload["date"])),
-                meal_type=MealType(str(item_payload["mealType"])),
-                note=str(item_payload.get("reason") or ""),
-            )
-        )
-    try:
-        created = create_plan_items(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            specs=specs,
-            locked=locked,
-            emit_highlight=False,
-            activity_summary=lambda row: f"AI 加入菜单计划 {row.food.name if row.food else '食物'}",
-        )
-    except FoodPlanConflict as exc:
-        raise _map_food_plan_conflict(exc) from exc
-    if revert_capture is not None and created:
-        revert_capture.update(
-            {
-                "schema_version": 1,
-                "items": [
-                    {
-                        "food_plan_item_id": item.id,
-                        "after_row_version": int(item.row_version),
-                    }
-                    for item in sorted(created, key=lambda row: row.id)
-                ],
-            }
-        )
-    return {"items": [serialize_food_plan_item(item) for item in created]}, [item.id for item in created]
-
-
 def execute_meal_plan_draft_receipt(context: DraftExecuteContext) -> DraftExecutionReceipt:
     revert_context: dict[str, Any] = {}
     in_changeset = bool(context.changeset_id)
@@ -694,20 +557,10 @@ def execute_meal_plan_draft_receipt(context: DraftExecuteContext) -> DraftExecut
         revert_capture=revert_context,
         in_changeset=in_changeset,
     )
-    if isinstance(context.payload.get("operations"), list):
-        eligible = (
-            _meal_plan_operation_safe_mode(context.payload, in_changeset=in_changeset) is not None
-            and bool(revert_context)
-        )
-    else:
-        eligible = (
-            _simple_plan_revert_eligible(
-                context.payload,
-                business_entity,
-                in_changeset=in_changeset,
-            )
-            and bool(revert_context)
-        )
+    eligible = (
+        _meal_plan_operation_safe_mode(context.payload, in_changeset=in_changeset) is not None
+        and bool(revert_context)
+    )
     return DraftExecutionReceipt(
         business_entity=business_entity,
         entity_ids=tuple(sorted(entity_ids)),

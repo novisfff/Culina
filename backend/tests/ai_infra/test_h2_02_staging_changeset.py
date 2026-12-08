@@ -147,8 +147,11 @@ class _ScriptedCompositeChangesetProvider(BaseChatProvider, SingleTurnModelProvi
                 args={
                     "draft": {
                         "draftType": "meal_plan",
-                        "schemaVersion": "meal_plan.v1",
-                        "items": items,
+                        "schemaVersion": "meal_plan_operation.v1",
+                        "operations": [
+                            {"operationId": f"op-mp-{idx}", "action": "create", "payload": item}
+                            for idx, item in enumerate(items)
+                        ],
                     }
                 },
             )
@@ -184,8 +187,11 @@ class _ScriptedCompositeChangesetProvider(BaseChatProvider, SingleTurnModelProvi
                     "draftType": "meal_plan",
                     "payload": {
                         "draftType": "meal_plan",
-                        "schemaVersion": "meal_plan.v1",
-                        "items": updated_items,
+                        "schemaVersion": "meal_plan_operation.v1",
+                        "operations": [
+                            {"operationId": f"op-mp-upd-{idx}", "action": "create", "payload": item}
+                            for idx, item in enumerate(updated_items)
+                        ],
                         "source": {"days": 5, "mealTypes": ["dinner"]},
                     },
                 },
@@ -204,14 +210,18 @@ class _ScriptedCompositeChangesetProvider(BaseChatProvider, SingleTurnModelProvi
                 args={
                     "draft": {
                         "draftType": "shopping_list",
-                        "schemaVersion": "shopping_list.v1",
-                        "items": [
+                        "schemaVersion": "shopping_list_operation.v1",
+                        "operations": [
                             {
-                                "ingredientId": "ingredient-tomato",
-                                "title": "番茄",
-                                "quantity": 4 if self.seen_steer else 3,
-                                "unit": "个",
-                                "reason": "五天晚餐缺料（周三两人份已加量）" if self.seen_steer else "五天晚餐缺料",
+                                "operationId": "op-shop-stage-1",
+                                "action": "create",
+                                "payload": {
+                                    "ingredientId": "ingredient-tomato",
+                                    "title": "番茄",
+                                    "quantity": 4 if self.seen_steer else 3,
+                                    "unit": "个",
+                                    "reason": "五天晚餐缺料（周三两人份已加量）" if self.seen_steer else "五天晚餐缺料",
+                                },
                             }
                         ],
                     }
@@ -438,12 +448,12 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         self.assertEqual(bundle["schemaVersion"], "changeset_bundle.v1")
         self.assertEqual([item["draftType"] for item in bundle["items"]], ["meal_plan", "shopping_list"])
         # Verify Wednesday was updated by `changeset.update_item` after mid-run steer!
-        meal_items = bundle["items"][0]["payload"]["items"]
-        self.assertEqual(len(meal_items), 5)
-        self.assertIn("周三改为两人份", meal_items[2]["reason"])
+        meal_ops = bundle["items"][0]["payload"]["operations"]
+        self.assertEqual(len(meal_ops), 5)
+        self.assertIn("周三改为两人份", meal_ops[2]["payload"]["reason"])
         # Verify shopping quantity reflects updated 2-person Wednesday!
-        shop_items = bundle["items"][1]["payload"]["items"]
-        self.assertEqual(float(shop_items[0]["quantity"]), 4.0)
+        shop_ops = bundle["items"][1]["payload"]["operations"]
+        self.assertEqual(float(shop_ops[0]["payload"]["quantity"]), 4.0)
 
         # 1. Confirm execution in ONE click.
         decision_payload = {
@@ -625,17 +635,21 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
                 draft_type="meal_plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": (date.today() + timedelta(days=2)).isoformat(),
-                            "mealType": "dinner",
-                            "title": "番茄小炒",
-                            "foodId": "food-tomato",
-                            "recipeId": None,
-                            "reason": "冲突回滚测试",
-                            "usedInventory": [],
-                            "missingIngredients": [],
+                            "operationId": "op-mp-conflict-1",
+                            "action": "create",
+                            "payload": {
+                                "date": (date.today() + timedelta(days=2)).isoformat(),
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                                "recipeId": None,
+                                "reason": "冲突回滚测试",
+                                "usedInventory": [],
+                                "missingIngredients": [],
+                            },
                         }
                     ],
                     "source": {"days": 1, "mealTypes": ["dinner"]},
@@ -711,7 +725,7 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         self.assertEqual(conflict_resp.status_code, 409, conflict_resp.text)
         detail = conflict_resp.json()["detail"]
         self.assertEqual(detail["code"], "changeset_commit_conflict")
-        self.assertEqual(detail["changeset_id"], changeset_id)
+        self.assertEqual(detail["changesetId"], changeset_id)
         self.assertEqual(len(detail["conflicts"]), 1)
         conflict = detail["conflicts"][0]
         self.assertEqual(conflict["code"], "stale_row_version")
@@ -1185,13 +1199,17 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
                             "stageInChangeset": True,
                             "draft": {
                                 "draftType": "meal_plan",
-                                "schemaVersion": "meal_plan.v1",
-                                "items": [
+                                "schemaVersion": "meal_plan_operation.v1",
+                                "operations": [
                                     {
-                                        "date": base_day.isoformat(),
-                                        "mealType": "dinner",
-                                        "foodId": "food-tomato",
-                                        "title": "番茄小炒",
+                                        "operationId": "op-al-plan-1",
+                                        "action": "create",
+                                        "payload": {
+                                            "date": base_day.isoformat(),
+                                            "mealType": "dinner",
+                                            "foodId": "food-tomato",
+                                            "title": "番茄小炒",
+                                        },
                                     }
                                 ],
                             },
@@ -1262,7 +1280,7 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             row.row_version = 2
             db.commit()
 
-        # First commit fails with 409 + canonical currentValue + both camelCase & snake_case metadata!
+        # First commit fails with 409 + canonical currentValue + camelCase metadata!
         conflict_resp = self.client.post(
             f"/api/ai/conversations/{data['conversation_id']}/approvals/{approval['id']}/decision",
             json={
@@ -1277,9 +1295,9 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
         detail = conflict_resp.json()["detail"]
         self.assertEqual(detail["code"], "changeset_commit_conflict")
         self.assertEqual(detail["changesetId"], approval["changeset_id"])
-        self.assertEqual(detail["changeset_id"], approval["changeset_id"])
         self.assertEqual(detail["changesetVersion"], approval["changeset_version"])
-        self.assertEqual(detail["changeset_version"], approval["changeset_version"])
+        self.assertNotIn("changeset_id", detail)
+        self.assertNotIn("changeset_version", detail)
         conflict_item = detail["conflicts"][0]
         self.assertEqual(conflict_item["code"], "stale_row_version")
         self.assertEqual(conflict_item["currentRowVersion"], 2)
@@ -1386,8 +1404,10 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
                 draft_type="shopping_list",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
-                    "items": [{"title": "牛奶", "quantity": 1, "unit": "盒"}],
+                    "schemaVersion": "shopping_list_operation.v1",
+                    "operations": [
+                        {"operationId": "op-stage-milk-1", "action": "create", "payload": {"title": "牛奶", "quantity": 1, "unit": "盒"}}
+                    ],
                 },
             )
             update_res = StagingChangesetService.update_staged_item(
@@ -1477,13 +1497,17 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
                 draft_type="meal_plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": (date.today() + timedelta(days=1)).isoformat(),
-                            "mealType": "dinner",
-                            "foodId": "food-tomato",
-                            "title": "番茄小炒",
+                            "operationId": "op-crash-plan-1",
+                            "action": "create",
+                            "payload": {
+                                "date": (date.today() + timedelta(days=1)).isoformat(),
+                                "mealType": "dinner",
+                                "foodId": "food-tomato",
+                                "title": "番茄小炒",
+                            },
                         }
                     ],
                 },

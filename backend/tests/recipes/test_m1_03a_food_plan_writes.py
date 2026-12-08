@@ -138,7 +138,7 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
         first = self._create_plan(food["id"], plan_date="2026-07-04", meal_type="lunch")
 
         with self.SessionLocal() as db:
-            # Direct duplicate create via AI meal_plan.v1 raises AIConflictError.
+            # Direct duplicate create via AI meal_plan_operation.v1 raises AIConflictError.
             with self.assertRaises(AIConflictError):
                 execute_meal_plan_draft(
                     db,
@@ -146,19 +146,23 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                     user_id=self.user.id,
                     payload={
                         "draftType": "meal_plan",
-                        "schemaVersion": "meal_plan.v1",
-                        "items": [
+                        "schemaVersion": "meal_plan_operation.v1",
+                        "operations": [
                             {
-                                "date": "2026-07-04",
-                                "mealType": "lunch",
-                                "title": food["name"],
-                                "foodId": food["id"],
-                                "recipeId": None,
-                                "reason": "重复",
-                                "usedInventory": [],
-                                "missingIngredients": [],
-                                "missingIngredientItems": [],
-                                "source": {},
+                                "operationId": "op-dup-1",
+                                "action": "create",
+                                "payload": {
+                                    "date": "2026-07-04",
+                                    "mealType": "lunch",
+                                    "title": food["name"],
+                                    "foodId": food["id"],
+                                    "recipeId": None,
+                                    "reason": "重复",
+                                    "usedInventory": [],
+                                    "missingIngredients": [],
+                                    "missingIngredientItems": [],
+                                    "source": {},
+                                },
                             }
                         ],
                         "source": {},
@@ -439,16 +443,19 @@ class M103AFoodPlanWritesTestCase(RecipeApiTestCase):
                 user_id=self.user.id,
                 payload={
                     "draftType": "meal_log",
-                    "schemaVersion": "meal_log.v1",
-                    "date": "2026-07-12",
-                    "mealType": "dinner",
-                    "participantUserIds": [self.user.id],
-                    "notes": "AI 记餐完成计划",
-                    "mood": "",
-                    "mediaIds": [],
-                    "planItemId": plan_3["id"],
-                    "expectedPlanItemRowVersion": plan_3["row_version"],
-                    "foods": [{"foodId": food_3["id"], "name": food_3["name"], "servings": 1, "note": ""}],
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": "2026-07-12",
+                        "mealType": "dinner",
+                        "participantUserIds": [self.user.id],
+                        "notes": "AI 记餐完成计划",
+                        "mood": "",
+                        "mediaIds": [],
+                        "planItemId": plan_3["id"],
+                        "expectedPlanItemRowVersion": plan_3["row_version"],
+                        "foods": [{"foodId": food_3["id"], "name": food_3["name"], "servings": 1, "note": ""}],
+                    },
                 },
             )
             db.commit()

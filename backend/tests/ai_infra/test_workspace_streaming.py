@@ -309,27 +309,34 @@ class ProgressiveMultiDraftProvider(BaseChatProvider):
         ]
         meal_plan_draft = {
             "draftType": "meal_plan",
-            "schemaVersion": "meal_plan.v1",
-            "items": [
+            "schemaVersion": "meal_plan_operation.v1",
+            "operations": [
                 {
-                    "date": date.today().isoformat(),
-                    "mealType": "dinner",
-                    "title": "番茄小炒",
-                    "foodId": "food-tomato",
-                    "recipeId": "",
-                    "reason": "先安排晚餐",
-                    "usedInventory": [],
-                    "missingIngredients": [],
+                    "operationId": "op-stream-plan-1",
+                    "action": "create",
+                    "payload": {
+                        "date": date.today().isoformat(),
+                        "mealType": "dinner",
+                        "title": "番茄小炒",
+                        "foodId": "food-tomato",
+                        "recipeId": "",
+                        "reason": "先安排晚餐",
+                        "usedInventory": [],
+                        "missingIngredients": [],
+                    },
                 }
             ],
         }
         meal_log_draft = {
             "draftType": "meal_log",
-            "schemaVersion": "meal_log.v1",
-            "date": date.today().isoformat(),
-            "mealType": "dinner",
-            "foods": [{"foodId": "food-tomato", "name": "番茄小炒", "servings": 1, "note": "搭配晚餐"}],
-            "notes": "记录晚餐",
+            "schemaVersion": "meal_log_operation.v1",
+            "action": "create",
+            "payload": {
+                "date": date.today().isoformat(),
+                "mealType": "dinner",
+                "foods": [{"foodId": "food-tomato", "name": "番茄小炒", "servings": 1, "note": "搭配晚餐"}],
+                "notes": "记录晚餐",
+            },
         }
         self.active_calls += 1
         if self.active_calls == 1:
@@ -532,8 +539,14 @@ class RetrySameDraftProvider(BaseChatProvider):
         assert "shopping.create_draft" in _tool_names(tools)
         draft = {
             "draftType": "shopping_list",
-            "schemaVersion": "shopping_list.v1",
-            "items": [{"ingredientId": "ingredient-tomato", "title": "番茄", "quantity": 1, "unit": "个", "reason": "早餐"}],
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {
+                    "operationId": "op-retry-shop-1",
+                    "action": "create",
+                    "payload": {"ingredientId": "ingredient-tomato", "title": "番茄", "quantity": 1, "unit": "个", "reason": "早餐"},
+                }
+            ],
         }
         text = "我先生成购物清单草稿。"
         _emit_text(message_handler, text)
@@ -1431,7 +1444,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertLess(body.index("调用「家庭库存」"), body.index("生成「餐食计划确认表单」"))
             self.assertLess(body.index("调用「餐食安排」技能"), body.index("event: response"))
             self.assertIn("waiting_approval", body)
-            self.assertIn("meal_plan.create", body)
+            self.assertIn("meal_plan.apply", body)
             events = _sse_events(body)
             draft_activity_events = [
                 data
@@ -1526,7 +1539,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertLess(body.index('"type": "approval_request"'), body.index("event: response"))
             self.assertEqual(
                 [item["part"]["approval"]["approval_type"] for item in approval_part_events],
-                ["meal_plan.create"],
+                ["meal_plan.apply"],
             )
             response_event = _response_event(body)
             parts = response_event["message"]["parts"]

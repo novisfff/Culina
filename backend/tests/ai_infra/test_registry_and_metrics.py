@@ -743,7 +743,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                 skills["meal_plan"]["draft_contract"],
                 {
                     "meal_plan": {
-                        "schemaVersion": "meal_plan.v1",
+                        "schemaVersion": "meal_plan_operation.v1",
                         "approvalConfigKey": "meal_plan",
                         "commitHandlerKey": "meal_plan",
                     }

@@ -37,7 +37,7 @@ from app.models.domain import (
     Recipe,
     ShoppingListItem,
 )
-from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1
+from app.services.ai_contracts.draft_contracts import CHANGESET_BUNDLE_V1, default_draft_schema_version
 from app.services.ai_contracts.drafts import validate_draft_envelope, validate_draft_input_envelope
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.ai_operations.changeset_dag import (
@@ -273,19 +273,6 @@ def _dry_run_meal_plan(
                     )
                 )
         return diagnostics
-
-    items = payload.get("items")
-    if isinstance(items, list):
-        for item in items:
-            if isinstance(item, dict):
-                _check_meal_plan_create_item(
-                    db,
-                    family_id=family_id,
-                    item=item,
-                    diagnostics=diagnostics,
-                    operation_id=None,
-                    locked=locked,
-                )
     return diagnostics
 
 
@@ -495,19 +482,6 @@ def _dry_run_shopping_list(
                     )
                 )
         return diagnostics
-
-    items = payload.get("items")
-    if isinstance(items, list):
-        for item in items:
-            if isinstance(item, dict):
-                _check_shopping_create_item(
-                    db,
-                    family_id=family_id,
-                    item=item,
-                    diagnostics=diagnostics,
-                    operation_id=None,
-                    locked=locked,
-                )
     return diagnostics
 
 
@@ -610,19 +584,7 @@ def _check_shopping_create_item(
 
 
 def _default_deferred_schema_version(draft_type: str, payload: dict[str, Any]) -> str:
-    if draft_type == "inventory_intake":
-        return "inventory_intake.v1"
-    if draft_type == "inventory_operation":
-        return "inventory_operation.v1"
-    if draft_type == "recipe_cook":
-        return "recipe_cook_operation.v2"
-    if draft_type == "family_memory":
-        return "family_memory.v1"
-    if draft_type in {"shopping_list", "meal_plan"}:
-        return f"{draft_type}_operation.v1" if payload.get("operations") else f"{draft_type}.v1"
-    if draft_type in {"meal_log", "food_profile", "recipe", "ingredient_profile"}:
-        return f"{draft_type}_operation.v1" if payload.get("action") else f"{draft_type}.v1"
-    return f"{draft_type}.v1"
+    return default_draft_schema_version(draft_type, payload)
 
 
 def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -632,6 +594,30 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
         cloned["draftType"] = draft_type
     if not str(cloned.get("schemaVersion") or "").strip():
         cloned["schemaVersion"] = _default_deferred_schema_version(draft_type, cloned)
+    if draft_type in {"meal_plan", "shopping_list"} and isinstance(cloned.get("operations"), list):
+        existing_op_ids: set[str] = set()
+        for op in cloned["operations"]:
+            if not isinstance(op, dict):
+                continue
+            if "operation_id" in op:
+                if not str(op.get("operationId") or "").strip():
+                    op["operationId"] = op["operation_id"]
+                op.pop("operation_id", None)
+            raw_op_id = str(op.get("operationId") or "").strip()
+            if raw_op_id:
+                op["operationId"] = raw_op_id
+                existing_op_ids.add(raw_op_id)
+        next_op_seq = 1
+        for op in cloned["operations"]:
+            if not isinstance(op, dict):
+                continue
+            if not str(op.get("operationId") or "").strip():
+                while f"op-{next_op_seq}" in existing_op_ids:
+                    next_op_seq += 1
+                generated_id = f"op-{next_op_seq}"
+                op["operationId"] = generated_id
+                existing_op_ids.add(generated_id)
+                next_op_seq += 1
     if draft_type == "meal_plan":
         def _norm_mp_entry(entry: Any) -> None:
             if not isinstance(entry, dict):
@@ -645,9 +631,6 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
                     entry["recipeId"] = entry["recipe_id"]
                 entry.pop("recipe_id", None)
 
-        if isinstance(cloned.get("items"), list):
-            for item in cloned["items"]:
-                _norm_mp_entry(item)
         if isinstance(cloned.get("operations"), list):
             for op in cloned["operations"]:
                 if isinstance(op, dict) and isinstance(op.get("payload"), dict):
@@ -669,9 +652,6 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
                         entry[camel] = entry[snake]
                     entry.pop(snake, None)
 
-        if isinstance(cloned.get("items"), list):
-            for item in cloned["items"]:
-                _norm_shop_entry(item)
         if isinstance(cloned.get("operations"), list):
             for op in cloned["operations"]:
                 if isinstance(op, dict) and isinstance(op.get("payload"), dict):
@@ -921,7 +901,6 @@ def build_changeset_bundle_values(
                 "selected": bool(draft.selected_for_commit),
                 "dryRunStatus": draft.dry_run_status or "valid",
                 "dryRunDiagnostics": list(draft.dry_run_diagnostics or []),
-                "diagnostics": list(draft.dry_run_diagnostics or []),
                 "tempRefKey": draft.temp_ref_key,
                 "dependsOnRefs": list(draft.depends_on_refs or []),
                 "explicitDependsOnRefs": explicit_depends,
@@ -1172,7 +1151,11 @@ class StagingChangesetService:
             else f"{draft_type} 草稿（需修正）"
         )
         resolved_schema_version = (
-            str(schema_version or resolved_payload.get("schemaVersion") or f"{draft_type}.v1").strip()
+            str(
+                schema_version
+                or resolved_payload.get("schemaVersion")
+                or default_draft_schema_version(draft_type, resolved_payload)
+            ).strip()
         )
         max_seq = db.scalar(
             select(func.max(AITaskDraft.changeset_seq)).where(

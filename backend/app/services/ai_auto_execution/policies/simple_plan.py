@@ -22,34 +22,15 @@ from app.services.ai_auto_execution.policy_types import (
     ConcurrencyStrategy,
     CriticalEvidenceRequirement,
 )
+from app.services.ai_contracts.drafts.planning import (
+    MEAL_PLAN_ALLOWED_STATUSES,
+    MEAL_PLAN_CREATE_OPERATION_FIELDS,
+    MEAL_PLAN_ITEM_FIELDS,
+    MEAL_PLAN_MUTATION_OPERATION_FIELDS,
+    MEAL_PLAN_OPERATION_TOP_FIELDS,
+    MEAL_TYPE_VALUES,
+)
 from app.services.inventory_operation_locking import lock_inventory_targets
-
-
-_MEAL_TYPES = {"breakfast", "lunch", "dinner", "snack"}
-_ALLOWED_STATUSES = {"planned", "skipped"}
-_TOP_LEVEL_ITEMS_FIELDS = {"draftType", "schemaVersion", "items", "source"}
-_TOP_LEVEL_OPS_FIELDS = {"draftType", "schemaVersion", "operations", "source"}
-_ITEM_FIELDS = {
-    "date",
-    "mealType",
-    "title",
-    "foodId",
-    "recipeId",
-    "reason",
-    "usedInventory",
-    "missingIngredients",
-    "missingIngredientItems",
-    "source",
-}
-_CREATE_OPERATION_FIELDS = {"operationId", "action", "payload"}
-_MUTATION_OPERATION_FIELDS = {
-    "operationId",
-    "action",
-    "targetId",
-    "expectedRowVersion",
-    "before",
-    "payload",
-}
 
 
 class PlanPolicyViolation(ValueError):
@@ -76,9 +57,9 @@ def _validate_item_payload(
     targets: PlanServerTargets,
 ) -> tuple[date, str, str, str]:
     _require(isinstance(item, dict))
-    _require(set(item) == _ITEM_FIELDS)
+    _require(set(item) == MEAL_PLAN_ITEM_FIELDS)
     meal_type = item.get("mealType")
-    _require(meal_type in _MEAL_TYPES)
+    _require(meal_type in MEAL_TYPE_VALUES)
     _require(item.get("missingIngredients") == [])
     _require(item.get("missingIngredientItems") == [])
     _require(isinstance(item.get("usedInventory"), list))
@@ -108,10 +89,6 @@ def _load_server_targets(
     food_ids: set[str] = set()
     plan_item_ids: set[str] = set()
     has_delete = False
-    if isinstance(payload.get("items"), list):
-        for item in payload["items"]:
-            if isinstance(item, dict) and item.get("foodId"):
-                food_ids.add(str(item["foodId"]))
     if isinstance(payload.get("operations"), list):
         for operation in payload["operations"]:
             if not isinstance(operation, dict):
@@ -187,31 +164,8 @@ def plan_critical_requirements(
     _require(isinstance(normalized_payload.get("source"), dict))
     limit = AUTO_EXECUTION_CATALOG[SimplePlanPolicy.key].limits["items"]
     schema_version = normalized_payload.get("schemaVersion")
-
-    if schema_version == "meal_plan.v1":
-        _require(set(normalized_payload) == _TOP_LEVEL_ITEMS_FIELDS)
-        items = normalized_payload.get("items")
-        _require(isinstance(items, list) and bool(items))
-        if enforce_limit:
-            _require(len(items) <= limit, "batch_limit_exceeded")
-        requirements: list[CriticalEvidenceRequirement] = [
-            CriticalEvidenceRequirement("action", SimplePlanPolicy.key, "explicit_action")
-        ]
-        seen_slots: set[tuple[date, str, str]] = set()
-        for index, item in enumerate(items):
-            plan_date, meal_type, food_id, _ = _validate_item_payload(item, targets=server_targets)
-            slot = (plan_date, meal_type, food_id)
-            _require(slot not in seen_slots)
-            seen_slots.add(slot)
-            requirements.extend((
-                CriticalEvidenceRequirement(f"items[{index}].date", item.get("date"), "date"),
-                CriticalEvidenceRequirement(f"items[{index}].mealType", item.get("mealType"), "meal_type"),
-                CriticalEvidenceRequirement(f"items[{index}].foodId", food_id, "entity_id"),
-            ))
-        return tuple(requirements)
-
     _require(schema_version == "meal_plan_operation.v1")
-    _require(set(normalized_payload) == _TOP_LEVEL_OPS_FIELDS)
+    _require(set(normalized_payload) == MEAL_PLAN_OPERATION_TOP_FIELDS)
     operations = normalized_payload.get("operations")
     _require(isinstance(operations, list) and bool(operations))
     _require(all(isinstance(op, dict) for op in operations))
@@ -220,12 +174,12 @@ def plan_critical_requirements(
     actions = {str(op.get("action") or "") for op in operations}
     _require(len(actions) == 1)
     action = next(iter(actions))
-    requirements = []
+    requirements: list[CriticalEvidenceRequirement] = []
 
     if action == "create":
-        seen_slots = set()
+        seen_slots: set[tuple[date, str, str]] = set()
         for index, operation in enumerate(operations):
-            _require(set(operation) == _CREATE_OPERATION_FIELDS)
+            _require(set(operation) == MEAL_PLAN_CREATE_OPERATION_FIELDS)
             item = operation.get("payload")
             plan_date, meal_type, food_id, _ = _validate_item_payload(item, targets=server_targets)
             slot = (plan_date, meal_type, food_id)
@@ -251,7 +205,7 @@ def plan_critical_requirements(
         target_ids: set[str] = set()
         seen_slots = set()
         for index, operation in enumerate(operations):
-            _require(set(operation) == _MUTATION_OPERATION_FIELDS)
+            _require(set(operation) == MEAL_PLAN_MUTATION_OPERATION_FIELDS)
             _require(isinstance(operation.get("before"), dict))
             target_id = str(operation.get("targetId") or "")
             target = server_targets.plan_items.get(target_id)
@@ -314,7 +268,7 @@ def plan_critical_requirements(
         target_statuses: set[str] = set()
         restored_planned_slots: set[tuple[date, str, str]] = set()
         for index, operation in enumerate(operations):
-            _require(set(operation) == _MUTATION_OPERATION_FIELDS)
+            _require(set(operation) == MEAL_PLAN_MUTATION_OPERATION_FIELDS)
             _require(isinstance(operation.get("before"), dict))
             target_id = str(operation.get("targetId") or "")
             target = server_targets.plan_items.get(target_id)
@@ -322,7 +276,7 @@ def plan_critical_requirements(
                 target is not None
                 and target_id not in target_ids
                 and target.meal_log_id is None
-                and target.status in _ALLOWED_STATUSES
+                and target.status in MEAL_PLAN_ALLOWED_STATUSES
             )
             expected_rv = operation.get("expectedRowVersion")
             _require(type(expected_rv) is int and int(expected_rv) == int(target.row_version))
@@ -332,7 +286,7 @@ def plan_critical_requirements(
             item = operation.get("payload")
             _require(isinstance(item, dict) and set(item) == {"status", "reason"})
             next_status = item.get("status")
-            _require(next_status in _ALLOWED_STATUSES and item.get("reason") == "")
+            _require(next_status in MEAL_PLAN_ALLOWED_STATUSES and item.get("reason") == "")
             target_statuses.add(str(next_status))
             _require(len(target_statuses) == 1)
             if next_status == "planned":
@@ -357,7 +311,7 @@ def plan_critical_requirements(
     if action == "delete":
         target_ids = set()
         for index, operation in enumerate(operations):
-            _require(set(operation) == _MUTATION_OPERATION_FIELDS)
+            _require(set(operation) == MEAL_PLAN_MUTATION_OPERATION_FIELDS)
             _require(isinstance(operation.get("before"), dict))
             target_id = str(operation.get("targetId") or "")
             target = server_targets.plan_items.get(target_id)
@@ -365,7 +319,7 @@ def plan_critical_requirements(
                 target is not None
                 and target_id not in target_ids
                 and target.meal_log_id is None
-                and target.status in _ALLOWED_STATUSES
+                and target.status in MEAL_PLAN_ALLOWED_STATUSES
                 and target.id not in server_targets.cook_referenced_plan_ids
             )
             expected_rv = operation.get("expectedRowVersion")
@@ -393,11 +347,6 @@ def plan_critical_requirements(
 
 
 def _extract_create_items(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
-    if payload.get("schemaVersion") == "meal_plan.v1":
-        items = payload.get("items")
-        if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
-            return list(items)
-        return None
     if payload.get("schemaVersion") == "meal_plan_operation.v1":
         operations = payload.get("operations")
         if (
@@ -421,14 +370,12 @@ class SimplePlanPolicy:
     revert_adapter_key = "meal_plan.simple_create.v1"
 
     def matches(self, *, draft_type: str, payload: dict[str, Any]) -> bool:
-        if draft_type != "meal_plan" or payload.get("draftType") != "meal_plan":
-            return False
-        schema_version = payload.get("schemaVersion")
-        if schema_version == "meal_plan.v1":
-            return "items" in payload and "operations" not in payload
-        if schema_version == "meal_plan_operation.v1":
-            return "operations" in payload and "items" not in payload
-        return False
+        return (
+            draft_type == "meal_plan"
+            and payload.get("draftType") == "meal_plan"
+            and payload.get("schemaVersion") == "meal_plan_operation.v1"
+            and isinstance(payload.get("operations"), list)
+        )
 
     def concurrency_strategy(
         self,
@@ -599,7 +546,7 @@ class SimplePlanPolicy:
                     plan_date = date.fromisoformat(str(item.get("date") or ""))
                 except ValueError:
                     return False
-                if not food_id or meal_type not in _MEAL_TYPES:
+                if not food_id or meal_type not in MEAL_TYPE_VALUES:
                     return False
                 keys.add((plan_date, meal_type, food_id))
             if len(keys) != len(create_items):

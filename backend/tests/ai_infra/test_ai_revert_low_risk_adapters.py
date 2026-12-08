@@ -260,20 +260,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
     def _simple_plan_payload(self, *, reason: str) -> dict:
         return {
             "draftType": "meal_plan",
-            "schemaVersion": "meal_plan.v1",
+            "schemaVersion": "meal_plan_operation.v1",
             "source": {},
-            "items": [
+            "operations": [
                 {
-                    "date": "2026-08-28",
-                    "mealType": "dinner",
-                    "title": "番茄小炒",
-                    "foodId": "food-tomato",
-                    "recipeId": None,
-                    "reason": reason,
-                    "usedInventory": [],
-                    "missingIngredients": [],
-                    "missingIngredientItems": [],
-                    "source": {},
+                    "operationId": "plan-simple-op-1",
+                    "action": "create",
+                    "payload": {
+                        "date": "2026-08-28",
+                        "mealType": "dinner",
+                        "title": "番茄小炒",
+                        "foodId": "food-tomato",
+                        "recipeId": None,
+                        "reason": reason,
+                        "usedInventory": [],
+                        "missingIngredients": [],
+                        "missingIngredientItems": [],
+                        "source": {},
+                    },
                 }
             ],
         }
@@ -414,18 +418,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 draft_type = "shopping_list"
                 payload = {
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
+                    "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
-                    "items": [
+                    "operations": [
                         {
-                            "title": "番茄",
-                            "quantity": 2,
-                            "unit": "个",
-                            "ingredient_id": "ingredient-tomato",
-                            "food_id": None,
-                            "quantity_mode": "track_quantity",
-                            "display_label": None,
-                            "reason": "permission matrix",
+                            "operationId": f"shop-add-{suffix}",
+                            "action": "create",
+                            "payload": {
+                                "title": "番茄",
+                                "quantity": 2,
+                                "unit": "个",
+                                "ingredient_id": "ingredient-tomato",
+                                "food_id": None,
+                                "quantity_mode": "track_quantity",
+                                "display_label": None,
+                                "reason": "permission matrix",
+                            },
                         }
                     ],
                 }
@@ -482,20 +490,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 draft_type = "meal_plan"
                 payload = {
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
+                    "schemaVersion": "meal_plan_operation.v1",
                     "source": {},
-                    "items": [
+                    "operations": [
                         {
-                            "date": "2026-09-01",
-                            "mealType": "dinner",
-                            "title": "番茄小炒",
-                            "foodId": "food-tomato",
-                            "recipeId": None,
-                            "reason": "permission matrix",
-                            "usedInventory": [],
-                            "missingIngredients": [],
-                            "missingIngredientItems": [],
-                            "source": {},
+                            "operationId": f"plan-add-{suffix}",
+                            "action": "create",
+                            "payload": {
+                                "date": "2026-09-01",
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                                "recipeId": None,
+                                "reason": "permission matrix",
+                                "usedInventory": [],
+                                "missingIngredients": [],
+                                "missingIngredientItems": [],
+                                "source": {},
+                            },
                         }
                     ],
                 }
@@ -766,18 +778,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": "番茄",
-                        "quantity": 2,
-                        "unit": "个",
-                        "ingredient_id": "ingredient-tomato",
-                        "food_id": None,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "Task 11",
+                        "operationId": "shopping-add-op-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "番茄",
+                            "quantity": 2,
+                            "unit": "个",
+                            "ingredient_id": "ingredient-tomato",
+                            "food_id": None,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "Task 11",
+                        },
                     }
                 ],
             }
@@ -1041,18 +1057,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": "番茄",
-                        "quantity": 1.234,
-                        "unit": "个",
-                        "ingredient_id": "ingredient-tomato",
-                        "food_id": None,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "decimal add",
+                        "operationId": "shopping-add-decimal-op-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "番茄",
+                            "quantity": 1.234,
+                            "unit": "个",
+                            "ingredient_id": "ingredient-tomato",
+                            "food_id": None,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "decimal add",
+                        },
                     }
                 ],
             }
@@ -1168,20 +1188,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
+                "schemaVersion": "meal_plan_operation.v1",
                 "source": {},
-                "items": [
+                "operations": [
                     {
-                        "date": "2026-08-25",
-                        "mealType": "dinner",
-                        "title": "番茄小炒",
-                        "foodId": "food-tomato",
-                        "recipeId": None,
-                        "reason": "Task 11",
-                        "usedInventory": [],
-                        "missingIngredients": [],
-                        "missingIngredientItems": [],
-                        "source": {},
+                        "operationId": "simple-plan-op-1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-08-25",
+                            "mealType": "dinner",
+                            "title": "番茄小炒",
+                            "foodId": "food-tomato",
+                            "recipeId": None,
+                            "reason": "Task 11",
+                            "usedInventory": [],
+                            "missingIngredients": [],
+                            "missingIngredientItems": [],
+                            "source": {},
+                        },
                     }
                 ],
             }
@@ -1261,14 +1285,18 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 suffix="manual-plan",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
-                    "items": [
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
                         {
-                            "date": "2026-08-27",
-                            "mealType": "dinner",
-                            "title": "番茄小炒",
-                            "foodId": "food-tomato",
-                            "reason": "manual shape",
+                            "operationId": "manual-plan-op-1",
+                            "action": "create",
+                            "payload": {
+                                "date": "2026-08-27",
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                                "reason": "manual shape",
+                            },
                         }
                     ],
                 },
@@ -1294,9 +1322,12 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 suffix="shopping-duplicate-target",
                 payload={
                     "draftType": "shopping_list",
-                    "schemaVersion": "shopping_list.v1",
+                    "schemaVersion": "shopping_list_operation.v1",
                     "sourceDraftId": None,
-                    "items": [shopping_item, {**shopping_item, "quantity": 2}],
+                    "operations": [
+                        {"operationId": "dup-1", "action": "create", "payload": shopping_item},
+                        {"operationId": "dup-2", "action": "create", "payload": {**shopping_item, "quantity": 2}},
+                    ],
                 },
             )
             self.assertIsNone(shopping.revert_adapter_key)
@@ -1315,16 +1346,19 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 "missingIngredientItems": [],
                 "source": {},
             }
-            with self.assertRaisesRegex(AIConflictError, "重复安排"):
+            with self.assertRaisesRegex(AIConflictError, "重复"):
                 self._execute_receipt(
                     db,
                     draft_type="meal_plan",
                     suffix="plan-duplicate-target",
                     payload={
                         "draftType": "meal_plan",
-                        "schemaVersion": "meal_plan.v1",
+                        "schemaVersion": "meal_plan_operation.v1",
                         "source": {},
-                        "items": [plan_item, {**plan_item, "reason": "same key"}],
+                        "operations": [
+                            {"operationId": "plan-dup-1", "action": "create", "payload": plan_item},
+                            {"operationId": "plan-dup-2", "action": "create", "payload": {**plan_item, "reason": "same key"}},
+                        ],
                     },
                 )
             db.rollback()
@@ -1335,9 +1369,11 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 suffix="plan-missing-ingredients",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
+                    "schemaVersion": "meal_plan_operation.v1",
                     "source": {},
-                    "items": [{**plan_item, "missingIngredients": ["番茄"]}],
+                    "operations": [
+                        {"operationId": "plan-miss-1", "action": "create", "payload": {**plan_item, "missingIngredients": ["番茄"]}},
+                    ],
                 },
             )
             self.assertIsNone(ineligible_plan.revert_adapter_key)
@@ -1351,20 +1387,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
                 suffix="plan-title-mismatch",
                 payload={
                     "draftType": "meal_plan",
-                    "schemaVersion": "meal_plan.v1",
+                    "schemaVersion": "meal_plan_operation.v1",
                     "source": {},
-                    "items": [
+                    "operations": [
                         {
-                            "date": "2026-08-27",
-                            "mealType": "dinner",
-                            "title": "不是实际食物名",
-                            "foodId": "food-tomato",
-                            "recipeId": "not-the-linked-recipe",
-                            "reason": "canonical mismatch",
-                            "usedInventory": [],
-                            "missingIngredients": [],
-                            "missingIngredientItems": [],
-                            "source": {},
+                            "operationId": "plan-mismatch-1",
+                            "action": "create",
+                            "payload": {
+                                "date": "2026-08-27",
+                                "mealType": "dinner",
+                                "title": "不是实际食物名",
+                                "foodId": "food-tomato",
+                                "recipeId": "not-the-linked-recipe",
+                                "reason": "canonical mismatch",
+                                "usedInventory": [],
+                                "missingIngredients": [],
+                                "missingIngredientItems": [],
+                                "source": {},
+                            },
                         }
                     ],
                 },
@@ -1921,18 +1961,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": "番茄",
-                        "quantity": 1,
-                        "unit": "个",
-                        "ingredient_id": "ingredient-tomato",
-                        "food_id": None,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "missing target",
+                        "operationId": "shop-missing-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "番茄",
+                            "quantity": 1,
+                            "unit": "个",
+                            "ingredient_id": "ingredient-tomato",
+                            "food_id": None,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "missing target",
+                        },
                     }
                 ],
             }
@@ -1960,20 +2004,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
+                "schemaVersion": "meal_plan_operation.v1",
                 "source": {},
-                "items": [
+                "operations": [
                     {
-                        "date": "2026-08-31",
-                        "mealType": "dinner",
-                        "title": "番茄小炒",
-                        "foodId": "food-tomato",
-                        "recipeId": None,
-                        "reason": "missing target",
-                        "usedInventory": [],
-                        "missingIngredients": [],
-                        "missingIngredientItems": [],
-                        "source": {},
+                        "operationId": "plan-missing-1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-08-31",
+                            "mealType": "dinner",
+                            "title": "番茄小炒",
+                            "foodId": "food-tomato",
+                            "recipeId": None,
+                            "reason": "missing target",
+                            "usedInventory": [],
+                            "missingIngredients": [],
+                            "missingIngredientItems": [],
+                            "source": {},
+                        },
                     }
                 ],
             }
@@ -2108,18 +2156,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
             db.flush()
             payload = {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": "番茄",
-                        "quantity": 1,
-                        "unit": "个",
-                        "ingredient_id": "ingredient-tomato",
-                        "food_id": None,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "family isolation",
+                        "operationId": "shop-family-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "番茄",
+                            "quantity": 1,
+                            "unit": "个",
+                            "ingredient_id": "ingredient-tomato",
+                            "food_id": None,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "family isolation",
+                        },
                     }
                 ],
             }
@@ -2177,20 +2229,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
             db.flush()
             payload = {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
+                "schemaVersion": "meal_plan_operation.v1",
                 "source": {},
-                "items": [
+                "operations": [
                     {
-                        "date": "2026-08-31",
-                        "mealType": "dinner",
-                        "title": "番茄小炒",
-                        "foodId": "food-tomato",
-                        "recipeId": None,
-                        "reason": "family isolation",
-                        "usedInventory": [],
-                        "missingIngredients": [],
-                        "missingIngredientItems": [],
-                        "source": {},
+                        "operationId": "plan-family-1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-08-31",
+                            "mealType": "dinner",
+                            "title": "番茄小炒",
+                            "foodId": "food-tomato",
+                            "recipeId": None,
+                            "reason": "family isolation",
+                            "usedInventory": [],
+                            "missingIngredients": [],
+                            "missingIngredientItems": [],
+                            "source": {},
+                        },
                     }
                 ],
             }
@@ -2337,18 +2393,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
             ]
             payload = {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": title,
-                        "quantity": index,
-                        "unit": "个",
-                        "ingredient_id": ingredient_id,
-                        "food_id": None,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": f"batch-{index}",
+                        "operationId": f"shop-batch-{index}",
+                        "action": "create",
+                        "payload": {
+                            "title": title,
+                            "quantity": index,
+                            "unit": "个",
+                            "ingredient_id": ingredient_id,
+                            "food_id": None,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": f"batch-{index}",
+                        },
                     }
                     for index, (ingredient_id, title) in enumerate(targets, start=1)
                 ],
@@ -2379,18 +2439,22 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "shopping_list",
-                "schemaVersion": "shopping_list.v1",
+                "schemaVersion": "shopping_list_operation.v1",
                 "sourceDraftId": None,
-                "items": [
+                "operations": [
                     {
-                        "title": "番茄",
-                        "quantity": 1,
-                        "unit": "个",
-                        "ingredient_id": "ingredient-tomato",
-                        "food_id": None,
-                        "quantity_mode": "track_quantity",
-                        "display_label": None,
-                        "reason": "intake dependency",
+                        "operationId": "shop-intake-1",
+                        "action": "create",
+                        "payload": {
+                            "title": "番茄",
+                            "quantity": 1,
+                            "unit": "个",
+                            "ingredient_id": "ingredient-tomato",
+                            "food_id": None,
+                            "quantity_mode": "track_quantity",
+                            "display_label": None,
+                            "reason": "intake dependency",
+                        },
                     }
                 ],
             }
@@ -2439,20 +2503,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
+                "schemaVersion": "meal_plan_operation.v1",
                 "source": {},
-                "items": [
+                "operations": [
                     {
-                        "date": f"2026-08-{day}",
-                        "mealType": "dinner",
-                        "title": "番茄小炒",
-                        "foodId": "food-tomato",
-                        "recipeId": None,
-                        "reason": f"batch-{day}",
-                        "usedInventory": [],
-                        "missingIngredients": [],
-                        "missingIngredientItems": [],
-                        "source": {},
+                        "operationId": f"plan-batch-{day}",
+                        "action": "create",
+                        "payload": {
+                            "date": f"2026-08-{day}",
+                            "mealType": "dinner",
+                            "title": "番茄小炒",
+                            "foodId": "food-tomato",
+                            "recipeId": None,
+                            "reason": f"batch-{day}",
+                            "usedInventory": [],
+                            "missingIngredients": [],
+                            "missingIngredientItems": [],
+                            "source": {},
+                        },
                     }
                     for day in (29, 30)
                 ],
@@ -2530,20 +2598,24 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
         with self.SessionLocal() as db:
             payload = {
                 "draftType": "meal_plan",
-                "schemaVersion": "meal_plan.v1",
+                "schemaVersion": "meal_plan_operation.v1",
                 "source": {},
-                "items": [
+                "operations": [
                     {
-                        "date": "2026-08-31",
-                        "mealType": "dinner",
-                        "title": "番茄小炒",
-                        "foodId": "food-tomato",
-                        "recipeId": None,
-                        "reason": "completed dependency",
-                        "usedInventory": [],
-                        "missingIngredients": [],
-                        "missingIngredientItems": [],
-                        "source": {},
+                        "operationId": "plan-completed-1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-08-31",
+                            "mealType": "dinner",
+                            "title": "番茄小炒",
+                            "foodId": "food-tomato",
+                            "recipeId": None,
+                            "reason": "completed dependency",
+                            "usedInventory": [],
+                            "missingIngredients": [],
+                            "missingIngredientItems": [],
+                            "source": {},
+                        },
                     }
                 ],
             }

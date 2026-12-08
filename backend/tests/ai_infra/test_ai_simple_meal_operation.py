@@ -45,26 +45,29 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
     def _payload(self) -> dict:
         return {
             "draftType": "meal_log",
-            "schemaVersion": "meal_log.v1",
-            "date": date(2026, 8, 24).isoformat(),
-            "mealType": "lunch",
-            "participantUserIds": [self.user.id],
-            "foods": [
-                {
-                    "foodId": "food-tomato",
-                    "name": "番茄小炒",
-                    "foodType": "selfMade",
-                    "servings": 1.5,
-                    "note": "少糖",
-                    "rating": 4.5,
-                    "deductStock": False,
-                }
-            ],
-            "notes": "和家人一起吃",
-            "mood": "开心",
-            "mediaIds": [],
-            "planItemId": None,
-            "expectedPlanItemRowVersion": None,
+            "schemaVersion": "meal_log_operation.v1",
+            "action": "create",
+            "payload": {
+                "date": date(2026, 8, 24).isoformat(),
+                "mealType": "lunch",
+                "participantUserIds": [self.user.id],
+                "foods": [
+                    {
+                        "foodId": "food-tomato",
+                        "name": "番茄小炒",
+                        "foodType": "selfMade",
+                        "servings": 1.5,
+                        "note": "少糖",
+                        "rating": 4.5,
+                        "deductStock": False,
+                    }
+                ],
+                "notes": "和家人一起吃",
+                "mood": "开心",
+                "mediaIds": [],
+                "planItemId": None,
+                "expectedPlanItemRowVersion": None,
+            },
         }
 
     def _execute(self, db, *, payload: dict, key: str = "draft-simple-meal"):
@@ -213,7 +216,7 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
             )
 
             changed = deepcopy(payload)
-            changed["notes"] = "不同内容"
+            changed["payload"]["notes"] = "不同内容"
             with self.assertRaises(MealRecordIdempotencyError) as raised:
                 self._execute(db, payload=changed, key="replay-key")
             self.assertEqual(raised.exception.code, "idempotency_key_reused")
@@ -226,14 +229,14 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
     def test_replay_keeps_first_deadline_and_rating_uses_database_precision(self) -> None:
         with self.SessionLocal() as db:
             payload = self._payload()
-            payload["foods"][0]["rating"] = 4.234
+            payload["payload"]["foods"][0]["rating"] = 4.234
             first = self._execute(db, payload=payload, key="canonical-rating")
             ledger = db.get(MealLogRecordOperation, first.revert_context["meal_log_record_operation_id"])
             assert ledger is not None
             first_deadline = ledger.revertible_until
 
             replay_payload = deepcopy(payload)
-            replay_payload["foods"][0]["rating"] = 4.2
+            replay_payload["payload"]["foods"][0]["rating"] = 4.2
             replay = draft_operation_registry.execute(
                 DraftExecuteContext(
                     db=db,
@@ -272,14 +275,14 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
     def test_mood_boundary_routes_only_domain_valid_payload_to_ledger(self) -> None:
         with self.SessionLocal() as db:
             boundary = self._payload()
-            boundary["mood"] = "好" * 120
+            boundary["payload"]["mood"] = "好" * 120
             receipt = self._execute(db, payload=boundary, key="mood-120")
             self.assertEqual(receipt.revert_adapter_key, "meal_log.simple_create.v1")
             db.rollback()
 
         with self.SessionLocal() as db:
             over_domain_boundary = self._payload()
-            over_domain_boundary["mood"] = "好" * 121
+            over_domain_boundary["payload"]["mood"] = "好" * 121
             receipt = self._execute(db, payload=over_domain_boundary, key="mood-121")
             self.assertIsNone(receipt.revert_adapter_key)
             self.assertIsNone(receipt.revert_context)
@@ -291,7 +294,7 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
     def test_complex_create_keeps_original_handler_without_revert_adapter(self) -> None:
         with self.SessionLocal() as db:
             payload = self._payload()
-            payload["participantUserIds"] = []
+            payload["payload"]["participantUserIds"] = []
             receipt = self._execute(db, payload=payload, key="complex-shape")
             self.assertIsNone(receipt.revert_adapter_key)
             self.assertIsNone(receipt.revert_context)
@@ -299,7 +302,7 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
 
         with self.SessionLocal() as db:
             mismatched = self._payload()
-            mismatched["foods"][0]["name"] = "不是数据库里的名字"
+            mismatched["payload"]["foods"][0]["name"] = "不是数据库里的名字"
             receipt = self._execute(db, payload=mismatched, key="mismatched-food-shape")
             self.assertIsNone(receipt.revert_adapter_key)
             self.assertEqual(int(db.scalar(select(func.count()).select_from(MealLogRecordOperation)) or 0), 0)
