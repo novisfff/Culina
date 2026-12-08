@@ -81,37 +81,54 @@ def record_recommendation_selection_for_card(
     entity_id: str,
     food_plan_item_id: str,
 ) -> AIMessage:
-    # The timeline service owns the conversation/message lock order.  This
-    # read is intentionally lock-free; the replacement below re-reads the
-    # canonical snapshot while holding ``conversation -> message`` locks.
-    message = db.scalar(
-        select(AIMessage).where(AIMessage.id == message_id, AIMessage.family_id == family_id)
-    )
-    if message is None:
+    # Discover conversation/run IDs via lock-free scalar projection so we do not
+    # populate the identity map with a stale AIMessage or lock FoodPlanItem
+    # ahead of the global ``AIAgentRun(S) -> AIConversation(X) -> AIMessage(X)``
+    # timeline lock order.
+    message_scope = db.execute(
+        select(AIMessage.conversation_id, AIMessage.run_id).where(
+            AIMessage.id == message_id,
+            AIMessage.family_id == family_id,
+        )
+    ).first()
+    if message_scope is None:
         raise LookupError("AI 消息不存在")
-    plan_item = db.scalar(
-        select(FoodPlanItem)
-        .where(FoodPlanItem.id == food_plan_item_id, FoodPlanItem.family_id == family_id)
-        .with_for_update()
-    )
-    if plan_item is None:
-        raise LookupError("菜单计划不存在")
+    conversation_id, run_id = message_scope[0], message_scope[1]
 
-    selected_name = ""
-    replacement_part: dict[str, Any] | None = None
-    matched = False
-    for part in message.parts or []:
-        if part.get("id") != part_id or not isinstance(part.get("card"), dict):
-            continue
-        card = dict(part["card"])
-        effective_card_id = card.get("id") if isinstance(card.get("id"), str) and card["id"].strip() else f"{part_id}-card"
+    selection: dict[str, Any] | None = None
+    selected_plan_item_id: str | None = None
+
+    def apply_selection(current_part: dict[str, Any] | None) -> dict[str, Any]:
+        nonlocal selection, selected_plan_item_id
+        # Lock FoodPlanItem AFTER AIAgentRun(S) -> AIConversation(X) -> AIMessage(X)
+        # to obey global lock order and compute against the fresh locked part.
+        plan_item = db.scalar(
+            select(FoodPlanItem)
+            .where(FoodPlanItem.id == food_plan_item_id, FoodPlanItem.family_id == family_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if plan_item is None:
+            raise LookupError("菜单计划不存在")
+
+        if not isinstance(current_part, dict) or not isinstance(current_part.get("card"), dict):
+            raise ValueError("推荐卡片中没有找到对应食物")
+        card = dict(current_part["card"])
+        effective_card_id = (
+            card.get("id") if isinstance(card.get("id"), str) and card["id"].strip() else f"{part_id}-card"
+        )
         if effective_card_id != card_id or card.get("type") != "today_recommendation":
-            continue
+            raise ValueError("推荐卡片中没有找到对应食物")
         card["id"] = effective_card_id
         if not isinstance(card.get("title"), str) or not card["title"].strip():
             card["title"] = "今日吃什么"
         data = dict(card.get("data") or {})
         recommendations = []
+        matched = False
+        selected_name = ""
+        meal_type_value = (
+            plan_item.meal_type.value if hasattr(plan_item.meal_type, "value") else str(plan_item.meal_type)
+        )
         for item in data.get("recommendations") or []:
             if not isinstance(item, dict) or str(item.get("entityId") or "") != entity_id:
                 recommendations.append(item)
@@ -127,68 +144,72 @@ def record_recommendation_selection_for_card(
                         "foodId": plan_item.food_id,
                         "name": selected_name,
                         "planDate": plan_item.plan_date.isoformat(),
-                        "mealType": plan_item.meal_type.value if hasattr(plan_item.meal_type, "value") else str(plan_item.meal_type),
+                        "mealType": meal_type_value,
                         "selectedAt": utcnow().isoformat(),
                         "selectedBy": user_id,
                     },
                 }
             )
             matched = True
+        if not matched:
+            raise ValueError("推荐卡片中没有找到对应食物")
         data["recommendations"] = recommendations
-        replacement_part = {**part, "card": {**card, "data": data}}
-    if not matched:
-        raise ValueError("推荐卡片中没有找到对应食物")
-
-    selection = {
-        "messageId": message.id,
-        "cardId": card_id,
-        "entityId": entity_id,
-        "foodPlanItemId": plan_item.id,
-        "foodId": plan_item.food_id,
-        "name": selected_name,
-        "planDate": plan_item.plan_date.isoformat(),
-        "mealType": plan_item.meal_type.value if hasattr(plan_item.meal_type, "value") else str(plan_item.meal_type),
-    }
-    if replacement_part is None:
-        raise ValueError("推荐卡片中没有找到对应食物")
+        selected_plan_item_id = plan_item.id
+        selection = {
+            "messageId": message_id,
+            "cardId": card_id,
+            "entityId": entity_id,
+            "foodPlanItemId": plan_item.id,
+            "foodId": plan_item.food_id,
+            "name": selected_name,
+            "planDate": plan_item.plan_date.isoformat(),
+            "mealType": meal_type_value,
+        }
+        return {**current_part, "card": {**card, "data": data}}
 
     timeline = AITimelineService(db)
-    timeline.replace_part(
-        family_id=message.family_id,
-        conversation_id=message.conversation_id,
-        message_id=message.id,
-        run_id=message.run_id,
+    part_mutation = timeline.update_part(
+        family_id=family_id,
+        conversation_id=conversation_id,
+        message_id=message_id,
+        run_id=run_id,
         part_id=part_id,
-        part=replacement_part,
+        updater=apply_selection,
         created_by=user_id,
         # Selecting a recommendation is an explicit user mutation on an
         # already completed assistant message, not a new model output.
         allow_after_terminal=True,
     )
+    if selection is None or selected_plan_item_id is None:
+        raise ValueError("推荐卡片中没有找到对应食物")
 
     def merge_selection(metadata: dict[str, Any]) -> dict[str, Any]:
         next_metadata = dict(metadata)
         existing_selections = [
             item
             for item in next_metadata.get("recommendationSelections") or []
-            if isinstance(item, dict) and item.get("foodPlanItemId") != plan_item.id
+            if isinstance(item, dict) and item.get("foodPlanItemId") != selected_plan_item_id
         ]
         next_metadata["recommendationSelections"] = [*existing_selections, selection]
         return next_metadata
 
     mutation = timeline.update_message_metadata(
-        family_id=message.family_id,
-        conversation_id=message.conversation_id,
-        message_id=message.id,
-        run_id=message.run_id,
+        family_id=family_id,
+        conversation_id=conversation_id,
+        message_id=message_id,
+        run_id=run_id,
         updater=merge_selection,
         created_by=user_id,
         allow_after_terminal=True,
     )
-    message = mutation.message or message
+    message = mutation.message or part_mutation.message
+    if message is None:
+        raise LookupError("AI 消息不存在")
 
     conversation = db.scalar(
-        select(AIConversation).where(AIConversation.id == message.conversation_id, AIConversation.family_id == family_id)
+        select(AIConversation)
+        .where(AIConversation.id == message.conversation_id, AIConversation.family_id == family_id)
+        .execution_options(populate_existing=True)
     )
     if conversation is None:
         raise LookupError("会话不存在")
@@ -196,7 +217,7 @@ def record_recommendation_selection_for_card(
     context_selections = [
         item
         for item in context.get("recommendationSelections") or []
-        if isinstance(item, dict) and item.get("foodPlanItemId") != plan_item.id
+        if isinstance(item, dict) and item.get("foodPlanItemId") != selected_plan_item_id
     ]
     context["recommendationSelections"] = [*context_selections[-9:], selection]
     conversation.context = context

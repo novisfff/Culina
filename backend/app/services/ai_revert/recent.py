@@ -108,8 +108,12 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
     default_title = _DEFAULT_TITLES_BY_ADAPTER.get(adapter_key, "AI 操作")
     payload = draft.payload if isinstance(draft.payload, dict) else {}
     if adapter_key == "food.favorite.v1":
+        nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
         favorite = payload.get("favorite")
-        name = str(payload.get("name") or "").strip()
+        if favorite is None:
+            favorite = nested_payload.get("favorite")
+        name = str(payload.get("name") or nested_payload.get("name") or before.get("name") or "").strip()
         verb = "收藏" if favorite is True else ("取消收藏" if favorite is False else "调整收藏")
         return (f"{verb}「{name}」" if name else f"{verb}食物"), ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
     if adapter_key == "shopping_list.safe_write.v1":
@@ -133,7 +137,10 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
             "自动执行" if operation.execution_mode == "policy_auto" else "手动确认"
         )
     if adapter_key == "meal_log.simple_create.v1":
-        foods = payload.get("foods") if isinstance(payload.get("foods"), list) else []
+        nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        foods = payload.get("foods") if isinstance(payload.get("foods"), list) else (
+            nested_payload.get("foods") if isinstance(nested_payload.get("foods"), list) else []
+        )
         names = [str(item.get("name") or "").strip() for item in foods if isinstance(item, dict) and str(item.get("name") or "").strip()]
         if names:
             preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
@@ -189,7 +196,7 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
             return f"{verb}：{preview}", ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
         return verb, ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
     if adapter_key == "recipe_cook.v1":
-        recipe_name = str(payload.get("recipeName") or "").strip()
+        recipe_name = str(payload.get("recipeName") or payload.get("title") or "").strip()
         return (f"完成做菜：{recipe_name}" if recipe_name else default_title), "手动确认"
     return default_title, ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
 

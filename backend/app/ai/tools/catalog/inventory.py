@@ -371,6 +371,7 @@ def _presence_low_stock_records(
     *,
     today: date,
     suggested_action: str | None = None,
+    include_media: bool = True,
 ) -> list[dict[str, Any]]:
     states = list(
         context.db.scalars(
@@ -397,11 +398,15 @@ def _presence_low_stock_records(
             )
         )
     }
-    media_map = entity_media_map(
-        context.db,
-        family_id=context.family_id,
-        entity_types={"ingredient"},
-        entity_ids=list(ingredients),
+    media_map = (
+        entity_media_map(
+            context.db,
+            family_id=context.family_id,
+            entity_types={"ingredient"},
+            entity_ids=list(ingredients),
+        )
+        if include_media
+        else {}
     )
     records = [
         inventory_state_record(
@@ -687,6 +692,7 @@ def _load_food_low_stock_records(
     *,
     today: date,
     suggested_action: str | None = None,
+    include_media: bool = True,
 ) -> list[dict[str, Any]]:
     """Evaluate ready-like Food low-stock on aggregated usable quantity in canonical unit."""
     remaining = _remaining_expression()
@@ -736,11 +742,15 @@ def _load_food_low_stock_records(
         foods=configured_foods,
         today=today,
     )
-    media_map = entity_media_map(
-        context.db,
-        family_id=context.family_id,
-        entity_types={"food"},
-        entity_ids=[food.id for food in configured_foods],
+    media_map = (
+        entity_media_map(
+            context.db,
+            family_id=context.family_id,
+            entity_types={"food"},
+            entity_ids=[food.id for food in configured_foods],
+        )
+        if include_media
+        else {}
     )
     records: list[dict[str, Any]] = []
     for food in configured_foods:
@@ -958,8 +968,17 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         if row.get("days_until_expiry") is not None and 0 <= row["days_until_expiry"] <= days
     ]
     low_stock_items = _load_ingredient_low_stock_batches(context)
-    presence_low_records = _presence_low_stock_records(context, today=today)
-    food_low_records = _load_food_low_stock_records(context, today=today)
+    need_low_stock_media = not bool(expiring_items)
+    presence_low_records = _presence_low_stock_records(
+        context,
+        today=today,
+        include_media=need_low_stock_media,
+    )
+    food_low_records = _load_food_low_stock_records(
+        context,
+        today=today,
+        include_media=need_low_stock_media,
+    )
     food_low_stock_ids = {
         str(record["foodId"]) for record in food_low_records if record.get("foodId")
     }

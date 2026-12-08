@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 import logging
 from typing import Any
 
@@ -185,7 +186,9 @@ class AutoExecutionPolicyRegistry:
                 authorization=context.authorization,
                 reason_code="target_changed_before_no_change",
             )
-        decision = self.evaluate(context)
+        # Never reuse unlocked preloaded targets after acquiring no-change row locks.
+        locked_context = replace(context, preloaded_targets=None)
+        decision = self.evaluate(locked_context)
         if (
             decision.route == "no_change"
             and decision.policy_key == expected_policy_key
@@ -223,14 +226,30 @@ class AutoExecutionPolicyRegistry:
     ) -> tuple[IntentEvidenceValidation, AutoExecutionDecision]:
         """Resolve server policy metadata before validating its evidence requirements."""
         policy = self.resolve_policy(draft_type=draft_type, payload=payload)
+        preloaded_targets: Any = None
         requirements = ()
         if policy is not None:
-            requirements = policy.evidence_requirements(
-                db=db,
-                family_id=family_id,
-                actor_user_id=actor_user_id,
-                payload=payload,
-            )
+            preload = getattr(policy, "preload_targets", None)
+            if callable(preload):
+                preloaded_targets = preload(
+                    db=db,
+                    family_id=family_id,
+                    payload=payload,
+                )
+                requirements = policy.evidence_requirements(
+                    db=db,
+                    family_id=family_id,
+                    actor_user_id=actor_user_id,
+                    payload=payload,
+                    preloaded_targets=preloaded_targets,
+                )
+            else:
+                requirements = policy.evidence_requirements(
+                    db=db,
+                    family_id=family_id,
+                    actor_user_id=actor_user_id,
+                    payload=payload,
+                )
         evidence = validate_intent_evidence(
             evidence=evidence_input,
             current_message=current_message,
@@ -252,6 +271,7 @@ class AutoExecutionPolicyRegistry:
             is_composite=is_composite,
             has_external_side_effect=has_external_side_effect,
             registered_revert_adapters=registered_revert_adapters,
+            preloaded_targets=preloaded_targets,
         )
         return evidence, self.evaluate(context)
 

@@ -234,8 +234,8 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
     )
 
     low_stock_batches = _load_ingredient_low_stock_batches(context)
-    presence_low = _presence_low_stock_records(context, today=today)
-    food_low = _load_food_low_stock_records(context, today=today)
+    presence_low = _presence_low_stock_records(context, today=today, include_media=False)
+    food_low = _load_food_low_stock_records(context, today=today, include_media=False)
     low_stock_records = [
         *[inventory_record(item, {}, today=today) for item in low_stock_batches],
         *presence_low,

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 from app.ai.skills.base import BaseSkill, SkillManifest
 from app.ai.skills.loader import load_skill_catalog
 from app.ai.skills.state_schemas import CONTINUATION_STATE_SCHEMAS
@@ -123,7 +125,8 @@ class SkillRegistry:
             )
 
 
-def build_workspace_skill_registry() -> SkillRegistry:
+@lru_cache(maxsize=1)
+def _cached_workspace_skills() -> tuple[BaseSkill, ...]:
     from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
 
     registry = SkillRegistry()
@@ -134,4 +137,11 @@ def build_workspace_skill_registry() -> SkillRegistry:
     ):
         registry.register(skill)
     registry.validate_contracts(tool_registry)
+    return tuple(registry.list())
+
+
+def build_workspace_skill_registry() -> SkillRegistry:
+    """Return a fresh mutable SkillRegistry populated from the validated cached catalog."""
+    registry = SkillRegistry()
+    registry._skills = {skill.manifest.key: skill for skill in _cached_workspace_skills()}
     return registry

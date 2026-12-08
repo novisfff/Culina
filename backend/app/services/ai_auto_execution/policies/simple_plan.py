@@ -445,6 +445,15 @@ class SimplePlanPolicy:
             return "insert"
         return "entity_version"
 
+    def preload_targets(
+        self,
+        *,
+        db: Session,
+        family_id: str,
+        payload: dict[str, Any],
+    ) -> PlanServerTargets:
+        return _load_server_targets(db, family_id=family_id, payload=payload)
+
     def evidence_requirements(
         self,
         *,
@@ -452,9 +461,14 @@ class SimplePlanPolicy:
         family_id: str,
         actor_user_id: str,
         payload: dict[str, Any],
+        preloaded_targets: Any = None,
     ) -> tuple[CriticalEvidenceRequirement, ...]:
         del actor_user_id
-        targets = _load_server_targets(db, family_id=family_id, payload=payload)
+        targets = (
+            preloaded_targets
+            if isinstance(preloaded_targets, PlanServerTargets)
+            else _load_server_targets(db, family_id=family_id, payload=payload)
+        )
         try:
             return plan_critical_requirements(payload, targets, enforce_limit=False)
         except PlanPolicyViolation:
@@ -467,10 +481,14 @@ class SimplePlanPolicy:
             actor_user_id=context.actor_user_id,
         ):
             return denied()
-        targets = _load_server_targets(
-            context.db,
-            family_id=context.family_id,
-            payload=context.payload,
+        targets = (
+            context.preloaded_targets
+            if isinstance(context.preloaded_targets, PlanServerTargets)
+            else _load_server_targets(
+                context.db,
+                family_id=context.family_id,
+                payload=context.payload,
+            )
         )
         try:
             requirements = plan_critical_requirements(context.payload, targets)

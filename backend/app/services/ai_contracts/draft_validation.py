@@ -2317,39 +2317,49 @@ def normalize_inventory_operation_draft(db: Session, *, family_id: str, payload:
                 )
             if inventory_item is None:
                 raise ValueError("销毁操作必须指定库存批次")
-            available = max(
-                inventory_remaining_in_default(inventory_item, ingredient)
-                - reserved_by_inventory_item.get(inventory_item.id, Decimal("0")),
-                Decimal("0"),
-            )
+            try:
+                available = max(
+                    inventory_remaining_in_default(inventory_item, ingredient)
+                    - reserved_by_inventory_item.get(inventory_item.id, Decimal("0")),
+                    Decimal("0"),
+                )
+            except UnitConversionError as exc:
+                raise ValueError(str(exc)) from exc
             if available <= 0:
                 raise ValueError(f"{ingredient.name} 的所选库存批次已无剩余数量")
-            available_in_unit = convert_quantity_from_default_unit(
-                available,
-                ingredient.default_unit,
-                ingredient.unit_conversions,
-                unit,
-            )
-            explicit_dispose_all = operation.get("disposeAll") is True
-            is_dispose_all = (
-                quantity is None
-                or (
-                    explicit_dispose_all
-                    and quantize_quantity(quantity) == quantize_quantity(available_in_unit)
-                )
-            )
-            if is_dispose_all:
-                quantity = available_in_unit
-                record["quantity"] = float(available_in_unit) if available_in_unit > 0 else None
-                record["disposeAll"] = True
-                requested = available
-            else:
-                requested = convert_quantity_to_default_unit(
-                    quantity,
+            try:
+                available_in_unit = convert_quantity_from_default_unit(
+                    available,
                     ingredient.default_unit,
                     ingredient.unit_conversions,
                     unit,
                 )
+                explicit_dispose_all = operation.get("disposeAll") is True
+                is_dispose_all = (
+                    quantity is None
+                    or (
+                        explicit_dispose_all
+                        and quantize_quantity(quantity) == quantize_quantity(available_in_unit)
+                    )
+                )
+                if is_dispose_all:
+                    quantity = available_in_unit
+                    record["quantity"] = float(available_in_unit) if available_in_unit > 0 else None
+                    record["disposeAll"] = True
+                    requested = available
+                else:
+                    requested = convert_quantity_to_default_unit(
+                        quantity,
+                        ingredient.default_unit,
+                        ingredient.unit_conversions,
+                        unit,
+                    )
+                    if quantity > 0 and requested <= 0:
+                        raise ValueError(
+                            f"{ingredient.name} 销毁数量换算后小于最小计量精度（0.01），请调整数量或单位"
+                        )
+            except UnitConversionError as exc:
+                raise ValueError(str(exc)) from exc
             if not is_dispose_all and requested > available:
                 raise ValueError(f"{ingredient.name} 当前最多只能销毁 {float(available_in_unit):g}{unit}")
             reserved_by_inventory_item[inventory_item.id] = (

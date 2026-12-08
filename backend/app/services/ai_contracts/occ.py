@@ -72,7 +72,7 @@ def assert_row_version_matches(
 
 def is_database_lock_conflict(exc: BaseException) -> bool:
     def matches(value: object) -> bool:
-        if isinstance(value, int):
+        if type(value) is int:
             return value in DATABASE_LOCK_CONFLICT_CODES
         if isinstance(value, str):
             normalized = value.lower()
@@ -83,8 +83,22 @@ def is_database_lock_conflict(exc: BaseException) -> bool:
             return any(matches(item) for item in value)
         return False
 
-    candidates = [exc, getattr(exc, "orig", None)]
-    for candidate in candidates:
-        if matches(candidate):
+    # Traverse __cause__ / __context__ and .orig chains with cycle protection.
+    # On MySQL/InnoDB, a 1213 deadlock inside nested `begin_nested()` aborts the
+    # outer transaction so savepoint cleanup raises 1305 ("SAVEPOINT does not
+    # exist"), burying the original 1213 inside `__context__`.
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        current = stack.pop()
+        marker = id(current)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        orig = getattr(current, "orig", None)
+        if matches(current) or (orig is not None and matches(orig)):
             return True
+        for linked in (orig, current.__cause__, current.__context__):
+            if isinstance(linked, BaseException) and id(linked) not in seen:
+                stack.append(linked)
     return False

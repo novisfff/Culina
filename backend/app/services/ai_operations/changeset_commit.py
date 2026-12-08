@@ -1577,6 +1577,16 @@ def apply_changeset_approval_decision(
             changeset_version=int(changeset.version),
             conflicts=[conflict_entry],
         ) from None
+    except OperationalError as exc:
+        if is_database_lock_conflict(exc):
+            # MySQL 1213 (deadlock) aborts the entire outer transaction; roll back
+            # cleanly so the session is usable and approval/changeset stay pending.
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            raise AIConflictError("当前存在并发修改冲突，未写入任何数据，请稍后重试。") from exc
+        raise
 
     # Step 8: Sync timeline approval part & publish ONE combined operation_result card.
     _sync_changeset_approval_part(db, approval=approval, user_id=user_id)
@@ -2110,6 +2120,19 @@ def revert_changeset(
                 permanent_block=True,
                 response=blocked_response,
             ) from None
+        raise
+    except OperationalError as exc:
+        if is_database_lock_conflict(exc):
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            raise AIRevertError(
+                "revert_lock_conflict",
+                "组合方案单正在处理中，请稍后重试",
+                status_code=409,
+                permanent_block=False,
+            ) from exc
         raise
 
     approval = (

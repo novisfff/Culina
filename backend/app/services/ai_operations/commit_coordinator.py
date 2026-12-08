@@ -115,25 +115,74 @@ DATABASE_CONNECTION_FAILURE_MARKERS = (
     "connection refused",
     "connection is closed",
 )
+OUTER_TRANSACTION_ABORT_CODES = {1305}
+OUTER_TRANSACTION_ABORT_MARKERS = (
+    "savepoint",
+)
+
+
+def _matches_error_codes_or_markers(
+    value: object,
+    *,
+    codes: set[int],
+    markers: tuple[str, ...],
+) -> bool:
+    if type(value) is int:
+        return value in codes
+    if isinstance(value, str):
+        normalized = value.lower()
+        return any(marker in normalized for marker in markers)
+    if isinstance(value, BaseException):
+        return any(_matches_error_codes_or_markers(arg, codes=codes, markers=markers) for arg in value.args)
+    if isinstance(value, tuple | list):
+        return any(_matches_error_codes_or_markers(item, codes=codes, markers=markers) for item in value)
+    return False
+
+
+def _database_error_may_have_aborted_outer_transaction(error: OperationalError | None) -> bool:
+    """Return True when an OperationalError chain indicates MySQL/InnoDB may have
+    rolled back the outer transaction (for example 1213 deadlock, 1305 missing
+    savepoint, or connection invalidation) even if SQLAlchemy's root
+    SessionTransaction still reports `is_active == True`.
+    """
+    if error is None:
+        return False
+    if bool(getattr(error, "connection_invalidated", False)):
+        return True
+    seen: set[int] = set()
+    stack: list[BaseException] = [error]
+    while stack:
+        current = stack.pop()
+        marker = id(current)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        orig = getattr(current, "orig", None)
+        for candidate in (current, orig):
+            if candidate is not None and _matches_error_codes_or_markers(
+                candidate,
+                codes=OUTER_TRANSACTION_ABORT_CODES,
+                markers=OUTER_TRANSACTION_ABORT_MARKERS,
+            ):
+                return True
+        for linked in (orig, current.__cause__, current.__context__):
+            if isinstance(linked, BaseException) and id(linked) not in seen:
+                stack.append(linked)
+    return False
 
 
 def _is_retryable_database_failure(error: OperationalError) -> bool:
     if is_database_lock_conflict(error) or bool(getattr(error, "connection_invalidated", False)):
         return True
 
-    def matches(value: object) -> bool:
-        if isinstance(value, int):
-            return value in DATABASE_CONNECTION_FAILURE_CODES
-        if isinstance(value, str):
-            normalized = value.lower()
-            return any(marker in normalized for marker in DATABASE_CONNECTION_FAILURE_MARKERS)
-        if isinstance(value, BaseException):
-            return any(matches(arg) for arg in value.args)
-        if isinstance(value, tuple | list):
-            return any(matches(item) for item in value)
-        return False
-
-    return any(matches(candidate) for candidate in (error, getattr(error, "orig", None)))
+    return any(
+        _matches_error_codes_or_markers(
+            candidate,
+            codes=DATABASE_CONNECTION_FAILURE_CODES,
+            markers=DATABASE_CONNECTION_FAILURE_MARKERS,
+        )
+        for candidate in (error, getattr(error, "orig", None))
+    )
 
 
 def derive_draft_operation_idempotency_key(draft_id: str, draft_version: int) -> str:
@@ -228,6 +277,12 @@ class DraftCommitCoordinator:
                     persist_message_result=persist_message_result,
                 )
         except OperationalError as error:
+            if not persist_message_result:
+                # Changeset child commits run inside an outer savepoint owned by
+                # `changeset_commit.py`.  Never run inner recovery on a potentially
+                # transaction-aborted connection (for example MySQL 1213 deadlock);
+                # propagate directly so the outer changeset handler rolls back cleanly.
+                raise
             if _is_retryable_database_failure(error):
                 return cls._recover_retryable_database_failure(
                     db,
@@ -248,6 +303,7 @@ class DraftCommitCoordinator:
                 request=request,
                 locked_run=locked_run,
                 locked_draft=locked_draft,
+                error=error,
             )
 
     @classmethod
@@ -430,6 +486,7 @@ class DraftCommitCoordinator:
                 request=request,
                 locked_run=locked_run,
                 locked_draft=locked_draft,
+                error=error,
             )
 
     @classmethod
@@ -1005,9 +1062,37 @@ class DraftCommitCoordinator:
         error: OperationalError,
     ) -> DraftCommitResult:
         transaction = db.get_transaction()
-        if transaction is not None and not transaction.is_active:
+        needs_full_rollback = (
+            (transaction is not None and not transaction.is_active)
+            or _database_error_may_have_aborted_outer_transaction(error)
+        )
+        if needs_full_rollback:
             db.rollback()
-            locked_run, locked_draft = cls._relock_after_full_rollback(db, request=request)
+            try:
+                locked_run, locked_draft = cls._relock_after_full_rollback(db, request=request)
+            except AIConflictError:
+                if request.execution_mode != "policy_auto":
+                    raise
+                # For `policy_auto`, `_create_draft()` may have been rolled back
+                # along with the outer transaction on MySQL 1213/1305. Persist
+                # the durable run-level auto-execution block on an independent
+                # fence so the run cannot silently retry auto-execution.
+                blocker_persisted = persist_run_auto_execution_blocked_after_rollback(
+                    db,
+                    family_id=request.family_id,
+                    run_id=request.run_id,
+                    terminalize=False,
+                )
+                blocked = auto_execution_blocked_record()
+                if not blocker_persisted:
+                    raise AutoExecutionBlockRequired(
+                        error_code=blocked["errorCode"],
+                        message=blocked["message"],
+                        recovery_hint=blocked["recoveryHint"],
+                    ) from None
+                raise AIConflictError("数据库并发冲突导致自动执行事务回滚，请刷新后重试") from None
+            if locked_run is not None and request.execution_mode == "policy_auto":
+                locked_run.auto_execution_attempted = True
         config = draft_operation_registry.approval_config_for_payload(
             locked_draft.draft_type,
             request.committed_payload,
@@ -1073,12 +1158,18 @@ class DraftCommitCoordinator:
         request: DraftCommitRequest,
         locked_run: AIAgentRun | None,
         locked_draft: AITaskDraft,
+        error: OperationalError | None = None,
     ) -> DraftCommitResult:
         try:
             transaction = db.get_transaction()
-            if transaction is not None and not transaction.is_active:
+            if (
+                (transaction is not None and not transaction.is_active)
+                or _database_error_may_have_aborted_outer_transaction(error)
+            ):
                 db.rollback()
                 locked_run, locked_draft = cls._relock_after_full_rollback(db, request=request)
+                if locked_run is not None and request.execution_mode == "policy_auto":
+                    locked_run.auto_execution_attempted = True
             config = draft_operation_registry.approval_config_for_payload(
                 locked_draft.draft_type,
                 request.committed_payload,

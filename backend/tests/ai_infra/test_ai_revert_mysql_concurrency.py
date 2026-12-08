@@ -293,18 +293,21 @@ def mysql_revert_context() -> MysqlRevertContext:
             )
             for suffix, actor_id in actor_ids.items()
         ]
-        conversation = AIConversation(
-            id="conversation-ai-revert-mysql",
-            family_id=FAMILY_ID,
-            owner_user_id=actor_ids["left"],
-            visibility=AIConversationVisibility.FAMILY,
-            mode=AiMode.FOOD_QA,
-            prompt="",
-            response="",
-            context={},
-            title="并发撤销",
-            created_by=actor_ids["left"],
-        )
+        conversations = {
+            suffix: AIConversation(
+                id=f"conversation-ai-revert-mysql-{suffix}",
+                family_id=FAMILY_ID,
+                owner_user_id=actor_id,
+                visibility=AIConversationVisibility.FAMILY,
+                mode=AiMode.FOOD_QA,
+                prompt="",
+                response="",
+                context={},
+                title=f"并发撤销-{suffix}",
+                created_by=actor_id,
+            )
+            for suffix, actor_id in actor_ids.items()
+        }
         db.add(family)
         db.add_all(users)
         db.flush()
@@ -322,14 +325,14 @@ def mysql_revert_context() -> MysqlRevertContext:
                 for suffix, actor_id in actor_ids.items()
             ]
         )
-        db.add(conversation)
+        db.add_all(conversations.values())
         db.flush()
         for suffix, actor_id in actor_ids.items():
             operation_id, draft_id, message_id, food_id = _seed_operation(
                 db,
                 suffix=suffix,
                 actor_id=actor_id,
-                conversation_id=conversation.id,
+                conversation_id=conversations[suffix].id,
             )
             operation_ids.append(operation_id)
             draft_ids[operation_id] = draft_id

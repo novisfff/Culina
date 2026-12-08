@@ -4,13 +4,20 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import Session, load_only
 
 from app.core.enums import AIConversationVisibility
 from app.core.utils import utcnow
-from app.ai.evals.scoring import build_rate
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIRunLLMExchange, AIRunTraceSpan
+
+
+def _build_rate(numerator: int, denominator: int) -> dict[str, Any]:
+    return {
+        "numerator": numerator,
+        "denominator": denominator,
+        "rate": None if denominator == 0 else round(numerator / denominator, 4),
+    }
 
 
 QUALITY_METRIC_KEYS = (
@@ -230,21 +237,21 @@ def build_ai_quality_metrics(
         },
         "trace_metrics": trace_metrics,
         "operational_metrics": {
-            "draftFirstPassRate": build_rate(
+            "draftFirstPassRate": _build_rate(
                 totals["draftFirstPassSuccessCount"],
                 totals["draftValidationCandidateCount"],
-            ).model_dump(),
-            "continuationCompletionRate": build_rate(
+            ),
+            "continuationCompletionRate": _build_rate(
                 totals["continuationCompletedCount"],
                 max(
                     totals["continuationStartedCount"],
                     totals["continuationCompletedCount"],
                 ),
-            ).model_dump(),
-            "approvalUneditedRate": build_rate(
+            ),
+            "approvalUneditedRate": _build_rate(
                 unedited_approvals,
                 len(resolved_approved),
-            ).model_dump(),
+            ),
             "invalidIdentityRejectedCount": totals["invalidIdentityRejectedCount"],
             "toolBudgetExhaustedCount": totals["toolBudgetExhaustedCount"],
             "continuationRejectedCount": totals["continuationRejectedCount"],
@@ -302,7 +309,7 @@ def _coerce_aware_utc(value: Any):
 
 
 def _build_token_usage_metrics(db: Session, *, family_id: str, user_id: str) -> dict[str, Any]:
-    """Aggregate provider token usage across fixed rolling windows."""
+    """Aggregate provider token usage across fixed rolling windows in SQL."""
 
     now = _coerce_aware_utc(utcnow())
     windows = {
@@ -310,41 +317,58 @@ def _build_token_usage_metrics(db: Session, *, family_id: str, user_id: str) -> 
         for key, hours in TOKEN_USAGE_WINDOWS
     }
     max_hours = max(hours for _, hours in TOKEN_USAGE_WINDOWS)
-    exchanges = list(
-        db.scalars(
-            select(AIRunLLMExchange)
+    max_cutoff = now - timedelta(hours=max_hours)
+
+    input_expr = case((AIRunLLMExchange.input_tokens > 0, AIRunLLMExchange.input_tokens), else_=0)
+    output_expr = case((AIRunLLMExchange.output_tokens > 0, AIRunLLMExchange.output_tokens), else_=0)
+    total_expr = case(
+        (AIRunLLMExchange.total_tokens > 0, AIRunLLMExchange.total_tokens),
+        else_=input_expr + output_expr,
+    )
+    cached_expr = case((AIRunLLMExchange.cached_tokens > 0, AIRunLLMExchange.cached_tokens), else_=0)
+    cost_expr = case(
+        (AIRunLLMExchange.estimated_cost_usd > 0, AIRunLLMExchange.estimated_cost_usd),
+        else_=0.0,
+    )
+
+    columns = []
+    for key, hours in TOKEN_USAGE_WINDOWS:
+        in_window = AIRunLLMExchange.started_at >= (now - timedelta(hours=hours))
+        columns.extend(
+            [
+                func.coalesce(func.sum(case((in_window, 1), else_=0)), 0).label(f"{key}_count"),
+                func.coalesce(func.sum(case((in_window, input_expr), else_=0)), 0).label(f"{key}_input"),
+                func.coalesce(func.sum(case((in_window, output_expr), else_=0)), 0).label(f"{key}_output"),
+                func.coalesce(func.sum(case((in_window, total_expr), else_=0)), 0).label(f"{key}_total"),
+                func.coalesce(func.sum(case((in_window, cached_expr), else_=0)), 0).label(f"{key}_cached"),
+                func.coalesce(func.sum(case((in_window, cost_expr), else_=0.0)), 0.0).label(f"{key}_cost"),
+            ]
+        )
+
+    row = (
+        db.execute(
+            select(*columns)
+            .select_from(AIRunLLMExchange)
             .join(AIAgentRun, AIAgentRun.id == AIRunLLMExchange.run_id)
             .outerjoin(AIConversation, AIConversation.id == AIAgentRun.conversation_id)
             .where(
                 AIRunLLMExchange.family_id == family_id,
-                AIRunLLMExchange.started_at >= now - timedelta(hours=max_hours),
+                AIRunLLMExchange.started_at >= max_cutoff,
                 accessible_ai_run_clause(user_id),
             )
         )
+        .mappings()
+        .first()
     )
-    for exchange in exchanges:
-        started_at = _coerce_aware_utc(exchange.started_at)
-        if started_at is None:
-            continue
-        age = now - started_at
-        age_hours = age.total_seconds() / 3600
-        input_tokens = _as_non_negative_int(exchange.input_tokens)
-        output_tokens = _as_non_negative_int(exchange.output_tokens)
-        total_tokens = _as_non_negative_int(exchange.total_tokens)
-        if total_tokens <= 0:
-            total_tokens = input_tokens + output_tokens
-        cached_tokens = _as_non_negative_int(exchange.cached_tokens)
-        estimated_cost = _as_non_negative_float(exchange.estimated_cost_usd)
-        for key, hours in TOKEN_USAGE_WINDOWS:
-            if age_hours > hours:
-                continue
+    if row is not None:
+        for key, _ in TOKEN_USAGE_WINDOWS:
             bucket = windows[key]
-            bucket["exchangeCount"] += 1
-            bucket["inputTokens"] += input_tokens
-            bucket["outputTokens"] += output_tokens
-            bucket["totalTokens"] += total_tokens
-            bucket["cachedTokens"] += cached_tokens
-            bucket["estimatedCostUsd"] = round(bucket["estimatedCostUsd"] + estimated_cost, 6)
+            bucket["exchangeCount"] = _as_non_negative_int(row[f"{key}_count"])
+            bucket["inputTokens"] = _as_non_negative_int(row[f"{key}_input"])
+            bucket["outputTokens"] = _as_non_negative_int(row[f"{key}_output"])
+            bucket["totalTokens"] = _as_non_negative_int(row[f"{key}_total"])
+            bucket["cachedTokens"] = _as_non_negative_int(row[f"{key}_cached"])
+            bucket["estimatedCostUsd"] = round(_as_non_negative_float(row[f"{key}_cost"]), 6)
     return {"windows": windows}
 
 
@@ -379,12 +403,31 @@ def _build_trace_quality_metrics(
     spans = list(
         db.scalars(
             select(AIRunTraceSpan)
+            .options(
+                load_only(
+                    AIRunTraceSpan.id,
+                    AIRunTraceSpan.span_type,
+                    AIRunTraceSpan.status,
+                    AIRunTraceSpan.error_code,
+                    AIRunTraceSpan.duration_ms,
+                )
+            )
             .where(AIRunTraceSpan.family_id == family_id, AIRunTraceSpan.run_id.in_(run_ids))
         )
     )
     exchanges = list(
         db.scalars(
             select(AIRunLLMExchange)
+            .options(
+                load_only(
+                    AIRunLLMExchange.id,
+                    AIRunLLMExchange.run_id,
+                    AIRunLLMExchange.status,
+                    AIRunLLMExchange.duration_ms,
+                    AIRunLLMExchange.provider_round,
+                    AIRunLLMExchange.error_code,
+                )
+            )
             .where(AIRunLLMExchange.family_id == family_id, AIRunLLMExchange.run_id.in_(run_ids))
         )
     )
