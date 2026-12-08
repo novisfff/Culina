@@ -33,7 +33,6 @@ from app.ai.workflows.runner_support.attachments import validate_current_attachm
 from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.ai_contracts.drafts import (
-    RecipeCreateDraftModel,
     RecipeToolDraftModel,
     export_draft_json_schema,
 )
@@ -49,15 +48,11 @@ from app.services.inventory_usage import (
 from app.services.search.hybrid import hybrid_search
 from app.services.serializers import serialize_recipe
 
-RECIPE_CREATE_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
-    RecipeCreateDraftModel,
-    description="新增菜谱草稿必须填写 title、servings、prep_minutes、difficulty、ingredient_items、steps；信息不足时先调用 human.request_input。",
-)
 RECIPE_TOOL_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     RecipeToolDraftModel,
     description=(
-        "菜谱草稿：新增(recipe.v1)填 title/servings/prep_minutes/difficulty/ingredient_items/steps；"
-        "操作式(recipe_operation.v1)填 action(create/update/delete)+targetId/expectedRowVersion+payload；不可提交空对象。"
+        "菜谱草稿（recipe_operation.v1）：统一填 action(create/update/delete)+payload"
+        "（create/update 填 title/servings/prep_minutes/difficulty/ingredient_items/steps，update/delete 必填 targetId+expectedRowVersion）；不可提交空对象。"
     ),
 )
 
@@ -269,11 +264,7 @@ def recipe_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[s
     draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
     normalized = normalize_recipe_draft_for_tools(context.db, family_id=context.family_id, payload=draft)
     action = str(normalized.get("action") or "")
-    recipe_payload = (
-        normalized.get("payload")
-        if action in {"create", "update"}
-        else (normalized if not action else None)
-    )
+    recipe_payload = normalized.get("payload") if action in {"create", "update"} else None
     if isinstance(recipe_payload, dict):
         recipe_payload["media_ids"] = validate_current_attachment_ids(
             context.db,
@@ -283,9 +274,11 @@ def recipe_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[s
             existing_entity_type="recipe" if action == "update" else None,
             existing_entity_id=str(normalized.get("targetId") or "") or None,
         )
-    ingredients = normalized.get("ingredient_items")
-    if not isinstance(ingredients, list) and isinstance(normalized.get("payload"), dict):
-        ingredients = normalized["payload"].get("ingredient_items")
+    ingredients = (
+        normalized["payload"].get("ingredient_items")
+        if isinstance(normalized.get("payload"), dict)
+        else None
+    )
     item_count = len(ingredients) if isinstance(ingredients, list) and ingredients else (1 if action == "delete" else 0)
     return {"draft": normalized, "itemCount": item_count}
 
@@ -702,8 +695,8 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         name="recipe.create_draft",
         display_name="菜谱确认表单",
         description=(
-            "生成菜谱可编辑草稿，不直接写入业务表。"
-            "新建菜谱必填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填，可放顶层或 action='create' 的 payload 内）；"
+            "生成菜谱可编辑草稿（recipe_operation.v1），不直接写入业务表。统一填 action 与 payload："
+            "新建填 action='create' 并在 payload 中填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填）；"
             "修改/删除填 action='update'|'delete'、targetId、expectedRowVersion 与 payload。"
             "做菜扣减库存请改用 recipe.create_cook_draft。"
             "食材 ingredient_id 必须来自 catalog.resolve(kind='ingredient') 或 `$ref:`，draftType/schemaVersion 可省略。"

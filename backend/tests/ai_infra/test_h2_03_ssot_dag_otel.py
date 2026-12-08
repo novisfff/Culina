@@ -171,16 +171,21 @@ class _ScriptedGenericDagProvider(BaseChatProvider, SingleTurnModelProvider):
                         "tempRefKey": "ing_miso",
                         "draft": {
                             "draftType": "ingredient_profile",
-                            "schemaVersion": "ingredient_profile.v1",
-                            "action": "create",
-                            "payload": {
-                                "name": "赤味噌",
-                                "category": "调味",
-                                "default_unit": "g",
-                                "quantity_tracking_mode": "track_quantity",
-                                "default_storage": "冷藏",
-                                "default_expiry_mode": "none",
-                            },
+                            "schemaVersion": "ingredient_profile_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-miso-create",
+                                    "action": "create",
+                                    "payload": {
+                                        "name": "赤味噌",
+                                        "category": "调味",
+                                        "default_unit": "g",
+                                        "quantity_tracking_mode": "track_quantity",
+                                        "default_storage": "冷藏",
+                                        "default_expiry_mode": "none",
+                                    },
+                                }
+                            ],
                         },
                     },
                 )
@@ -197,23 +202,26 @@ class _ScriptedGenericDagProvider(BaseChatProvider, SingleTurnModelProvider):
                         "dependsOnRefs": ["ing_miso"],
                         "draft": {
                             "draftType": "recipe",
-                            "schemaVersion": "recipe.v1",
-                            "title": "赤味噌豆腐汤",
-                            "servings": 2,
-                            "prep_minutes": 15,
-                            "difficulty": "easy",
-                            "ingredient_items": [
-                                {
-                                    "ingredient_id": "$ref:ing_miso",
-                                    "ingredient_name": "赤味噌",
-                                    "quantity": 30,
-                                    "unit": "g",
-                                    "note": "温水化开",
-                                }
-                            ],
-                            "steps": _sample_recipe_steps(),
-                            "tips": "加入味噌后不要久沸。",
-                            "scene_tags": ["汤羹", "快手菜"],
+                            "schemaVersion": "recipe_operation.v1",
+                            "action": "create",
+                            "payload": {
+                                "title": "赤味噌豆腐汤",
+                                "servings": 2,
+                                "prep_minutes": 15,
+                                "difficulty": "easy",
+                                "ingredient_items": [
+                                    {
+                                        "ingredient_id": "$ref:ing_miso",
+                                        "ingredient_name": "赤味噌",
+                                        "quantity": 30,
+                                        "unit": "g",
+                                        "note": "温水化开",
+                                    }
+                                ],
+                                "steps": _sample_recipe_steps(),
+                                "tips": "加入味噌后不要久沸。",
+                                "scene_tags": ["汤羹", "快手菜"],
+                            },
                         },
                     },
                 )
@@ -540,23 +548,26 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="recipe",
                 payload={
                     "draftType": "recipe",
-                    "schemaVersion": "recipe.v1",
-                    "title": "白味噌豆腐汤",
-                    "servings": 2,
-                    "prep_minutes": 15,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {
-                            "ingredient_id": "$ref:ing_miso",
-                            "ingredient_name": "白味噌",
-                            "quantity": 30,
-                            "unit": "g",
-                            "note": "温水化开",
-                        }
-                    ],
-                    "steps": _sample_recipe_steps(),
-                    "tips": "关火前下味噌",
-                    "scene_tags": ["汤羹"],
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "白味噌豆腐汤",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {
+                                "ingredient_id": "$ref:ing_miso",
+                                "ingredient_name": "白味噌",
+                                "quantity": 30,
+                                "unit": "g",
+                                "note": "温水化开",
+                            }
+                        ],
+                        "steps": _sample_recipe_steps(),
+                        "tips": "关火前下味噌",
+                        "scene_tags": ["汤羹"],
+                    },
                 },
                 temp_ref_key="recipe_miso",
                 depends_on_refs=["ing_miso"],
@@ -573,16 +584,21 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="ingredient_profile",
                 payload={
                     "draftType": "ingredient_profile",
-                    "schemaVersion": "ingredient_profile.v1",
-                    "action": "create",
-                    "payload": {
-                        "name": "白味噌",
-                        "category": "调味",
-                        "default_unit": "g",
-                        "quantity_tracking_mode": "track_quantity",
-                        "default_storage": "冷藏",
-                        "default_expiry_mode": "none",
-                    },
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-white-miso",
+                            "action": "create",
+                            "payload": {
+                                "name": "白味噌",
+                                "category": "调味",
+                                "default_unit": "g",
+                                "quantity_tracking_mode": "track_quantity",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                            },
+                        }
+                    ],
                 },
                 temp_ref_key="ing_miso",
             )
@@ -732,11 +748,14 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="food_profile",
                 payload={
                     "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
-                    "name": "环形食物A",
-                    "type": "readyMade",
-                    "category": "零食",
-                    "recipe_id": "$ref:rec_b",
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "环形食物A",
+                        "type": "readyMade",
+                        "category": "零食",
+                        "recipe_id": "$ref:rec_b",
+                    },
                 },
                 temp_ref_key="food_a",
                 depends_on_refs=["rec_b"],
@@ -751,23 +770,26 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="recipe",
                 payload={
                     "draftType": "recipe",
-                    "schemaVersion": "recipe.v1",
-                    "title": "环形菜谱B",
-                    "servings": 2,
-                    "prep_minutes": 15,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {
-                            "ingredient_id": "ingredient-tomato",
-                            "ingredient_name": "番茄",
-                            "quantity": 1,
-                            "unit": "个",
-                            "note": "",
-                        }
-                    ],
-                    "steps": _sample_recipe_steps(),
-                    "tips": "",
-                    "scene_tags": ["家常菜"],
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "环形菜谱B",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {
+                                "ingredient_id": "ingredient-tomato",
+                                "ingredient_name": "番茄",
+                                "quantity": 1,
+                                "unit": "个",
+                                "note": "",
+                            }
+                        ],
+                        "steps": _sample_recipe_steps(),
+                        "tips": "",
+                        "scene_tags": ["家常菜"],
+                    },
                 },
                 temp_ref_key="rec_b",
                 depends_on_refs=["food_a"],
@@ -826,16 +848,21 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="ingredient_profile",
                 payload={
                     "draftType": "ingredient_profile",
-                    "schemaVersion": "ingredient_profile.v1",
-                    "action": "create",
-                    "payload": {
-                        "name": "昆布",
-                        "category": "干货",
-                        "default_unit": "g",
-                        "quantity_tracking_mode": "track_quantity",
-                        "default_storage": "常温",
-                        "default_expiry_mode": "none",
-                    },
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-kelp",
+                            "action": "create",
+                            "payload": {
+                                "name": "昆布",
+                                "category": "干货",
+                                "default_unit": "g",
+                                "quantity_tracking_mode": "track_quantity",
+                                "default_storage": "常温",
+                                "default_expiry_mode": "none",
+                            },
+                        }
+                    ],
                 },
                 temp_ref_key="ing_kelp",
             )
@@ -921,10 +948,13 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="food_profile",
                 payload={
                     "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
-                    "name": "自制回滚菜肴",
-                    "type": "selfMade",
-                    "category": "热菜",
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "自制回滚菜肴",
+                        "type": "selfMade",
+                        "category": "热菜",
+                    },
                 },
                 temp_ref_key="food_rb",
             )
@@ -1412,11 +1442,14 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 "food_profile",
                 {
                     "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
-                    "name": "椒盐排骨",
-                    "type": "selfMade",
-                    "category": "热菜",
-                    "flavor_tags": ["超" * 41],
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "椒盐排骨",
+                        "type": "selfMade",
+                        "category": "热菜",
+                        "flavor_tags": ["超" * 41],
+                    },
                 },
             )
 
@@ -1455,21 +1488,24 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="recipe",
                 payload={
                     "draftType": "recipe",
-                    "schemaVersion": "recipe.v1",
-                    "title": "香菇滑鸡",
-                    "servings": 2,
-                    "prep_minutes": 20,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {"ingredient_id": base_ing_id, "ingredient_name": base_ing_name, "quantity": 100, "unit": "g", "note": ""}
-                    ],
-                    "steps": [
-                        {"title": "步骤一", "text": "洗净切块", "icon": "bowl", "summary": "切块", "estimated_minutes": 5, "tip": "", "key_points": ["洗净"]},
-                        {"title": "步骤二", "text": "大火翻炒", "icon": "pan", "summary": "翻炒", "estimated_minutes": 10, "tip": "", "key_points": ["大火"]},
-                        {"title": "步骤三", "text": "装盘出锅", "icon": "plate", "summary": "出锅", "estimated_minutes": 5, "tip": "", "key_points": ["装盘"]},
-                    ],
-                    "tips": "",
-                    "scene_tags": ["晚餐"],
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "香菇滑鸡",
+                        "servings": 2,
+                        "prep_minutes": 20,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {"ingredient_id": base_ing_id, "ingredient_name": base_ing_name, "quantity": 100, "unit": "g", "note": ""}
+                        ],
+                        "steps": [
+                            {"title": "步骤一", "text": "洗净切块", "icon": "bowl", "summary": "切块", "estimated_minutes": 5, "tip": "", "key_points": ["洗净"]},
+                            {"title": "步骤二", "text": "大火翻炒", "icon": "pan", "summary": "翻炒", "estimated_minutes": 10, "tip": "", "key_points": ["大火"]},
+                            {"title": "步骤三", "text": "装盘出锅", "icon": "plate", "summary": "出锅", "estimated_minutes": 5, "tip": "", "key_points": ["装盘"]},
+                        ],
+                        "tips": "",
+                        "scene_tags": ["晚餐"],
+                    },
                 },
                 temp_ref_key="rec_bad_attr",
             )
@@ -1563,15 +1599,20 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="ingredient_profile",
                 payload={
                     "draftType": "ingredient_profile",
-                    "schemaVersion": "ingredient_profile.v1",
-                    "action": "create",
-                    "payload": {
-                        "name": "黑松露酱",
-                        "category": "调味",
-                        "default_unit": "瓶",
-                        "default_storage": "冷藏",
-                        "default_expiry_mode": "none",
-                    },
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-truffle",
+                            "action": "create",
+                            "payload": {
+                                "name": "黑松露酱",
+                                "category": "调味",
+                                "default_unit": "瓶",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                            },
+                        }
+                    ],
                 },
                 temp_ref_key="ing_truffle",
             )
@@ -1591,16 +1632,21 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                         "itemDraftId": r_ing["itemDraftId"],
                         "payload": {
                             "draftType": "ingredient_profile",
-                            "schemaVersion": "ingredient_profile.v1",
-                            "action": "create",
-                            "payload": {
-                                "name": "黑松露酱",
-                                "category": "调味",
-                                "default_unit": "瓶",
-                                "default_storage": "冷藏",
-                                "default_expiry_mode": "none",
-                                "media_ids": [other_media.id],
-                            },
+                            "schemaVersion": "ingredient_profile_operation.v1",
+                            "operations": [
+                                {
+                                    "operationId": "op-truffle",
+                                    "action": "create",
+                                    "payload": {
+                                        "name": "黑松露酱",
+                                        "category": "调味",
+                                        "default_unit": "瓶",
+                                        "default_storage": "冷藏",
+                                        "default_expiry_mode": "none",
+                                        "media_ids": [other_media.id],
+                                    },
+                                }
+                            ],
                         },
                     },
                 )
@@ -1708,15 +1754,20 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="ingredient_profile",
                 payload={
                     "draftType": "ingredient_profile",
-                    "schemaVersion": "ingredient_profile.v1",
-                    "action": "create",
-                    "payload": {
-                        "name": "有机藜麦",
-                        "category": "粮油",
-                        "default_unit": "g",
-                        "default_storage": "常温",
-                        "default_expiry_mode": "none",
-                    },
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-quinoa",
+                            "action": "create",
+                            "payload": {
+                                "name": "有机藜麦",
+                                "category": "粮油",
+                                "default_unit": "g",
+                                "default_storage": "常温",
+                                "default_expiry_mode": "none",
+                            },
+                        }
+                    ],
                 },
                 temp_ref_key="ing_quinoa",
             )
@@ -1730,7 +1781,7 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="food_profile",
                 payload={
                     "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
+                    "schemaVersion": "food_profile_operation.v1",
                     "action": "create",
                     "payload": {
                         "name": "速食燕麦杯",
@@ -1874,12 +1925,14 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 draft_type="food_profile",
                 payload={
                     "draftType": "food_profile",
-                    "schemaVersion": "food_profile.v1",
-                    "name": "即食西兰花沙拉",
-                    "type": "readyMade",
-                    "category": "轻食",
-                    "mealTypes": ["dinner"],
-                    "defaultServings": 2,
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "即食西兰花沙拉",
+                        "type": "readyMade",
+                        "category": "轻食",
+                        "suitable_meal_types": ["dinner"],
+                    },
                 },
                 temp_ref_key="food_broc",
             )
@@ -2024,3 +2077,208 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                 ).all()
             )
             self.assertTrue({"西兰花", "大蒜"} <= shop_titles)
+
+    def test_pr5b_ingredient_profile_operations_dag_single_and_multi_refs(self) -> None:
+        """PR 5b regression:
+        1) Single-element ingredient_profile operations[] omitting operationId receives deterministic
+           op-1 and supports unindexed `$ref:<key>` in downstream recipe_operation.v1.
+        2) Multi-element ingredient_profile operations[] supports indexed `$ref:<key>.0` / `.1`
+           and rejects unindexed `$ref:<key>` ambiguity.
+        """
+        import copy
+
+        conv_id, run_id = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            ing_receipt = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="ingredient_profile",
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "name": "日式柚子醋",
+                                "category": "调味",
+                                "default_unit": "ml",
+                                "default_storage": "冷藏",
+                                "default_expiry_mode": "none",
+                            },
+                        }
+                    ],
+                },
+                temp_ref_key="ing_ponzu",
+            )
+            self.assertEqual(ing_receipt["dryRunStatus"], "valid", ing_receipt)
+            rec_receipt = StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="recipe",
+                payload={
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "柚子醋拌菠菜",
+                        "servings": 2,
+                        "prep_minutes": 10,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {
+                                "ingredient_id": "$ref:ing_ponzu",
+                                "ingredient_name": "日式柚子醋",
+                                "quantity": 15,
+                                "unit": "ml",
+                                "note": "",
+                            }
+                        ],
+                        "steps": _sample_recipe_steps(),
+                        "tips": "",
+                        "scene_tags": ["快手"],
+                    },
+                },
+                depends_on_refs=["ing_ponzu"],
+            )
+            self.assertEqual(rec_receipt["dryRunStatus"], "valid", rec_receipt)
+            cs, app, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+            )
+            db.commit()
+            app_id = app.id
+            cs_ver = int(cs.version)
+            init_vals = copy.deepcopy(app.initial_values)
+
+        ing_entry = next(i for i in init_vals["changeset"]["items"] if i["draftType"] == "ingredient_profile")
+        self.assertTrue(str(ing_entry["payload"]["operations"][0].get("operationId") or "").startswith("ai_op_item-"))
+        resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": init_vals,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        with self.SessionLocal() as db:
+            ponzu = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id, Ingredient.name == "日式柚子醋"))
+            recipe = db.scalar(select(Recipe).where(Recipe.family_id == self.family.id, Recipe.title == "柚子醋拌菠菜"))
+            self.assertIsNotNone(ponzu)
+            self.assertIsNotNone(recipe)
+            assert ponzu is not None and recipe is not None
+            self.assertEqual([ri.ingredient_id for ri in recipe.ingredient_items], [ponzu.id])
+
+        # Multi-element ingredient_profile operations[] -> indexed $ref:ing_pair.0 & .1 commit cleanly
+        conv2, run2 = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv2,
+                run_id=run2,
+                message_id=None,
+                draft_type="ingredient_profile",
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "name": "木鱼花",
+                                "category": "干货",
+                                "default_unit": "g",
+                                "default_storage": "常温",
+                                "default_expiry_mode": "none",
+                            },
+                        },
+                        {
+                            "action": "create",
+                            "payload": {
+                                "name": "味淋",
+                                "category": "调味",
+                                "default_unit": "ml",
+                                "default_storage": "常温",
+                                "default_expiry_mode": "none",
+                            },
+                        },
+                    ],
+                },
+                temp_ref_key="ing_pair",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv2,
+                run_id=run2,
+                message_id=None,
+                draft_type="recipe",
+                payload={
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "木鱼花高汤",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {"ingredient_id": "$ref:ing_pair.0", "ingredient_name": "木鱼花", "quantity": 10, "unit": "g", "note": ""},
+                            {"ingredient_id": "$ref:ing_pair.1", "ingredient_name": "味淋", "quantity": 20, "unit": "ml", "note": ""},
+                        ],
+                        "steps": _sample_recipe_steps(),
+                        "tips": "",
+                        "scene_tags": ["汤羹"],
+                    },
+                },
+                depends_on_refs=["ing_pair"],
+            )
+            cs2, app2, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv2,
+                run_id=run2,
+            )
+            db.commit()
+            app2_id = app2.id
+            cs2_ver = int(cs2.version)
+            init2 = copy.deepcopy(app2.initial_values)
+
+        resp2 = self.client.post(
+            f"/api/ai/conversations/{conv2}/approvals/{app2_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs2_ver,
+                "values": init2,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(resp2.status_code, 200, resp2.text)
+        with self.SessionLocal() as db:
+            bonito = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id, Ingredient.name == "木鱼花"))
+            mirin = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id, Ingredient.name == "味淋"))
+            dashi = db.scalar(select(Recipe).where(Recipe.family_id == self.family.id, Recipe.title == "木鱼花高汤"))
+            self.assertIsNotNone(bonito)
+            self.assertIsNotNone(mirin)
+            self.assertIsNotNone(dashi)
+            assert bonito is not None and mirin is not None and dashi is not None
+            self.assertEqual({ri.ingredient_id for ri in dashi.ingredient_items}, {bonito.id, mirin.id})

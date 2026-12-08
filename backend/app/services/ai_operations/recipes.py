@@ -35,10 +35,16 @@ def execute_recipe_draft(
     user_id: str,
     payload: dict[str, Any],
 ) -> Recipe:
-    action = str(payload.get("action") or "")
-    if not action or action == "create":
-        effective_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
-        recipe_in = CreateRecipeRequest.model_validate(effective_payload)
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schemaVersion") != "recipe_operation.v1"
+        or payload.get("action") not in {"create", "update", "delete"}
+        or not isinstance(payload.get("payload"), dict)
+    ):
+        raise ValueError("菜谱草稿仅支持 recipe_operation.v1，请提供有效的 action 与 payload")
+    action = str(payload["action"])
+    if action == "create":
+        recipe_in = CreateRecipeRequest.model_validate(payload["payload"])
         try:
             result = create_recipe(
                 db,

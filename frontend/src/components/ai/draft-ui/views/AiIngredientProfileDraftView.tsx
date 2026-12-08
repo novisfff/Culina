@@ -353,10 +353,17 @@ function AiIngredientProfileBatchDraftView(props: {
     setExpandedIndices(allExpanded ? [] : props.operations.map((_, index) => index));
   };
 
-  const names = props.operations.map((operation) => asText(recordFrom(operation.payload).name)).filter(Boolean);
+  const names = props.operations.map((operation) => {
+    const opPayload = recordFrom(operation.payload);
+    const opBefore = recordFrom(operation.before);
+    return asText(opPayload.name) || asText(opBefore.name);
+  }).filter(Boolean);
+  const allUpdates = props.operations.every((operation) => asText(operation.action) === 'update');
+  const allCreates = props.operations.every((operation) => asText(operation.action) === 'create');
+  const batchActionLabel = allUpdates ? '将修改' : allCreates ? '将添加' : '将处理';
   const batchItems = [
     { label: '食材信息', value: `${props.operations.length} 项` },
-    { label: props.status === 'pending' ? '将添加' : '涉及食材', value: names.join('、') || '食材' },
+    { label: props.status === 'pending' ? batchActionLabel : '涉及食材', value: names.join('、') || '食材' },
   ];
   const updatePayload = (index: number, patch: DraftRecord) => {
     props.onDraftChange({
@@ -370,8 +377,13 @@ function AiIngredientProfileBatchDraftView(props: {
   };
 
   if (props.status !== 'pending') {
+    const approvedLabel = allUpdates
+      ? `已更新 ${props.operations.length} 项食材`
+      : allCreates
+        ? `已添加 ${props.operations.length} 项食材`
+        : `已处理 ${props.operations.length} 项食材`;
     const title = resolveDraftStatusCopy(props.status, {
-      approved: `已添加 ${props.operations.length} 项食材`,
+      approved: approvedLabel,
       rejected: '这些食材信息没有保存',
       expired: '这组食材建议已过期',
       cancelled: '这组食材建议已取消',
@@ -400,16 +412,20 @@ function AiIngredientProfileBatchDraftView(props: {
   return (
     <div className="ai-recipe-editor ai-confirmation-editor ai-ingredient-profile-draft-editor">
       <AiDraftSummaryCard
-        title="待确认批量添加食材"
+        title={allUpdates ? '待确认批量修改食材' : allCreates ? '待确认批量添加食材' : '待确认批量处理食材'}
         items={batchItems}
         className="ai-ingredient-profile-summary-card"
       />
       <AiDraftImpactNote tone="plan" title="确认后">
-        <p>会一次把 {props.operations.length} 项食材添加到食材库，不会记录库存数量。</p>
+        <p>
+          {allUpdates
+            ? `会一次更新这 ${props.operations.length} 项食材的默认设置，不直接修改已有库存。`
+            : `会一次把 ${props.operations.length} 项食材写入食材库，不会记录库存数量。`}
+        </p>
       </AiDraftImpactNote>
       {useCompactRows ? (
         <AiDraftSection
-          title="待添加食材列表"
+          title={allUpdates ? '待修改食材列表' : '待添加食材列表'}
           description="条目较多，默认折叠展示摘要，点击任意食材可展开修改。"
           action={(
             <button
@@ -424,6 +440,7 @@ function AiIngredientProfileBatchDraftView(props: {
         >
           {props.operations.map((operation, index) => {
             const payload = recordFrom(operation.payload);
+            const opAction = asText(operation.action, 'create');
             const name = asText(payload.name) || `食材 ${index + 1}`;
             const unit = asText(payload.default_unit);
             const storage = asText(payload.default_storage);
@@ -441,7 +458,7 @@ function AiIngredientProfileBatchDraftView(props: {
                 tone={needsAttention ? 'warning' : 'plan'}
                 badge={(
                   <StatusBadge size="compact" tone={needsAttention ? 'warning' : 'plan'}>
-                    {needsAttention ? '需补充' : '将添加'}
+                    {needsAttention ? '需补充' : (opAction === 'update' ? '将修改' : '将添加')}
                   </StatusBadge>
                 )}
                 expanded={expandedSet.has(index)}
@@ -459,12 +476,13 @@ function AiIngredientProfileBatchDraftView(props: {
         </AiDraftSection>
       ) : props.operations.map((operation, index) => {
         const payload = recordFrom(operation.payload);
+        const opAction = asText(operation.action, 'create');
         return (
           <AiDraftItemCard
             key={asText(operation.operationId) || String(index)}
             title={`食材 ${index + 1}`}
             summary={asText(payload.name) || '未填写食材名称'}
-            status="将添加"
+            status={opAction === 'update' ? '将修改' : '将添加'}
             className="ai-ingredient-profile-batch-item"
           >
             <IngredientProfileFields
@@ -485,10 +503,9 @@ export function AiIngredientProfileDraftView(props: {
   status: AiApprovalRequest['status'];
   onDraftChange: (next: DraftRecord) => void;
 }) {
-  const action = asText(props.draft.action, 'create');
   const operations = asDraftArray(props.draft.operations);
 
-  if (operations.length > 0) {
+  if (operations.length > 1) {
     return (
       <AiIngredientProfileBatchDraftView
         draft={props.draft}
@@ -500,13 +517,18 @@ export function AiIngredientProfileDraftView(props: {
     );
   }
 
-  const payload = props.draft.payload && typeof props.draft.payload === 'object' && !Array.isArray(props.draft.payload)
-    ? props.draft.payload as DraftRecord
-    : props.draft;
-  const before = recordFrom(props.draft.before);
+  const singleOperation = operations[0] ?? {};
+  const action = asText(singleOperation.action, 'create');
+  const payload = recordFrom(singleOperation.payload);
+  const before = recordFrom(singleOperation.before);
   const items = profileSummaryItems(payload, before);
   const updatePayload = (patch: DraftRecord) => {
-    props.onDraftChange({ ...props.draft, payload: { ...payload, ...patch } });
+    const nextOperation: DraftRecord = {
+      ...singleOperation,
+      action,
+      payload: { ...payload, ...patch },
+    };
+    props.onDraftChange({ ...props.draft, operations: [nextOperation] });
   };
   const confirmationCopy = action === 'update'
     ? '只更新食材的默认设置，不直接修改已有库存。'

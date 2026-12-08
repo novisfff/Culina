@@ -345,18 +345,25 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                     db,
                     family_id=self.family.id,
                     payload={
-                        "action": "transition_tracking_mode",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "target_mode": "not_track_quantity",
-                            "expected_ingredient_row_version": int(ingredient.row_version) + 1,
-                            "presence_resolution": {
-                                "availability_level": "sufficient",
-                                "inventory_status": "fresh",
-                                "storage_location": "冷藏",
-                            },
-                        },
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-trans-mismatch",
+                                "action": "transition_tracking_mode",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "expected_ingredient_row_version": int(ingredient.row_version) + 1,
+                                    "presence_resolution": {
+                                        "availability_level": "sufficient",
+                                        "inventory_status": "fresh",
+                                        "storage_location": "冷藏",
+                                    },
+                                },
+                            }
+                        ],
                     },
                 )
 
@@ -551,22 +558,27 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                     payload={
                         "draftType": "ingredient_profile",
                         "schemaVersion": "ingredient_profile_operation.v1",
-                        "action": "transition_tracking_mode",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version) + 99,
-                        "before": {},
-                        "payload": {
-                            "target_mode": "not_track_quantity",
-                            "expected_ingredient_row_version": int(ingredient.row_version) + 99,
-                            "expected_state_row_version": None,
-                            "observed_batches": [],
-                            "presence_resolution": {
-                                "availability_level": "sufficient",
-                                "inventory_status": "fresh",
-                                "storage_location": "冷藏",
-                            },
-                            "exact_resolution": None,
-                        },
+                        "operations": [
+                            {
+                                "operationId": "op-trans-stale",
+                                "action": "transition_tracking_mode",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version) + 99,
+                                "before": {},
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "expected_ingredient_row_version": int(ingredient.row_version) + 99,
+                                    "expected_state_row_version": None,
+                                    "observed_batches": [],
+                                    "presence_resolution": {
+                                        "availability_level": "sufficient",
+                                        "inventory_status": "fresh",
+                                        "storage_location": "冷藏",
+                                    },
+                                    "exact_resolution": None,
+                                },
+                            }
+                        ],
                     },
                     operation_idempotency_key="m1-06c-ing-transition-stale",
                 )
@@ -954,22 +966,27 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                 payload={
                     "draftType": "ingredient_profile",
                     "schemaVersion": "ingredient_profile_operation.v1",
-                    "action": "transition_tracking_mode",
-                    "targetId": ingredient.id,
-                    "expectedRowVersion": int(ingredient.row_version) + 99,
-                    "before": {"quantity_tracking_mode": "track_quantity"},
-                    "payload": {
-                        "target_mode": "not_track_quantity",
-                        "expected_ingredient_row_version": int(ingredient.row_version) + 99,
-                        "expected_state_row_version": None,
-                        "observed_batches": [],
-                        "presence_resolution": {
-                            "availability_level": "sufficient",
-                            "inventory_status": "fresh",
-                            "storage_location": "冷藏",
-                        },
-                        "exact_resolution": None,
-                    },
+                    "operations": [
+                        {
+                            "operationId": "op-coord-trans-stale",
+                            "action": "transition_tracking_mode",
+                            "targetId": ingredient.id,
+                            "expectedRowVersion": int(ingredient.row_version) + 99,
+                            "before": {"quantity_tracking_mode": "track_quantity"},
+                            "payload": {
+                                "target_mode": "not_track_quantity",
+                                "expected_ingredient_row_version": int(ingredient.row_version) + 99,
+                                "expected_state_row_version": None,
+                                "observed_batches": [],
+                                "presence_resolution": {
+                                    "availability_level": "sufficient",
+                                    "inventory_status": "fresh",
+                                    "storage_location": "冷藏",
+                                },
+                                "exact_resolution": None,
+                            },
+                        }
+                    ],
                 },
                 suffix="coord-ing-transition-stale",
             )
@@ -1297,45 +1314,61 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                     db,
                     family_id=self.family.id,
                     payload={
-                        "action": "transition_tracking_mode",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "target_mode": "not_track_quantity",
-                            "expected_ingredient_row_version": True,
-                            "presence_resolution": {
-                                "availability_level": "sufficient",
-                                "inventory_status": "fresh",
-                                "storage_location": "冷藏",
-                            },
-                        },
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-bool-reject",
+                                "action": "transition_tracking_mode",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "expected_ingredient_row_version": True,
+                                    "presence_resolution": {
+                                        "availability_level": "sufficient",
+                                        "inventory_status": "fresh",
+                                        "storage_location": "冷藏",
+                                    },
+                                },
+                            }
+                        ],
                     },
                 )
             original_transition = {
                 "draftType": "ingredient_profile",
                 "schemaVersion": "ingredient_profile_operation.v1",
-                "action": "transition_tracking_mode",
-                "targetId": ingredient.id,
-                "expectedRowVersion": 1,
-                "before": {"quantity_tracking_mode": "track_quantity"},
-                "payload": {
-                    "target_mode": "not_track_quantity",
-                    "expected_ingredient_row_version": 1,
-                    "expected_state_row_version": 1,
-                    "observed_batches": [{"inventory_item_id": "inv-1", "expected_row_version": 1}],
-                },
+                "operations": [
+                    {
+                        "operationId": "op-orig-trans",
+                        "action": "transition_tracking_mode",
+                        "targetId": ingredient.id,
+                        "expectedRowVersion": 1,
+                        "before": {"quantity_tracking_mode": "track_quantity"},
+                        "payload": {
+                            "target_mode": "not_track_quantity",
+                            "expected_ingredient_row_version": 1,
+                            "expected_state_row_version": 1,
+                            "observed_batches": [{"inventory_item_id": "inv-1", "expected_row_version": 1}],
+                        },
+                    }
+                ],
             }
+            orig_op = original_transition["operations"][0]
             for field_name, tampered_payload in (
-                ("expected_ingredient_row_version", {**original_transition["payload"], "expected_ingredient_row_version": True}),
-                ("expected_state_row_version", {**original_transition["payload"], "expected_state_row_version": True}),
-                ("observed_batches", {**original_transition["payload"], "observed_batches": [{"inventory_item_id": "inv-1", "expected_row_version": True}]}),
+                ("expected_ingredient_row_version", {**orig_op["payload"], "expected_ingredient_row_version": True}),
+                ("expected_state_row_version", {**orig_op["payload"], "expected_state_row_version": True}),
+                ("observed_batches", {**orig_op["payload"], "observed_batches": [{"inventory_item_id": "inv-1", "expected_row_version": True}]}),
             ):
                 with self.subTest(field=field_name):
                     with self.assertRaisesRegex(ValueError, "并发边界"):
                         draft_operation_registry.validate_approval_value(
                             "ingredient_profile",
                             original_transition,
-                            {**original_transition, "payload": tampered_payload},
+                            {
+                                **original_transition,
+                                "operations": [{**orig_op, "payload": tampered_payload}],
+                            },
                         )
 
     def test_meal_log_tool_schema_accepts_operation_create_and_update_composition(self) -> None:

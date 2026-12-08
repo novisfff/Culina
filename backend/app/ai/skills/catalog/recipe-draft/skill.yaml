@@ -23,7 +23,7 @@ draft_types:
 - recipe
 draft_contract:
   recipe:
-    schema_version: recipe.v1
+    schema_version: recipe_operation.v1
     approval_config_key: recipe
     commit_handler_key: recipe
 route_hints:

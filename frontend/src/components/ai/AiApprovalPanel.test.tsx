@@ -315,21 +315,24 @@ function mealLogRatingApproval(): AiApprovalRequest {
 function foodProfileApproval(): AiApprovalRequest {
   const draft = {
     draftType: 'food_profile',
-    schemaVersion: 'food_profile.v1',
-    name: '蓝莓酸奶',
-    type: 'readyMade',
-    category: '饮品',
-    flavor_tags: ['酸甜'],
-    suitable_meal_types: ['breakfast'],
-    source_name: '常买品牌',
-    notes: '冷藏食用',
+    schemaVersion: 'food_profile_operation.v1',
+    action: 'create',
+    payload: {
+      name: '蓝莓酸奶',
+      type: 'readyMade',
+      category: '饮品',
+      flavor_tags: ['酸甜'],
+      suitable_meal_types: ['breakfast'],
+      source_name: '常买品牌',
+      notes: '冷藏食用',
+    },
   };
   return approval({
     approval_type: 'food_profile.create',
     title: '确认创建食物资料',
     approve_label: '创建食物资料',
     reject_label: '暂不创建',
-    draft_schema_version: 'food_profile.v1',
+    draft_schema_version: 'food_profile_operation.v1',
     field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
     initial_values: { draft },
     submitted_values: {},
@@ -404,19 +407,24 @@ function foodProfileFavoriteApproval(): AiApprovalRequest {
 function ingredientProfileApproval(overrides: Partial<AiApprovalRequest> = {}): AiApprovalRequest {
   const draft = {
     draftType: 'ingredient_profile',
-    schemaVersion: 'ingredient_profile.v1',
-    action: 'create',
-    payload: {
-      name: '梅干菜',
-      category: '干货/腌制菜',
-      default_unit: '克',
-      unit_conversions: [{ unit: '斤', ratio_to_default: 500 }],
-      default_storage: '常温',
-      default_expiry_mode: 'days',
-      default_expiry_days: 180,
-      default_low_stock_threshold: 50,
-      notes: '用于榨菜咸肉炒丝瓜等菜谱，使用前可简单冲洗。',
-    },
+    schemaVersion: 'ingredient_profile_operation.v1',
+    operations: [
+      {
+        operationId: 'op-ing-1',
+        action: 'create',
+        payload: {
+          name: '梅干菜',
+          category: '干货/腌制菜',
+          default_unit: '克',
+          unit_conversions: [{ unit: '斤', ratio_to_default: 500 }],
+          default_storage: '常温',
+          default_expiry_mode: 'days',
+          default_expiry_days: 180,
+          default_low_stock_threshold: 50,
+          notes: '用于榨菜咸肉炒丝瓜等菜谱，使用前可简单冲洗。',
+        },
+      },
+    ],
   };
   return approval({
     approval_type: 'ingredient.create',
@@ -424,7 +432,7 @@ function ingredientProfileApproval(overrides: Partial<AiApprovalRequest> = {}): 
     instruction: '确认后会创建当前家庭的食材档案。',
     approve_label: '创建食材',
     reject_label: '暂不创建',
-    draft_schema_version: 'ingredient_profile.v1',
+    draft_schema_version: 'ingredient_profile_operation.v1',
     field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
     initial_values: { draft },
     submitted_values: {},
@@ -572,7 +580,14 @@ describe('ApprovalPanel', () => {
   it('shows submitted recipe values after approval is resolved', async () => {
     const resolvedApproval = approval({
       status: 'approved',
-      submitted_values: { recipe: recipeDraft('最终提交菜谱') },
+      submitted_values: {
+        draft: {
+          draftType: 'recipe',
+          schemaVersion: 'recipe_operation.v1',
+          action: 'create',
+          payload: recipeDraft('最终提交菜谱'),
+        },
+      },
       decision: 'approved',
     });
     const rendered = await renderWithQuery(<ApprovalPanel approval={resolvedApproval} onDecision={() => undefined} />);
@@ -616,19 +631,24 @@ describe('ApprovalPanel', () => {
           initial_values: {
             draft: {
               draftType: 'ingredient_profile',
-              schemaVersion: 'ingredient_profile.v1',
-              action: 'create',
-              payload: {
-                name: '沙拉',
-                category: '其他',
-                default_unit: '份',
-                unit_conversions: [],
-                default_storage: '冷藏',
-                default_expiry_mode: 'none',
-                default_expiry_days: null,
-                default_low_stock_threshold: null,
-                notes: '',
-              },
+              schemaVersion: 'ingredient_profile_operation.v1',
+              operations: [
+                {
+                  operationId: 'op-salad',
+                  action: 'create',
+                  payload: {
+                    name: '沙拉',
+                    category: '其他',
+                    default_unit: '份',
+                    unit_conversions: [],
+                    default_storage: '冷藏',
+                    default_expiry_mode: 'none',
+                    default_expiry_days: null,
+                    default_low_stock_threshold: null,
+                    notes: '',
+                  },
+                },
+              ],
             },
           },
         })}
@@ -780,7 +800,12 @@ describe('ApprovalPanel', () => {
     expect(decideSpy).toHaveBeenCalledWith(
       pending,
       'approved',
-      { recipe: expect.objectContaining({ title: '用户编辑后的菜谱' }) },
+      {
+        draft: expect.objectContaining({
+          action: 'create',
+          payload: expect.objectContaining({ title: '用户编辑后的菜谱' }),
+        }),
+      },
       '',
     );
     expect((rendered.container.querySelector('input.text-input') as HTMLInputElement).value).toBe('用户编辑后的菜谱');
@@ -1282,10 +1307,13 @@ describe('ApprovalPanel', () => {
       pending,
       'approved',
       {
-        recipe: expect.objectContaining({
-          difficulty: 'medium',
-          ingredient_items: [expect.objectContaining({ ingredient_id: 'ingredient-tomato', ingredient_name: '番茄', quantity: 3 })],
-          steps: expect.arrayContaining([expect.objectContaining({ icon: 'timer', key_points: ['中火', '收汁'] })]),
+        draft: expect.objectContaining({
+          action: 'create',
+          payload: expect.objectContaining({
+            difficulty: 'medium',
+            ingredient_items: [expect.objectContaining({ ingredient_id: 'ingredient-tomato', ingredient_name: '番茄', quantity: 3 })],
+            steps: expect.arrayContaining([expect.objectContaining({ icon: 'timer', key_points: ['中火', '收汁'] })]),
+          }),
         }),
       },
       '',
@@ -1296,9 +1324,14 @@ describe('ApprovalPanel', () => {
   it('blocks recipe approval when an ingredient is not bound to the ingredient library', async () => {
     const pending = approval({
       initial_values: {
-        recipe: {
-          ...recipeDraft('未绑定食材菜谱'),
-          ingredient_items: [{ ingredient_id: null, ingredient_name: '番茄', quantity: 2, unit: '个', note: '切块' }],
+        draft: {
+          draftType: 'recipe',
+          schemaVersion: 'recipe_operation.v1',
+          action: 'create',
+          payload: {
+            ...recipeDraft('未绑定食材菜谱'),
+            ingredient_items: [{ ingredient_id: null, ingredient_name: '番茄', quantity: 2, unit: '个', note: '切块' }],
+          },
         },
       },
     });
@@ -2306,8 +2339,11 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          type: 'takeout',
-          suitable_meal_types: ['breakfast', 'dinner'],
+          action: 'create',
+          payload: expect.objectContaining({
+            type: 'takeout',
+            suitable_meal_types: ['breakfast', 'dinner'],
+          }),
         }),
       },
       '',
@@ -2358,8 +2394,11 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          category: '甜品',
-          flavor_tags: ['酸甜', '奶香'],
+          action: 'create',
+          payload: expect.objectContaining({
+            category: '甜品',
+            flavor_tags: ['酸甜', '奶香'],
+          }),
         }),
       },
       '',
@@ -2435,12 +2474,15 @@ describe('ApprovalPanel', () => {
     pending.initial_values = {
       draft: {
         draftType: 'food_profile',
-        schemaVersion: 'food_profile.v1',
-        name: '蓝莓酸奶',
-        type: 'readyMade',
-        category: '饮品',
-        flavor_tags: ['酸甜'],
-        suitable_meal_types: ['brunch'],
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'create',
+        payload: {
+          name: '蓝莓酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          flavor_tags: ['酸甜'],
+          suitable_meal_types: ['brunch'],
+        },
       },
     };
     const decideSpy = vi.fn().mockResolvedValue(undefined);
@@ -2462,13 +2504,16 @@ describe('ApprovalPanel', () => {
     resolved.submitted_values = {
       draft: {
         draftType: 'food_profile',
-        schemaVersion: 'food_profile.v1',
-        name: '蓝莓酸奶',
-        type: 'readyMade',
-        category: '饮品',
-        flavor_tags: ['酸甜'],
-        suitable_meal_types: ['breakfast'],
-        source_name: '常买品牌',
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'create',
+        payload: {
+          name: '蓝莓酸奶',
+          type: 'readyMade',
+          category: '饮品',
+          flavor_tags: ['酸甜'],
+          suitable_meal_types: ['breakfast'],
+          source_name: '常买品牌',
+        },
       },
     };
     const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} onDecision={() => undefined} />);
@@ -2484,7 +2529,7 @@ describe('ApprovalPanel', () => {
     pending.initial_values = {
       draft: {
         draftType: 'food_profile',
-        schemaVersion: 'food_profile.v1',
+        schemaVersion: 'food_profile_operation.v1',
         action: 'update',
         targetId: 'food-yogurt',
         expectedRowVersion: 2,
@@ -2562,14 +2607,17 @@ describe('ApprovalPanel', () => {
     resolved.submitted_values = {
       draft: {
         draftType: 'food_profile',
-        schemaVersion: 'food_profile.v1',
-        name: '盒装牛奶',
-        type: 'readyMade',
-        category: '饮品',
-        default_unit: '盒',
-        default_storage: '冷藏',
-        stock_quantity: 1,
-        stock_unit: '箱',
+        schemaVersion: 'food_profile_operation.v1',
+        action: 'create',
+        payload: {
+          name: '盒装牛奶',
+          type: 'readyMade',
+          category: '饮品',
+          default_unit: '盒',
+          default_storage: '冷藏',
+          stock_quantity: 1,
+          stock_unit: '箱',
+        },
       },
     };
     const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} onDecision={() => undefined} />);
@@ -2672,33 +2720,38 @@ describe('ApprovalPanel', () => {
       title: '确认更新食材档案',
       approve_label: '更新食材',
       reject_label: '暂不更新',
-      draft_schema_version: 'ingredient_profile.v1',
+      draft_schema_version: 'ingredient_profile_operation.v1',
       field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
       initial_values: {
         draft: {
           draftType: 'ingredient_profile',
-          schemaVersion: 'ingredient_profile.v1',
-          action: 'update',
-          targetId: 'ingredient-egg',
-          expectedRowVersion: 1,
-          before: {
-            id: 'ingredient-egg',
-            name: '鸡蛋',
-            category: '蛋奶',
-            default_unit: '盒',
-            default_storage: '冷藏',
-          },
-          payload: {
-            name: '鸡蛋',
-            category: '蛋奶',
-            default_unit: '盒',
-            unit_conversions: [{ unit: '枚', ratio_to_default: 10 }],
-            default_storage: '冷藏',
-            default_expiry_mode: 'days',
-            default_expiry_days: 14,
-            default_low_stock_threshold: 1,
-            notes: '优先买土鸡蛋',
-          },
+          schemaVersion: 'ingredient_profile_operation.v1',
+          operations: [
+            {
+              operationId: 'op-egg-update',
+              action: 'update',
+              targetId: 'ingredient-egg',
+              expectedRowVersion: 1,
+              before: {
+                id: 'ingredient-egg',
+                name: '鸡蛋',
+                category: '蛋奶',
+                default_unit: '盒',
+                default_storage: '冷藏',
+              },
+              payload: {
+                name: '鸡蛋',
+                category: '蛋奶',
+                default_unit: '盒',
+                unit_conversions: [{ unit: '枚', ratio_to_default: 10 }],
+                default_storage: '冷藏',
+                default_expiry_mode: 'days',
+                default_expiry_days: 14,
+                default_low_stock_threshold: 1,
+                notes: '优先买土鸡蛋',
+              },
+            },
+          ],
         },
       },
       submitted_values: {},
@@ -2757,13 +2810,17 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          action: 'create',
-          payload: expect.objectContaining({
-            name: '梅干菜',
-            default_unit: '克',
-            default_low_stock_threshold: 50,
-            unit_conversions: [{ unit: '袋', ratio_to_default: 250 }],
-          }),
+          operations: [
+            expect.objectContaining({
+              action: 'create',
+              payload: expect.objectContaining({
+                name: '梅干菜',
+                default_unit: '克',
+                default_low_stock_threshold: 50,
+                unit_conversions: [{ unit: '袋', ratio_to_default: 250 }],
+              }),
+            }),
+          ],
         }),
       },
       '',
@@ -2801,9 +2858,13 @@ describe('ApprovalPanel', () => {
       'approved',
       {
         draft: expect.objectContaining({
-          payload: expect.objectContaining({
-            default_storage: '阳台储物柜',
-          }),
+          operations: [
+            expect.objectContaining({
+              payload: expect.objectContaining({
+                default_storage: '阳台储物柜',
+              }),
+            }),
+          ],
         }),
       },
       '',
@@ -2816,7 +2877,7 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'ingredient_profile',
-          schemaVersion: 'ingredient_profile.v1',
+          schemaVersion: 'ingredient_profile_operation.v1',
           operations: [
             {
               operationId: 'ingredient-egg',
@@ -2904,19 +2965,24 @@ describe('ApprovalPanel', () => {
       initial_values: {
         draft: {
           draftType: 'ingredient_profile',
-          schemaVersion: 'ingredient_profile.v1',
-          action: 'create',
-          payload: {
-            name: '',
-            category: '干货',
-            default_unit: '',
-            unit_conversions: [],
-            default_storage: '',
-            default_expiry_mode: 'none',
-            default_expiry_days: null,
-            default_low_stock_threshold: null,
-            notes: '',
-          },
+          schemaVersion: 'ingredient_profile_operation.v1',
+          operations: [
+            {
+              operationId: 'op-empty',
+              action: 'create',
+              payload: {
+                name: '',
+                category: '干货',
+                default_unit: '',
+                unit_conversions: [],
+                default_storage: '',
+                default_expiry_mode: 'none',
+                default_expiry_days: null,
+                default_low_stock_threshold: null,
+                notes: '',
+              },
+            },
+          ],
         },
       },
     });
@@ -2956,19 +3022,24 @@ describe('ApprovalPanel', () => {
       submitted_values: {
         draft: {
           draftType: 'ingredient_profile',
-          schemaVersion: 'ingredient_profile.v1',
-          action: 'create',
-          payload: {
-            name: '梅干菜',
-            category: '干货/腌制菜',
-            default_unit: '克',
-            unit_conversions: [{ unit: '斤', ratio_to_default: 500 }],
-            default_storage: '常温',
-            default_expiry_mode: 'days',
-            default_expiry_days: 180,
-            default_low_stock_threshold: 50,
-            notes: '用于榨菜咸肉炒丝瓜等菜谱，使用前可简单冲洗。',
-          },
+          schemaVersion: 'ingredient_profile_operation.v1',
+          operations: [
+            {
+              operationId: 'op-meigancai',
+              action: 'create',
+              payload: {
+                name: '梅干菜',
+                category: '干货/腌制菜',
+                default_unit: '克',
+                unit_conversions: [{ unit: '斤', ratio_to_default: 500 }],
+                default_storage: '常温',
+                default_expiry_mode: 'days',
+                default_expiry_days: 180,
+                default_low_stock_threshold: 50,
+                notes: '用于榨菜咸肉炒丝瓜等菜谱，使用前可简单冲洗。',
+              },
+            },
+          ],
         },
       },
       resolved_at: '2026-06-14T12:00:00Z',
@@ -3364,25 +3435,30 @@ describe('ApprovalPanel', () => {
         draft: {
           draftType: 'ingredient_profile',
           schemaVersion: 'ingredient_profile_operation.v1',
-          action: 'transition_tracking_mode',
-          targetId: 'ingredient-eggs',
-          before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
-          payload: {
-            target_mode: 'not_track_quantity',
-            expected_ingredient_row_version: 3,
-            expected_state_row_version: null,
-            observed_batches: [{ inventory_item_id: 'inventory-eggs', expected_row_version: 2 }],
-            presence_resolution: {
-              availability_level: 'sufficient',
-              inventory_status: 'fresh',
-              purchase_date: '2026-07-20',
-              expiry_date: null,
-              storage_location: '冷藏',
-              notes: '',
-              mark_inventory_confirmed: false,
+          operations: [
+            {
+              operationId: 'op-transition-1',
+              action: 'transition_tracking_mode',
+              targetId: 'ingredient-eggs',
+              before: { name: '鸡蛋', quantity_tracking_mode: 'track_quantity' },
+              payload: {
+                target_mode: 'not_track_quantity',
+                expected_ingredient_row_version: 3,
+                expected_state_row_version: null,
+                observed_batches: [{ inventory_item_id: 'inventory-eggs', expected_row_version: 2 }],
+                presence_resolution: {
+                  availability_level: 'sufficient',
+                  inventory_status: 'fresh',
+                  purchase_date: '2026-07-20',
+                  expiry_date: null,
+                  storage_location: '冷藏',
+                  notes: '',
+                  mark_inventory_confirmed: false,
+                },
+                exact_resolution: null,
+              },
             },
-            exact_resolution: null,
-          },
+          ],
         },
       },
     });
@@ -3402,7 +3478,11 @@ describe('ApprovalPanel', () => {
     expect(decideSpy).toHaveBeenCalledWith(
       pending,
       'approved',
-      { draft: expect.objectContaining({ action: 'transition_tracking_mode' }) },
+      {
+        draft: expect.objectContaining({
+          operations: [expect.objectContaining({ action: 'transition_tracking_mode' })],
+        }),
+      },
       '',
     );
     rendered.unmount();
@@ -3654,5 +3734,97 @@ describe('ApprovalPanel', () => {
     expect((foodUpdate?.payload.payload as Record<string, unknown>).stock_quantity).toBeUndefined();
     expect(foodFav?.payload.payload).toEqual({ favorite: true });
     rendered.unmount();
+  });
+
+  it('routes recipe.cook to recipe_cook instead of recipe and handles mixed create/update ingredient_profile operations[]', async () => {
+    const cookPending = approval({
+      approval_type: 'recipe.cook',
+      title: '确认做菜扣库存',
+      approve_label: '确认做菜',
+      reject_label: '取消',
+      draft_schema_version: 'recipe_cook_operation.v2',
+      initial_values: {
+        draft: {
+          schemaVersion: 'recipe_cook_operation.v2',
+          recipeId: 'recipe-1',
+          title: '番茄炒蛋',
+          date: '2026-07-20',
+          mealType: 'dinner',
+          servings: 2,
+          previewItems: [],
+          shortages: [],
+        },
+      },
+    });
+    const cookRendered = await renderWithQuery(<ApprovalPanel approval={cookPending} onDecision={() => undefined} />);
+    expect(cookRendered.container.textContent).toContain('番茄炒蛋');
+    expect(cookRendered.container.textContent).not.toContain('菜谱信息');
+    cookRendered.unmount();
+
+    const mixedIngredientPending = ingredientProfileApproval({
+      initial_values: {
+        draft: {
+          draftType: 'ingredient_profile',
+          schemaVersion: 'ingredient_profile_operation.v1',
+          operations: [
+            {
+              operationId: 'op-create-1',
+              action: 'create',
+              payload: {
+                name: '海盐',
+                category: '调味品',
+                default_unit: '克',
+                unit_conversions: [],
+                default_storage: '常温',
+                default_expiry_mode: 'none',
+                default_expiry_days: null,
+                default_low_stock_threshold: null,
+                notes: '',
+              },
+            },
+            {
+              operationId: 'op-update-2',
+              action: 'update',
+              targetId: 'ing-pepper',
+              expectedRowVersion: 2,
+              before: { id: 'ing-pepper', name: '黑胡椒', category: '调味品', default_unit: '克', default_storage: '常温' },
+              payload: {
+                name: '黑胡椒碎',
+                category: '调味品',
+                default_unit: '克',
+                unit_conversions: [],
+                default_storage: '常温',
+                default_expiry_mode: 'none',
+                default_expiry_days: null,
+                default_low_stock_threshold: null,
+                notes: '现磨',
+              },
+            },
+          ],
+        },
+      },
+    });
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const mixedRendered = await renderWithQuery(<ApprovalPanel approval={mixedIngredientPending} onDecision={decideSpy} />);
+    expect(mixedRendered.container.querySelectorAll('.ai-ingredient-profile-batch-item')).toHaveLength(2);
+    await act(async () => {
+      mixedRendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledWith(
+      mixedIngredientPending,
+      'approved',
+      {
+        draft: expect.objectContaining({
+          schemaVersion: 'ingredient_profile_operation.v1',
+          operations: [
+            expect.objectContaining({ action: 'create', payload: expect.objectContaining({ name: '海盐' }) }),
+            expect.objectContaining({ action: 'update', targetId: 'ing-pepper', payload: expect.objectContaining({ name: '黑胡椒碎' }) }),
+          ],
+        }),
+      },
+      '',
+    );
+    mixedRendered.unmount();
   });
 });

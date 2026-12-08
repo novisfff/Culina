@@ -288,18 +288,22 @@ def ingredient_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict
 def ingredient_profile_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
     draft = payload.get("draft") if isinstance(payload.get("draft"), dict) else {}
     normalized = normalize_ingredient_profile_draft(context.db, family_id=context.family_id, payload=draft)
-    ingredient_payload = normalized.get("payload") if normalized.get("action") in {"create", "update"} else None
-    if isinstance(ingredient_payload, dict):
-        ingredient_payload["media_ids"] = validate_current_attachment_ids(
-            context.db,
-            family_id=context.family_id,
-            requested_media_ids=ingredient_payload.get("media_ids") or [],
-            current_attachments=context.current_message_attachments,
-            existing_entity_type="ingredient" if normalized.get("action") == "update" else None,
-            existing_entity_id=str(normalized.get("targetId") or "") or None,
-        )
-    item_count = len(normalized.get("operations") or []) or 1
-    return {"draft": normalized, "itemCount": item_count}
+    operations = normalized.get("operations") if isinstance(normalized.get("operations"), list) else []
+    for operation in operations:
+        if not isinstance(operation, dict):
+            continue
+        action = str(operation.get("action") or "")
+        ingredient_payload = operation.get("payload") if action in {"create", "update"} else None
+        if isinstance(ingredient_payload, dict):
+            ingredient_payload["media_ids"] = validate_current_attachment_ids(
+                context.db,
+                family_id=context.family_id,
+                requested_media_ids=ingredient_payload.get("media_ids") or [],
+                current_attachments=context.current_message_attachments,
+                existing_entity_type="ingredient" if action == "update" else None,
+                existing_entity_id=str(operation.get("targetId") or "") or None,
+            )
+    return {"draft": normalized, "itemCount": len(operations)}
 
 
 def register_ingredient_tools(registry: ToolRegistry) -> None:
@@ -332,9 +336,10 @@ def register_ingredient_tools(registry: ToolRegistry) -> None:
         name="ingredient_profile.create_draft",
         display_name="食材档案确认表单",
         description=(
-            "生成食材档案可编辑草稿，不直接写入业务表。"
-            "单条新建/修改/切换计量方式填 action（create/update/transition_tracking_mode）与 payload（update/切换必填 targetId 与 expectedRowVersion）；"
-            "一次批量新建 2~5 个食材填 operations。不可用于入库或库存消耗（请改用 inventory.create_intake_draft / inventory.create_operation_draft）。"
+            "生成食材档案可编辑草稿（ingredient_profile_operation.v1），不直接写入业务表。"
+            "统一通过 operations（1~5 项）表达新建、修改或单条切换计量方式："
+            "每项填 action（create/update/transition_tracking_mode）与 payload（update/切换必填 targetId 与 expectedRowVersion；切换仅允许单条）。"
+            "不可用于入库或库存消耗（请改用 inventory.create_intake_draft / inventory.create_operation_draft）。"
             "创建前先查 catalog.resolve(kind='ingredient') 去重，draftType/schemaVersion 可省略。"
         ),
         side_effect="draft",

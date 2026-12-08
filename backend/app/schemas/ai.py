@@ -514,7 +514,6 @@ class AIApprovalFieldDTO(BaseModel):
         "tag_selector",
         "date",
         "time",
-        "recipe_draft_editor",
         "inventory_intake_editor",
         "changeset_bundle_editor",
     ]

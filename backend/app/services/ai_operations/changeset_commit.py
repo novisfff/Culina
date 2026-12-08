@@ -90,6 +90,9 @@ from app.services.ai_operations.draft_specs.common import (
     validate_pure_create_operations,
     validate_shopping_list_set_done_no_flip,
 )
+from app.services.ai_operations.draft_specs.profiles import (
+    validate_ingredient_transition_boundaries,
+)
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.result_projection import (
     serialize_ai_operation_result_projection,
@@ -288,6 +291,8 @@ def _validate_changeset_item_approval_value(
                     raise ValueError("确认阶段不能移除或非法篡改版本基线")
         if draft_type == "shopping_list":
             validate_shopping_list_set_done_no_flip(original, submitted)
+        if draft_type == "ingredient_profile":
+            validate_ingredient_transition_boundaries(original, submitted)
         if draft_type in {"ingredient_profile", "food_profile", "recipe"}:
             validate_submitted_attachment_subset(
                 original_media_ids=_extract_all_draft_media_ids(original),
@@ -442,10 +447,10 @@ def _prelock_changeset_domain_rows_m1_order(
             elif draft.draft_type == "food_profile":
                 food_ids.add(top_target_id)
         if draft.draft_type == "food_profile":
-            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
             _collect_item_refs(draft.draft_type, inner)
         elif draft.draft_type == "recipe":
-            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
             ing_items = inner.get("ingredient_items") if isinstance(inner.get("ingredient_items"), list) else []
             for entry in ing_items:
                 if isinstance(entry, dict):
@@ -461,6 +466,8 @@ def _prelock_changeset_domain_rows_m1_order(
                         food_plan_item_ids.add(target_id)
                     elif draft.draft_type == "shopping_list":
                         shopping_item_ids.add(target_id)
+                    elif draft.draft_type == "ingredient_profile":
+                        ingredient_ids.add(target_id)
                 op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
                 _collect_item_refs(draft.draft_type, op_payload)
         items = payload.get("items")

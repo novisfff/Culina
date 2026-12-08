@@ -2,22 +2,18 @@ import type {
   AiApprovalRequest,
   AiChangesetBundle,
   AiChangesetCommitConflict,
-  AiGeneratedRecipeDraft,
   Ingredient,
 } from '../../../api/types';
 import type { AiResourceOption, AiResourceOptionLoader } from '../AiApprovalFields';
 import { renderSingleDraftEditor } from './renderSingleDraftEditor';
 import { AiChangesetBundleDraftView } from './views/AiChangesetBundleDraftView';
-import { AiGeneratedRecipeDraftView } from './views/AiGeneratedRecipeDraftView';
 
 export type AiDraftRendererProps = {
   approval: AiApprovalRequest;
   draftType: string;
-  recipeApproval: boolean;
   changesetApproval?: boolean;
   changesetBundle?: AiChangesetBundle | null;
   commitConflict?: AiChangesetCommitConflict | null;
-  recipe: AiGeneratedRecipeDraft;
   structuredDraft: Record<string, unknown>;
   readonly: boolean;
   foodOptions: readonly AiResourceOption[];
@@ -26,7 +22,6 @@ export type AiDraftRendererProps = {
   ingredients: readonly Ingredient[];
   recipeCookSchemaVersion: 'recipe_cook_operation.v2' | 'unknown';
   recipeCookRequiresRegeneration: boolean;
-  onRecipeChange: (next: AiGeneratedRecipeDraft) => void;
   onStructuredDraftChange: (next: Record<string, unknown>) => void;
   onChangesetBundleChange?: (next: AiChangesetBundle) => void;
   onDeselectChangesetConflicts?: () => void;
@@ -49,20 +44,6 @@ export function AiDraftRenderer(props: AiDraftRendererProps) {
         onBundleChange={props.onChangesetBundleChange}
         onDeselectConflicts={props.onDeselectChangesetConflicts}
         onApplyLatestConflictState={props.onApplyLatestChangesetConflictState}
-        onLoadResourceOptions={props.onLoadResourceOptions}
-      />
-    );
-  }
-
-  if (props.recipeApproval) {
-    return (
-      <AiGeneratedRecipeDraftView
-        recipe={props.recipe}
-        readonly={props.readonly}
-        status={props.approval.status}
-        ingredients={props.ingredients}
-        ingredientOptions={props.ingredientOptions}
-        onRecipeChange={props.onRecipeChange}
         onLoadResourceOptions={props.onLoadResourceOptions}
       />
     );

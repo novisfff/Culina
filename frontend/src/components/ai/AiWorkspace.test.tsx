@@ -811,7 +811,7 @@ describe('AiWorkspace pending approval restore', () => {
       expect.objectContaining({
         decision: 'approved',
         draft_version: 1,
-        values: expect.objectContaining({ recipe: expect.any(Object) }),
+        values: expect.objectContaining({ draft: expect.any(Object) }),
       }),
       expect.any(Object),
     );

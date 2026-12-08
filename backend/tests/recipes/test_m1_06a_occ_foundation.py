@@ -1289,9 +1289,12 @@ def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
                     family_id="family-06a",
                     user_id="user-06a",
                     payload={
+                        "draftType": "recipe",
+                        "schemaVersion": "recipe_operation.v1",
                         "action": "delete",
                         "targetId": recipe_id,
                         "expectedRowVersion": stale_recipe.row_version,
+                        "payload": {},
                     },
                 )
         db1.rollback()
@@ -1308,6 +1311,8 @@ def test_stale_data_error_maps_to_conflict_in_ai_and_rest_recipe_paths(
                     family_id="family-06a",
                     user_id="user-06a",
                     payload={
+                        "draftType": "recipe",
+                        "schemaVersion": "recipe_operation.v1",
                         "action": "create",
                         "payload": {
                             "title": "并发新建菜谱",

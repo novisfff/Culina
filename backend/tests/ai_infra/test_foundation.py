@@ -3451,7 +3451,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 provider.inject_result["injectedSkills"][0]["draftContract"],
                 {
                     "recipe": {
-                        "schemaVersion": "recipe.v1",
+                        "schemaVersion": "recipe_operation.v1",
                         "approvalConfigKey": "recipe",
                         "commitHandlerKey": "recipe",
                     }
@@ -3518,51 +3518,54 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                         {
                             "draft": {
                                 "draftType": "recipe",
-                                "schemaVersion": "recipe.v1",
-                                "title": "番茄菜",
-                                "servings": 2,
-                                "prep_minutes": 15,
-                                "difficulty": "easy",
-                                "ingredient_items": [
-                                    {
-                                        "ingredient_id": "ingredient-tomato",
-                                        "ingredient_name": "番茄",
-                                        "quantity": 1,
-                                        "unit": "个",
-                                        "note": "",
-                                    }
-                                ],
-                                "steps": [
-                                    {
-                                        "title": "处理食材",
-                                        "text": "番茄切块。",
-                                        "icon": "tomato",
-                                        "summary": "切番茄",
-                                        "estimated_minutes": 3,
-                                        "tip": "",
-                                        "key_points": ["切块"],
-                                    },
-                                    {
-                                        "title": "下锅翻炒",
-                                        "text": "热锅后放入番茄翻炒出汁。",
-                                        "icon": "pan",
-                                        "summary": "炒出汤汁",
-                                        "estimated_minutes": 6,
-                                        "tip": "",
-                                        "key_points": ["中火"],
-                                    },
-                                    {
-                                        "title": "调味装盘",
-                                        "text": "加盐调味后装盘。",
-                                        "icon": "plate",
-                                        "summary": "完成装盘",
-                                        "estimated_minutes": 3,
-                                        "tip": "",
-                                        "key_points": ["调味"],
-                                    },
-                                ],
-                                "tips": "",
-                                "scene_tags": [],
+                                "schemaVersion": "recipe_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "title": "番茄菜",
+                                    "servings": 2,
+                                    "prep_minutes": 15,
+                                    "difficulty": "easy",
+                                    "ingredient_items": [
+                                        {
+                                            "ingredient_id": "ingredient-tomato",
+                                            "ingredient_name": "番茄",
+                                            "quantity": 1,
+                                            "unit": "个",
+                                            "note": "",
+                                        }
+                                    ],
+                                    "steps": [
+                                        {
+                                            "title": "处理食材",
+                                            "text": "番茄切块。",
+                                            "icon": "tomato",
+                                            "summary": "切番茄",
+                                            "estimated_minutes": 3,
+                                            "tip": "",
+                                            "key_points": ["切块"],
+                                        },
+                                        {
+                                            "title": "下锅翻炒",
+                                            "text": "热锅后放入番茄翻炒出汁。",
+                                            "icon": "pan",
+                                            "summary": "炒出汤汁",
+                                            "estimated_minutes": 6,
+                                            "tip": "",
+                                            "key_points": ["中火"],
+                                        },
+                                        {
+                                            "title": "调味装盘",
+                                            "text": "加盐调味后装盘。",
+                                            "icon": "plate",
+                                            "summary": "完成装盘",
+                                            "estimated_minutes": 3,
+                                            "tip": "",
+                                            "key_points": ["调味"],
+                                        },
+                                    ],
+                                    "tips": "",
+                                    "scene_tags": [],
+                                },
                             }
                         },
                     )

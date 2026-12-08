@@ -358,11 +358,11 @@ export function AiFoodProfileDraftView(props: {
   onLoadResourceOptions?: AiResourceOptionLoader;
   onDraftChange: (next: Record<string, unknown>) => void;
 }) {
-  const action = asText(props.draft.action);
-  const payload = action ? recordFrom(props.draft.payload) : props.draft;
+  const action = asText(props.draft.action, 'create');
+  const payload = recordFrom(props.draft.payload);
   const before = recordFrom(props.draft.before);
   const record = profileRecord(payload, before);
-  const currentAction = action || 'create';
+  const currentAction = action;
 
   const externalThresholdText = record.defaultLowStockThreshold == null ? '' : String(record.defaultLowStockThreshold);
   const [thresholdInput, setThresholdInput] = useState(externalThresholdText);
@@ -420,23 +420,13 @@ export function AiFoodProfileDraftView(props: {
     && (currentlyHasLegacyStock || hadLegacyStockFields);
 
   const updatePayload = (patch: Record<string, unknown>) => {
-    if (action) {
-      const cleanedPayload = stripLegacyStockKeys({
-        ...payload,
-        ...(hasAnyKey(payload, ['default_unit', 'defaultUnit']) ? {} : (record.defaultUnit ? { default_unit: record.defaultUnit } : {})),
-        ...(hasAnyKey(payload, ['default_storage', 'defaultStorage']) ? {} : (record.defaultStorage ? { default_storage: record.defaultStorage } : {})),
-        ...patch,
-      });
-      props.onDraftChange({ ...props.draft, payload: cleanedPayload });
-      return;
-    }
-    const cleanedDraft = stripLegacyStockKeys({
-      ...props.draft,
-      ...(hasAnyKey(props.draft, ['default_unit', 'defaultUnit']) ? {} : (record.defaultUnit ? { default_unit: record.defaultUnit } : {})),
-      ...(hasAnyKey(props.draft, ['default_storage', 'defaultStorage']) ? {} : (record.defaultStorage ? { default_storage: record.defaultStorage } : {})),
+    const cleanedPayload = stripLegacyStockKeys({
+      ...payload,
+      ...(hasAnyKey(payload, ['default_unit', 'defaultUnit']) ? {} : (record.defaultUnit ? { default_unit: record.defaultUnit } : {})),
+      ...(hasAnyKey(payload, ['default_storage', 'defaultStorage']) ? {} : (record.defaultStorage ? { default_storage: record.defaultStorage } : {})),
       ...patch,
     });
-    props.onDraftChange(cleanedDraft);
+    props.onDraftChange({ ...props.draft, payload: cleanedPayload });
   };
 
   const itemsForSummary = summaryItems(record, before, {

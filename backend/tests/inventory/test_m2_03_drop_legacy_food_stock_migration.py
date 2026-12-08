@@ -486,21 +486,26 @@ def test_ai_food_profile_schema_and_validation_reject_legacy_stock_fields(
 ) -> None:
     SessionLocal, _client, ids = m2_03_api_env
     props = FOOD_PROFILE_DRAFT_SCHEMA["properties"]
+    payload_props = props["payload"]["properties"]
     for dropped in ("stock_quantity", "stock_unit", "expiry_date", "storage_location"):
         assert dropped not in props
+        assert dropped not in payload_props
     for kept in ("default_unit", "default_storage", "default_low_stock_threshold", "linked_ingredient_id", "unit_conversions"):
-        assert kept in props
+        assert kept in payload_props
 
     valid_draft = {
         "draftType": "food_profile",
-        "schemaVersion": "food_profile.v1",
-        "name": "燕麦奶",
-        "type": "packaged",
-        "category": "饮品",
-        "default_unit": "盒",
-        "default_storage": "冷藏",
-        "default_low_stock_threshold": 2,
-        "unit_conversions": [{"unit": "箱", "ratio_to_default": 6}],
+        "schemaVersion": "food_profile_operation.v1",
+        "action": "create",
+        "payload": {
+            "name": "燕麦奶",
+            "type": "packaged",
+            "category": "饮品",
+            "default_unit": "盒",
+            "default_storage": "冷藏",
+            "default_low_stock_threshold": 2,
+            "unit_conversions": [{"unit": "箱", "ratio_to_default": 6}],
+        },
     }
     validate_json_value(valid_draft, FOOD_PROFILE_DRAFT_SCHEMA, location="food_profile")
 
@@ -510,9 +515,9 @@ def test_ai_food_profile_schema_and_validation_reject_legacy_stock_fields(
             family_id=ids["family_id"],
             payload=valid_draft,
         )
-        assert normalized["default_unit"] == "盒"
-        assert normalized["default_storage"] == "冷藏"
-        assert normalized["default_low_stock_threshold"] == 2.0
+        assert normalized["payload"]["default_unit"] == "盒"
+        assert normalized["payload"]["default_storage"] == "冷藏"
+        assert normalized["payload"]["default_low_stock_threshold"] == 2.0
 
         with pytest.raises(ValueError, match="成品库存数量与到期日请使用库存入库或库存操作处理"):
             normalize_food_profile_draft_for_tools(
@@ -520,7 +525,10 @@ def test_ai_food_profile_schema_and_validation_reject_legacy_stock_fields(
                 family_id=ids["family_id"],
                 payload={
                     **valid_draft,
-                    "stock_quantity": 3,
+                    "payload": {
+                        **valid_draft["payload"],
+                        "stock_quantity": 3,
+                    },
                 },
             )
 
@@ -1076,7 +1084,7 @@ def test_ai_food_profile_approval_migrates_legacy_unit_storage_and_populates_bef
             family_id=ids["family_id"],
             payload={
                 "draftType": "food_profile",
-                "schemaVersion": "food_profile.v1",
+                "schemaVersion": "food_profile_operation.v1",
                 "action": "update",
                 "targetId": food.id,
                 "expectedRowVersion": food.row_version,

@@ -79,14 +79,6 @@ class RecipeBaseDraftModel(DraftContractModel):
     )
 
 
-class RecipeCreateDraftModel(RecipeBaseDraftModel):
-    tips: str = Field(default="", description="可选整体烹饪小贴士。")
-    scene_tags: list[SceneTagStr] = Field(default_factory=list, max_length=6, description="可选场景标签数组。")
-    media_ids: list[str] = Field(default_factory=list, max_length=20, description="可选绑定的当前消息图片 mediaId 列表。")
-    draftType: Literal["recipe"] = "recipe"
-    schemaVersion: Literal["recipe.v1", "recipe_operation.v1"] = "recipe.v1"
-
-
 class RecipeOperationInputPayloadDraftModel(DraftContractModel):
     title: str | None = Field(default=None, description="菜谱标题（create/update 必填）。")
     servings: int | None = Field(default=None, ge=1, le=12, description="默认人份数（1~12，create/update 必填）。")
@@ -114,18 +106,17 @@ class RecipeOperationInputPayloadDraftModel(DraftContractModel):
 
 
 class RecipeInputDraftModel(DraftContractModel):
-    """Model-facing lean input schema for `recipe.create_draft`."""
+    """Model-facing lean input schema for `recipe.create_draft` (`recipe_operation.v1`)."""
 
     draftType: Literal["recipe"] = Field(
         default="recipe",
         description="可选：草稿类型，固定为 recipe（可省略，服务端自动补齐）。",
     )
-    schemaVersion: Literal["recipe.v1", "recipe_operation.v1"] = Field(
-        default="recipe.v1",
-        description="可选：草稿版本（新建 recipe.v1，更新/删除 recipe_operation.v1；可省略由服务端推导）。",
+    schemaVersion: Literal["recipe_operation.v1"] = Field(
+        default="recipe_operation.v1",
+        description="可选：草稿版本，固定为 recipe_operation.v1（可省略，服务端自动补齐）。",
     )
     action: Literal["create", "update", "delete"] = Field(
-        default="create",
         description="操作类型：create 新建菜谱；update 修改已有菜谱；delete 删除已有菜谱。",
     )
     targetId: str | None = Field(
@@ -137,54 +128,24 @@ class RecipeInputDraftModel(DraftContractModel):
         ge=1,
         description="并发版本号（action=update/delete 必填，来自 recipe.read_by_id 的 rowVersion）。",
     )
-    payload: RecipeOperationInputPayloadDraftModel | None = Field(
-        default=None,
-        description="操作载荷：create/update 填菜谱字段（title/servings/prep_minutes/difficulty/ingredient_items/steps）；delete 可填 reason。",
+    payload: RecipeOperationInputPayloadDraftModel = Field(
+        default_factory=RecipeOperationInputPayloadDraftModel,
+        description="操作载荷：create/update 填完整菜谱字段（title/servings/prep_minutes/difficulty/ingredient_items/steps）；delete 可填 reason。",
     )
-    title: str | None = Field(default=None, description="平铺新建快捷字段：菜谱标题（与 payload 二选一）。")
-    servings: int | None = Field(default=None, ge=1, le=12, description="平铺新建快捷字段：默认人份数（1~12）。")
-    prep_minutes: int | None = Field(default=None, ge=5, le=240, description="平铺新建快捷字段：预计总耗时分钟数（5~240）。")
-    difficulty: Literal["easy", "medium", "hard"] | None = Field(
-        default=None,
-        description="平铺新建快捷字段：制作难度（easy/medium/hard）。",
-    )
-    ingredient_items: list[RecipeIngredientItemDraftModel] | None = Field(
-        default=None,
-        min_length=1,
-        max_length=12,
-        description="平铺新建快捷字段：配料清单（1~12 项）。",
-    )
-    steps: list[RecipeStepDraftModel] | None = Field(
-        default=None,
-        min_length=3,
-        max_length=8,
-        description="平铺新建快捷字段：步骤列表（3~8 步）。",
-    )
-    tips: str | None = Field(default=None, description="平铺新建快捷字段：整体烹饪小贴士。")
-    scene_tags: list[SceneTagStr] | None = Field(default=None, max_length=6, description="平铺新建快捷字段：场景标签数组。")
-    media_ids: list[str] | None = Field(default=None, max_length=20, description="平铺新建快捷字段：绑定图片 mediaId 列表。")
 
 
-# Unified create / operation-envelope recipe draft model (output / approval SSOT).
 class RecipeToolDraftModel(DraftContractModel):
-    title: str = ""
-    servings: int = Field(default=2, ge=1, le=12)
-    prep_minutes: int = Field(default=20, ge=5, le=240)
-    difficulty: Literal["easy", "medium", "hard"] = "easy"
-    ingredient_items: list[RecipeIngredientItemDraftModel] = Field(default_factory=list, min_length=1, max_length=12)
-    steps: list[RecipeStepDraftModel] = Field(default_factory=list, min_length=3, max_length=8)
-    tips: str = ""
-    scene_tags: list[SceneTagStr] = Field(default_factory=list, max_length=6)
-    media_ids: list[str] = Field(default_factory=list, max_length=20)
+    """Single-track `recipe_operation.v1` output / approval SSOT."""
+
     draftType: Literal["recipe"] = "recipe"
-    schemaVersion: Literal["recipe.v1", "recipe_operation.v1"] = "recipe.v1"
-    action: Literal["create", "update", "delete"] = "create"
+    schemaVersion: Literal["recipe_operation.v1"] = "recipe_operation.v1"
+    action: Literal["create", "update", "delete"]
     targetId: str | None = None
     expectedRowVersion: int | None = Field(default=None, ge=1)
     before: dict[str, Any] | None = None
     payload: dict[str, Any] = Field(
         default_factory=dict,
-        description="create/update 同顶层菜谱字段；delete 可填 reason。",
+        description="create/update 填完整菜谱字段；delete 可填 reason。",
     )
 
 

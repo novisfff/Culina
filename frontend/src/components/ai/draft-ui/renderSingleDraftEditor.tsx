@@ -11,14 +11,12 @@ import {
 } from '../AiSpecializedApprovalEditors';
 import { AiFamilyMemoryDraftView } from './views/AiFamilyMemoryDraftView';
 import { AiFoodProfileDraftView } from './views/AiFoodProfileDraftView';
-import { AiGeneratedRecipeDraftView } from './views/AiGeneratedRecipeDraftView';
 import { AiIngredientProfileDraftView } from './views/AiIngredientProfileDraftView';
 import { AiMealLogDraftView } from './views/AiMealLogDraftView';
 import { AiMealPlanDraftView } from './views/AiMealPlanDraftView';
 import { AiRecipeCookDraftView } from './views/AiRecipeCookDraftView';
 import { AiRecipeOperationDraftView } from './views/AiRecipeOperationDraftView';
 import { AiShoppingListDraftView } from './views/AiShoppingListDraftView';
-import { recipeDraftFromRecord } from './views/aiRecipeDraftViewModel';
 
 export type SingleDraftEditorContext = {
   draftType: string;
@@ -33,7 +31,6 @@ export type SingleDraftEditorContext = {
   onLoadResourceOptions: AiResourceOptionLoader;
   recipeCookSchemaVersion?: 'recipe_cook_operation.v2' | 'unknown';
   recipeCookRequiresRegeneration?: boolean;
-  allowFlatRecipeDraft?: boolean;
   fallback?: ReactNode;
 };
 
@@ -50,42 +47,10 @@ export function renderSingleDraftEditor({
   onLoadResourceOptions,
   recipeCookSchemaVersion,
   recipeCookRequiresRegeneration,
-  allowFlatRecipeDraft = false,
   fallback = null,
 }: SingleDraftEditorContext): ReactNode {
   switch (draftType) {
-    case 'recipe': {
-      if (allowFlatRecipeDraft) {
-        const action = asText(draft.action);
-        const isFlatRecipeDraft = !action && asText(draft.schemaVersion) !== 'recipe_operation.v1';
-        if (isFlatRecipeDraft) {
-          const flatRecipe = recipeDraftFromRecord(draft);
-          return (
-            <AiGeneratedRecipeDraftView
-              recipe={flatRecipe}
-              readonly={readonly}
-              status={status}
-              ingredients={ingredients}
-              ingredientOptions={ingredientOptions}
-              onRecipeChange={(next) => {
-                onDraftChange({
-                  ...draft,
-                  title: next.title,
-                  servings: next.servings,
-                  prep_minutes: next.prep_minutes,
-                  difficulty: next.difficulty,
-                  ingredient_items: next.ingredient_items,
-                  steps: next.steps,
-                  tips: next.tips,
-                  scene_tags: next.scene_tags,
-                  media_ids: next.media_ids,
-                });
-              }}
-              onLoadResourceOptions={onLoadResourceOptions}
-            />
-          );
-        }
-      }
+    case 'recipe':
       return (
         <AiRecipeOperationDraftView
           draft={draft}
@@ -97,7 +62,6 @@ export function renderSingleDraftEditor({
           onLoadResourceOptions={onLoadResourceOptions}
         />
       );
-    }
     case 'recipe_cook': {
       const rawSchemaVersion = asText(draft.schemaVersion);
       const resolvedSchemaVersion = recipeCookSchemaVersion ?? (
@@ -190,8 +154,9 @@ export function renderSingleDraftEditor({
           onDraftChange={onDraftChange}
         />
       );
-    case 'ingredient_profile':
-      if (asText(draft.action) === 'transition_tracking_mode') {
+    case 'ingredient_profile': {
+      const ingredientOps = asDraftArray(draft.operations);
+      if (ingredientOps.length === 1 && asText(ingredientOps[0].action) === 'transition_tracking_mode') {
         return (
           <AiIngredientTrackingTransitionApproval
             draft={draft}
@@ -209,6 +174,7 @@ export function renderSingleDraftEditor({
           onDraftChange={onDraftChange}
         />
       );
+    }
     case 'inventory_operation': {
       const normalized = inventoryOperationDraftFromRecord(draft);
       return (

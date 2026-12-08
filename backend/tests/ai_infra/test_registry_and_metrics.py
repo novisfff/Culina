@@ -588,16 +588,31 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                 )
 
             ingredient_update = {
-                "action": "update",
-                "targetId": "ingredient-tomato",
-                "expectedRowVersion": 1,
-                "payload": {"name": "番茄"},
+                "draftType": "ingredient_profile",
+                "schemaVersion": "ingredient_profile_operation.v1",
+                "operations": [
+                    {
+                        "operationId": "op-ing-update-1",
+                        "action": "update",
+                        "targetId": "ingredient-tomato",
+                        "expectedRowVersion": 1,
+                        "payload": {"name": "番茄"},
+                    }
+                ],
             }
-            with self.assertRaisesRegex(ValueError, "确认阶段不能修改操作类型、目标或版本基线"):
+            with self.assertRaisesRegex(ValueError, "确认阶段不能修改操作标识、类型、目标或版本基线"):
                 draft_operation_registry.validate_approval_value(
                     "ingredient_profile",
                     ingredient_update,
-                    {**ingredient_update, "targetId": "ingredient-other"},
+                    {
+                        **ingredient_update,
+                        "operations": [
+                            {
+                                **ingredient_update["operations"][0],
+                                "targetId": "ingredient-other",
+                            }
+                        ],
+                    },
                 )
 
             for draft_type, target_prefix in (
@@ -1418,8 +1433,8 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
 
         def test_approval_config_matrix_maps_supported_actions_to_real_approval_types(self) -> None:
             cases = [
-                ("ingredient_profile", {"action": "create"}, "ingredient.create", "创建食材"),
-                ("ingredient_profile", {"action": "update"}, "ingredient.update", "更新食材"),
+                ("ingredient_profile", {"operations": [{"action": "create"}]}, "ingredient.create", "创建食材"),
+                ("ingredient_profile", {"operations": [{"action": "update"}]}, "ingredient.update", "更新食材"),
                 ("food_profile", {"action": "update"}, "food.update", "更新食物"),
                 (
                     "food_profile",

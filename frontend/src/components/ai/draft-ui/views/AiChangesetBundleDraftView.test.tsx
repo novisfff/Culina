@@ -801,15 +801,18 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
           dependsOnRefs: [],
           payload: {
             draftType: 'ingredient_profile',
-            schemaVersion: 'ingredient_profile.v1',
-            action: 'create',
-            payload: {
-              name: '白味噌',
-              category: '调味',
-              default_unit: 'g',
-              default_storage: '冷藏',
-              default_expiry_mode: 'none',
-            },
+            schemaVersion: 'ingredient_profile_operation.v1',
+            operations: [{
+              operationId: 'op-ing-miso',
+              action: 'create',
+              payload: {
+                name: '白味噌',
+                category: '调味',
+                default_unit: 'g',
+                default_storage: '冷藏',
+                default_expiry_mode: 'none',
+              },
+            }],
           },
         },
         {
@@ -825,15 +828,18 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
           dependsOnRefs: ['ing_miso'],
           payload: {
             draftType: 'recipe',
-            schemaVersion: 'recipe.v1',
-            title: '味噌汤',
-            servings: 2,
-            prep_minutes: 15,
-            difficulty: 'easy',
-            ingredient_items: [{ ingredient_id: '$ref:ing_miso', ingredient_name: '白味噌', quantity: 30, unit: 'g', note: '' }],
-            steps: [],
-            tips: '',
-            scene_tags: ['汤羹'],
+            schemaVersion: 'recipe_operation.v1',
+            action: 'create',
+            payload: {
+              title: '味噌汤',
+              servings: 2,
+              prep_minutes: 15,
+              difficulty: 'easy',
+              ingredient_items: [{ ingredient_id: '$ref:ing_miso', ingredient_name: '白味噌', quantity: 30, unit: 'g', note: '' }],
+              steps: [],
+              tips: '',
+              scene_tags: ['汤羹'],
+            },
           },
         },
         {
@@ -953,7 +959,7 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     expect(validateChangesetBundleForSubmit(invalidSelection, () => '')).toContain('#ing_miso');
   });
 
-  it('renders and validates flat recipe.v1 & deferred inventory_intake $ref items through ApprovalPanel, and clears stale deps on payload edit', async () => {
+  it('renders and validates single-track recipe_operation.v1 & deferred inventory_intake $ref items through ApprovalPanel, and clears stale deps on payload edit', async () => {
     const { updateBundleItemPayload } = await import('./changesetApprovalModel');
 
     const bundleWithRecipeAndIntake: AiChangesetBundle = {
@@ -977,15 +983,18 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
           explicitDependsOnRefs: [],
           payload: {
             draftType: 'ingredient_profile',
-            schemaVersion: 'ingredient_profile.v1',
-            action: 'create',
-            payload: {
-              name: '白味噌',
-              category: '调味',
-              default_unit: 'g',
-              default_storage: '冷藏',
-              default_expiry_mode: 'none',
-            },
+            schemaVersion: 'ingredient_profile_operation.v1',
+            operations: [{
+              operationId: 'op-ing-miso-r1',
+              action: 'create',
+              payload: {
+                name: '白味噌',
+                category: '调味',
+                default_unit: 'g',
+                default_storage: '冷藏',
+                default_expiry_mode: 'none',
+              },
+            }],
           },
         },
         {
@@ -1002,19 +1011,22 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
           explicitDependsOnRefs: [],
           payload: {
             draftType: 'recipe',
-            schemaVersion: 'recipe.v1',
-            title: '味噌豆腐汤',
-            servings: 2,
-            prep_minutes: 15,
-            difficulty: 'easy',
-            ingredient_items: [
-              { ingredient_id: '$ref:ing_miso', ingredient_name: '白味噌', quantity: 30, unit: 'g', note: '' },
-            ],
-            steps: [
-              { title: '融化味噌', text: '小火化开白味噌', icon: 'bowl', summary: '融化味噌', estimated_minutes: 5, tip: '', key_points: ['小火'] },
-            ],
-            tips: '不要大火久煮',
-            scene_tags: ['汤羹'],
+            schemaVersion: 'recipe_operation.v1',
+            action: 'create',
+            payload: {
+              title: '味噌豆腐汤',
+              servings: 2,
+              prep_minutes: 15,
+              difficulty: 'easy',
+              ingredient_items: [
+                { ingredient_id: '$ref:ing_miso', ingredient_name: '白味噌', quantity: 30, unit: 'g', note: '' },
+              ],
+              steps: [
+                { title: '融化味噌', text: '小火化开白味噌', icon: 'bowl', summary: '融化味噌', estimated_minutes: 5, tip: '', key_points: ['小火'] },
+              ],
+              tips: '不要大火久煮',
+              scene_tags: ['汤羹'],
+            },
           },
         },
         {
@@ -1072,20 +1084,20 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       />,
     );
 
-    // Expand the recipe item to inspect its inline flat recipe.v1 editor
+    // Expand the recipe item to inspect its inline single-track recipe_operation.v1 editor
     const expandRecipeBtn = el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 菜谱"]');
     expect(expandRecipeBtn).toBeTruthy();
     act(() => {
       expandRecipeBtn?.click();
     });
 
-    // Flat recipe.v1 renders its real title, ingredients, and steps instead of blank fallback
-    expect(el.textContent).toContain('菜谱名味噌豆腐汤');
+    // Single-track recipe_operation.v1 renders its real title, ingredients, and steps instead of blank fallback
+    expect(el.textContent).toContain('味噌豆腐汤');
     expect(el.textContent).toContain('食材1 种');
     expect(el.textContent).toContain('步骤1 步');
     expect(el.textContent).toContain('小火化开白味噌');
 
-    // Clicking the real approve button passes both flat recipe.v1 & $ref inventory_intake validation!
+    // Clicking the real approve button passes both recipe_operation.v1 & $ref inventory_intake validation!
     const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
     expect(approveBtn).toBeTruthy();
     await act(async () => {

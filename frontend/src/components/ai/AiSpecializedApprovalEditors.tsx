@@ -64,8 +64,14 @@ function resolvedTitle(status: string, approvedTitle: string, draftTitle: string
   });
 }
 
+function transitionOperationRecord(draft: DraftRecord): DraftRecord {
+  const ops = asDraftArray(draft.operations);
+  return ops[0] ?? {};
+}
+
 export function validateIngredientTrackingTransitionForSubmit(draft: DraftRecord) {
-  const payload = payloadRecord(draft);
+  const operation = transitionOperationRecord(draft);
+  const payload = payloadRecord(operation);
   const targetMode = asText(payload.target_mode);
   if (targetMode === 'not_track_quantity') {
     const resolution = payload.presence_resolution && typeof payload.presence_resolution === 'object'
@@ -104,13 +110,17 @@ export function AiIngredientTrackingTransitionApproval({
   status?: string;
   onChange: (draft: DraftRecord) => void;
 }) {
-  const payload = payloadRecord(draft);
-  const before = draft.before && typeof draft.before === 'object' && !Array.isArray(draft.before)
-    ? draft.before as DraftRecord
+  const operation = transitionOperationRecord(draft);
+  const payload = payloadRecord(operation);
+  const before = operation.before && typeof operation.before === 'object' && !Array.isArray(operation.before)
+    ? operation.before as DraftRecord
     : {};
   const targetMode = asText(payload.target_mode);
   const batchCount = asDraftArray(payload.observed_batches).length;
-  const updatePayload = (patch: DraftRecord) => onChange({ ...draft, payload: { ...payload, ...patch } });
+  const updatePayload = (patch: DraftRecord) => onChange({
+    ...draft,
+    operations: [{ ...operation, payload: { ...payload, ...patch } }],
+  });
   const presence = payload.presence_resolution && typeof payload.presence_resolution === 'object'
     ? payload.presence_resolution as DraftRecord
     : {};

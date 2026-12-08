@@ -1088,21 +1088,26 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                 del message_handler, max_rounds
                 TraceableRecipeProvider.usage_attribution = usage_attribution
                 draft = {
-                    "title": "番茄炒蛋",
-                    "servings": 2,
-                    "prep_minutes": 15,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"},
-                        {"ingredient_id": "ingredient-egg", "ingredient_name": "鸡蛋", "quantity": 3, "unit": "个", "note": "打散"},
-                    ],
-                    "steps": [
-                        {"title": "备菜", "text": "番茄洗净切块，鸡蛋打散备用。", "icon": "tomato", "summary": "处理食材", "estimated_minutes": 5, "tip": "", "key_points": []},
-                        {"title": "炒制", "text": "中火先炒鸡蛋，再炒番茄出汁后合并。", "icon": "pan", "summary": "炒熟食材", "estimated_minutes": 8, "tip": "", "key_points": []},
-                        {"title": "调味", "text": "加盐调味，确认鸡蛋熟透后装盘。", "icon": "plate", "summary": "调味出锅", "estimated_minutes": 2, "tip": "", "key_points": []},
-                    ],
-                    "tips": "中火快炒。",
-                    "scene_tags": ["家常"],
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "番茄炒蛋",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"},
+                            {"ingredient_id": "ingredient-egg", "ingredient_name": "鸡蛋", "quantity": 3, "unit": "个", "note": "打散"},
+                        ],
+                        "steps": [
+                            {"title": "备菜", "text": "番茄洗净切块，鸡蛋打散备用。", "icon": "tomato", "summary": "处理食材", "estimated_minutes": 5, "tip": "", "key_points": []},
+                            {"title": "炒制", "text": "中火先炒鸡蛋，再炒番茄出汁后合并。", "icon": "pan", "summary": "炒熟食材", "estimated_minutes": 8, "tip": "", "key_points": []},
+                            {"title": "调味", "text": "加盐调味，确认鸡蛋熟透后装盘。", "icon": "plate", "summary": "调味出锅", "estimated_minutes": 2, "tip": "", "key_points": []},
+                        ],
+                        "tips": "中火快炒。",
+                        "scene_tags": ["家常"],
+                    },
                 }
                 available_tools = tools()
                 if trace_recorder is not None:

@@ -1202,9 +1202,16 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
         self.assertEqual(
             _preview_ingredient_profile(
                 {
-                    "action": "transition_tracking_mode",
-                    "before": {"name": "生抽"},
-                    "payload": {"target_mode": "presence_only"},
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-transition-preview",
+                            "action": "transition_tracking_mode",
+                            "before": {"name": "生抽"},
+                            "payload": {"target_mode": "presence_only"},
+                        }
+                    ],
                 }
             ),
             "切换管理方式 · 生抽",

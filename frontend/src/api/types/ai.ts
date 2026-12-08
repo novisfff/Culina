@@ -533,7 +533,7 @@ export interface AiApprovalField {
   name: string;
   label: string;
   type: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'object';
-  widget: 'input' | 'textarea' | 'switch' | 'select' | 'radio' | 'checkbox_group' | 'tag_selector' | 'date' | 'time' | 'recipe_draft_editor' | 'inventory_intake_editor' | 'changeset_bundle_editor';
+  widget: 'input' | 'textarea' | 'switch' | 'select' | 'radio' | 'checkbox_group' | 'tag_selector' | 'date' | 'time' | 'inventory_intake_editor' | 'changeset_bundle_editor';
   options?: Array<string | { value: string; label: string; description?: string }> | null;
   allow_custom?: boolean;
   placeholder?: string | null;
@@ -559,8 +559,8 @@ export interface AiApprovalRequest {
   require_reject_comment: boolean;
   failure_summary?: Record<string, unknown> | null;
   field_schema: AiApprovalField[];
-  initial_values: { recipe?: AiGeneratedRecipeDraft; draft?: Record<string, unknown>; changeset?: AiChangesetBundle; [key: string]: unknown };
-  submitted_values: { recipe?: AiGeneratedRecipeDraft; draft?: Record<string, unknown>; changeset?: AiChangesetBundle; [key: string]: unknown };
+  initial_values: { draft?: Record<string, unknown>; changeset?: AiChangesetBundle; [key: string]: unknown };
+  submitted_values: { draft?: Record<string, unknown>; changeset?: AiChangesetBundle; [key: string]: unknown };
   decision?: AiApprovalDecision | null;
   comment?: string | null;
   resolved_at?: string | null;

@@ -889,6 +889,262 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 {"draftType": "meal_log", "schemaVersion": "meal_log.v1", "foods": []},
             )
 
+    def test_pr5b_profiles_and_recipe_single_track_operation_contracts(self) -> None:
+        from app.services.ai_contracts.draft_validation import (
+            normalize_food_profile_draft_for_tools,
+            normalize_ingredient_profile_draft,
+            normalize_recipe_draft_for_tools,
+        )
+        from app.services.ai_operations.foods import execute_food_profile_draft
+        from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
+        from app.services.ai_operations.recipes import execute_recipe_draft
+        from app.services.ai_operations.registry import draft_operation_registry
+
+        # 1. Legacy v1 & flat top-level shapes are strictly rejected in normalizers & executors.
+        with self.SessionLocal() as db:
+            with self.assertRaisesRegex(ValueError, "food_profile_operation.v1"):
+                normalize_food_profile_draft_for_tools(
+                    db,
+                    family_id=self.family.id,
+                    payload={"draftType": "food_profile", "schemaVersion": "food_profile.v1", "name": "酸奶", "type": "readyMade", "category": "饮品"},
+                )
+            with self.assertRaisesRegex(ValueError, "food_profile_operation.v1"):
+                execute_food_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={"draftType": "food_profile", "schemaVersion": "food_profile.v1", "name": "酸奶", "type": "readyMade", "category": "饮品"},
+                )
+            with self.assertRaisesRegex(ValueError, "ingredient_profile_operation.v1"):
+                normalize_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile.v1",
+                        "action": "create",
+                        "payload": {"name": "芹菜", "category": "蔬菜", "default_unit": "把", "default_storage": "冷藏", "default_expiry_mode": "none"},
+                    },
+                )
+            with self.assertRaisesRegex(ValueError, "ingredient_profile_operation.v1"):
+                execute_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "action": "create",
+                        "payload": {"name": "芹菜", "category": "蔬菜", "default_unit": "把", "default_storage": "冷藏", "default_expiry_mode": "none"},
+                    },
+                )
+            with self.assertRaisesRegex(ValueError, "recipe_operation.v1"):
+                normalize_recipe_draft_for_tools(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "draftType": "recipe",
+                        "schemaVersion": "recipe.v1",
+                        "title": "旧版番茄蛋",
+                        "servings": 2,
+                        "prep_minutes": 10,
+                        "difficulty": "easy",
+                        "ingredient_items": [{"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个"}],
+                        "steps": [{"text": "翻炒出锅"}],
+                    },
+                )
+            with self.assertRaisesRegex(ValueError, "recipe_operation.v1"):
+                execute_recipe_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload={"draftType": "recipe", "schemaVersion": "recipe.v1", "title": "旧版番茄蛋"},
+                )
+
+            # 2. ingredient_profile_operation.v1 operations[] supports 1..5 mixed create+update,
+            # rejects empty / >5 / multi-op transition_tracking_mode.
+            tomato = db.get(Ingredient, "ingredient-tomato")
+            assert tomato is not None
+            with self.assertRaisesRegex(ValueError, "非空 operations"):
+                normalize_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    payload={"draftType": "ingredient_profile", "schemaVersion": "ingredient_profile_operation.v1", "operations": []},
+                )
+            with self.assertRaisesRegex(ValueError, "不能超过 5 项"):
+                normalize_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "action": "create",
+                                "payload": {
+                                    "name": f"批量食材{i}",
+                                    "category": "蔬菜",
+                                    "default_unit": "克",
+                                    "default_storage": "冷藏",
+                                    "default_expiry_mode": "none",
+                                },
+                            }
+                            for i in range(6)
+                        ],
+                    },
+                )
+            with self.assertRaisesRegex(ValueError, "单条"):
+                normalize_ingredient_profile_draft(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "action": "transition_tracking_mode",
+                                "targetId": tomato.id,
+                                "expectedRowVersion": int(tomato.row_version),
+                                "payload": {
+                                    "target_mode": "not_track_quantity",
+                                    "presence_resolution": {"availability_level": "sufficient", "inventory_status": "fresh", "storage_location": "冷藏"},
+                                },
+                            },
+                            {
+                                "action": "create",
+                                "payload": {"name": "香葱", "category": "蔬菜", "default_unit": "把", "default_storage": "冷藏", "default_expiry_mode": "none"},
+                            },
+                        ],
+                    },
+                )
+
+            mixed_ing = normalize_ingredient_profile_draft(
+                db,
+                family_id=self.family.id,
+                payload={
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {"name": "香葱", "category": "蔬菜", "default_unit": "把", "default_storage": "冷藏", "default_expiry_mode": "none"},
+                        },
+                        {
+                            "action": "update",
+                            "targetId": tomato.id,
+                            "expectedRowVersion": int(tomato.row_version),
+                            "payload": {
+                                "name": "番茄",
+                                "category": "蔬菜",
+                                "default_unit": tomato.default_unit,
+                                "default_storage": tomato.default_storage,
+                                "default_expiry_mode": "none",
+                                "notes": "批量同步备注",
+                            },
+                        },
+                    ],
+                },
+            )
+            executed = execute_ingredient_profile_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=mixed_ing,
+            )
+            self.assertIsInstance(executed, list)
+            assert isinstance(executed, list)
+            self.assertEqual(len(executed), 2)
+            self.assertEqual(executed[0].name, "香葱")
+            self.assertEqual(executed[1].notes, "批量同步备注")
+
+        # 3. recipe approval config uniformly uses value_key="draft" & widget="textarea" (no recipe_draft_editor).
+        recipe_cfg = draft_operation_registry.approval_config_for_payload(
+            "recipe",
+            {"draftType": "recipe", "schemaVersion": "recipe_operation.v1", "action": "create", "payload": {"title": "炒青菜"}},
+        )
+        self.assertEqual(recipe_cfg["value_key"], "draft")
+        self.assertEqual(recipe_cfg["widget"], "textarea")
+
+        # 4. Approval validators fail closed on legacy v1 shapes for all 3 domains.
+        with self.assertRaisesRegex(ValueError, "food_profile_operation.v1"):
+            draft_operation_registry.validate_approval_value(
+                "food_profile",
+                {"draftType": "food_profile", "schemaVersion": "food_profile.v1", "name": "酸奶"},
+                {"draftType": "food_profile", "schemaVersion": "food_profile.v1", "name": "酸奶"},
+            )
+        with self.assertRaisesRegex(ValueError, "ingredient_profile_operation.v1"):
+            draft_operation_registry.validate_approval_value(
+                "ingredient_profile",
+                {"draftType": "ingredient_profile", "schemaVersion": "ingredient_profile.v1", "action": "create", "payload": {}},
+                {"draftType": "ingredient_profile", "schemaVersion": "ingredient_profile.v1", "action": "create", "payload": {}},
+            )
+        with self.assertRaisesRegex(ValueError, "recipe_operation.v1"):
+            draft_operation_registry.validate_approval_value(
+                "recipe",
+                {"draftType": "recipe", "schemaVersion": "recipe.v1", "title": "旧菜谱"},
+                {"draftType": "recipe", "schemaVersion": "recipe.v1", "title": "旧菜谱"},
+            )
+
+        # 5. Standalone POST /api/ai/recipes/draft unwraps recipe_operation.v1 create into flat AIRecipeDraftOut.
+        class _StandaloneRecipeOpProvider(BaseChatProvider):
+            model_name = "standalone-recipe-op-v1"
+
+            def generate(self, *, system: str, user: str) -> ChatProviderResult:
+                raise AssertionError("must call generate_with_tools")
+
+            def generate_with_tools(
+                self,
+                *,
+                system: str,
+                user: str,
+                tools,
+                tool_handler,
+                message_handler=None,
+                max_rounds: int = 8,
+            ) -> ChatProviderResult:
+                del system, user, tools, message_handler, max_rounds
+                draft = {
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "单轨番茄汤",
+                        "servings": 2,
+                        "prep_minutes": 15,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {"ingredient_id": "ingredient-tomato", "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": "切块"}
+                        ],
+                        "steps": [
+                            {"title": "备菜", "text": "番茄洗净切块备用。", "icon": "tomato", "summary": "切块", "estimated_minutes": 4, "tip": "", "key_points": []},
+                            {"title": "煮汤", "text": "炒出番茄汁后加水煮沸 8 分钟。", "icon": "pan", "summary": "煮汤", "estimated_minutes": 8, "tip": "", "key_points": []},
+                            {"title": "出锅", "text": "加盐调味后关火装碗。", "icon": "plate", "summary": "装碗", "estimated_minutes": 3, "tip": "", "key_points": []},
+                        ],
+                        "tips": "趁热喝。",
+                        "scene_tags": ["汤羹"],
+                    },
+                }
+                output = tool_handler("recipe.create_draft", {"draft": draft})
+                return ChatProviderResult(
+                    text=None,
+                    status="completed",
+                    model=self.model_name,
+                    tool_calls=[{"name": "recipe.create_draft", "args": {"draft": draft}, "output": output}],
+                )
+
+        with patch_ai_workspace_provider(_StandaloneRecipeOpProvider()):
+            resp = self.client.post(
+                "/api/ai/recipes/draft",
+                json={"title": "单轨番茄汤", "prompt": "快手汤", "ingredient_ids": ["ingredient-tomato"], "generate_image": False},
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["status"], "completed")
+        self.assertEqual(body["draft"]["title"], "单轨番茄汤")
+        self.assertEqual(body["draft"]["ingredient_items"][0]["ingredient_id"], "ingredient-tomato")
+        self.assertNotIn("action", body["draft"])
+        self.assertNotIn("payload", body["draft"])
+
 
 if __name__ == "__main__":
     unittest.main()

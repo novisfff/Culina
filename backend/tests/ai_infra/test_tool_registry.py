@@ -583,7 +583,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     ("meal_plan.create_draft", {"draftType": "meal_plan", "schemaVersion": "meal_plan_operation.v1"}, "operations"),
                     ("shopping.create_draft", {"draftType": "shopping_list", "schemaVersion": "shopping_list_operation.v1"}, "operations"),
                     ("meal_log.create_draft", {"draftType": "meal_log", "schemaVersion": "meal_log_operation.v1"}, "action"),
-                    ("recipe.create_draft", {}, "title"),
+                    ("recipe.create_draft", {}, "action"),
                 ]
                 for tool_name, draft, expected_msg in empty_draft_cases:
                     with self.subTest(tool_name=tool_name):
@@ -596,14 +596,18 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                             "draft": {
                                 "draftType": "ingredient_profile",
                                 "schemaVersion": "ingredient_profile_operation.v1",
-                                "action": "update",
-                                "payload": {
-                                    "name": "鸡蛋",
-                                    "category": "蛋类",
-                                    "default_unit": "个",
-                                    "default_storage": "冷藏",
-                                    "default_expiry_mode": "none",
-                                },
+                                "operations": [
+                                    {
+                                        "action": "update",
+                                        "payload": {
+                                            "name": "鸡蛋",
+                                            "category": "蛋类",
+                                            "default_unit": "个",
+                                            "default_storage": "冷藏",
+                                            "default_expiry_mode": "none",
+                                        },
+                                    }
+                                ],
                             }
                         },
                         "必须引用真实食材",
@@ -625,10 +629,10 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     with self.subTest(tool_name=tool_name):
                         with self.assertRaisesRegex(ValueError, expected_msg):
                             executor.call(tool_name, payload)
-                with self.assertRaisesRegex(ValueError, "name"):
+                with self.assertRaisesRegex(ValueError, "action"):
                     executor.call(
                         "food_profile.create_draft",
-                        {"draft": {"draftType": "food_profile", "schemaVersion": "food_profile.v1"}},
+                        {"draft": {"draftType": "food_profile", "schemaVersion": "food_profile_operation.v1"}},
                     )
                 with self.assertRaisesRegex(ValueError, "name"):
                     executor.call(
@@ -895,22 +899,25 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                     {
                         "draft": {
                             "draftType": "recipe",
-                            "schemaVersion": "recipe.v1",
-                            "title": "番茄菜",
-                            "servings": 2,
-                            "prep_minutes": 15,
-                            "difficulty": "easy",
-                            "ingredient_items": [
-                                {"ingredient_id": "ingredient-tomato", "ingredient_name": "随便写", "quantity": 1, "unit": "个", "note": ""}
-                            ],
-                            "steps": recipe_steps,
-                            "tips": "",
-                            "scene_tags": [],
+                            "schemaVersion": "recipe_operation.v1",
+                            "action": "create",
+                            "payload": {
+                                "title": "番茄菜",
+                                "servings": 2,
+                                "prep_minutes": 15,
+                                "difficulty": "easy",
+                                "ingredient_items": [
+                                    {"ingredient_id": "ingredient-tomato", "ingredient_name": "随便写", "quantity": 1, "unit": "个", "note": ""}
+                                ],
+                                "steps": recipe_steps,
+                                "tips": "",
+                                "scene_tags": [],
+                            },
                         }
                     },
                 )
-                self.assertEqual(recipe["draft"]["ingredient_items"][0]["ingredient_name"], "番茄")
-                with self.assertRaisesRegex(ValueError, "title"):
+                self.assertEqual(recipe["draft"]["payload"]["ingredient_items"][0]["ingredient_name"], "番茄")
+                with self.assertRaisesRegex(ValueError, "action"):
                     executor.call("recipe.create_draft", {"draft": {}})
 
                 with self.assertRaisesRegex(ValueError, "未解析的食材"):
@@ -918,16 +925,21 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         "recipe.create_draft",
                         {
                             "draft": {
-                                "title": "跨家庭菜",
-                                "servings": 2,
-                                "prep_minutes": 15,
-                                "difficulty": "easy",
-                                "ingredient_items": [
-                                    {"ingredient_id": "ingredient-secret", "ingredient_name": "其他家庭牛排", "quantity": 1, "unit": "块", "note": ""}
-                                ],
-                                "steps": recipe_steps,
-                                "tips": "",
-                                "scene_tags": [],
+                                "draftType": "recipe",
+                                "schemaVersion": "recipe_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "title": "跨家庭菜",
+                                    "servings": 2,
+                                    "prep_minutes": 15,
+                                    "difficulty": "easy",
+                                    "ingredient_items": [
+                                        {"ingredient_id": "ingredient-secret", "ingredient_name": "其他家庭牛排", "quantity": 1, "unit": "块", "note": ""}
+                                    ],
+                                    "steps": recipe_steps,
+                                    "tips": "",
+                                    "scene_tags": [],
+                                },
                             }
                         },
                     )
@@ -936,16 +948,21 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                         "recipe.create_draft",
                         {
                             "draft": {
-                                "title": "库外食材菜",
-                                "servings": 2,
-                                "prep_minutes": 15,
-                                "difficulty": "easy",
-                                "ingredient_items": [
-                                    {"ingredient_id": None, "ingredient_name": "面条", "quantity": 200, "unit": "克", "note": ""}
-                                ],
-                                "steps": recipe_steps,
-                                "tips": "",
-                                "scene_tags": [],
+                                "draftType": "recipe",
+                                "schemaVersion": "recipe_operation.v1",
+                                "action": "create",
+                                "payload": {
+                                    "title": "库外食材菜",
+                                    "servings": 2,
+                                    "prep_minutes": 15,
+                                    "difficulty": "easy",
+                                    "ingredient_items": [
+                                        {"ingredient_id": None, "ingredient_name": "面条", "quantity": 200, "unit": "克", "note": ""}
+                                    ],
+                                    "steps": recipe_steps,
+                                    "tips": "",
+                                    "scene_tags": [],
+                                },
                             }
                         },
                     )
@@ -1159,16 +1176,20 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
                             "draft": {
                                 "draftType": "ingredient_profile",
                                 "schemaVersion": "ingredient_profile_operation.v1",
-                                "action": "update",
-                                "targetId": "ingredient-secret",
-                                "expectedRowVersion": 1,
-                                "payload": {
-                                    "name": "其他家庭牛排",
-                                    "category": "肉类",
-                                    "default_unit": "块",
-                                    "default_storage": "冷冻",
-                                    "default_expiry_mode": "none",
-                                },
+                                "operations": [
+                                    {
+                                        "action": "update",
+                                        "targetId": "ingredient-secret",
+                                        "expectedRowVersion": 1,
+                                        "payload": {
+                                            "name": "其他家庭牛排",
+                                            "category": "肉类",
+                                            "default_unit": "块",
+                                            "default_storage": "冷冻",
+                                            "default_expiry_mode": "none",
+                                        },
+                                    }
+                                ],
                             }
                         },
                         "当前家庭",
@@ -1347,7 +1368,7 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             ingredient_profile_draft = registry.get("ingredient_profile.create_draft")
             self.assertIn("targetId", ingredient_profile_draft.input_schema["properties"]["draft"]["description"])
             food_profile_draft = registry.get("food_profile.create_draft")
-            self.assertIn("必须提供 name、type、category", food_profile_draft.description)
+            self.assertIn("name、type、category", food_profile_draft.description)
             food_profile_schema = food_profile_draft.input_schema["properties"]["draft"]
             self.assertIn("name/type/category", food_profile_schema["description"])
             self.assertNotIn("expectedRowVersion", food_profile_schema.get("required", []))
@@ -1356,7 +1377,8 @@ class AIToolRegistryTestCase(AIAgentInfraTestCase):
             recipe_schema = recipe_draft.input_schema["properties"]["draft"]
             self.assertIn("不可提交空对象", recipe_schema["description"])
             for required_key in ("title", "servings", "prep_minutes", "difficulty", "ingredient_items", "steps"):
-                self.assertIn(required_key, recipe_schema["properties"])
+                self.assertIn(required_key, recipe_schema["properties"]["payload"]["properties"])
+                self.assertNotIn(required_key, recipe_schema["properties"])
 
             # PR 3 expanded aggregate catalog budget (<= 56,000 across all 10 draft tools) after eliminating
             # opaque `payload -> {"type": "object"}` collapsing and adding Chinese descriptions across all fields;

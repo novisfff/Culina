@@ -557,11 +557,11 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
             )
             self.assertEqual(op_norm["operations"][0]["quantity"], 6.0)
 
-            # 6. ingredient_profile camelCase presence_resolution normalization + operations min_length=2.
+            # 6. ingredient_profile camelCase presence_resolution normalization + unified operations min_length=1.
             ing_schema = build_workspace_tool_registry().get("ingredient_profile.create_draft").input_schema[
                 "properties"
             ]["draft"]
-            self.assertEqual(ing_schema["properties"]["operations"]["minItems"], 2)
+            self.assertEqual(ing_schema["properties"]["operations"]["minItems"], 1)
             self.assertNotIn(
                 "operation_id",
                 ing_schema["properties"]["operations"]["items"]["properties"],
@@ -570,22 +570,33 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                 db,
                 family_id=self.family.id,
                 payload={
-                    "action": "transition_tracking_mode",
-                    "targetId": egg.id,
-                    "expectedRowVersion": int(egg.row_version),
-                    "payload": {
-                        "target_mode": "not_track_quantity",
-                        "presence_resolution": {
-                            "availabilityLevel": "sufficient",
-                            "inventoryStatus": "fresh",
-                            "storageLocation": "冷藏",
-                            "notes": "切换为有货无货",
-                        },
-                    },
+                    "operations": [
+                        {
+                            "operationId": "op-pr3-trans",
+                            "action": "transition_tracking_mode",
+                            "targetId": egg.id,
+                            "expectedRowVersion": int(egg.row_version),
+                            "payload": {
+                                "target_mode": "not_track_quantity",
+                                "presence_resolution": {
+                                    "availabilityLevel": "sufficient",
+                                    "inventoryStatus": "fresh",
+                                    "storageLocation": "冷藏",
+                                    "notes": "切换为有货无货",
+                                },
+                            },
+                        }
+                    ]
                 },
             )
-            self.assertEqual(trans_norm["payload"]["presence_resolution"]["availability_level"], "sufficient")
-            self.assertEqual(trans_norm["payload"]["presence_resolution"]["inventory_status"], "fresh")
+            self.assertEqual(
+                trans_norm["operations"][0]["payload"]["presence_resolution"]["availability_level"],
+                "sufficient",
+            )
+            self.assertEqual(
+                trans_norm["operations"][0]["payload"]["presence_resolution"]["inventory_status"],
+                "fresh",
+            )
 
             # 7. recipe_cook omits schemaVersion in proposal phase.
             cook_norm = normalize_recipe_cook_draft(
@@ -638,21 +649,36 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
             "inventory_intake",
         )
 
-        # action="create" with top-level fields and empty/omitted payload auto-folds; mixed fails loudly.
+        # PR 5b: single-track food_profile_operation.v1 strictly rejects top-level business fields.
         with self.SessionLocal() as db:
-            folded = normalize_food_profile_draft_for_tools(
+            normalized_create = normalize_food_profile_draft_for_tools(
                 db,
                 family_id=self.family.id,
                 payload={
                     "action": "create",
-                    "name": "无糖酸奶",
-                    "type": "readyMade",
-                    "category": "乳品",
-                    "payload": {},
+                    "payload": {
+                        "name": "无糖酸奶",
+                        "type": "readyMade",
+                        "category": "乳品",
+                    },
                 },
             )
-            self.assertEqual(folded["action"], "create")
-            self.assertEqual(folded["payload"]["name"], "无糖酸奶")
+            self.assertEqual(normalized_create["action"], "create")
+            self.assertEqual(normalized_create["schemaVersion"], "food_profile_operation.v1")
+            self.assertEqual(normalized_create["payload"]["name"], "无糖酸奶")
+
+            with self.assertRaisesRegex(ValueError, "必须放在 payload 内"):
+                normalize_food_profile_draft_for_tools(
+                    db,
+                    family_id=self.family.id,
+                    payload={
+                        "action": "create",
+                        "name": "无糖酸奶",
+                        "type": "readyMade",
+                        "category": "乳品",
+                        "payload": {},
+                    },
+                )
 
             with self.assertRaisesRegex(ValueError, "必须放在 payload 内"):
                 normalize_food_profile_draft_for_tools(
@@ -1086,83 +1112,107 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                 db,
                 family_id=self.family.id,
                 payload={
-                    "title": "极简炒蛋",
-                    "servings": 2,
-                    "prep_minutes": 10,
-                    "difficulty": "easy",
-                    "ingredient_items": [{"ingredient_id": egg.id, "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个"}],
-                    "steps": [{"text": "打散鸡蛋"}, {"text": "热油下锅"}, {"text": "翻炒出锅"}],
-                    "tips": None,
-                    "scene_tags": None,
-                    "media_ids": None,
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "极简炒蛋",
+                        "servings": 2,
+                        "prep_minutes": 10,
+                        "difficulty": "easy",
+                        "ingredient_items": [{"ingredient_id": egg.id, "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个"}],
+                        "steps": [{"text": "打散鸡蛋"}, {"text": "热油下锅"}, {"text": "翻炒出锅"}],
+                        "tips": None,
+                        "scene_tags": None,
+                        "media_ids": None,
+                    },
                 },
             )
-            self.assertEqual(recipe_norm["tips"], "")
-            self.assertEqual(recipe_norm["scene_tags"], [])
+            self.assertEqual(recipe_norm["payload"]["tips"], "")
+            self.assertEqual(recipe_norm["payload"]["scene_tags"], [])
 
             food_norm = normalize_food_profile_draft_for_tools(
                 db,
                 family_id=self.family.id,
                 payload={
-                    "name": "无糖豆浆",
-                    "type": "readyMade",
-                    "category": "饮品",
-                    "flavor_tags": None,
-                    "scene_tags": None,
-                    "suitable_meal_types": None,
-                    "source_name": None,
-                    "purchase_source": None,
-                    "scene": None,
-                    "notes": None,
-                    "routine_note": None,
-                    "favorite": None,
-                    "media_ids": None,
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "无糖豆浆",
+                        "type": "readyMade",
+                        "category": "饮品",
+                        "flavor_tags": None,
+                        "scene_tags": None,
+                        "suitable_meal_types": None,
+                        "source_name": None,
+                        "purchase_source": None,
+                        "scene": None,
+                        "notes": None,
+                        "routine_note": None,
+                        "favorite": None,
+                        "media_ids": None,
+                    },
                 },
             )
-            self.assertEqual(food_norm["flavor_tags"], [])
-            self.assertFalse(food_norm["favorite"])
+            self.assertEqual(food_norm["payload"]["flavor_tags"], [])
+            self.assertFalse(food_norm["payload"]["favorite"])
 
             ing_norm = normalize_ingredient_profile_draft(
                 db,
                 family_id=self.family.id,
                 payload={
-                    "action": "create",
-                    "payload": {
-                        "name": "白胡椒粉",
-                        "category": "调味品",
-                        "default_unit": "瓶",
-                        "default_storage": "常温",
-                        "quantity_tracking_mode": None,
-                        "unit_conversions": None,
-                        "default_expiry_mode": None,
-                        "notes": None,
-                        "media_ids": None,
-                    },
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-pepper-create",
+                            "action": "create",
+                            "payload": {
+                                "name": "白胡椒粉",
+                                "category": "调味品",
+                                "default_unit": "瓶",
+                                "default_storage": "常温",
+                                "quantity_tracking_mode": None,
+                                "unit_conversions": None,
+                                "default_expiry_mode": None,
+                                "notes": None,
+                                "media_ids": None,
+                            },
+                        }
+                    ],
                 },
             )
-            self.assertEqual(ing_norm["payload"]["quantity_tracking_mode"], "track_quantity")
-            self.assertEqual(ing_norm["payload"]["unit_conversions"], [])
+            self.assertEqual(ing_norm["operations"][0]["payload"]["quantity_tracking_mode"], "track_quantity")
+            self.assertEqual(ing_norm["operations"][0]["payload"]["unit_conversions"], [])
 
             ing_upd = normalize_ingredient_profile_draft(
                 db,
                 family_id=self.family.id,
                 payload={
-                    "action": "update",
-                    "targetId": egg.id,
-                    "expectedRowVersion": int(egg.row_version),
-                    "payload": {
-                        "name": "土鸡蛋",
-                        "category": "蛋奶",
-                        "default_unit": "个",
-                        "default_storage": "冷藏",
-                        "quantity_tracking_mode": None,
-                        "unit_conversions": None,
-                        "notes": None,
-                        "media_ids": None,
-                    },
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-egg-update",
+                            "action": "update",
+                            "targetId": egg.id,
+                            "expectedRowVersion": int(egg.row_version),
+                            "payload": {
+                                "name": "土鸡蛋",
+                                "category": "蛋奶",
+                                "default_unit": "个",
+                                "default_storage": "冷藏",
+                                "quantity_tracking_mode": None,
+                                "unit_conversions": None,
+                                "notes": None,
+                                "media_ids": None,
+                            },
+                        }
+                    ],
                 },
             )
-            self.assertEqual(ing_upd["payload"]["name"], "土鸡蛋")
+            self.assertEqual(ing_upd["operations"][0]["payload"]["name"], "土鸡蛋")
 
             # 3. inventory_intake rational conversion (3 * 10 / 3 == exact "10") across BOTH proposal & approval, plus NaN/Infinity rejection.
             proposal_intake = normalize_inventory_intake_draft(

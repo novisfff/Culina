@@ -797,18 +797,23 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
                 draft_type="ingredient_profile",
                 payload={
                     "draftType": "ingredient_profile",
-                    "schemaVersion": "ingredient_profile.v1",
-                    "action": "create",
-                    "payload": {
-                        "name": "新海苔",
-                        "category": "干货",
-                        "default_unit": "包",
-                        "default_storage": "常温",
-                        "default_expiry_mode": "none",
-                        "quantity_tracking_mode": "track_quantity",
-                    },
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-ing-nori",
+                            "action": "create",
+                            "payload": {
+                                "name": "新海苔",
+                                "category": "干货",
+                                "default_unit": "包",
+                                "default_storage": "常温",
+                                "default_expiry_mode": "none",
+                                "quantity_tracking_mode": "track_quantity",
+                            },
+                        }
+                    ],
                 },
-                schema_version="ingredient_profile.v1",
+                schema_version="ingredient_profile_operation.v1",
                 source_tool_call_id="call-ing",
                 tool_name="ingredient_profile.create_draft",
                 temp_ref_key="ing_nori",

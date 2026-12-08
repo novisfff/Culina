@@ -102,26 +102,29 @@ class AttachmentDraftFakeChatProvider(FakeChatProvider):
                 {
                     "draft": {
                         "draftType": "food_profile",
-                        "schemaVersion": "food_profile.v1",
-                        "name": "蓝莓酸奶",
-                        "type": "readyMade",
-                        "category": "饮品",
-                        "flavor_tags": [],
-                        "scene_tags": [],
-                        "suitable_meal_types": ["breakfast"],
-                        "source_name": "",
-                        "purchase_source": "",
-                        "scene": "",
-                        "notes": "用户要求按当前图片创建食物资料。",
-                        "routine_note": "",
-                        "price": None,
-                        "rating": None,
-                        "repurchase": None,
-                        "default_unit": "",
-                        "default_storage": "冷藏",
-                        "favorite": False,
-                        "recipe_id": None,
-                        "media_ids": [requested_media_id],
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "name": "蓝莓酸奶",
+                            "type": "readyMade",
+                            "category": "饮品",
+                            "flavor_tags": [],
+                            "scene_tags": [],
+                            "suitable_meal_types": ["breakfast"],
+                            "source_name": "",
+                            "purchase_source": "",
+                            "scene": "",
+                            "notes": "用户要求按当前图片创建食物资料。",
+                            "routine_note": "",
+                            "price": None,
+                            "rating": None,
+                            "repurchase": None,
+                            "default_unit": "",
+                            "default_storage": "冷藏",
+                            "favorite": False,
+                            "recipe_id": None,
+                            "media_ids": [requested_media_id],
+                        },
                     }
                 },
             )
@@ -135,52 +138,55 @@ class AttachmentDraftFakeChatProvider(FakeChatProvider):
                 {
                     "draft": {
                         "draftType": "recipe",
-                        "schemaVersion": "recipe.v1",
-                        "title": "番茄小炒",
-                        "servings": 2,
-                        "prep_minutes": 15,
-                        "difficulty": "easy",
-                        "ingredient_items": [
-                            {
-                                "ingredient_id": "ingredient-tomato",
-                                "ingredient_name": "番茄",
-                                "quantity": 2,
-                                "unit": "个",
-                                "note": "切块",
-                            }
-                        ],
-                        "steps": [
-                            {
-                                "title": "备菜",
-                                "text": "番茄洗净后切成大小均匀的小块。",
-                                "icon": "bowl",
-                                "summary": "切番茄",
-                                "estimated_minutes": 4,
-                                "tip": "切块大小保持一致。",
-                                "key_points": ["均匀切块"],
-                            },
-                            {
-                                "title": "炒制",
-                                "text": "热锅后放入番茄，中火翻炒至充分出汁。",
-                                "icon": "pan",
-                                "summary": "炒番茄",
-                                "estimated_minutes": 8,
-                                "tip": "保持中火。",
-                                "key_points": ["炒出汁"],
-                            },
-                            {
-                                "title": "装盘",
-                                "text": "调味后关火，把番茄小炒盛入盘中。",
-                                "icon": "plate",
-                                "summary": "调味装盘",
-                                "estimated_minutes": 3,
-                                "tip": "出锅前尝味。",
-                                "key_points": ["及时关火"],
-                            },
-                        ],
-                        "tips": "趁热食用。",
-                        "scene_tags": ["家常"],
-                        "media_ids": [requested_media_id],
+                        "schemaVersion": "recipe_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "title": "番茄小炒",
+                            "servings": 2,
+                            "prep_minutes": 15,
+                            "difficulty": "easy",
+                            "ingredient_items": [
+                                {
+                                    "ingredient_id": "ingredient-tomato",
+                                    "ingredient_name": "番茄",
+                                    "quantity": 2,
+                                    "unit": "个",
+                                    "note": "切块",
+                                }
+                            ],
+                            "steps": [
+                                {
+                                    "title": "备菜",
+                                    "text": "番茄洗净后切成大小均匀的小块。",
+                                    "icon": "bowl",
+                                    "summary": "切番茄",
+                                    "estimated_minutes": 4,
+                                    "tip": "切块大小保持一致。",
+                                    "key_points": ["均匀切块"],
+                                },
+                                {
+                                    "title": "炒制",
+                                    "text": "热锅后放入番茄，中火翻炒至充分出汁。",
+                                    "icon": "pan",
+                                    "summary": "炒番茄",
+                                    "estimated_minutes": 8,
+                                    "tip": "保持中火。",
+                                    "key_points": ["炒出汁"],
+                                },
+                                {
+                                    "title": "装盘",
+                                    "text": "调味后关火，把番茄小炒盛入盘中。",
+                                    "icon": "plate",
+                                    "summary": "调味装盘",
+                                    "estimated_minutes": 3,
+                                    "tip": "出锅前尝味。",
+                                    "key_points": ["及时关火"],
+                                },
+                            ],
+                            "tips": "趁热食用。",
+                            "scene_tags": ["家常"],
+                            "media_ids": [requested_media_id],
+                        },
                     }
                 },
             )
@@ -223,21 +229,26 @@ class AttachmentDraftFakeChatProvider(FakeChatProvider):
             {
                 "draft": {
                     "draftType": "ingredient_profile",
-                    "schemaVersion": "ingredient_profile.v1",
-                    "action": "create",
-                    "payload": {
-                        "name": "冷冻玉米粒",
-                        "category": "蔬菜",
-                        "default_unit": "袋",
-                        "quantity_tracking_mode": "track_quantity",
-                        "unit_conversions": [],
-                        "default_storage": "冷冻",
-                        "default_expiry_mode": "none",
-                        "default_expiry_days": None,
-                        "default_low_stock_threshold": None,
-                        "notes": "用户要求按当前图片创建食材档案。",
-                        "media_ids": [requested_media_id],
-                    },
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-ing-corn",
+                            "action": "create",
+                            "payload": {
+                                "name": "冷冻玉米粒",
+                                "category": "蔬菜",
+                                "default_unit": "袋",
+                                "quantity_tracking_mode": "track_quantity",
+                                "unit_conversions": [],
+                                "default_storage": "冷冻",
+                                "default_expiry_mode": "none",
+                                "default_expiry_days": None,
+                                "default_low_stock_threshold": None,
+                                "notes": "用户要求按当前图片创建食材档案。",
+                                "media_ids": [requested_media_id],
+                            },
+                        }
+                    ],
                 }
             },
         )
@@ -389,21 +400,28 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                 context,
                 {
                     "draft": {
-                        "action": "update",
-                        "targetId": ingredient.id,
-                        "expectedRowVersion": int(ingredient.row_version),
-                        "payload": {
-                            "name": ingredient.name,
-                            "category": ingredient.category,
-                            "default_unit": ingredient.default_unit,
-                            "unit_conversions": [],
-                            "quantity_tracking_mode": "track_quantity",
-                            "default_storage": ingredient.default_storage,
-                            "default_expiry_mode": "none",
-                            "default_expiry_days": None,
-                            "default_low_stock_threshold": None,
-                            "notes": "只更新备注",
-                        },
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [
+                            {
+                                "operationId": "op-ing-preserve-media",
+                                "action": "update",
+                                "targetId": ingredient.id,
+                                "expectedRowVersion": int(ingredient.row_version),
+                                "payload": {
+                                    "name": ingredient.name,
+                                    "category": ingredient.category,
+                                    "default_unit": ingredient.default_unit,
+                                    "unit_conversions": [],
+                                    "quantity_tracking_mode": "track_quantity",
+                                    "default_storage": ingredient.default_storage,
+                                    "default_expiry_mode": "none",
+                                    "default_expiry_days": None,
+                                    "default_low_stock_threshold": None,
+                                    "notes": "只更新备注",
+                                },
+                            }
+                        ],
                     }
                 },
             )
@@ -462,7 +480,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
             )
 
             self.assertEqual(food_result["draft"]["payload"]["media_ids"], ["media-food-tomato"])
-            self.assertEqual(ingredient_result["draft"]["payload"]["media_ids"], ["media-ingredient-tomato"])
+            self.assertEqual(ingredient_result["draft"]["operations"][0]["payload"]["media_ids"], ["media-ingredient-tomato"])
             self.assertEqual(recipe_result["draft"]["payload"]["media_ids"], ["media-recipe-preserve"])
             self.assertEqual(meal_result["draft"]["payload"]["mediaIds"], ["media-meal-preserve"])
 
@@ -820,31 +838,73 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
         cases = [
             (
                 "food_profile",
-                {"draftType": "food_profile", "media_ids": ["media-current-message"]},
-                {"draftType": "food_profile", "media_ids": ["media-previous-message"]},
-            ),
-            (
-                "ingredient_profile",
                 {
-                    "draftType": "ingredient_profile",
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
                     "action": "create",
                     "payload": {"media_ids": ["media-current-message"]},
                 },
                 {
-                    "draftType": "ingredient_profile",
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
                     "action": "create",
                     "payload": {"media_ids": ["media-previous-message"]},
                 },
             ),
             (
+                "ingredient_profile",
+                {
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-ing-media",
+                            "action": "create",
+                            "payload": {"media_ids": ["media-current-message"]},
+                        }
+                    ],
+                },
+                {
+                    "draftType": "ingredient_profile",
+                    "schemaVersion": "ingredient_profile_operation.v1",
+                    "operations": [
+                        {
+                            "operationId": "op-ing-media",
+                            "action": "create",
+                            "payload": {"media_ids": ["media-previous-message"]},
+                        }
+                    ],
+                },
+            ),
+            (
                 "recipe",
-                {"draftType": "recipe", "media_ids": ["media-current-message"]},
-                {"draftType": "recipe", "media_ids": ["media-current-message", "media-previous-message"]},
+                {
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {"media_ids": ["media-current-message"]},
+                },
+                {
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {"media_ids": ["media-current-message", "media-previous-message"]},
+                },
             ),
             (
                 "meal_log",
-                {"draftType": "meal_log", "action": "create", "payload": {"mediaIds": ["media-current-message"]}},
-                {"draftType": "meal_log", "action": "create", "payload": {"mediaIds": ["media-previous-message"]}},
+                {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {"mediaIds": ["media-current-message"]},
+                },
+                {
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {"mediaIds": ["media-previous-message"]},
+                },
             ),
         ]
         for draft_type, original, submitted in cases:
@@ -877,13 +937,13 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
         read_media_object.assert_called_once()
         response_draft = data["included"]["drafts"][0]
         self.assertEqual(response_draft["draft_type"], "food_profile")
-        self.assertEqual(response_draft["payload"]["media_ids"], [media_id])
+        self.assertEqual(response_draft["payload"]["payload"]["media_ids"], [media_id])
 
         with self.SessionLocal() as db:
             stored_draft = db.get(AITaskDraft, response_draft["id"])
             self.assertIsNotNone(stored_draft)
             assert stored_draft is not None
-            self.assertEqual(stored_draft.payload["media_ids"], [media_id])
+            self.assertEqual(stored_draft.payload["payload"]["media_ids"], [media_id])
 
     def test_ingredient_profile_draft_can_use_current_attachment_media_id(self) -> None:
         media_id = "media-ai-ingredient-upload"
@@ -911,13 +971,13 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
         read_media_object.assert_called_once()
         response_draft = data["included"]["drafts"][0]
         self.assertEqual(response_draft["draft_type"], "ingredient_profile")
-        self.assertEqual(response_draft["payload"]["payload"]["media_ids"], [media_id])
+        self.assertEqual(response_draft["payload"]["operations"][0]["payload"]["media_ids"], [media_id])
 
         with self.SessionLocal() as db:
             stored_draft = db.get(AITaskDraft, response_draft["id"])
             self.assertIsNotNone(stored_draft)
             assert stored_draft is not None
-            self.assertEqual(stored_draft.payload["payload"]["media_ids"], [media_id])
+            self.assertEqual(stored_draft.payload["operations"][0]["payload"]["media_ids"], [media_id])
 
     def test_recipe_draft_can_use_current_attachment_media_id(self) -> None:
         media_id = "media-ai-recipe-upload"
@@ -941,7 +1001,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         response_draft = response.json()["included"]["drafts"][0]
         self.assertEqual(response_draft["draft_type"], "recipe")
-        self.assertEqual(response_draft["payload"]["media_ids"], [media_id])
+        self.assertEqual(response_draft["payload"]["payload"]["media_ids"], [media_id])
 
     def test_meal_log_draft_can_use_current_attachment_media_id(self) -> None:
         media_id = "media-ai-meal-upload"

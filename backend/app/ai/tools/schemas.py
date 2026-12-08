@@ -314,14 +314,15 @@ MEAL_PLAN_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
 
 INGREDIENT_PROFILE_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     IngredientProfileDraftModel,
-    description="食材档案草稿：单个 create/update/transition_tracking_mode 填 action+payload（update/切换需 targetId+expectedRowVersion）；批量新增 2-5 个填 operations。",
+    description="食材档案草稿（ingredient_profile_operation.v1）：统一通过 operations（1~5 项）表达新建、修改或单条切换数量记录方式；不可提交空草稿。",
 )
 
 INGREDIENT_PROFILE_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     IngredientProfileInputDraftModel,
     description=(
-        "食材档案草稿输入：单条新建/修改/切换计量方式填 action+payload（update/transition_tracking_mode 必填 targetId+expectedRowVersion）；"
-        "一次性新建 2~5 个食材填 operations；draftType/schemaVersion 可省略。"
+        "食材档案草稿输入（ingredient_profile_operation.v1）：统一填 operations（1~5 项）；"
+        "每项填 action（create/update/transition_tracking_mode）与 payload（update/transition_tracking_mode 必填 targetId+expectedRowVersion；transition_tracking_mode 仅支持单条）；"
+        "draftType/schemaVersion 可省略。"
     ),
 )
 
@@ -368,7 +369,8 @@ RECIPE_COOK_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
 RECIPE_TOOL_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     RecipeInputDraftModel,
     description=(
-        "菜谱草稿输入：新建菜谱填 title/servings/prep_minutes/difficulty/ingredient_items/steps（可放顶层或 action=create 的 payload 内，步骤仅 text 必填）；"
+        "菜谱草稿输入（recipe_operation.v1）：统一填 action 与 payload；"
+        "新建填 action=create 与 payload（title/servings/prep_minutes/difficulty/ingredient_items/steps，步骤仅 text 必填）；"
         "修改/删除填 action=update|delete、targetId、expectedRowVersion 与 payload；不可提交空对象；draftType/schemaVersion 可省略。"
     ),
 )
@@ -376,8 +378,8 @@ RECIPE_TOOL_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
 FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     FoodProfileDraftModel,
     description=(
-        "食物资料草稿：新增(food_profile.v1)必填 name/type/category；操作式(food_profile_operation.v1)填 action+payload"
-        "（create/update 同顶层字段，update 需 targetId+expectedRowVersion；set_favorite 填 targetId 与 payload.favorite）。"
+        "食物资料草稿（food_profile_operation.v1）：统一通过 action+payload 表达新建、更新或收藏"
+        "（create/update 必填 payload.name/type/category，update 需 targetId+expectedRowVersion；set_favorite 填 targetId 与 payload.favorite）。"
         "信息不足应先调用 human.request_input。"
     ),
 )
@@ -385,7 +387,8 @@ FOOD_PROFILE_DRAFT_SCHEMA: dict[str, Any] = export_draft_json_schema(
 FOOD_PROFILE_DRAFT_INPUT_SCHEMA: dict[str, Any] = export_draft_json_schema(
     FoodProfileInputDraftModel,
     description=(
-        "食物资料草稿输入：新建必填 name/type/category（可平铺或放 action=create 的 payload）；"
+        "食物资料草稿输入（food_profile_operation.v1）：统一填 action 与 payload；"
+        "新建填 action=create 与 payload（必填 name/type/category）；"
         "update 填 targetId、expectedRowVersion 与 payload；set_favorite 填 targetId 与 payload={favorite: true/false}；"
         "draftType/schemaVersion 可省略，信息不足先调 human.request_input。"
     ),

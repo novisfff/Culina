@@ -288,7 +288,15 @@ class AIApplicationService:
             try:
                 output = tool_executor.call(name, payload)
                 if name == "recipe.create_draft":
-                    draft_output = output.get("draft") if isinstance(output.get("draft"), dict) else None
+                    raw_draft = output.get("draft") if isinstance(output.get("draft"), dict) else None
+                    if (
+                        isinstance(raw_draft, dict)
+                        and raw_draft.get("action") == "create"
+                        and isinstance(raw_draft.get("payload"), dict)
+                    ):
+                        draft_output = dict(raw_draft["payload"])
+                    else:
+                        draft_output = None
                 return output
             finally:
                 if (

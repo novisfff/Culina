@@ -1150,26 +1150,33 @@ def test_food_writes_edge_cases_stock_sync_threshold_and_ai_draft_compatibility(
             db,
             family_id=ids["family_id"],
             payload={
-                "name": "燕麦奶",
-                "type": "readyMade",
-                "category": "饮品",
-                "default_storage": "冷藏",
+                "draftType": "food_profile",
+                "schemaVersion": "food_profile_operation.v1",
+                "action": "create",
+                "payload": {
+                    "name": "燕麦奶",
+                    "type": "readyMade",
+                    "category": "饮品",
+                    "default_storage": "冷藏",
+                },
             },
         )
         validate_json_value(create_draft, FOOD_PROFILE_DRAFT_SCHEMA, location="food_profile.create")
-        assert create_draft["default_storage"] == "冷藏"
+        assert create_draft["payload"]["default_storage"] == "冷藏"
         for omitted_field in (
             "default_unit",
             "linked_ingredient_id",
             "default_low_stock_threshold",
             "unit_conversions",
         ):
-            assert omitted_field not in create_draft
+            assert omitted_field not in create_draft["payload"]
 
         update_draft = normalize_food_profile_draft_for_tools(
             db,
             family_id=ids["family_id"],
             payload={
+                "draftType": "food_profile",
+                "schemaVersion": "food_profile_operation.v1",
                 "action": "update",
                 "targetId": food_id,
                 "expectedRowVersion": updated_row.row_version,

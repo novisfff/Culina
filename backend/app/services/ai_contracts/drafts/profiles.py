@@ -66,38 +66,6 @@ class ExactTransitionResolutionDraftModel(DraftContractModel):
     notes: str = Field(default="", max_length=500, description="可选：切换说明。")
 
 
-class IngredientProfileCreatePayloadDraftModel(DraftContractModel):
-    name: str = Field(min_length=1, max_length=120, description="食材名称（必填，家庭内不可重名）。")
-    category: str = Field(min_length=1, max_length=120, description="食材分类（必填，如蔬菜、肉类、调味品、蛋奶）。")
-    default_unit: str = Field(min_length=1, max_length=32, description="默认主单位（必填，如个、克、盒、瓶）。")
-    quantity_tracking_mode: QuantityTrackingModeLiteral = Field(
-        default="track_quantity",
-        description="数量记录方式：track_quantity（精确计量，默认）或 not_track_quantity（仅记有/少/无，适合油盐调料）。",
-    )
-    unit_conversions: list[IngredientUnitConversionDraftModel] = Field(
-        default_factory=list,
-        max_length=20,
-        description="可选：副单位换算规则列表。",
-    )
-    default_storage: str = Field(min_length=1, max_length=120, description="默认存放位置（必填，如冷藏、冷冻、常温）。")
-    default_expiry_mode: Literal["days", "manual_date", "none"] = Field(
-        description="默认保质期模式（必填）：days（按天数自动推算，须配 default_expiry_days）、manual_date（入库手动填日期）、none（无固定保质期）。",
-    )
-    default_expiry_days: int | None = Field(
-        default=None,
-        ge=1,
-        le=3650,
-        description="默认保质期天数（1~3650；default_expiry_mode=days 时必填，其余模式传 null）。",
-    )
-    default_low_stock_threshold: float | None = Field(
-        default=None,
-        gt=0,
-        description="可选：默认低库存提醒阈值（大于 0；仅 track_quantity 有效）。",
-    )
-    notes: str = Field(default="", max_length=5000, description="可选：食材档案备注。")
-    media_ids: list[str] = Field(default_factory=list, max_length=20, description="可选：绑定的当前消息图片 mediaId 列表。")
-
-
 class IngredientProfileInputPayloadDraftModel(DraftContractModel):
     """Model-facing lean payload for `ingredient_profile.create_draft`."""
 
@@ -140,28 +108,10 @@ class IngredientProfileInputPayloadDraftModel(DraftContractModel):
     )
 
 
-class IngredientProfileBatchOperationInputDraftModel(DraftContractModel):
-    operationId: str | None = Field(default=None, min_length=1, max_length=64, description="可选：批量操作项唯一标识。")
-    action: Literal["create"] = Field(description="批量操作类型，固定为 create。")
-    payload: IngredientProfileCreatePayloadDraftModel = Field(
-        description="单条新增食材字段（name/category/default_unit/default_storage/default_expiry_mode 必填）。",
-    )
-
-
-class IngredientProfileInputDraftModel(DraftContractModel):
-    """Model-facing lean input schema for `ingredient_profile.create_draft`."""
-
-    draftType: Literal["ingredient_profile"] = Field(
-        default="ingredient_profile",
-        description="可选：草稿类型，固定为 ingredient_profile（可省略，服务端自动补齐）。",
-    )
-    schemaVersion: Literal["ingredient_profile.v1", "ingredient_profile_operation.v1"] = Field(
-        default="ingredient_profile_operation.v1",
-        description="可选：草稿版本（单条新建 ingredient_profile.v1，更新/切换/批量为 ingredient_profile_operation.v1；可省略由服务端推导）。",
-    )
+class IngredientProfileOperationInputDraftModel(DraftContractModel):
+    operationId: str | None = Field(default=None, min_length=1, max_length=64, description="可选：操作项唯一标识。")
     action: Literal["create", "update", "transition_tracking_mode"] = Field(
-        default="create",
-        description="单条操作类型：create 新建食材；update 修改档案/单位换算；transition_tracking_mode 切换计量方式（批量新增 2~5 项改填 operations）。",
+        description="操作类型：create 新建食材；update 修改档案/单位换算；transition_tracking_mode 切换计量方式（切换仅支持单条）。",
     )
     targetId: str | None = Field(
         default=None,
@@ -172,15 +122,26 @@ class IngredientProfileInputDraftModel(DraftContractModel):
         ge=1,
         description="并发版本号（update / transition_tracking_mode 必填，来自 ingredient.read_by_id 的 rowVersion）。",
     )
-    payload: IngredientProfileInputPayloadDraftModel | None = Field(
-        default=None,
-        description="单条操作载荷：create/update 填档案字段；transition_tracking_mode 填 target_mode 及对应 resolution。",
+    payload: IngredientProfileInputPayloadDraftModel = Field(
+        description="操作载荷：create/update 填档案字段（name/category/default_unit/default_storage/default_expiry_mode 必填）；transition_tracking_mode 填 target_mode 及对应 resolution。",
     )
-    operations: list[IngredientProfileBatchOperationInputDraftModel] | None = Field(
-        default=None,
-        min_length=2,
+
+
+class IngredientProfileInputDraftModel(DraftContractModel):
+    """Model-facing lean input schema for `ingredient_profile.create_draft` (`ingredient_profile_operation.v1`)."""
+
+    draftType: Literal["ingredient_profile"] = Field(
+        default="ingredient_profile",
+        description="可选：草稿类型，固定为 ingredient_profile（可省略，服务端自动补齐）。",
+    )
+    schemaVersion: Literal["ingredient_profile_operation.v1"] = Field(
+        default="ingredient_profile_operation.v1",
+        description="可选：草稿版本，固定为 ingredient_profile_operation.v1（可省略，服务端自动补齐）。",
+    )
+    operations: list[IngredientProfileOperationInputDraftModel] = Field(
+        min_length=1,
         max_length=5,
-        description="批量新增食材列表（仅一次性新建 2~5 个食材时使用，与单条 action/payload 二选一）。",
+        description="食材档案操作列表（1~5 项；单条新增/修改/切换均放入 operations，批量新增/修改最多 5 项，transition_tracking_mode 仅允许单条）。",
     )
 
 
@@ -204,19 +165,9 @@ class IngredientProfilePayloadDraftModel(DraftContractModel):
     observed_batches: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class IngredientProfileBatchOperationDraftModel(DraftContractModel):
+class IngredientProfileOperationDraftModel(DraftContractModel):
     operationId: str | None = Field(default=None, min_length=1, max_length=64)
-    operation_id: str | None = Field(default=None, min_length=1, max_length=64)
-    action: Literal["create"]
-    payload: IngredientProfileCreatePayloadDraftModel = Field(
-        description="同顶层 payload 的 create 字段（name/category/default_unit/default_storage/default_expiry_mode 必填）。"
-    )
-
-
-class IngredientProfileDraftModel(DraftContractModel):
-    draftType: Literal["ingredient_profile"]
-    schemaVersion: Literal["ingredient_profile.v1", "ingredient_profile_operation.v1"]
-    action: Literal["create", "update", "transition_tracking_mode"] = "create"
+    action: Literal["create", "update", "transition_tracking_mode"]
     targetId: str | None = None
     expectedRowVersion: int | None = Field(default=None, ge=1)
     before: dict[str, Any] | None = None
@@ -224,7 +175,12 @@ class IngredientProfileDraftModel(DraftContractModel):
         default_factory=IngredientProfilePayloadDraftModel,
         description="create/update 必填 name/category/default_unit/default_storage/default_expiry_mode；transition_tracking_mode 填 target_mode 及 resolution。",
     )
-    operations: list[IngredientProfileBatchOperationDraftModel] = Field(default_factory=list, min_length=1, max_length=5)
+
+
+class IngredientProfileDraftModel(DraftContractModel):
+    draftType: Literal["ingredient_profile"]
+    schemaVersion: Literal["ingredient_profile_operation.v1"]
+    operations: list[IngredientProfileOperationDraftModel] = Field(min_length=1, max_length=5)
 
 
 class FoodProfileFieldsDraftModel(DraftContractModel):
@@ -296,19 +252,18 @@ class FoodProfileInputPayloadDraftModel(DraftContractModel):
     media_ids: list[str] | None = Field(default=None, max_length=20, description="可选：绑定图片 mediaId 列表（update 省略或传 null 则保留原图）。")
 
 
-class FoodProfileInputDraftModel(FoodProfileInputPayloadDraftModel):
-    """Model-facing lean input schema for `food_profile.create_draft`."""
+class FoodProfileInputDraftModel(DraftContractModel):
+    """Model-facing lean input schema for `food_profile.create_draft` (`food_profile_operation.v1`)."""
 
     draftType: Literal["food_profile"] = Field(
         default="food_profile",
         description="可选：草稿类型，固定为 food_profile（可省略，服务端自动补齐）。",
     )
-    schemaVersion: Literal["food_profile.v1", "food_profile_operation.v1"] = Field(
-        default="food_profile.v1",
-        description="可选：草稿版本（新建 food_profile.v1，更新/收藏 food_profile_operation.v1；可省略由服务端推导）。",
+    schemaVersion: Literal["food_profile_operation.v1"] = Field(
+        default="food_profile_operation.v1",
+        description="可选：草稿版本，固定为 food_profile_operation.v1（可省略，服务端自动补齐）。",
     )
     action: Literal["create", "update", "set_favorite"] = Field(
-        default="create",
         description="操作类型：create 新建食物资料；update 修改资料；set_favorite 收藏或取消收藏。",
     )
     targetId: str | None = Field(
@@ -320,20 +275,19 @@ class FoodProfileInputDraftModel(FoodProfileInputPayloadDraftModel):
         ge=1,
         description="并发版本号（update 必填，set_favorite 建议传 food.read_by_id 的 rowVersion）。",
     )
-    payload: FoodProfileInputPayloadDraftModel | None = Field(
-        default=None,
-        description="操作载荷：create/update 填食物字段（name/type/category 等，create 也可平铺顶层）；set_favorite 只填 {favorite: true/false}。",
+    payload: FoodProfileInputPayloadDraftModel = Field(
+        description="操作载荷：create/update 填食物字段（name/type/category 必填）；set_favorite 只填 {favorite: true/false}。",
     )
 
 
-class FoodProfileDraftModel(FoodProfileFieldsDraftModel):
+class FoodProfileDraftModel(DraftContractModel):
     draftType: Literal["food_profile"]
-    schemaVersion: Literal["food_profile.v1", "food_profile_operation.v1"]
-    action: Literal["create", "update", "set_favorite"] = "create"
+    schemaVersion: Literal["food_profile_operation.v1"]
+    action: Literal["create", "update", "set_favorite"]
     targetId: str | None = None
     expectedRowVersion: int | None = Field(default=None, ge=1)
     before: dict[str, Any] | None = None
     payload: FoodProfileFieldsDraftModel = Field(
         default_factory=FoodProfileFieldsDraftModel,
-        description="create/update 同顶层食物字段（name/type/category 必填）；set_favorite 只填 favorite(boolean)。",
+        description="create/update 填食物字段（name/type/category 必填）；set_favorite 只填 favorite(boolean)。",
     )

@@ -105,11 +105,11 @@ export function normalizeFoodProfileDraftForSubmit(draft: Record<string, unknown
   if (action === 'set_favorite') {
     return draft;
   }
-  if (action && typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload)) {
-    return {
-      ...draft,
-      payload: normalizeFoodProfilePayload(draft.payload as Record<string, unknown>),
-    };
-  }
-  return normalizeFoodProfilePayload(draft);
+  const payload = typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload)
+    ? (draft.payload as Record<string, unknown>)
+    : {};
+  return {
+    ...draft,
+    payload: normalizeFoodProfilePayload(payload),
+  };
 }

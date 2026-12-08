@@ -64,13 +64,23 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 normalize_food_profile_draft_for_tools(
                     db,
                     family_id=self.family.id,
-                    payload={"name": "伪造家常菜", "type": "selfMade", "category": "家常菜"},
+                    payload={
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "create",
+                        "payload": {"name": "伪造家常菜", "type": "selfMade", "category": "家常菜"},
+                    },
                 )
             with self.assertRaisesRegex(ValueError, "普通食物不能关联菜谱"):
                 normalize_food_profile_draft_for_tools(
                     db,
                     family_id=self.family.id,
-                    payload={"name": "挂菜谱速食", "type": "instant", "category": "速食", "recipe_id": "recipe-fake"},
+                    payload={
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "create",
+                        "payload": {"name": "挂菜谱速食", "type": "instant", "category": "速食", "recipe_id": "recipe-fake"},
+                    },
                 )
 
             with self.assertRaises(FoodWriteValidationError) as self_made_err:
@@ -78,7 +88,12 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     db,
                     family_id=self.family.id,
                     user_id=self.user.id,
-                    payload={"name": "伪造家常菜", "type": "selfMade", "category": "家常菜"},
+                    payload={
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "create",
+                        "payload": {"name": "伪造家常菜", "type": "selfMade", "category": "家常菜"},
+                    },
                 )
             self.assertEqual(str(self_made_err.exception), SYNCED_SELF_MADE_MESSAGE)
 
@@ -87,7 +102,12 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     db,
                     family_id=self.family.id,
                     user_id=self.user.id,
-                    payload={"name": "挂菜谱速食", "type": "instant", "category": "速食", "recipe_id": "recipe-fake"},
+                    payload={
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "create",
+                        "payload": {"name": "挂菜谱速食", "type": "instant", "category": "速食", "recipe_id": "recipe-fake"},
+                    },
                 )
             self.assertEqual(str(recipe_err.exception), "普通食物不能关联菜谱")
 
@@ -150,18 +170,25 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     db,
                     family_id=self.family.id,
                     payload={
-                        "name": target_food.name,
-                        "type": "selfMade",
-                        "category": target_food.category,
-                        "recipe_id": target_food.recipe_id,
-                        "flavor_tags": ["  清淡 ", "清淡", ""],
-                        "scene_tags": [" 带饭 "],
-                        "scene": "工作日、周末",
-                        "suitable_meal_types": ["lunch", "dinner"],
-                        "notes": "少油少盐",
-                        "routine_note": "常做",
-                        "favorite": True,
-                        "media_ids": [],
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
+                        "action": "update",
+                        "targetId": target_food.id,
+                        "expectedRowVersion": target_food.row_version,
+                        "payload": {
+                            "name": target_food.name,
+                            "type": "selfMade",
+                            "category": target_food.category,
+                            "recipe_id": target_food.recipe_id,
+                            "flavor_tags": ["  清淡 ", "清淡", ""],
+                            "scene_tags": [" 带饭 "],
+                            "scene": "工作日、周末",
+                            "suitable_meal_types": ["lunch", "dinner"],
+                            "notes": "少油少盐",
+                            "routine_note": "常做",
+                            "favorite": True,
+                            "media_ids": [],
+                        },
                     },
                     existing_food=target_food,
                 )
@@ -169,12 +196,7 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     db,
                     family_id=self.family.id,
                     user_id=self.user.id,
-                    payload={
-                        "action": "update",
-                        "targetId": target_food.id,
-                        "expectedRowVersion": target_food.row_version,
-                        "payload": normalized,
-                    },
+                    payload=normalized,
                 )
                 db.commit()
 
@@ -194,6 +216,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload={
+                            "draftType": "food_profile",
+                            "schemaVersion": "food_profile_operation.v1",
                             "action": "update",
                             "targetId": target_food.id,
                             "expectedRowVersion": target_food.row_version,
@@ -211,6 +235,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                         family_id=self.family.id,
                         user_id=self.user.id,
                         payload={
+                            "draftType": "food_profile",
+                            "schemaVersion": "food_profile_operation.v1",
                             "action": "update",
                             "targetId": target_food.id,
                             "expectedRowVersion": target_food.row_version,
@@ -264,6 +290,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={
+                        "draftType": "food_profile",
+                        "schemaVersion": "food_profile_operation.v1",
                         "action": "update",
                         "targetId": food.id,
                         "expectedRowVersion": food.row_version,
@@ -276,6 +304,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
                     "action": "update",
                     "targetId": food.id,
                     "expectedRowVersion": food.row_version,
@@ -348,6 +378,8 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
                     "action": "set_favorite",
                     "targetId": food.id,
                     "expectedRowVersion": food.row_version,
@@ -619,18 +651,23 @@ class M101FoodWriteKernelTestCase(RecipeApiTestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={
-                    "title": "AI 生图番茄汤",
-                    "servings": 2,
-                    "prep_minutes": 20,
-                    "difficulty": "easy",
-                    "ingredient_items": [
-                        {"ingredient_id": self.tomato.id, "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": ""}
-                    ],
-                    "steps": [{"text": "熬煮番茄汤"}],
-                    "tips": "",
-                    "scene_tags": ["快手"],
-                    "media_ids": [],
-                    "pending_image_job_id": ai_create_job.id,
+                    "draftType": "recipe",
+                    "schemaVersion": "recipe_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "title": "AI 生图番茄汤",
+                        "servings": 2,
+                        "prep_minutes": 20,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {"ingredient_id": self.tomato.id, "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": ""}
+                        ],
+                        "steps": [{"text": "熬煮番茄汤"}],
+                        "tips": "",
+                        "scene_tags": ["快手"],
+                        "media_ids": [],
+                        "pending_image_job_id": ai_create_job.id,
+                    },
                 },
             )
             db.commit()
