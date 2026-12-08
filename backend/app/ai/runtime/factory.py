@@ -26,10 +26,8 @@ class FamilyChatProviderSelection:
 
     config_revision_id: str | None
     primary: BaseChatProvider
-    fallback: BaseChatProvider | None = None
     fast: BaseChatProvider | None = None
     primary_binding: ResolvedCapabilityBinding | None = None
-    fallback_binding: ResolvedCapabilityBinding | None = None
     fast_binding: ResolvedCapabilityBinding | None = None
 
     def provider_for_tier(self, tier: LLMTier = "primary") -> BaseChatProvider:
@@ -96,64 +94,6 @@ class FixedChatProviderFactory:
         return self.provider
 
 
-@dataclass(frozen=True, slots=True)
-class RevisionBoundFamilyChatProviderFactory:
-    """Expose one immutable configuration revision as a normal chat factory.
-
-    Realtime cooking sessions can outlive a later Owner publication.  The
-    workspace runner normally resolves an active family configuration when it
-    starts a run, so this narrow wrapper redirects every resolution request to
-    the session's captured revision instead.
-    """
-
-    delegate: "FamilyChatProviderFactory"
-    config_revision_id: str
-
-    def for_active_family(
-        self,
-        db: Session,
-        *,
-        family_id: str,
-    ) -> FamilyChatProviderSelection:
-        return self.delegate.for_run_revision(
-            db,
-            family_id=family_id,
-            config_revision_id=self.config_revision_id,
-        )
-
-    def for_run_revision(
-        self,
-        db: Session,
-        *,
-        family_id: str,
-        config_revision_id: str,
-    ) -> FamilyChatProviderSelection:
-        if config_revision_id != self.config_revision_id:
-            raise ValueError("family_chat_revision_bound_factory_mismatch")
-        return self.delegate.for_run_revision(
-            db,
-            family_id=family_id,
-            config_revision_id=self.config_revision_id,
-        )
-
-    def for_revision_variant(
-        self,
-        db: Session,
-        *,
-        family_id: str,
-        config_revision_id: str,
-        variant_key: str,
-    ) -> BaseChatProvider:
-        if config_revision_id != self.config_revision_id:
-            raise ValueError("family_chat_revision_bound_factory_mismatch")
-        return self.delegate.for_revision_variant(
-            db,
-            family_id=family_id,
-            config_revision_id=self.config_revision_id,
-            variant_key=variant_key,
-        )
-
-
 class FamilyChatProviderFactory:
     """Build short-lived LLM providers from family-owned configuration only."""
 
@@ -176,17 +116,11 @@ class FamilyChatProviderFactory:
     def for_active_family(self, db: Session, *, family_id: str) -> FamilyChatProviderSelection:
         resolver = self.resolver(db)
         primary = resolver.resolve_active(family_id, "llm", "primary")
-        fallback = resolver.optional_revision_variant(
-            family_id,
-            primary.config_revision_id,
-            "llm",
-            "fallback",
-        )
         fast = resolver.optional_llm_fast(
             family_id,
             primary.config_revision_id,
         )
-        return self._build(resolver, primary=primary, fallback=fallback, fast=fast)
+        return self._build(resolver, primary=primary, fast=fast)
 
     def for_run_revision(
         self,
@@ -202,17 +136,11 @@ class FamilyChatProviderFactory:
             "llm",
             "primary",
         )
-        fallback = resolver.optional_revision_variant(
-            family_id,
-            config_revision_id,
-            "llm",
-            "fallback",
-        )
         fast = resolver.optional_llm_fast(
             family_id,
             config_revision_id,
         )
-        return self._build(resolver, primary=primary, fallback=fallback, fast=fast)
+        return self._build(resolver, primary=primary, fast=fast)
 
     def for_revision_variant(
         self,
@@ -236,30 +164,17 @@ class FamilyChatProviderFactory:
         resolver: FamilyModelConfigurationResolver,
         *,
         primary: ResolvedCapabilityBinding,
-        fallback: ResolvedCapabilityBinding | None,
         fast: ResolvedCapabilityBinding | None = None,
     ) -> FamilyChatProviderSelection:
         primary_provider = self._provider_for_binding(resolver, primary)
-        fallback_provider = (
-            self._provider_for_binding(resolver, fallback) if fallback is not None else None
-        )
         fast_provider = (
             self._provider_for_binding(resolver, fast) if fast is not None else None
         )
-        if fallback_provider is not None:
-            if type(primary_provider) is not type(fallback_provider):
-                # The configuration schema currently has one LLM request
-                # protocol per revision. Failing closed is safer than sending
-                # a Responses payload to a Chat-Completions endpoint.
-                raise ValueError("family_model_llm_fallback_protocol_mismatch")
-            setattr(primary_provider, "fallback_provider", fallback_provider)
         return FamilyChatProviderSelection(
             config_revision_id=primary.config_revision_id,
             primary=primary_provider,
-            fallback=fallback_provider,
             fast=fast_provider,
             primary_binding=primary,
-            fallback_binding=fallback,
             fast_binding=fast,
         )
 

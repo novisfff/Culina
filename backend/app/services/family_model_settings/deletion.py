@@ -44,14 +44,12 @@ _CAPABILITY_LABELS = {
     "image_generation": "图像生成",
     "stt": "语音识别",
     "tts": "语音合成",
-    "realtime_audio": "实时语音",
     "embedding": "向量搜索",
     "rerank": "搜索排序",
 }
 _VARIANT_LABELS = {
     "primary": "主要模型",
     "fast": "快速模型",
-    "fallback": "备用模型",
     "text": "文字生成",
     "reference": "参考图生成",
     "search": "搜索模型",

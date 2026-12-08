@@ -13,7 +13,6 @@ export const FAMILY_MODEL_CAPABILITY_OPTIONS: Record<FamilyModelCapability, {
   image_generation: { label: '图片生成', description: '用于菜谱、食物和家庭图片。' },
   stt: { label: '语音识别', description: '把做菜时的语音转成文字。' },
   tts: { label: '语音播报', description: '朗读步骤和助手回复。' },
-  realtime_audio: { label: '实时语音', description: '支持连续的语音交互。' },
   embedding: { label: '智能搜索', description: '让搜索理解家庭里的食材、菜谱等内容。' },
   rerank: { label: '搜索排序', description: '调整家庭搜索结果的先后顺序。' },
 };
@@ -24,13 +23,8 @@ export const FAMILY_MODEL_ADAPTER_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   { value: 'openai_compatible_http', label: 'OpenAI 兼容 HTTP', description: '支持对话、图片、语音和搜索功能。' },
-  { value: 'dashscope', label: 'DashScope（通义千问）', description: '统一支持对话、图片、语音和实时交互。只需配置一个 API 密钥。' },
-  { value: 'openai_realtime', label: 'OpenAI Realtime', description: '仅用于实时语音。' },
+  { value: 'dashscope', label: 'DashScope（通义千问）', description: '统一支持对话、图片和语音功能。只需配置一个 API 密钥。' },
 ];
-
-export function isFamilyModelRealtimeAdapter(adapterKind: FamilyModelAdapterKind): boolean {
-  return adapterKind === 'openai_realtime';
-}
 
 export const FAMILY_MODEL_METER_LABELS: Partial<Record<ModelUsageMeter, string>> = {
   uncached_input_tokens: '未缓存输入 Token',
@@ -46,7 +40,6 @@ export const FAMILY_MODEL_METER_LABELS: Partial<Record<ModelUsageMeter, string>>
 export const FAMILY_MODEL_VARIANT_LABELS: Record<string, string> = {
   primary: '主用',
   fast: '快速',
-  fallback: '备用',
   text: '文字生成',
   reference: '参考图',
   search: '搜索',
@@ -63,10 +56,7 @@ export function familyModelCapabilityLabel(capability: FamilyModelCapability): s
 
 export function profileSupportsCapability(
   profile: Pick<FamilyModelProviderProfile, 'adapter_kind' | 'status' | 'archived'>,
-  capability: FamilyModelCapability,
+  _capability: FamilyModelCapability,
 ): boolean {
-  if (profile.archived || profile.status !== 'active') return false;
-  const isRealtime = isFamilyModelRealtimeAdapter(profile.adapter_kind);
-  if (profile.adapter_kind === 'dashscope') return true;
-  return capability === 'realtime_audio' ? isRealtime : !isRealtime;
+  return !profile.archived && profile.status === 'active';
 }

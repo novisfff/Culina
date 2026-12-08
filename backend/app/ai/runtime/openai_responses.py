@@ -61,12 +61,7 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         prompt_cache_enabled: bool | None = None,
         max_output_tokens: int | None = None,
         usage_session_factory: Callable[[], Session] | None = None,
-        fallback_model: str = "",
-        fallback_max_output_tokens: int = 0,
-        fallback_provider: OpenAIResponsesChatProvider | None = None,
     ) -> None:
-        if isinstance(fallback_max_output_tokens, bool) or fallback_max_output_tokens < 0:
-            raise ValueError("max_output_tokens must be positive")
         self.single_turn: SingleTurnModelProvider = OpenAIResponsesSingleTurnProvider(
             binding=binding,
             transport=transport,
@@ -85,9 +80,6 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         self.prompt_cache_enabled = self.single_turn.prompt_cache_enabled
         self.max_output_tokens = self.single_turn.max_output_tokens
         self.usage_session_factory = usage_session_factory
-        self.fallback_model = fallback_model.strip()
-        self.fallback_max_output_tokens = fallback_max_output_tokens
-        self.fallback_provider = fallback_provider
         self._deferred_transport = self.single_turn._deferred_transport
 
     def stream_turn(self, request: SingleTurnRequest) -> Iterator[ModelStreamEvent]:

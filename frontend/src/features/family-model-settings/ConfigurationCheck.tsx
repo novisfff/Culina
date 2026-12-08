@@ -93,12 +93,6 @@ function describeValidationIssue(
     case 'family_model_embedding_dimensions_required':
       detail = '请为智能搜索填写有效的向量维度。';
       break;
-    case 'family_model_llm_fallback_requires_primary':
-      detail = '启用备用对话模型前，请先配置并启用主用对话模型。';
-      break;
-    case 'family_model_llm_fallback_protocol_mismatch':
-      detail = '备用对话模型的服务类型与请求协议需与主用模型保持一致。';
-      break;
     case 'family_model_price_incomplete':
       detail = '价格信息不完整或格式有误，请检查单价、币种与汇率。';
       break;

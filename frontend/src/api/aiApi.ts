@@ -272,30 +272,6 @@ type AiChatPayload = {
   thinking_tier?: AiThinkingTier;
   persist_history?: boolean;
 };
-export type AssistantAudioStartEvent = {
-  content_type: string;
-  format: 'pcm16' | string;
-  sample_rate: number;
-  channels: number;
-  provider?: string;
-  model?: string;
-};
-export type AssistantAudioDeltaEvent = {
-  audio: string;
-  sequence: number;
-};
-export type AssistantAudioDoneEvent = {
-  sequence: number;
-};
-export type AssistantAudioErrorEvent = {
-  message: string;
-  code?: string | null;
-};
-export type AssistantAudioTraceEvent = {
-  stage: string;
-  elapsed_ms?: number;
-  [key: string]: unknown;
-};
 export type AiChatStreamHandlers = {
   signal?: AbortSignal;
   onTimelineEvent?: (event: AiTimelineEvent) => void;
@@ -308,11 +284,6 @@ export type AiEphemeralStreamHandlers = AiChatStreamHandlers & {
   onProgress?: (event: AiRunEvent | { type: string; internal_code: string; user_message: string; status: AiRunEvent['status'] }) => void;
   onMessageDelta?: (event: { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string }) => void;
   onMessagePart?: (event: { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart }) => void;
-  onAssistantAudioStart?: (event: AssistantAudioStartEvent) => void;
-  onAssistantAudioDelta?: (event: AssistantAudioDeltaEvent) => void;
-  onAssistantAudioDone?: (event: AssistantAudioDoneEvent) => void;
-  onAssistantAudioError?: (event: AssistantAudioErrorEvent) => void;
-  onAssistantAudioTrace?: (event: AssistantAudioTraceEvent) => void;
 };
 type AiApprovalDecisionPayload = {
   decision: 'approved' | 'rejected';
@@ -563,16 +534,6 @@ async function streamAiResponse(
         handlers.onMessagePart?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part: AiMessagePart });
       } else if (frame.event === 'message_delta') {
         handlers.onMessageDelta?.(data as { message_id?: string; conversation_id?: string; run_id?: string; part_id?: string; delta: string });
-      } else if (frame.event === 'assistant_audio_start') {
-        handlers.onAssistantAudioStart?.(data as AssistantAudioStartEvent);
-      } else if (frame.event === 'assistant_audio_delta') {
-        handlers.onAssistantAudioDelta?.(data as AssistantAudioDeltaEvent);
-      } else if (frame.event === 'assistant_audio_done') {
-        handlers.onAssistantAudioDone?.(data as AssistantAudioDoneEvent);
-      } else if (frame.event === 'assistant_audio_error') {
-        handlers.onAssistantAudioError?.(data as AssistantAudioErrorEvent);
-      } else if (frame.event === 'assistant_audio_trace') {
-        handlers.onAssistantAudioTrace?.(data as AssistantAudioTraceEvent);
       }
     }
   }, '流式请求失败');
@@ -672,10 +633,6 @@ async function streamCookingAssistantChatAi(payload: AiChatPayload, handlers: Ai
   return streamAiResponse(`${API_BASE_URL}/api/ai/chat/stream`, payload, handlers, { allowEphemeralEvents: true });
 }
 
-async function streamCookingAssistantVoiceAi(payload: AiChatPayload, handlers: AiEphemeralStreamHandlers = {}): Promise<AiChatResponse> {
-  return streamAiResponse(`${API_BASE_URL}/api/ai/audio/cooking/assistant/stream`, payload, handlers, { allowEphemeralEvents: true });
-}
-
 export const aiApi = {
   getAiStatus: () => aiRequest<AiStatus>('/api/ai/status'),
   revertAiOperation: (operationId: string, payload: { client_request_id: string }) =>
@@ -725,7 +682,6 @@ export const aiApi = {
     }),
   streamChatAi,
   streamCookingAssistantChatAi,
-  streamCookingAssistantVoiceAi,
   cancelAiRun: (runId: string, options?: { signal?: AbortSignal }) =>
     aiRequest<AiRunCancellationResponse>(`/api/ai/runs/${runId}/cancel`, {
       method: 'POST',

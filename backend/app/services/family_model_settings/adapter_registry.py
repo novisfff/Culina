@@ -75,9 +75,6 @@ _HTTP_BILLING_SCHEMES: Mapping[FamilyModelCapability, tuple[str, ...]] = Mapping
         "rerank": ("rerank-token-v1",),
     }
 )
-_REALTIME_BILLING_SCHEMES: Mapping[FamilyModelCapability, tuple[str, ...]] = MappingProxyType(
-    {"realtime_audio": ("realtime-asr-seconds-tts-characters-v1",)}
-)
 DASHSCOPE_API_BASE_URL = "https://dashscope.aliyuncs.com/api/v1"
 DASHSCOPE_WEBSOCKET_BASE_URL = "wss://dashscope.aliyuncs.com/api-ws/v1"
 
@@ -94,23 +91,11 @@ _ADAPTERS: Mapping[FamilyModelAdapterKind, AdapterDefinition] = MappingProxyType
         ),
         "dashscope": _definition(
             kind="dashscope",
-            capabilities=frozenset(
-                {
-                    "llm",
-                    "image_generation",
-                    "stt",
-                    "tts",
-                    "realtime_audio",
-                    "embedding",
-                    "rerank",
-                }
-            ),
+            capabilities=_HTTP_CAPABILITIES,
             auth_modes=frozenset({"api_key"}),
+            # wss stays allowed for CosyVoice TTS WebSocket synthesis.
             http_protocols=frozenset({"https", "wss"}),
-            billing_schemes={
-                **_HTTP_BILLING_SCHEMES,
-                "realtime_audio": _REALTIME_BILLING_SCHEMES["realtime_audio"],
-            },
+            billing_schemes=_HTTP_BILLING_SCHEMES,
             # Native read-only catalog; no model inference is started.
             free_probe_path="/models",
             media_host_policy="dashscope_declared_hosts",
@@ -122,15 +107,6 @@ _ADAPTERS: Mapping[FamilyModelAdapterKind, AdapterDefinition] = MappingProxyType
                 "dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com",
                 "dashscope-0484.oss-accelerate.aliyuncs.com",
             }),
-        ),
-        "openai_realtime": _definition(
-            kind="openai_realtime",
-            capabilities=frozenset({"realtime_audio"}),
-            auth_modes=frozenset({"api_key"}),
-            http_protocols=frozenset({"wss"}),
-            billing_schemes=_REALTIME_BILLING_SCHEMES,
-            free_probe_path=None,
-            media_host_policy="inline_only",
         ),
     }
 )

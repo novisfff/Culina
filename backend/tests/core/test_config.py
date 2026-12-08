@@ -42,9 +42,7 @@ def test_family_model_platform_limits_have_safe_defaults() -> None:
     assert settings.family_model_audio_upload_max_bytes == 10 * 1024 * 1024
     assert settings.family_model_stt_max_duration_seconds == 60
     assert settings.family_model_tts_max_characters == 4096
-    assert settings.family_model_realtime_session_max_seconds == 300
     assert settings.media_access_url_ttl_seconds == 3600
-    assert settings.realtime_websocket_ticket_ttl_seconds == 45
     assert settings.model_usage_mode == "simple"
 
 
@@ -59,8 +57,6 @@ def test_security_ticket_ttls_reject_unsafe_ranges() -> None:
     for field, value in (
         ("media_access_url_ttl_seconds", 29),
         ("media_access_url_ttl_seconds", 7201),
-        ("realtime_websocket_ticket_ttl_seconds", 29),
-        ("realtime_websocket_ticket_ttl_seconds", 61),
     ):
         try:
             Settings(_env_file=None, **{field: value})

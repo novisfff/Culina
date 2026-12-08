@@ -12,31 +12,41 @@ vi.mock('../ai/AiVoiceInputButton', () => ({
   AiVoiceInputButton: () => <button type="button" aria-label="语音输入">mic</button>,
 }));
 
+const speakSpy = vi.fn();
+const stopPlaybackSpy = vi.fn();
+
 vi.mock('../../hooks/useVoicePlayback', () => ({
   useVoicePlayback: () => ({
-    isSupported: false,
-    isPlaying: false,
-    isLoading: false,
-    error: null,
-    beginStream: vi.fn(),
-    appendStreamChunk: vi.fn(),
-    finishStream: vi.fn(),
-    speak: vi.fn(),
-    stop: vi.fn(),
+    isEnabled: true,
+    setIsEnabled: vi.fn(),
+    isSpeaking: false,
+    error: '',
+    errorCode: null,
+    speak: speakSpy,
+    stop: stopPlaybackSpy,
   }),
 }));
 
 const clearMessagesSpy = vi.fn();
+let capturedOnReplyComplete: ((text: string) => void) | undefined;
 
 vi.mock('./useCookingAssistantStream', () => ({
-  useCookingAssistantStream: (args: { initialMessages: unknown[] }) => ({
-    messages: args.initialMessages,
-    isSending: false,
-    cancellationPhase: 'idle',
-    sendMessage: vi.fn(),
-    stopSending: vi.fn(),
-    clearMessages: clearMessagesSpy,
-  }),
+  useCookingAssistantStream: (args: {
+    initialMessages: unknown[];
+    onReplyComplete?: (text: string) => void;
+  }) => {
+    capturedOnReplyComplete = args.onReplyComplete;
+    return {
+      messages: args.initialMessages,
+      isSending: false,
+      progressText: '',
+      cancellationPhase: 'idle',
+      cancellationError: '',
+      sendMessage: vi.fn(),
+      stop: vi.fn(),
+      clearMessages: clearMessagesSpy,
+    };
+  },
 }));
 
 function makeRecipe(): Recipe {
@@ -150,5 +160,10 @@ describe('CookingAssistantPanel', () => {
     expect(within(confirmDialog).getByText('清除小灶对话？')).toBeInTheDocument();
     await userEvent.click(within(confirmDialog).getByRole('button', { name: '清除' }));
     expect(clearMessagesSpy).toHaveBeenCalledTimes(1);
+
+    // Completed assistant replies trigger standard TTS playback via useVoicePlayback.speak
+    speakSpy.mockClear();
+    capturedOnReplyComplete?.('中大火快炒 30 秒即可。');
+    expect(speakSpy).toHaveBeenCalledWith('中大火快炒 30 秒即可。');
   });
 });

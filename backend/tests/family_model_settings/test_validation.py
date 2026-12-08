@@ -401,12 +401,12 @@ def test_validation_rejects_cross_family_profile_references_without_leaking_meta
     assert str(profile["id"]) not in str(tuple(issue.record() for issue in result.errors))
 
 
-def test_validation_rejects_llm_fallback_without_primary(
+def test_validation_rejects_removed_llm_fallback_and_realtime_audio_slots(
     family_model_api: FamilyModelApiContext,
 ) -> None:
-    profile = family_model_api.create_profile(idempotency_key="validation-profile-fallback-1")
-    payload = _llm_payload(str(profile["id"]))
-    payload["bindings"] = [
+    profile = family_model_api.create_profile(idempotency_key="validation-profile-removed-slots-1")
+    fallback_payload = _llm_payload(str(profile["id"]))
+    fallback_payload["bindings"] = [
         {
             "capability": "llm",
             "variant_key": "fallback",
@@ -416,25 +416,34 @@ def test_validation_rejects_llm_fallback_without_primary(
             "max_output_tokens": 1024,
         }
     ]
-    payload["price_rates"] = [
-        {**rate, "variant_key": "fallback"}
-        for rate in payload["price_rates"]
-    ]
-    draft = _save_draft(
-        family_model_api,
-        payload,
-        idempotency_key="validation-draft-fallback-1",
+    fallback_response = family_model_api.client.put(
+        "/api/family/model-settings/draft",
+        json=fallback_payload
+        | {
+            "base_draft_version_number": 0,
+            "idempotency_key": "validation-draft-removed-fallback-1",
+        },
     )
+    assert fallback_response.status_code == 422, fallback_response.text
 
-    result = _validate(
-        family_model_api,
-        base_draft_version_number=int(draft["draft_version_number"]),
+    realtime_response = family_model_api.client.put(
+        "/api/family/model-settings/draft",
+        json={
+            "bindings": [
+                {
+                    "capability": "realtime_audio",
+                    "variant_key": "default",
+                    "enabled": True,
+                    "provider_profile_id": profile["id"],
+                    "requested_model": "gpt-realtime",
+                }
+            ],
+            "price_rates": [],
+            "base_draft_version_number": 0,
+            "idempotency_key": "validation-draft-removed-realtime-1",
+        },
     )
-
-    assert result.valid is False
-    assert "family_model_llm_fallback_requires_primary" in {
-        issue.code for issue in result.errors
-    }
+    assert realtime_response.status_code == 422, realtime_response.text
 
 
 def test_save_applies_valid_capability_when_another_capability_is_invalid(
@@ -475,129 +484,6 @@ def test_save_applies_valid_capability_when_another_capability_is_invalid(
         )
         assert {(item.capability.value, item.variant_key) for item in active_bindings} == {
             ("llm", "primary")
-        }
-
-
-def test_invalid_llm_primary_does_not_activate_fallback_from_same_payload(
-    family_model_api: FamilyModelApiContext,
-) -> None:
-    profile = family_model_api.create_profile(idempotency_key="validation-profile-independent-2")
-    payload = _llm_payload(str(profile["id"]))
-    payload["bindings"] = [
-        {
-            "capability": "llm",
-            "variant_key": "primary",
-            "enabled": True,
-            "provider_profile_id": str(profile["id"]),
-            "requested_model": "",
-            "max_output_tokens": 1024,
-        },
-        {
-            "capability": "llm",
-            "variant_key": "fallback",
-            "enabled": True,
-            "provider_profile_id": str(profile["id"]),
-            "requested_model": "fallback-model",
-            "max_output_tokens": 1024,
-        },
-    ]
-    payload["price_rates"] = [
-        {**rate, "variant_key": variant}
-        for variant in ("primary", "fallback")
-        for rate in _llm_payload(str(profile["id"]))["price_rates"]
-    ]
-
-    saved = _save_draft(
-        family_model_api,
-        payload,
-        idempotency_key="validation-independent-save-2",
-    )
-
-    assert saved["validation_status"] == "invalid"
-    assert "family_model_requested_model_required" in {
-        item["code"] for item in saved["validation_errors"]
-    }
-    assert "family_model_llm_fallback_requires_primary" in {
-        item["code"] for item in saved["validation_errors"]
-    }
-    with family_model_api.session_factory() as db:
-        settings = db.get(FamilyModelSettings, "family-a")
-        assert settings is not None
-        assert settings.active_config_revision_id is None
-
-
-def test_invalid_llm_primary_edit_keeps_existing_primary_and_allows_fallback_edit(
-    family_model_api: FamilyModelApiContext,
-) -> None:
-    profile = family_model_api.create_profile(idempotency_key="validation-profile-independent-3")
-    initial_payload = _llm_payload(str(profile["id"]))
-    initial = _save_draft(
-        family_model_api,
-        initial_payload,
-        idempotency_key="validation-independent-save-3-initial",
-    )
-    with family_model_api.session_factory() as db:
-        settings = db.get(FamilyModelSettings, "family-a")
-        assert settings is not None
-        initial_revision_id = settings.active_config_revision_id
-        assert initial_revision_id is not None
-
-    payload = deepcopy(initial_payload)
-    payload["bindings"] = [
-        {
-            "capability": "llm",
-            "variant_key": "primary",
-            "enabled": True,
-            "provider_profile_id": str(profile["id"]),
-            "requested_model": "",
-            "max_output_tokens": 1024,
-        },
-        {
-            "capability": "llm",
-            "variant_key": "fallback",
-            "enabled": True,
-            "provider_profile_id": str(profile["id"]),
-            "requested_model": "new-fallback-model",
-            "max_output_tokens": 1024,
-        },
-    ]
-    payload["price_rates"] = [
-        {**rate, "variant_key": variant}
-        for variant in ("primary", "fallback")
-        for rate in _llm_payload(str(profile["id"]))["price_rates"]
-    ]
-
-    saved = _save_draft(
-        family_model_api,
-        payload,
-        base_draft_version_number=int(initial["draft_version_number"]),
-        idempotency_key="validation-independent-save-3-edit",
-    )
-
-    assert saved["validation_status"] == "invalid"
-    error_codes = {item["code"] for item in saved["validation_errors"]}
-    assert "family_model_requested_model_required" in error_codes
-    assert "family_model_llm_fallback_requires_primary" not in error_codes
-    with family_model_api.session_factory() as db:
-        settings = db.get(FamilyModelSettings, "family-a")
-        assert settings is not None
-        assert settings.active_config_revision_id != initial_revision_id
-        active_bindings = tuple(
-            db.scalars(
-                select(FamilyModelCapabilityBinding).where(
-                    FamilyModelCapabilityBinding.config_revision_id
-                    == settings.active_config_revision_id
-                )
-            )
-        )
-        active_models = {
-            (item.capability.value, item.variant_key): item.requested_model
-            for item in active_bindings
-            if item.enabled
-        }
-        assert active_models == {
-            ("llm", "primary"): "family-primary-model",
-            ("llm", "fallback"): "new-fallback-model",
         }
 
 
@@ -1396,72 +1282,6 @@ def test_superseded_active_revision_pointer_uses_latest_published_baseline(
         assert old_revision.status == FamilyModelConfigRevisionStatus.SUPERSEDED
 
 
-def test_disabling_llm_primary_cannot_leave_an_enabled_fallback_orphaned(
-    family_model_api: FamilyModelApiContext,
-) -> None:
-    profile = family_model_api.create_profile(idempotency_key="validation-fallback-disable-profile-1")
-    initial_payload = _llm_payload(str(profile["id"]))
-    initial_payload["bindings"].append({
-        "capability": "llm",
-        "variant_key": "fallback",
-        "enabled": True,
-        "provider_profile_id": str(profile["id"]),
-        "requested_model": "family-fallback-model",
-        "max_output_tokens": 1024,
-    })
-    initial_payload["price_rates"].extend(
-        {**rate, "variant_key": "fallback"}
-        for rate in _llm_payload(str(profile["id"]))["price_rates"]
-    )
-    initial = _save_draft(
-        family_model_api,
-        initial_payload,
-        idempotency_key="validation-fallback-disable-save-1",
-    )
-
-    disabled_primary = {
-        "bindings": [{
-            "capability": "llm",
-            "variant_key": "primary",
-            "enabled": False,
-            "max_output_tokens": 1024,
-        }],
-        "base_draft_version_number": initial["draft_version_number"],
-        "idempotency_key": "validation-fallback-disable-save-2",
-    }
-    response = family_model_api.client.put(
-        "/api/family/model-settings/draft",
-        json=disabled_primary,
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["validation_status"] == "invalid"
-    assert "family_model_llm_fallback_requires_primary" in {
-        item["code"] for item in body["validation_errors"]
-    }
-
-    with family_model_api.session_factory() as db:
-        settings = db.get(FamilyModelSettings, "family-a")
-        assert settings is not None and settings.active_config_revision_id is not None
-        active = tuple(
-            db.scalars(
-                select(FamilyModelCapabilityBinding).where(
-                    FamilyModelCapabilityBinding.config_revision_id
-                    == settings.active_config_revision_id
-                )
-            )
-        )
-        enabled = {
-            (binding.capability.value, binding.variant_key)
-            for binding in active
-            if binding.enabled
-        }
-        assert enabled == {
-            ("llm", "primary"),
-            ("llm", "fallback"),
-        }
-
-
 def test_malformed_legacy_binding_and_rate_rows_are_ignored_for_unrelated_save(
     family_model_api: FamilyModelApiContext,
 ) -> None:
@@ -1670,23 +1490,6 @@ def test_malformed_enabled_legacy_binding_is_inert_during_sibling_save(
             if binding.capability.value == "llm" and binding.variant_key == "primary"
         )
         assert primary.enabled is False
-
-
-@pytest.mark.parametrize('mixed_adapter', [True, False])
-def test_incompatible_fallback_keeps_active_primary(family_model_api, mixed_adapter):
-    primary = family_model_api.create_profile(idempotency_key='protocol-primary-profile')
-    fallback = family_model_api.create_profile(display_name='备用服务', adapter_kind='dashscope', idempotency_key='protocol-fallback-profile') if mixed_adapter else primary
-    initial_payload = _llm_payload(str(primary['id']))
-    initial = _save_draft(family_model_api, initial_payload, idempotency_key='protocol-initial-draft')
-    previous = family_model_api.client.get('/api/family/model-settings').json()['active_config_revision_id']
-    payload = deepcopy(initial_payload)
-    payload['bindings'].append({**payload['bindings'][0], 'variant_key': 'fallback',
-                                'provider_profile_id': fallback['id'],
-                                'runtime_protocol': 'chat_completions' if mixed_adapter else 'responses'})
-    payload['price_rates'] += [{**rate, 'variant_key': 'fallback'} for rate in initial_payload['price_rates']]
-    saved = _save_draft(family_model_api, payload, base_draft_version_number=initial['draft_version_number'], idempotency_key='protocol-invalid-draft')
-    assert 'family_model_llm_fallback_protocol_mismatch' in {issue['code'] for issue in saved['validation_errors']}
-    assert family_model_api.client.get('/api/family/model-settings').json()['active_config_revision_id'] == previous
 
 
 def test_responses_protocol_survives_save_and_draft_reload(family_model_api):

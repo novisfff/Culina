@@ -122,12 +122,22 @@ def test_provider_model_catalog_enforces_owner_and_family_boundaries(
 
 def test_connection_check_without_declared_free_probe_never_sends_a_request(
     family_model_api: FamilyModelApiContext,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from dataclasses import replace
+    from app.services.family_model_settings import adapter_registry, connection_tests
+
     profile = family_model_api.create_profile(
-        display_name="Realtime",
-        adapter_kind="openai_realtime",
-        api_base_url="wss://provider.example/v1/realtime",
+        display_name="No Free Probe",
+        adapter_kind="openai_compatible_http",
+        api_base_url="https://provider.example/v1",
         idempotency_key="profile-no-probe-1",
+    )
+    original_adapter_definition = adapter_registry.adapter_definition
+    monkeypatch.setattr(
+        connection_tests,
+        "adapter_definition",
+        lambda kind: replace(original_adapter_definition(kind), free_probe_path=None),
     )
 
     result = family_model_api.client.post(

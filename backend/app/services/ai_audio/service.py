@@ -1,42 +1,28 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import timedelta
 from decimal import Decimal
 from threading import RLock
-from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.utils import utcnow
 from app.db.session import SessionLocal
 from app.services.ai_audio.config import (
     ResolvedAudioProviderConfig,
     resolved_audio_provider_config,
 )
-from app.services.ai_audio.dashscope_audio import (
-    DashScopeAudioProvider,
-    RealtimeAudioProvider,
-)
+from app.services.ai_audio.dashscope_audio import DashScopeAudioProvider
 from app.services.ai_audio.openai_audio import OpenAIAudioProvider
 from app.services.ai_audio.providers import (
     AudioProviderDependencies,
     audio_capability_error,
 )
-from app.services.ai_audio.realtime import (
-    RealtimeProviderScope,
-    RealtimeVoiceSessionState,
-    realtime_voice_session_store,
-)
 from app.services.ai_audio.schemas import (
-    CookingRealtimeSession,
-    CookingRealtimeSessionRequest,
     SpeechRequest,
     SpeechResult,
     TranscriptionRequest,
@@ -44,7 +30,6 @@ from app.services.ai_audio.schemas import (
 )
 from app.services.ai_audio.speech import sanitize_speech_text
 from app.services.ai_audio.transcription import AudioDurationError, measure_audio_duration_seconds
-from app.services.access_tickets import create_realtime_websocket_ticket
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.resolver import (
     FamilyModelConfigurationResolver,
@@ -110,14 +95,6 @@ class AudioDependencies:
             session_factory=SessionLocal,
             settings_factory=get_settings,
         )
-
-
-@dataclass(frozen=True, slots=True)
-class CookingVoiceRuntime:
-    """An ephemeral or persisted realtime session plus its bound provider."""
-
-    session: RealtimeVoiceSessionState
-    provider: RealtimeAudioProvider
 
 
 def _duration_error_response(exc: AudioDurationError) -> HTTPException:
@@ -230,106 +207,6 @@ class AIAudioService:
         self.cache.put(cache_key, result)
         return result
 
-    def create_cooking_session(
-        self,
-        request: CookingRealtimeSessionRequest,
-    ) -> CookingRealtimeSession:
-        runtime = self._new_realtime_runtime(request, register=True)
-        connection_ticket = create_realtime_websocket_ticket(
-            session_id=runtime.session.session_id,
-            family_id=runtime.session.family_id,
-            user_id=runtime.session.user_id,
-            auth_session_id=request.auth_session_id,
-        )
-        runtime.session.connection_ticket_id = connection_ticket.ticket_id
-        return CookingRealtimeSession(
-            mode="agent_backed_websocket",
-            session_id=runtime.session.session_id,
-            websocket_url=(
-                f"/api/ai/realtime/cooking/sessions/{runtime.session.session_id}/ws"
-            ),
-            websocket_ticket=connection_ticket.token,
-            websocket_ticket_expires_at=connection_ticket.expires_at,
-            expires_at=runtime.session.expires_at,
-        )
-
-    def prepare_cooking_voice_stream(
-        self,
-        request: CookingRealtimeSessionRequest,
-    ) -> CookingVoiceRuntime:
-        """Create an ephemeral, still-metered realtime scope for SSE voice."""
-
-        return self._new_realtime_runtime(request, register=False)
-
-    def realtime_runtime_for_session(
-        self,
-        session: RealtimeVoiceSessionState,
-    ) -> RealtimeAudioProvider:
-        """Re-resolve exactly the session revision and verify binding identity."""
-
-        if session.family_id != self.family_id or session.user_id != self.user_id:
-            raise FamilyModelSettingsError("family_model_capability_disabled")
-        binding = self._resolver().resolve_revision(
-            self.family_id,
-            session.config_revision_id,
-            "realtime_audio",
-            "default",
-        )
-        if not _session_binding_matches(session, binding):
-            raise FamilyModelSettingsError("family_model_realtime_binding_changed")
-        return self._realtime_provider(binding)
-
-    def _new_realtime_runtime(
-        self,
-        request: CookingRealtimeSessionRequest,
-        *,
-        register: bool,
-    ) -> CookingVoiceRuntime:
-        self._require_request_scope(request.family_id, request.user_id)
-        if request.subject.get("source") != "recipe_cook_page":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid cooking voice subject",
-            )
-        try:
-            binding = self._binding("realtime_audio")
-            provider = self._realtime_provider(binding)
-        except FamilyModelSettingsError as exc:
-            raise audio_capability_error(exc) from exc
-        except (ModelUsageError, ModelUsageContractError) as exc:
-            raise _usage_error_response(exc) from exc
-        created_at = utcnow()
-        expires_at = created_at + timedelta(
-            seconds=int(
-                self._setting("family_model_realtime_session_max_seconds", 300)
-            )
-        )
-        state = RealtimeVoiceSessionState(
-            session_id=f"voice_session-{uuid4().hex}",
-            family_id=self.family_id,
-            user_id=self.user_id,
-            config_revision_id=binding.config_revision_id,
-            provider_profile_id=binding.provider_profile_id,
-            provider_profile_version_id=binding.provider_profile_version_id,
-            requested_model=binding.requested_model,
-            binding_identity_checksum=_binding_identity_checksum(binding),
-            adapter_kind=binding.adapter_kind,
-            recipe_id=request.recipe_id,
-            cook_session_id=request.cook_session_id,
-            session_revision=request.session_revision,
-            subject=request.subject,
-            created_at=created_at,
-            expires_at=expires_at,
-        )
-        state.realtime_usage_scope = RealtimeProviderScope(
-            session=state,
-            binding=binding,
-            session_factory=self.dependencies.session_factory,
-        )
-        if register:
-            realtime_voice_session_store.put(state)
-        return CookingVoiceRuntime(session=state, provider=provider)
-
     def _binding(
         self,
         capability: str,
@@ -378,16 +255,6 @@ class AIAudioService:
             )
         raise FamilyModelSettingsError("family_model_provider_protocol_unsupported")
 
-    def _realtime_provider(
-        self,
-        binding: ResolvedCapabilityBinding,
-    ) -> RealtimeAudioProvider:
-        resolver = self._resolver()
-        return RealtimeAudioProvider(
-            resolved_audio_provider_config(binding),
-            dependencies=self._provider_dependencies(resolver),
-        )
-
     def _require_request_scope(self, family_id: str, user_id: str) -> None:
         if family_id != self.family_id or user_id != self.user_id:
             raise HTTPException(
@@ -427,38 +294,3 @@ def _speech_cache_key(
         )
     ).encode("utf-8")
     return hashlib.sha256(material).hexdigest()
-
-
-def _binding_identity_checksum(binding: ResolvedCapabilityBinding) -> str:
-    """Checksum enough immutable metadata to reject revision/profile drift."""
-
-    payload = {
-        "adapter_kind": binding.adapter_kind,
-        "billing_model": binding.billing_model,
-        "billing_scheme_key": binding.billing_scheme_key,
-        "capability": binding.capability,
-        "config_revision_id": binding.config_revision_id,
-        "options": dict(binding.options),
-        "provider_profile_id": binding.provider_profile_id,
-        "provider_profile_version_id": binding.provider_profile_version_id,
-        "requested_model": binding.requested_model,
-        "variant_key": binding.variant_key,
-    }
-    encoded = json.dumps(
-        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
-
-
-def _session_binding_matches(
-    session: RealtimeVoiceSessionState,
-    binding: ResolvedCapabilityBinding,
-) -> bool:
-    return (
-        binding.config_revision_id == session.config_revision_id
-        and binding.provider_profile_id == session.provider_profile_id
-        and binding.provider_profile_version_id == session.provider_profile_version_id
-        and binding.requested_model == session.requested_model
-        and binding.adapter_kind == session.adapter_kind
-        and _binding_identity_checksum(binding) == session.binding_identity_checksum
-    )

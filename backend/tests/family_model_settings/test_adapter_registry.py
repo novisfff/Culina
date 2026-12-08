@@ -20,9 +20,11 @@ def test_adapter_registry_is_closed_and_explicit() -> None:
     assert "realtime_audio" not in openai_http.capabilities
     dashscope = adapter_definition("dashscope")
     assert dashscope.capabilities == frozenset(
-        {"llm", "image_generation", "stt", "tts", "realtime_audio", "embedding", "rerank"}
+        {"llm", "image_generation", "stt", "tts", "embedding", "rerank"}
     )
     assert dashscope.auth_modes == frozenset({"api_key"})
+    with pytest.raises(FamilyModelProviderProtocolUnsupported):
+        adapter_definition("openai_realtime")
     with pytest.raises(FamilyModelProviderProtocolUnsupported):
         adapter_definition("dashscope_http")
     with pytest.raises(FamilyModelProviderProtocolUnsupported):

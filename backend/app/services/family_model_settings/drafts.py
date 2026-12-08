@@ -68,7 +68,6 @@ from app.services.family_model_settings.validation import (
     config_checksum,
     price_checksum,
     required_meters_for_capability,
-    _validate_fallback_graph,
     validate_family_model_capability_rates,
     validate_family_model_capability,
 )
@@ -100,17 +99,15 @@ _ACTIVE_BINDING_OPTION_FIELDS: Mapping[ModelUsageCapability, frozenset[str]] = {
     ModelUsageCapability.IMAGE_GENERATION: frozenset({"image_size", "response_format"}),
     ModelUsageCapability.STT: frozenset({"language_hint", "hotwords"}),
     ModelUsageCapability.TTS: frozenset({"voice", "output_format"}),
-    ModelUsageCapability.REALTIME_AUDIO: frozenset({"voice", "language_hint"}),
     ModelUsageCapability.EMBEDDING: frozenset({"dimensions"}),
     ModelUsageCapability.RERANK: frozenset({"top_n", "instruction"}),
 }
 
 _ACTIVE_BINDING_VARIANTS: Mapping[ModelUsageCapability, frozenset[str]] = {
-    ModelUsageCapability.LLM: frozenset({"primary", "fast", "fallback"}),
+    ModelUsageCapability.LLM: frozenset({"primary", "fast"}),
     ModelUsageCapability.IMAGE_GENERATION: frozenset({"text", "reference"}),
     ModelUsageCapability.STT: frozenset({"default"}),
     ModelUsageCapability.TTS: frozenset({"default"}),
-    ModelUsageCapability.REALTIME_AUDIO: frozenset({"default"}),
     ModelUsageCapability.EMBEDDING: frozenset({"search"}),
     ModelUsageCapability.RERANK: frozenset({"search"}),
 }
@@ -120,7 +117,6 @@ _DEFAULT_BILLING_SCHEMES: Mapping[ModelUsageCapability, str] = {
     ModelUsageCapability.IMAGE_GENERATION: "image-count-v1",
     ModelUsageCapability.STT: "stt-seconds-v1",
     ModelUsageCapability.TTS: "tts-characters-v1",
-    ModelUsageCapability.REALTIME_AUDIO: "realtime-asr-seconds-tts-characters-v1",
     ModelUsageCapability.EMBEDDING: "embedding-token-v1",
     ModelUsageCapability.RERANK: "rerank-token-v1",
 }
@@ -431,9 +427,10 @@ def _coerce_capability(value: object) -> ModelUsageCapability | None:
     if not isinstance(raw, str):
         return None
     try:
-        return ModelUsageCapability(raw)
+        capability = ModelUsageCapability(raw)
     except ValueError:
         return None
+    return capability if capability in _ACTIVE_BINDING_VARIANTS else None
 
 
 def _default_binding_record(
@@ -465,8 +462,6 @@ def _default_binding_record(
         record.update({"language_hint": None, "hotwords": []})
     elif capability is ModelUsageCapability.TTS:
         record.update({"voice": None, "output_format": "mp3"})
-    elif capability is ModelUsageCapability.REALTIME_AUDIO:
-        record.update({"voice": None, "language_hint": None})
     elif capability is ModelUsageCapability.EMBEDDING:
         record.update({"dimensions": 1536})
     elif capability is ModelUsageCapability.RERANK:
@@ -608,6 +603,7 @@ def _safe_rate_record_from_raw(
         capability is None
         or not isinstance(variant_key, str)
         or not 1 <= len(variant_key) <= 120
+        or variant_key not in _ACTIVE_BINDING_VARIANTS[capability]
         or meter is None
     ):
         return None, True
@@ -1130,24 +1126,6 @@ def _active_runtime_baseline(
             record["enabled"] = False
             record["provider_profile_id"] = None
 
-    # Keep the only cross-variant invariant local to the LLM capability.  A
-    # legacy snapshot with an orphan fallback is made inert before it becomes
-    # the baseline for an unrelated capability save.
-    llm_records = {
-        str(item["variant_key"]): item
-        for item in normalized_binding_records
-        if item.get("capability") == ModelUsageCapability.LLM.value
-    }
-    primary_record = llm_records.get("primary")
-    fallback_record = llm_records.get("fallback")
-    if (
-        fallback_record is not None
-        and fallback_record.get("enabled") is True
-        and (primary_record is None or primary_record.get("enabled") is not True)
-    ):
-        fallback_record["enabled"] = False
-        fallback_record["provider_profile_id"] = None
-
     valid_enabled_bindings = {
         (str(item["capability"]), str(item["variant_key"])): item
         for item in normalized_binding_records
@@ -1371,12 +1349,12 @@ def _append_unique_issue(
 
 
 def _identity_sort_key(identity: tuple[str, str]) -> tuple[str, int, str]:
-    """Keep dependent LLM variants deterministic: primary precedes fast and fallback."""
+    """Keep dependent LLM variants deterministic: primary precedes fast."""
 
     capability, variant = identity
     if capability == ModelUsageCapability.LLM.value:
-        order = {"primary": 0, "fast": 1, "fallback": 2}
-        return capability, order.get(variant, 3), variant
+        order = {"primary": 0, "fast": 1}
+        return capability, order.get(variant, 2), variant
     return capability, 0, variant
 
 
@@ -2110,7 +2088,6 @@ def _independent_validation(
                 capability=capability,
                 network_policy=network_policy,
                 draft_version_number=draft_version_number,
-                validate_fallback_graph=False,
                 ignore_disabled_rates=True,
             )
         local_errors = list(_scoped_validation_issues(
@@ -2118,20 +2095,6 @@ def _independent_validation(
             binding_index=global_binding_index,
             rate_indices=candidate_rate_indices,
         ))
-        if capability == ModelUsageCapability.LLM.value and variant_key == "fallback":
-            # An invalid primary edit is not an instruction to remove the
-            # currently active primary.  The effective map still contains the
-            # immutable baseline in that case, so a valid fallback edit can
-            # be applied alongside it.  Only an explicitly valid disabled
-            # primary (or a missing primary) should block an enabled fallback.
-            primary = effective_bindings.get((capability, "primary"))
-            if incoming_binding.enabled and (
-                primary is None or not primary.enabled
-            ):
-                _append_unique_issue(
-                    local_errors,
-                    DraftValidationIssue("family_model_llm_fallback_requires_primary", "bindings"),
-                )
         if (
             capability == ModelUsageCapability.EMBEDDING.value
             and incoming_binding.enabled
@@ -2165,74 +2128,6 @@ def _independent_validation(
             effective_rate_objects[identity] = list(candidate_rates)
         else:
             effective_rate_objects.pop(identity, None)
-
-    primary_identity = (ModelUsageCapability.LLM.value, "primary")
-    fallback_identity = (ModelUsageCapability.LLM.value, "fallback")
-    effective_primary = effective_bindings.get(primary_identity)
-    effective_fallback = effective_bindings.get(fallback_identity)
-    if (
-        effective_fallback is not None
-        and effective_fallback.enabled
-        and (effective_primary is None or not effective_primary.enabled)
-        and primary_identity in meaningful_successful
-    ):
-        # Reject only the primary edit that would orphan a live fallback.  Any
-        # other independently valid capability from the same request can still
-        # apply.  Restore the immutable primary baseline before assembling that
-        # runtime snapshot.
-        primary_index = incoming_binding_indices.get(primary_identity)
-        _append_unique_issue(
-            issues,
-            DraftValidationIssue(
-                "family_model_llm_fallback_requires_primary",
-                f"bindings.{primary_index}" if primary_index is not None else "bindings",
-            ),
-        )
-        baseline_primary = baseline_validated_bindings.get(primary_identity)
-        baseline_primary_object = baseline_bindings.get(primary_identity)
-        if baseline_primary is None or baseline_primary_object is None:
-            effective_bindings.pop(primary_identity, None)
-            effective_binding_objects.pop(primary_identity, None)
-            effective_rates.pop(primary_identity, None)
-            effective_rate_objects.pop(primary_identity, None)
-        else:
-            effective_bindings[primary_identity] = baseline_primary
-            effective_binding_objects[primary_identity] = baseline_primary_object
-            effective_rates[primary_identity] = list(
-                baseline_effective_rates.get(primary_identity, ())
-            )
-            if baseline_primary.enabled:
-                effective_rate_objects[primary_identity] = list(
-                    baseline_rates.get(primary_identity, ())
-                )
-            else:
-                effective_rate_objects.pop(primary_identity, None)
-        meaningful_successful.discard(primary_identity)
-
-    # Primary and fallback form one runtime protocol boundary. Keep the last
-    # working pair if either edit would publish an incompatible combination.
-    llm_version_ids = [binding.provider_profile_version_id for binding in effective_bindings.values()
-                       if binding.enabled and binding.capability == ModelUsageCapability.LLM]
-    adapter_kinds = dict(db.execute(select(
-        FamilyModelProviderProfileVersion.id, FamilyModelProviderProfileVersion.adapter_kind,
-    ).where(FamilyModelProviderProfileVersion.family_id == family_id,
-            FamilyModelProviderProfileVersion.id.in_(llm_version_ids))).all()) if llm_version_ids else {}
-    graph_errors = _validate_fallback_graph(tuple(effective_bindings.values()), adapter_kinds=adapter_kinds)
-    if graph_errors:
-        for issue in graph_errors:
-            _append_unique_issue(issues, issue)
-        for identity in (primary_identity, fallback_identity):
-            for effective, baseline in (
-                (effective_bindings, baseline_validated_bindings),
-                (effective_binding_objects, baseline_bindings),
-                (effective_rates, baseline_effective_rates),
-                (effective_rate_objects, baseline_rates),
-            ):
-                if identity in baseline:
-                    effective[identity] = baseline[identity]
-                else:
-                    effective.pop(identity, None)
-            meaningful_successful.discard(identity)
 
     if not meaningful_successful:
         if len(target_identities) == 1:

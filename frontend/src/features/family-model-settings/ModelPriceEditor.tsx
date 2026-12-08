@@ -17,7 +17,7 @@ const PRICE_GROUPS: ReadonlyArray<{
   capabilities: readonly FamilyModelBindingDraft['capability'][];
 }> = [
   { id: 'generation', label: '对话与生成', capabilities: ['llm', 'image_generation'] },
-  { id: 'voice', label: '语音', capabilities: ['stt', 'tts', 'realtime_audio'] },
+  { id: 'voice', label: '语音', capabilities: ['stt', 'tts'] },
   { id: 'search', label: '搜索', capabilities: ['embedding', 'rerank'] },
 ];
 

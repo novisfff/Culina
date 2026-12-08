@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 import hashlib
 from typing import Literal, cast
-from uuid import uuid4
 
 import jwt
 from jwt import InvalidTokenError
@@ -14,7 +13,6 @@ from app.core.utils import utcnow
 
 ALGORITHM = "HS256"
 MEDIA_ACCESS_AUDIENCE = "culina-media-access"
-REALTIME_WEBSOCKET_AUDIENCE = "culina-realtime-websocket"
 MediaVariantName = Literal["original", "thumb", "card", "large"]
 MEDIA_VARIANTS = frozenset({"original", "thumb", "card", "large"})
 
@@ -37,16 +35,6 @@ class MediaAccessClaims:
     variant: MediaVariantName
     ticket_id: str
     expires_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class RealtimeTicketClaims:
-    session_id: str
-    family_id: str
-    user_id: str
-    ticket_id: str
-    expires_at: datetime
-    auth_session_id: str | None = None
 
 
 def _required_string(payload: dict, key: str) -> str:
@@ -72,14 +60,7 @@ def _decode(token: str, *, audience: str, ticket_type: str) -> dict:
             get_settings().jwt_secret,
             algorithms=[ALGORITHM],
             audience=audience,
-            options={
-                "require": [
-                    "aud",
-                    "exp",
-                    "iat",
-                    *(["sub"] if ticket_type == "realtime_websocket" else []),
-                ],
-            },
+            options={"require": ["aud", "exp", "iat"]},
         )
     except InvalidTokenError as exc:
         raise AccessTicketInvalid("Access ticket is invalid or expired") from exc
@@ -142,61 +123,4 @@ def decode_media_access_ticket(token: str) -> MediaAccessClaims:
         variant=cast(MediaVariantName, variant),
         ticket_id=_required_string(payload, "jti"),
         expires_at=_expires_at(payload),
-    )
-
-
-def create_realtime_websocket_ticket(
-    *,
-    session_id: str,
-    family_id: str,
-    user_id: str,
-    auth_session_id: str | None = None,
-) -> EncodedTicket:
-    if not session_id or not family_id or not user_id:
-        raise ValueError("Realtime ticket scope is invalid")
-    settings = get_settings()
-    issued_at = utcnow()
-    expires_at = issued_at + timedelta(
-        seconds=settings.realtime_websocket_ticket_ttl_seconds
-    )
-    ticket_id = f"voice_ticket-{uuid4().hex}"
-    claims_payload: dict[str, object] = {
-        "aud": REALTIME_WEBSOCKET_AUDIENCE,
-        "typ": "realtime_websocket",
-        "sub": user_id,
-        "family_id": family_id,
-        "session_id": session_id,
-        "jti": ticket_id,
-        "iat": issued_at,
-        "exp": expires_at,
-    }
-    if auth_session_id:
-        claims_payload["sid"] = auth_session_id
-    token = jwt.encode(
-        claims_payload,
-        settings.jwt_secret,
-        algorithm=ALGORITHM,
-    )
-    return EncodedTicket(token=token, expires_at=expires_at, ticket_id=ticket_id)
-
-
-def decode_realtime_websocket_ticket(token: str) -> RealtimeTicketClaims:
-    payload = _decode(
-        token,
-        audience=REALTIME_WEBSOCKET_AUDIENCE,
-        ticket_type="realtime_websocket",
-    )
-    raw_sid = payload.get("sid")
-    auth_session_id: str | None = None
-    if raw_sid is not None:
-        if not isinstance(raw_sid, str) or not raw_sid.strip():
-            raise AccessTicketInvalid("Access ticket claim is invalid")
-        auth_session_id = raw_sid
-    return RealtimeTicketClaims(
-        session_id=_required_string(payload, "session_id"),
-        family_id=_required_string(payload, "family_id"),
-        user_id=_required_string(payload, "sub"),
-        ticket_id=_required_string(payload, "jti"),
-        expires_at=_expires_at(payload),
-        auth_session_id=auth_session_id,
     )

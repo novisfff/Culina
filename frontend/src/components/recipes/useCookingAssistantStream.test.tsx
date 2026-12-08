@@ -23,6 +23,7 @@ let container: HTMLDivElement | null = null;
 let latest: ProbeValue | null = null;
 let actionCardHandler: (card: AiResultCard) => CookingAssistantActionResult | null = () => null;
 let cancellationAcceptedHandler = vi.fn();
+let replyCompleteHandler = vi.fn();
 
 function cancellationResponse(runId: string, outcome: AiRunCancellationResponse['outcome']): AiRunCancellationResponse {
   const cancelled = outcome !== 'cancel_requested';
@@ -94,6 +95,7 @@ function Probe() {
     initialMessagesKey: 'cook-session-1',
     initialMessages: [],
     onMessagesChange: vi.fn(),
+    onReplyComplete: replyCompleteHandler,
     onCancellationAccepted: cancellationAcceptedHandler,
   });
 
@@ -131,6 +133,7 @@ beforeEach(() => {
   latest = null;
   actionCardHandler = () => null;
   cancellationAcceptedHandler = vi.fn();
+  replyCompleteHandler = vi.fn();
 });
 
 afterEach(() => {
@@ -373,10 +376,13 @@ describe('useCookingAssistantStream', () => {
 
     expect(latest?.isSending).toBe(false);
     expect(latest?.messages.at(-1)?.text).toBe('在呢。');
+    expect(replyCompleteHandler).toHaveBeenCalledTimes(1);
+    expect(replyCompleteHandler).toHaveBeenCalledWith('在呢。');
 
     releaseStream?.();
     await act(async () => {
       await sendPromise;
     });
+    expect(replyCompleteHandler).toHaveBeenCalledTimes(1);
   });
 });

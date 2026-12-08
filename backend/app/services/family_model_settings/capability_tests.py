@@ -26,9 +26,7 @@ from app.core.enums import (
     FamilyModelConfigRevisionStatus,
     FamilyModelPricePurpose,
     ModelUsageAttributionKind,
-    ModelUsageCapability,
     ModelUsageMeasurementStatus,
-    ModelUsageMeter,
     ModelUsageOperationSource,
 )
 from app.core.utils import create_id, utcnow
@@ -45,12 +43,10 @@ from app.repos.family_model_settings.configurations import (
 )
 from app.repos.family_model_settings.idempotency import claim_operation, complete_operation
 from app.repos.family_model_settings.profiles import (
-    get_family_model_settings,
     lock_family_model_settings,
 )
 from app.repos.model_usage.catalog import next_price_version_number
-from app.services.ai_audio.config import realtime_endpoint_url
-from app.services.ai_audio import cosyvoice, dashscope_realtime
+from app.services.ai_audio import cosyvoice
 from app.services.ai_audio.dashscope_protocols import audio_binding_issue, is_cosyvoice_model, tts_output_format
 from app.services.family_model_settings.probe_contracts import (
     audio_preview,
@@ -59,7 +55,6 @@ from app.services.family_model_settings.probe_contracts import (
     llm_probe,
     probe_response_detail,
     silence_wav,
-    speech_probe_matches,
 )
 from app.services.family_model_settings.reasoning_profile import (
     DeepEffortValue,
@@ -106,7 +101,6 @@ from app.services.model_usage.estimators import (
     estimate_embedding,
     estimate_image_generation,
     estimate_llm,
-    estimate_realtime_audio,
     estimate_rerank,
     estimate_stt,
     estimate_tts,
@@ -214,11 +208,10 @@ class CapabilityTestDependencies:
 
 
 _ALLOWED_VARIANTS: Mapping[str, frozenset[str]] = {
-    "llm": frozenset({"primary", "fast", "fallback"}),
+    "llm": frozenset({"primary", "fast"}),
     "image_generation": frozenset({"text", "reference"}),
     "stt": frozenset({"default"}),
     "tts": frozenset({"default"}),
-    "realtime_audio": frozenset({"default"}),
     "embedding": frozenset({"search"}),
     "rerank": frozenset({"search"}),
 }
@@ -351,19 +344,6 @@ def _estimate(binding: ResolvedCapabilityBinding) -> UsageEstimate:
         return estimate_embedding(token_count=4)
     if binding.capability == "rerank":
         return estimate_rerank(input_tokens=4)
-    if binding.capability == "realtime_audio":
-        return estimate_realtime_audio(
-            billable_meters=frozenset({
-                # The published realtime billing scheme is fixed by the
-                # adapter registry and price validator.
-                ModelUsageMeter.AUDIO_INPUT_SECONDS,
-                ModelUsageMeter.TTS_CHARACTERS,
-            }),
-            lease_seconds=Decimal("1"),
-            input_tokens_per_second_cap=None,
-            output_tokens_per_second_cap=None,
-            tts_characters_per_lease_cap=1,
-        )
     raise FamilyModelProviderProtocolUnsupported()
 
 
@@ -708,107 +688,6 @@ def _run_http_probe(
     return transport.request("POST", url, headers=headers, json=payload)
 
 
-def _run_realtime_probe(
-    *,
-    binding: ResolvedCapabilityBinding,
-    credential: DispatchCredential,
-    transport: ProviderTransport,
-) -> None:
-    from time import monotonic
-    from app.services.ai_audio import openai_realtime
-    from app.services.ai_audio.dashscope_audio import (
-        _audio_append_event, _audio_commit_event, _event_audio,
-    )
-
-    is_openai = binding.adapter_kind == "openai_realtime"
-    if not is_openai and binding.adapter_kind != "dashscope":
-        raise FamilyModelProviderProtocolUnsupported()
-    if not is_openai:
-        issue = audio_binding_issue(binding.capability, binding.requested_model, binding.options)
-        if issue:
-            raise FamilyModelProviderProtocolUnsupported(issue)
-    # Match the runtime's separate ASR/TTS connections, including actual
-    # audio exchange. A session.updated acknowledgement alone is insufficient.
-    for transcription in (True, False):
-        connection = transport.connect_websocket(realtime_endpoint_url(binding), headers=_headers(binding, credential))
-        try:
-            deadline = monotonic() + 20
-
-            def send(event: dict[str, object]) -> None:
-                connection.send(json.dumps(event))
-
-            def receive() -> dict[str, object]:
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise ValueError("realtime_probe_timeout")
-                raw = connection.recv(timeout=remaining)
-                if isinstance(raw, bytes) and not is_openai:
-                    return {"type": "response.audio.delta", "_audio": raw}
-                event = json.loads(raw)
-                if not isinstance(event, dict) or event.get("type") in {"error", "conversation.item.input_audio_transcription.failed"}:
-                    raise ValueError("realtime_probe_rejected")
-                return event
-
-            voice = binding.options.get("voice")
-            language = binding.options.get("language_hint")
-            if is_openai:
-                session = openai_realtime.session_update_event(model=binding.requested_model, voice=voice,
-                    transcription=transcription, language=language)
-            else:
-                session = dashscope_realtime.session_update_event(voice=voice, transcription=transcription, language=language)
-            send(session)
-            for _ in range(32):
-                if receive().get("type") == "session.updated":
-                    break
-            else:
-                raise ValueError("realtime_session_not_confirmed")
-
-            if transcription:
-                send(_audio_append_event(b"\x00\x00" * (24000 if is_openai else 16000)))
-                send(_audio_commit_event())
-                for _ in range(128):
-                    event = receive()
-                    if event.get("type") == "conversation.item.input_audio_transcription.completed":
-                        if not isinstance(event.get("transcript"), str):
-                            raise ValueError("realtime_transcription_invalid")
-                        break
-                else:
-                    raise ValueError("realtime_transcription_not_confirmed")
-            else:
-                speech_text = '能力测试。'
-                if is_openai:
-                    event = openai_realtime.speech_event("测")
-                    event["response"]["max_output_tokens"] = 128
-                    send(event)
-                else:
-                    for event in dashscope_realtime.speech_events(speech_text):
-                        send(event)
-                audio_size = 0
-                transcript = None
-                for _ in range(128):
-                    event = receive()
-                    if not is_openai and event.get('type') == 'response.audio_transcript.done':
-                        transcript = event.get('transcript')
-                    audio = openai_realtime.audio_delta(event) if is_openai else _event_audio(event)
-                    if audio is not None:
-                        if not audio or len(audio) % 2:
-                            raise ValueError("realtime_audio_invalid")
-                        audio_size += len(audio)
-                        if audio_size > 512 * 1024:
-                            raise ValueError("realtime_probe_audio_too_large")
-                    finished = openai_realtime.response_done(event) if is_openai else dashscope_realtime.response_done(event)
-                    if finished:
-                        if not audio_size:
-                            raise ValueError("realtime_audio_missing")
-                        if not is_openai and not speech_probe_matches(speech_text, transcript):
-                            raise ValueError('realtime_speech_text_mismatch')
-                        break
-                else:
-                    raise ValueError("realtime_audio_not_confirmed")
-        finally:
-            connection.close()
-
-
 def _safe_result(
     command: CapabilityTestCommand,
     *,
@@ -948,75 +827,6 @@ def _next_test_revision_number(db: Session, *, family_id: str) -> int:
     return int(current or 0) + 1
 
 
-def _active_llm_primary_is_enabled(
-    db: Session,
-    *,
-    family_id: str,
-    config_revision_id: str | None,
-) -> bool:
-    if config_revision_id is None:
-        return False
-    row = db.scalar(
-        select(FamilyModelCapabilityBinding).where(
-            FamilyModelCapabilityBinding.family_id == family_id,
-            FamilyModelCapabilityBinding.config_revision_id == config_revision_id,
-            FamilyModelCapabilityBinding.capability == ModelUsageCapability.LLM,
-            FamilyModelCapabilityBinding.variant_key == "primary",
-            FamilyModelCapabilityBinding.enabled.is_(True),
-        )
-    )
-    return row is not None
-
-
-def _draft_llm_fallback_has_primary(
-    db: Session,
-    *,
-    family_id: str,
-    settings,
-    payload: FamilyModelConfigDraftPayload,
-    network_policy: ProviderNetworkPolicy,
-) -> bool:
-    """Resolve the fallback dependency without letting a bad edit erase a live primary."""
-
-    active_primary = _active_llm_primary_is_enabled(
-        db,
-        family_id=family_id,
-        config_revision_id=settings.active_config_revision_id,
-    )
-    incoming_primary = next(
-        (
-            binding
-            for binding in payload.bindings
-            if binding.capability == "llm" and binding.variant_key == "primary"
-        ),
-        None,
-    )
-    if incoming_primary is None:
-        return active_primary
-    if not incoming_primary.enabled:
-        return False
-    primary_rates = [
-        rate
-        for rate in payload.price_rates
-        if rate.capability == "llm" and rate.variant_key == "primary"
-    ]
-    primary_validation = validate_family_model_capability(
-        db,
-        family_id=family_id,
-        settings=settings,
-        payload=payload.model_copy(
-            update={
-                "bindings": [incoming_primary],
-                "price_rates": primary_rates,
-            }
-        ),
-        capability="llm",
-        network_policy=network_policy,
-        validate_fallback_graph=False,
-    )
-    return primary_validation.valid or active_primary
-
-
 def _materialize_draft_test_binding(
     db: Session,
     command: CapabilityTestCommand,
@@ -1061,20 +871,6 @@ def _materialize_draft_test_binding(
             override["enabled"] = True
         if override:
             target_binding = target_binding.model_copy(update=override)
-    if (
-        command.capability == "llm"
-        and command.variant_key == "fallback"
-        and target_binding is not None
-        and target_binding.enabled
-        and not _draft_llm_fallback_has_primary(
-            db,
-            family_id=command.family_id,
-            settings=settings,
-            payload=payload,
-            network_policy=dependencies.network_policy,
-        )
-    ):
-        raise FamilyModelDraftInvalid("family_model_llm_fallback_requires_primary")
 
     target_bindings = (target_binding,) if target_binding is not None else ()
     target_rates = tuple(
@@ -1097,7 +893,6 @@ def _materialize_draft_test_binding(
         capability=command.capability,
         network_policy=dependencies.network_policy,
         draft_version_number=command.base_draft_version_number,
-        validate_fallback_graph=False,
         enforce_search_identity=not any(
             value is not None
             for value in (
@@ -1269,21 +1064,6 @@ def run_family_capability_test(
     ):
         raise FamilyModelDraftInvalid("family_model_capability_variant_invalid")
 
-    if command.base_draft_version_number is None and (
-        command.capability == "llm" and command.variant_key == "fallback"
-    ):
-        # Check the dependency before resolving the fallback itself.  Without
-        # a primary, resolver.resolve_active() would return the generic
-        # "capability disabled" error and the Owner would never learn the
-        # actionable fallback-specific reason.
-        settings = get_family_model_settings(db, family_id=command.family_id)
-        if settings is None or not _active_llm_primary_is_enabled(
-            db,
-            family_id=command.family_id,
-            config_revision_id=(settings.active_config_revision_id if settings else None),
-        ):
-            raise FamilyModelDraftInvalid("family_model_llm_fallback_requires_primary")
-
     resolver = FamilyModelConfigurationResolver(
         db,
         cipher=dependencies.cipher,
@@ -1375,10 +1155,7 @@ def run_family_capability_test(
     try:
         credential = resolver.resolve_dispatch_credential(binding, None)
         runner = CAPABILITY_TEST_RUNNERS[binding.capability]
-        if binding.capability == "realtime_audio":
-            runner(binding=binding, credential=credential, transport=dependencies.transport)
-            response_status = 200
-        elif probe_llm_reasoning:
+        if probe_llm_reasoning:
             reasoning_outcome = _run_llm_reasoning_probe(
                 binding=binding,
                 credential=credential,
@@ -1468,7 +1245,7 @@ def run_family_capability_test(
             if preview
             else probe_response_detail(binding, provider_response, dependencies.transport)
             if provider_response is not None
-            else "音频上传、转写响应与音频合成协议通过；静音样本不验证识别准确率。"
+            else "能力测试已完成。"
         )
         detected_profile = (
             reasoning_outcome.detected_profile
@@ -1518,7 +1295,6 @@ CAPABILITY_TEST_RUNNERS: Mapping[FamilyModelCapability, Callable[..., object]] =
     "image_generation": _run_http_probe,
     "stt": _run_http_probe,
     "tts": _run_http_probe,
-    "realtime_audio": _run_realtime_probe,
     "embedding": _run_http_probe,
     "rerank": _run_http_probe,
 }

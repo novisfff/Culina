@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -30,7 +29,6 @@ from app.models.family_model_settings import FamilyModelSettings, FamilySearchPr
 from app.models.model_usage import ModelUsageEvent
 from app.repos.family_model_settings.search_profiles import list_profile_documents
 from app.services.ai_audio.schemas import (
-    CookingRealtimeSessionRequest,
     SpeechRequest,
     TranscriptionRequest,
 )
@@ -125,7 +123,6 @@ def _audio_dependencies(
         family_model_audio_upload_max_bytes=10 * 1024 * 1024,
         family_model_stt_max_duration_seconds=60,
         family_model_tts_max_characters=300,
-        family_model_realtime_session_max_seconds=300,
     )
     return AudioDependencies(
         resolver_factory=lambda db: _resolver(context, db),
@@ -162,38 +159,6 @@ def _activate_published_search_profile(context: FamilyModelApiContext) -> str:
         )
         db.commit()
         return profile.id
-
-
-async def _dispatch_realtime_audio(
-    service: AIAudioService,
-) -> bool:
-    runtime = service.prepare_cooking_voice_stream(
-        CookingRealtimeSessionRequest(
-            family_id="family-a",
-            user_id="owner-a",
-            recipe_id="recipe-protocol-acceptance",
-            cook_session_id="cook-protocol-acceptance",
-            session_revision=1,
-            subject={"source": "recipe_cook_page"},
-        )
-    )
-    usage_scope = runtime.session.realtime_usage_scope
-    assert usage_scope is not None
-    speech = await runtime.provider.synthesize_realtime_text(
-        SpeechRequest(
-            text="开始烹饪",
-            surface="recipe_cook_page",
-            family_id="family-a",
-            user_id="owner-a",
-            operation_id="protocol-acceptance-realtime",
-        ),
-        realtime_usage_scope=usage_scope,
-        realtime_turn_id="protocol-acceptance-turn",
-    )
-    outcome = await usage_scope.record_session_usage_once(
-        completion_reason="protocol_acceptance_complete"
-    )
-    return bool(speech.audio_bytes) and outcome.decision == "ended"
 
 
 def dispatch_real_family_operation(
@@ -265,7 +230,7 @@ def dispatch_real_family_operation(
             completed_or_streamed=bool(generated.binary_content)
         )
 
-    if capability in {"stt", "tts", "realtime_audio"}:
+    if capability in {"stt", "tts"}:
         with context.session_factory() as db:
             service = AIAudioService(
                 db,
@@ -291,7 +256,7 @@ def dispatch_real_family_operation(
                     )
                 )
                 completed = bool(transcription.text)
-            elif capability == "tts":
+            else:
                 speech = service.synthesize(
                     SpeechRequest(
                         text="家庭语音协议验收",
@@ -302,8 +267,6 @@ def dispatch_real_family_operation(
                     )
                 )
                 completed = bool(speech.audio_bytes)
-            else:
-                completed = asyncio.run(_dispatch_realtime_audio(service))
         return _RealDispatchResult(completed_or_streamed=completed)
 
     if capability == "embedding":
@@ -402,7 +365,6 @@ def test_fake_provider_records_only_test_local_secret_markers() -> None:
         ("image_generation", "text", "capability-test-image", "/v1/images/generations"),
         ("stt", "default", "capability-test-stt", "/v1/audio/transcriptions"),
         ("tts", "default", "capability-test-tts", "/v1/audio/speech"),
-        ("realtime_audio", "default", "capability-test-realtime", "/realtime"),
         ("embedding", "search", "capability-test-embedding", "/v1/embeddings"),
         ("rerank", "search", "capability-test-rerank", "/v1/rerank"),
     ),
@@ -431,33 +393,17 @@ def test_published_family_dispatches_each_capability_through_its_snapshot(
         variant=variant,
     )
     requests = fake_provider.requests_for(SECRET_MARKER)
-    if capability == "realtime_audio":
-        handshakes = [request for request in requests if request.protocol == "websocket"]
-        frames = [request for request in requests if request.protocol == "websocket_frame"]
-        assert len(handshakes) == 1
-        assert len(frames) == 2
-        assert handshakes[0].path == path
-        assert handshakes[0].model == model
-        assert [
-            frame.body.get("type")
-            for frame in frames
-            if isinstance(frame.body, dict)
-        ] == [
-            "session.update",
-            "response.create",
-        ]
+    assert len(requests) == 1
+    request = requests[0]
+    assert request.protocol == "http"
+    assert request.path == path
+    assert request.model == model
+    if capability == "stt":
+        assert isinstance(request.body, bytes)
+        assert b'name="file"' in request.body
     else:
-        assert len(requests) == 1
-        request = requests[0]
-        assert request.protocol == "http"
-        assert request.path == path
-        assert request.model == model
-        if capability == "stt":
-            assert isinstance(request.body, bytes)
-            assert b'name="file"' in request.body
-        else:
-            assert isinstance(request.body, dict)
-            assert request.body["model"] == model
+        assert isinstance(request.body, dict)
+        assert request.body["model"] == model
     assert reservation.requested_model == model
 
 

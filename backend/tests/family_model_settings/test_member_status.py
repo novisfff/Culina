@@ -81,7 +81,6 @@ def test_member_ai_status_contains_only_safe_capability_state(
             "image_generation": "unavailable",
             "stt": "unavailable",
             "tts": "unavailable",
-            "realtime_audio": "unavailable",
             "embedding": "unavailable",
             "rerank": "unavailable",
         },

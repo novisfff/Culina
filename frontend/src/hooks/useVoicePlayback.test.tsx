@@ -12,56 +12,29 @@ type PlaybackProbeValue = ReturnType<typeof useVoicePlayback>;
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 let latest: PlaybackProbeValue | null = null;
-let startedAtValues: number[] = [];
-let latestAudioContext: FakeAudioContext | null = null;
+let createdAudioInstances: FakeAudioElement[] = [];
+const createObjectUrlSpy = vi.fn(() => 'blob:voice-test');
+const revokeObjectUrlSpy = vi.fn();
+const originalCreateObjectUrlDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+const originalRevokeObjectUrlDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
 
-class FakeAudioBuffer {
-  duration: number;
-
-  constructor(public length: number, public sampleRate: number) {
-    this.duration = length / sampleRate;
-  }
-
-  copyToChannel() {}
-}
-
-class FakeBufferSource {
-  buffer: FakeAudioBuffer | null = null;
+class FakeAudioElement {
   onended: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  paused = false;
+  playCalls = 0;
 
-  connect() {}
-
-  disconnect() {}
-
-  start(at: number) {
-    startedAtValues.push(at);
+  constructor(public src: string) {
+    createdAudioInstances.push(this);
   }
 
-  stop() {
-    this.onended?.();
-  }
-}
-
-class FakeAudioContext {
-  state: AudioContextState = 'running';
-  currentTime = 0;
-  destination = {};
-
-  constructor() {
-    latestAudioContext = this;
-  }
-
-  createBuffer(_channels: number, length: number, sampleRate: number) {
-    return new FakeAudioBuffer(length, sampleRate);
-  }
-
-  createBufferSource() {
-    return new FakeBufferSource();
-  }
-
-  resume() {
-    this.state = 'running';
+  play() {
+    this.playCalls += 1;
     return Promise.resolve();
+  }
+
+  pause() {
+    this.paused = true;
   }
 }
 
@@ -80,14 +53,24 @@ function renderProbe() {
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   latest = null;
-  startedAtValues = [];
-  latestAudioContext = null;
-  Object.defineProperty(window, 'AudioContext', { configurable: true, value: FakeAudioContext });
+  createdAudioInstances = [];
+  createObjectUrlSpy.mockClear();
+  revokeObjectUrlSpy.mockClear();
+  vi.stubGlobal('Audio', FakeAudioElement);
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: createObjectUrlSpy,
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    writable: true,
+    value: revokeObjectUrlSpy,
+  });
 });
 
 afterEach(() => {
@@ -98,105 +81,89 @@ afterEach(() => {
   container?.remove();
   container = null;
   latest = null;
-  latestAudioContext = null;
-  vi.useRealTimers();
+  if (originalCreateObjectUrlDescriptor) {
+    Object.defineProperty(URL, 'createObjectURL', originalCreateObjectUrlDescriptor);
+  } else {
+    Reflect.deleteProperty(URL, 'createObjectURL');
+  }
+  if (originalRevokeObjectUrlDescriptor) {
+    Object.defineProperty(URL, 'revokeObjectURL', originalRevokeObjectUrlDescriptor);
+  } else {
+    Reflect.deleteProperty(URL, 'revokeObjectURL');
+  }
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  Reflect.deleteProperty(window, 'AudioContext');
 });
 
 describe('useVoicePlayback', () => {
-  it('schedules PCM chunks and marks the stream finished after playback drains', () => {
+  it('synthesizes speech via standard TTS, plays it, and cleans up on end', async () => {
+    const synthSpy = vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob(['audio'], { type: 'audio/mpeg' }),
+    );
     renderProbe();
 
-    act(() => {
-      latest?.startPcmStream({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-      latest?.appendPcmChunk('AAABAA==', { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
+    await act(async () => {
+      await latest?.speak('  先炒鸡蛋，   盛出备用。 ');
     });
 
+    expect(synthSpy).toHaveBeenCalledWith({
+      surface: 'recipe_cook_page',
+      text: '先炒鸡蛋， 盛出备用。',
+      signal: expect.any(AbortSignal),
+    });
     expect(latest?.isSpeaking).toBe(true);
-    expect(startedAtValues).toHaveLength(0);
+    expect(createdAudioInstances).toHaveLength(1);
+    expect(createdAudioInstances[0]?.playCalls).toBe(1);
 
     act(() => {
-      latest?.finishStream();
-      vi.advanceTimersByTime(1000);
+      createdAudioInstances[0]?.onended?.();
     });
 
-    expect(startedAtValues[0]).toBeGreaterThan(0);
     expect(latest?.isSpeaking).toBe(false);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:voice-test');
   });
 
-  it('waits for a small initial buffer before scheduling PCM playback', () => {
+  it('truncates long assistant replies to the 300-character backend TTS limit', async () => {
+    const synthSpy = vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob(['audio'], { type: 'audio/mpeg' }),
+    );
     renderProbe();
 
-    const smallChunk = new Uint8Array(200);
-    const bufferedChunk = new Uint8Array(30000);
-
-    act(() => {
-      latest?.startPcmStream({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-      latest?.appendPcmChunk(smallChunk, { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
+    const longText = '炖'.repeat(350);
+    await act(async () => {
+      await latest?.speak(longText);
     });
 
-    expect(startedAtValues).toHaveLength(0);
-
-    act(() => {
-      latest?.appendPcmChunk(bufferedChunk, { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-    });
-
-    expect(startedAtValues).toHaveLength(1);
+    expect(synthSpy).toHaveBeenCalledTimes(1);
+    const sentText = synthSpy.mock.calls[0]?.[0]?.text ?? '';
+    expect(Array.from(sentText)).toHaveLength(300);
   });
 
-  it('starts PCM playback once a phone-sized initial buffer is ready', () => {
+  it('aborts an in-flight TTS request when stop() is called and does not surface a stale error', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockImplementation(({ signal }) => new Promise((_resolve, reject) => {
+      capturedSignal = signal;
+      signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
     renderProbe();
 
+    let speakPromise: Promise<void> | undefined;
     act(() => {
-      latest?.startPcmStream({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-      latest?.appendPcmChunk(new Uint8Array(16000), { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
+      speakPromise = latest?.speak('请继续下一步。');
     });
 
-    expect(startedAtValues).toHaveLength(1);
-  });
+    expect(capturedSignal?.aborted).toBe(false);
 
-  it('records playback trace events for first audio delta and actual start', () => {
-    renderProbe();
-
-    act(() => {
-      latest?.startPcmStream({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-      latest?.appendPcmChunk(new Uint8Array(30000), { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
+    await act(async () => {
+      latest?.stop();
+      await speakPromise;
     });
 
-    expect(latest?.traceEvents.some((event) => event.stage === 'frontend_first_audio_delta_received')).toBe(true);
-
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
-
-    expect(latest?.traceEvents.some((event) => event.stage === 'frontend_playback_start')).toBe(true);
-  });
-
-  it('rebuffers instead of scheduling tiny chunks after low water', () => {
-    renderProbe();
-
-    act(() => {
-      latest?.startPcmStream({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-      latest?.appendPcmChunk(new Uint8Array(30000), { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-    });
-
-    expect(startedAtValues).toHaveLength(1);
-    if (latestAudioContext) latestAudioContext.currentTime = 0.7;
-
-    act(() => {
-      latest?.appendPcmChunk(new Uint8Array(2000), { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-    });
-
-    expect(startedAtValues).toHaveLength(1);
-    expect(latest?.traceEvents.some((event) => event.stage === 'frontend_playback_rebuffering')).toBe(true);
-
-    act(() => {
-      latest?.appendPcmChunk(new Uint8Array(30000), { sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-    });
-
-    expect(startedAtValues).toHaveLength(2);
-    expect(latest?.traceEvents.some((event) => event.stage === 'frontend_playback_rebuffered')).toBe(true);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(latest?.isSpeaking).toBe(false);
+    expect(latest?.error).toBe('');
+    expect(latest?.errorCode).toBeNull();
+    expect(createdAudioInstances).toHaveLength(0);
   });
 
   it('keeps a stable usage-limit code when speech synthesis is blocked before provider dispatch', async () => {
@@ -217,9 +184,8 @@ describe('useVoicePlayback', () => {
       await latest?.speak('请继续下一步。');
     });
 
-    expect((latest as unknown as { errorCode?: string } | null)?.errorCode)
-      .toBe('model_usage_capability_limit_exceeded');
-    expect(latest?.error).not.toMatch(/¥|预算比例|家庭已用/);
+    expect(latest?.errorCode).toBe('model_usage_capability_limit_exceeded');
+    expect(latest?.error).toBe('');
   });
 
   it('keeps a non-degradation model-usage error from speech synthesis', async () => {
@@ -241,21 +207,7 @@ describe('useVoicePlayback', () => {
       await latest?.speak('请继续下一步。');
     });
 
-    expect((latest as unknown as { errorCode?: string } | null)?.errorCode)
-      .toBe('model_usage_guardrail_quantity_unavailable');
-    expect(latest?.error).toBe(message);
-  });
-
-  it('keeps a non-degradation model-usage error from streamed speech', () => {
-    renderProbe();
-    const message = '暂时无法确认语音用量，请稍后再试。';
-
-    act(() => {
-      latest?.failStream(message, 'model_usage_guardrail_quantity_unavailable');
-    });
-
-    expect((latest as unknown as { errorCode?: string } | null)?.errorCode)
-      .toBe('model_usage_guardrail_quantity_unavailable');
+    expect(latest?.errorCode).toBe('model_usage_guardrail_quantity_unavailable');
     expect(latest?.error).toBe(message);
   });
 });

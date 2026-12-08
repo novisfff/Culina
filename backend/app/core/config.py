@@ -38,7 +38,6 @@ class Settings(BaseSettings):
     media_access_url_ttl_seconds: int = 3600
     media_storage_backend: str = "minio"
     media_local_root: str = "storage/media"
-    realtime_websocket_ticket_ttl_seconds: int = 45
     minio_endpoint: str = "127.0.0.1:9000"
     minio_access_key: str = "culina"
     minio_secret_key: str = "culina_local_minio_secret"
@@ -94,7 +93,6 @@ class Settings(BaseSettings):
     family_model_audio_upload_max_bytes: int = 10 * 1024 * 1024
     family_model_stt_max_duration_seconds: int = 60
     family_model_tts_max_characters: int = 4096
-    family_model_realtime_session_max_seconds: int = 300
     search_hybrid_enabled: bool = True
     search_keyword_backend: str = "mysql"
     search_vector_backend: str = "qdrant"
@@ -170,8 +168,6 @@ class Settings(BaseSettings):
             raise ValueError("FAMILY_MODEL_STT_MAX_DURATION_SECONDS must be positive")
         if self.family_model_tts_max_characters <= 0:
             raise ValueError("FAMILY_MODEL_TTS_MAX_CHARACTERS must be positive")
-        if self.family_model_realtime_session_max_seconds <= 0:
-            raise ValueError("FAMILY_MODEL_REALTIME_SESSION_MAX_SECONDS must be positive")
         model_usage_mode = self.model_usage_mode.strip().lower()
         if model_usage_mode not in {"off", "simple"}:
             raise ValueError("MODEL_USAGE_MODE must be off or simple")
@@ -194,10 +190,6 @@ class Settings(BaseSettings):
             raise ValueError("MEDIA_LOCAL_ROOT is required when MEDIA_STORAGE_BACKEND=local")
         if not 30 <= self.media_access_url_ttl_seconds <= 7200:
             raise ValueError("MEDIA_ACCESS_URL_TTL_SECONDS must be between 30 and 7200")
-        if not 30 <= self.realtime_websocket_ticket_ttl_seconds <= 60:
-            raise ValueError(
-                "REALTIME_WEBSOCKET_TICKET_TTL_SECONDS must be between 30 and 60"
-            )
 
         search_vector_backend = self.search_vector_backend.strip().lower()
         if self.search_keyword_backend.strip().lower() != "mysql":

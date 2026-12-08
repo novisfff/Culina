@@ -720,13 +720,6 @@ function configuredFamilyModelState() {
     displayName: '家庭主服务',
     apiBaseUrl: 'https://primary.example/v1',
   });
-  const realtimeProfile = familyModelProfile({
-    id: 'family-model-profile-realtime',
-    displayName: '家庭实时服务',
-    adapterKind: 'openai_realtime',
-    apiBaseUrl: 'wss://realtime.example/v1',
-    websocketBaseUrl: 'wss://realtime.example/v1',
-  });
   const bindings = [
     {
       capability: 'llm', variant_key: 'primary', enabled: true, provider_profile_id: httpProfile.id,
@@ -746,10 +739,6 @@ function configuredFamilyModelState() {
       requested_model: 'culina-tts-v1', billing_scheme_key: 'tts-characters-v1', voice: 'warm', output_format: 'mp3',
     },
     {
-      capability: 'realtime_audio', variant_key: 'default', enabled: true, provider_profile_id: realtimeProfile.id,
-      requested_model: 'culina-realtime-v1', billing_scheme_key: 'realtime-asr-seconds-tts-characters-v1', voice: 'warm', language_hint: 'zh',
-    },
-    {
       capability: 'embedding', variant_key: 'search', enabled: true, provider_profile_id: httpProfile.id,
       requested_model: 'culina-embedding-v1', billing_scheme_key: 'embedding-token-v1', dimensions: 1536,
     },
@@ -765,8 +754,6 @@ function configuredFamilyModelState() {
     familyModelRate('image_generation', 'text', 'generated_images', '1', '0.120000', httpProfile.id, 'culina-image-v1'),
     familyModelRate('stt', 'default', 'audio_input_seconds', '60', '0.050000', httpProfile.id, 'culina-stt-v1'),
     familyModelRate('tts', 'default', 'tts_characters', '1000', '0.080000', httpProfile.id, 'culina-tts-v1'),
-    familyModelRate('realtime_audio', 'default', 'audio_input_seconds', '60', '0.120000', realtimeProfile.id, 'culina-realtime-v1'),
-    familyModelRate('realtime_audio', 'default', 'tts_characters', '1000', '0.120000', realtimeProfile.id, 'culina-realtime-v1'),
     familyModelRate('embedding', 'search', 'embedding_tokens', '1000000', '0.500000', httpProfile.id, 'culina-embedding-v1'),
     familyModelRate('rerank', 'search', 'input_tokens', '1000000', '0.800000', httpProfile.id, 'culina-rerank-v1'),
   ];
@@ -784,7 +771,7 @@ function configuredFamilyModelState() {
       active_config_revision_id: 'family-model-config-v1',
       active_price_version_id: 'family-model-price-v1',
       active_search_profile_id: 'family-search-profile-active',
-      provider_profiles: [httpProfile, realtimeProfile],
+      provider_profiles: [httpProfile],
       updated_at: now,
     },
     draft: {

@@ -46,9 +46,9 @@ const CAPABILITY_GROUPS: ReadonlyArray<{
   description: string;
   capabilities: readonly FamilyModelCapability[];
 }> = [
-  { id: 'conversation', label: '对话与图片理解', description: '为主对话选择主用模型；可按需配置快速模型提速降本，或配置备用模型防中断。', capabilities: ['llm'] },
+  { id: 'conversation', label: '对话与图片理解', description: '为主对话选择主用模型；可按需配置快速模型提速降本。', capabilities: ['llm'] },
   { id: 'image', label: '图片生成', description: '分别配置文字生图与参考图生图，服务和模型可以不同。', capabilities: ['image_generation'] },
-  { id: 'voice', label: '语音', description: '语音识别、播报与实时语音。', capabilities: ['stt', 'tts', 'realtime_audio'] },
+  { id: 'voice', label: '语音', description: '语音识别与播报。', capabilities: ['stt', 'tts'] },
   { id: 'search', label: '搜索', description: '家庭内容的智能搜索与结果排序。', capabilities: ['embedding', 'rerank'] },
 ];
 
@@ -61,13 +61,11 @@ function bindingTitle(binding: FamilyModelBindingDraft): string {
     ? '主用'
     : binding.variant_key === 'fast'
       ? '快速'
-      : binding.variant_key === 'fallback'
-        ? '备用'
-        : binding.variant_key === 'reference'
-          ? '参考图'
-          : binding.variant_key === 'text'
-            ? '文字生成'
-            : '默认';
+      : binding.variant_key === 'reference'
+        ? '参考图'
+        : binding.variant_key === 'text'
+          ? '文字生成'
+          : '默认';
   return `${FAMILY_MODEL_CAPABILITY_OPTIONS[binding.capability].label} · ${suffix}`;
 }
 
@@ -96,9 +94,8 @@ function summarizePersistedReasoningProfile(profile: FamilyModelLlmReasoningProf
   return `已探测思考档位：${tierSummary}（${suffix}）。`;
 }
 
-function llmCardHeading(variantKey: 'primary' | 'fast' | 'fallback'): string {
+function llmCardHeading(variantKey: 'primary' | 'fast'): string {
   if (variantKey === 'fast') return '快速模型（可选）';
-  if (variantKey === 'fallback') return '备用模型';
   return '主用模型';
 }
 
@@ -106,9 +103,6 @@ function bindingDescription(binding: FamilyModelBindingDraft): string {
   if (binding.capability === 'llm') {
     if (binding.variant_key === 'fast') {
       return '可选低延迟/低成本模型，优先用于做菜页快捷问答与长对话后台摘要；未启用或不可用时自动回落到主用模型。';
-    }
-    if (binding.variant_key === 'fallback') {
-      return '供主用模型不可用时使用，需使用相同的服务类型和请求协议。';
     }
     return '处理家庭助手主对话、菜谱草稿与图片理解。';
   }
@@ -119,7 +113,7 @@ function bindingDescription(binding: FamilyModelBindingDraft): string {
 }
 
 function bindingOrder(binding: FamilyModelBindingDraft): number {
-  return ['primary', 'fast', 'fallback', 'text', 'reference'].indexOf(binding.variant_key);
+  return ['primary', 'fast', 'text', 'reference'].indexOf(binding.variant_key);
 }
 
 function bindingCanRunDraftTest(binding: FamilyModelBindingDraft): boolean {
@@ -162,12 +156,6 @@ function getCapabilityIcon(capability: FamilyModelCapability) {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
           <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
-        </svg>
-      );
-    case 'realtime_audio':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M2 10v4M6 6v12M10 3v18M14 8v8M18 5v14M22 10v4" />
         </svg>
       );
     case 'embedding':
@@ -313,7 +301,6 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
   }
 
   const primary = props.draft.bindings.find((binding) => binding.capability === 'llm' && binding.variant_key === 'primary');
-  const primaryProfile = props.profiles.find((profile) => profile.id === primary?.provider_profile_id);
   const bindingGroups = (
     <div className="family-model-settings-binding-groups">
       {visibleGroups.map((group) => (
@@ -331,21 +318,16 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
             {props.draft.bindings.map((binding, index) => ({ binding, index })).filter(({ binding }) => group.capabilities.includes(binding.capability) && (!allowedCapabilities || allowedCapabilities.has(binding.capability))).sort((a, b) => bindingOrder(a.binding) - bindingOrder(b.binding)).map(({ binding, index }) => {
               const key = bindingKey(binding);
               const embeddingLocked = isActiveEmbedding(props.draft, binding);
-              const profiles = props.profiles.filter((profile) => profileSupportsCapability(profile, binding.capability)
-                && (binding.capability !== 'llm' || binding.variant_key !== 'fallback' || !primaryProfile
-                  || profile.adapter_kind === primaryProfile.adapter_kind));
+              const profiles = props.profiles.filter((profile) => profileSupportsCapability(profile, binding.capability));
               const expanded = selectedBindingKey === key;
               const capabilityTest = capabilityTests[key]?.fingerprint === capabilityTestFingerprint(binding, props.profiles.find((profile) => profile.id === binding.provider_profile_id)) ? capabilityTests[key] : undefined;
               const testOutdated = Boolean(capabilityTests[key] && !capabilityTest);
               const profile = props.profiles.find((item) => item.id === binding.provider_profile_id);
               const serviceAvailable = profiles.some((item) => item.id === binding.provider_profile_id);
-              const protocolMismatch = binding.capability === 'llm' && binding.variant_key === 'fallback'
-                && primary?.capability === 'llm' && primary.enabled && profile?.adapter_kind !== 'dashscope'
-                && (primary.runtime_protocol ?? 'chat_completions') !== (binding.runtime_protocol ?? 'chat_completions');
               const configurationIssue = !binding.provider_profile_id
                 ? profiles.length ? '请选择模型服务。' : '暂无兼容服务，请先在“模型服务”中添加或启用服务。'
                 : !serviceAvailable ? '当前服务不可用，请重新选择模型服务。'
-                  : !binding.requested_model.trim() ? '请选择或输入模型名称。' : protocolMismatch ? '备用模型的请求协议需要与主用模型一致。' : null;
+                  : !binding.requested_model.trim() ? '请选择或输入模型名称。' : null;
               const testBlocked = props.blockedTests?.includes(binding.capability) ?? false;
               const canRunDraftTest = bindingCanRunDraftTest(binding) && serviceAvailable && !configurationIssue && !testBlocked && !embeddingLocked && !invalidFields[key];
               return (

@@ -47,12 +47,10 @@ describe('familyModelSettingsModel', () => {
     expect(draft.bindings.map((binding) => `${binding.capability}:${binding.variant_key}`)).toEqual([
       'llm:primary',
       'llm:fast',
-      'llm:fallback',
       'image_generation:text',
       'image_generation:reference',
       'stt:default',
       'tts:default',
-      'realtime_audio:default',
       'embedding:search',
       'rerank:search',
     ]);
@@ -73,10 +71,9 @@ describe('familyModelSettingsModel', () => {
     }, 7);
 
     expect(hydrated.base_draft_version_number).toBe(7);
-    expect(hydrated.bindings.slice(0, 3).map((binding) => `${binding.capability}:${binding.variant_key}`)).toEqual([
+    expect(hydrated.bindings.slice(0, 2).map((binding) => `${binding.capability}:${binding.variant_key}`)).toEqual([
       'llm:primary',
       'llm:fast',
-      'llm:fallback',
     ]);
     expect(hydrated.bindings[0]).toMatchObject({
       capability: 'llm',
@@ -237,10 +234,6 @@ describe('familyModelSettingsModel', () => {
       '当前模型服务不支持这种地址或验证方式。请检查服务类型、地址和验证方式。',
     ],
     [
-      'family_model_realtime_model_unsupported',
-      'DashScope 实时语音需要支持识别和播报的 Qwen-Omni 模型，请更换模型名称。',
-    ],
-    [
       'family_model_audio_output_format_unsupported',
       '当前 CosyVoice 播报支持 MP3 和 WAV，请更换音频格式。',
     ],
@@ -249,10 +242,10 @@ describe('familyModelSettingsModel', () => {
   });
 });
 
-it('uses equal output budgets for new primary, fast and fallback models without replacing saved values', () => {
+it('uses equal output budgets for new primary and fast models without replacing saved values', () => {
   const draft = createEmptyFamilyModelDraft();
   expect(draft.bindings.filter((binding) => binding.capability === 'llm').map((binding) => binding.max_output_tokens))
-    .toEqual([32768, 32768, 32768]);
+    .toEqual([32768, 32768]);
   expect(draft.bindings.find((binding) => binding.capability === 'rerank')).toMatchObject({ top_n: 50 });
   const saved = { ...draft, bindings: draft.bindings.map((binding) => binding.capability === 'llm'
     ? { ...binding, max_output_tokens: 40960 } : binding) };

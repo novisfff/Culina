@@ -107,11 +107,10 @@ export interface ModelUsageFamilyRequestFilters extends ModelUsagePersonalReques
   model?: string;
 }
 
-export type FamilyModelCapability = ModelUsageCapability;
+export type FamilyModelCapability = Exclude<ModelUsageCapability, 'realtime_audio'>;
 
 export type FamilyModelAdapterKind =
   | 'openai_compatible_http'
-  | 'openai_realtime'
   | 'dashscope';
 
 export type FamilyModelAuthMode = 'api_key' | 'no_auth';
@@ -233,7 +232,7 @@ export interface FamilyModelLlmReasoningProfile {
 }
 
 export interface FamilyModelLlmBindingDraft
-  extends FamilyModelBindingDraftBase<'llm', 'primary' | 'fast' | 'fallback'> {
+  extends FamilyModelBindingDraftBase<'llm', 'primary' | 'fast'> {
   billing_scheme_key: 'llm-split-v1';
   max_output_tokens: number;
   supports_vision: boolean;
@@ -264,13 +263,6 @@ export interface FamilyModelTtsBindingDraft
   output_format: 'mp3' | 'wav' | 'ogg' | 'flac' | 'mp4';
 }
 
-export interface FamilyModelRealtimeAudioBindingDraft
-  extends FamilyModelBindingDraftBase<'realtime_audio', 'default'> {
-  billing_scheme_key: 'realtime-asr-seconds-tts-characters-v1';
-  voice: string | null;
-  language_hint: string | null;
-}
-
 export interface FamilyModelEmbeddingBindingDraft
   extends FamilyModelBindingDraftBase<'embedding', 'search'> {
   billing_scheme_key: 'embedding-token-v1';
@@ -289,7 +281,6 @@ export type FamilyModelBindingDraft =
   | FamilyModelImageGenerationBindingDraft
   | FamilyModelSttBindingDraft
   | FamilyModelTtsBindingDraft
-  | FamilyModelRealtimeAudioBindingDraft
   | FamilyModelEmbeddingBindingDraft
   | FamilyModelRerankBindingDraft;
 

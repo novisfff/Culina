@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Mapping
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.types import ResolvedCapabilityBinding
@@ -29,7 +29,7 @@ class ResolvedAudioProviderConfig:
 def resolved_audio_provider_config(
     binding: ResolvedCapabilityBinding,
 ) -> ResolvedAudioProviderConfig:
-    if binding.capability not in {"stt", "tts", "realtime_audio"}:
+    if binding.capability not in {"stt", "tts"}:
         raise FamilyModelSettingsError("family_model_capability_disabled")
     options = binding.options if isinstance(binding.options, Mapping) else {}
     language_hint = _optional_string(options.get("language_hint"), max_length=32)
@@ -65,27 +65,6 @@ def binding_endpoint_url(binding: ResolvedCapabilityBinding, suffix: str) -> str
     base_path = parsed.path.rstrip("/")
     path = f"{base_path}/{suffix.lstrip('/')}"
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-
-
-def realtime_endpoint_url(binding: ResolvedCapabilityBinding) -> str:
-    """Build the one allowed realtime URL from a published websocket binding."""
-
-    endpoint = binding.websocket_endpoint or binding.endpoint
-    if endpoint.scheme not in {"ws", "wss"}:
-        raise FamilyModelSettingsError("family_model_provider_protocol_unsupported")
-    parsed = urlsplit(endpoint.normalized_url)
-    path = parsed.path.rstrip("/")
-    if not path.endswith("/realtime"):
-        path = f"{path}/realtime"
-    return urlunsplit(
-        (
-            parsed.scheme,
-            parsed.netloc,
-            path,
-            urlencode({"model": binding.requested_model}),
-            "",
-        )
-    )
 
 
 def _optional_string(value: object, *, max_length: int) -> str | None:

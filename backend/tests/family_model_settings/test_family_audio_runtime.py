@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
-from pydantic import SecretStr
 from sqlalchemy import select
 
 from app.core.enums import ModelUsageCapability
 from app.models.model_usage import ModelUsageEvent
-from app.services.ai_audio.realtime import realtime_voice_session_store
 from app.services.ai_audio.schemas import (
-    CookingRealtimeSessionRequest,
     SpeechRequest,
     TranscriptionRequest,
 )
@@ -72,16 +68,12 @@ class RecordingAudioTransport:
             )
         raise AssertionError(f"unexpected audio request: {url}")
 
-    def connect_websocket(self, *_args: object, **_kwargs: object) -> object:
-        raise AssertionError("session snapshot setup must not open a WebSocket")
-
 
 def _create_audio_profiles(
     context: FamilyModelApiContext,
     *,
     family_id: str,
     http_key: str,
-    realtime_key: str,
 ) -> dict[str, object]:
     context.use_owner(family_id)
     http_profile = context.create_profile(
@@ -90,14 +82,7 @@ def _create_audio_profiles(
         api_key=http_key,
         idempotency_key=f"audio-http-profile-{family_id}",
     )
-    realtime_profile = context.create_profile(
-        display_name=f"{family_id} realtime audio",
-        adapter_kind="openai_realtime",
-        api_base_url=f"wss://{family_id}.realtime.example/v1",
-        api_key=realtime_key,
-        idempotency_key=f"audio-realtime-profile-{family_id}",
-    )
-    return {"http": http_profile, "realtime": realtime_profile}
+    return {"http": http_profile}
 
 
 def _audio_payload(
@@ -105,11 +90,9 @@ def _audio_payload(
     *,
     stt_model: str,
     tts_model: str,
-    realtime_model: str,
 ) -> dict[str, object]:
     http_profile = profiles["http"]
-    realtime_profile = profiles["realtime"]
-    assert isinstance(http_profile, dict) and isinstance(realtime_profile, dict)
+    assert isinstance(http_profile, dict)
     return {
         "bindings": [
             {
@@ -128,15 +111,6 @@ def _audio_payload(
                 "requested_model": tts_model,
                 "voice": "alloy",
                 "output_format": "mp3",
-            },
-            {
-                "capability": "realtime_audio",
-                "variant_key": "default",
-                "enabled": True,
-                "provider_profile_id": realtime_profile["id"],
-                "requested_model": realtime_model,
-                "voice": "alloy",
-                "language_hint": "zh",
             },
         ],
         "price_rates": [
@@ -158,18 +132,6 @@ def _audio_payload(
                 "source_currency": "CNY",
                 "fx_to_cny": "1",
             },
-            *[
-                {
-                    "capability": "realtime_audio",
-                    "variant_key": "default",
-                    "meter": meter,
-                    "unit_quantity": "1",
-                    "unit_price": "0.01",
-                    "source_currency": "CNY",
-                    "fx_to_cny": "1",
-                }
-                for meter in ("audio_input_seconds", "tts_characters")
-            ],
         ],
         "change_note": "家庭语音运行时测试",
     }
@@ -181,7 +143,6 @@ def _save_active_audio_configuration(
     family_id: str,
     stt_model: str,
     tts_model: str,
-    realtime_model: str,
     profiles: dict[str, object] | None = None,
 ) -> dict[str, object]:
     context.use_owner(family_id)
@@ -189,20 +150,18 @@ def _save_active_audio_configuration(
         context,
         family_id=family_id,
         http_key=f"key-{family_id}-http",
-        realtime_key=f"key-{family_id}-realtime",
     )
     draft_state = context.client.get("/api/family/model-settings/draft")
     assert draft_state.status_code == 200, draft_state.text
     draft_version = int(draft_state.json()["draft_version_number"])
     revision_hint = draft_state.json().get("base_config_revision_id")
-    draft_key = f"audio-draft-{family_id}-{stt_model}-{tts_model}-{realtime_model}"
+    draft_key = f"audio-draft-{family_id}-{stt_model}-{tts_model}"
     saved = context.client.put(
         "/api/family/model-settings/draft",
         json=_audio_payload(
             active_profiles,
             stt_model=stt_model,
             tts_model=tts_model,
-            realtime_model=realtime_model,
         )
         | {
             "base_config_revision_id": revision_hint,
@@ -243,7 +202,6 @@ def _audio_dependencies(
         family_model_audio_upload_max_bytes=10 * 1024 * 1024,
         family_model_stt_max_duration_seconds=60,
         family_model_tts_max_characters=300,
-        family_model_realtime_session_max_seconds=300,
     )
     return AudioDependencies(
         resolver_factory=lambda db: FamilyModelConfigurationResolver(
@@ -277,17 +235,6 @@ def _transcription_request(family_id: str, *, operation_id: str) -> Transcriptio
         user_id=_OWNERS[family_id],
         operation_id=operation_id,
         metadata={"sample_rate": 16000, "sample_width_bytes": 2, "channels": 1},
-    )
-
-
-def _realtime_request(family_id: str) -> CookingRealtimeSessionRequest:
-    return CookingRealtimeSessionRequest(
-        family_id=family_id,
-        user_id=_OWNERS[family_id],
-        recipe_id=f"recipe-{family_id}",
-        cook_session_id=f"cook-{family_id}",
-        session_revision=1,
-        subject={"source": "recipe_cook_page"},
     )
 
 
@@ -337,14 +284,12 @@ def test_stt_and_tts_dispatch_with_each_family_binding_and_secret(
         family_id="family-a",
         stt_model="stt-a",
         tts_model="tts-a",
-        realtime_model="realtime-a",
     )
     family_b = _save_active_audio_configuration(
         family_model_api,
         family_id="family-b",
         stt_model="stt-b",
         tts_model="tts-b",
-        realtime_model="realtime-b",
     )
     _enable_usage_defaults(family_model_api, family_id="family-a")
     _enable_usage_defaults(family_model_api, family_id="family-b")
@@ -417,7 +362,6 @@ def test_new_audio_dispatch_uses_rotated_current_secret(
         family_id="family-a",
         stt_model="stt-rotation",
         tts_model="tts-rotation",
-        realtime_model="realtime-rotation",
     )
     _enable_usage_defaults(family_model_api, family_id="family-a")
     transport = RecordingAudioTransport()
@@ -476,64 +420,3 @@ def test_new_audio_dispatch_uses_rotated_current_secret(
         "tts-rotation",
         "tts-rotation",
     ]
-
-
-def test_realtime_sessions_keep_their_creation_revision_after_a_new_publish(
-    family_model_api: FamilyModelApiContext,
-) -> None:
-    realtime_voice_session_store.clear()
-    try:
-        configured = _save_active_audio_configuration(
-            family_model_api,
-            family_id="family-a",
-            stt_model="stt-session-old",
-            tts_model="tts-session-old",
-            realtime_model="realtime-session-old",
-        )
-        transport = RecordingAudioTransport()
-        dependencies = _audio_dependencies(family_model_api, transport)
-        with family_model_api.session_factory() as db:
-            service = AIAudioService(
-                db,
-                family_id="family-a",
-                user_id="owner-a",
-                dependencies=dependencies,
-            )
-            old_session = service.create_cooking_session(_realtime_request("family-a"))
-        old_state = realtime_voice_session_store.require_owner(
-            old_session.session_id,
-            family_id="family-a",
-            user_id="owner-a",
-        )
-
-        updated = _save_active_audio_configuration(
-            family_model_api,
-            family_id="family-a",
-            stt_model="stt-session-new",
-            tts_model="tts-session-new",
-            realtime_model="realtime-session-new",
-            profiles=configured["profiles"],
-        )
-        with family_model_api.session_factory() as db:
-            service = AIAudioService(
-                db,
-                family_id="family-a",
-                user_id="owner-a",
-                dependencies=dependencies,
-            )
-            new_session = service.create_cooking_session(_realtime_request("family-a"))
-            old_provider = service.realtime_runtime_for_session(old_state)
-            new_state = realtime_voice_session_store.require_owner(
-                new_session.session_id,
-                family_id="family-a",
-                user_id="owner-a",
-            )
-            new_provider = service.realtime_runtime_for_session(new_state)
-
-        assert old_state.config_revision_id == configured["active"]["config_revision_id"]
-        assert new_state.config_revision_id == updated["active"]["config_revision_id"]
-        assert old_state.config_revision_id != new_state.config_revision_id
-        assert old_provider.binding.requested_model == "realtime-session-old"
-        assert new_provider.binding.requested_model == "realtime-session-new"
-    finally:
-        realtime_voice_session_store.clear()

@@ -11,13 +11,11 @@ FamilyModelCapability = Literal[
     "image_generation",
     "stt",
     "tts",
-    "realtime_audio",
     "embedding",
     "rerank",
 ]
 FamilyModelAdapterKind = Literal[
     "openai_compatible_http",
-    "openai_realtime",
     "dashscope",
 ]
 FamilyModelAuthMode = Literal["api_key", "no_auth"]

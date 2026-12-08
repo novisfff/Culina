@@ -553,7 +553,6 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
         rerank: 'unavailable',
         stt: 'unavailable',
         tts: 'unavailable',
-        realtime_audio: 'unavailable',
         image_generation: 'unavailable',
       },
     });

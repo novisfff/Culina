@@ -5,7 +5,6 @@ from app.ai.runtime.factory import (
     FamilyChatProviderFactory,
     FamilyChatProviderSelection,
     FixedChatProviderFactory,
-    RevisionBoundFamilyChatProviderFactory,
 )
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
 from app.ai.runtime.openai_responses import OpenAIResponsesChatProvider
@@ -59,7 +58,6 @@ __all__ = [
     "ProviderUserContent",
     "ProviderUserInput",
     "ReasoningMode",
-    "RevisionBoundFamilyChatProviderFactory",
     "SingleTurnModelProvider",
     "SingleTurnRequest",
     "SingleTurnResult",

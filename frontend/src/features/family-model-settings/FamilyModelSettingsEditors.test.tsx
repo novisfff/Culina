@@ -148,7 +148,7 @@ describe('Family model settings editors', () => {
     expect(screen.getByLabelText('API 密钥')).toHaveValue('');
   });
 
-  it('根据连接方式只显示对应的地址类型', async () => {
+  it('根据连接方式只显示 HTTP 或 DashScope 配置项且不包含实时语音服务', async () => {
     const user = userEvent.setup();
     render(<ProviderProfileEditor {...providerProps({ profiles: [], selectedProfileId: null })} />);
 
@@ -161,12 +161,11 @@ describe('Family model settings editors', () => {
     await user.type(screen.getByLabelText('API 地址'), 'https://http-provider.example/v1');
     await chooseDropdown(user, '验证方式', /^无需密钥/);
 
-    await chooseDropdown(user, '连接方式', /^OpenAI Realtime/);
+    await user.click(screen.getByRole('button', { name: '连接方式' }));
+    expect(screen.queryByRole('option', { name: /^OpenAI Realtime/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: /^DashScope/ }));
 
     expect(screen.queryByLabelText('API 地址')).not.toBeInTheDocument();
-    expect(screen.getByLabelText('实时地址')).toHaveValue('');
-    expect(screen.getByRole('button', { name: '验证方式' })).toHaveTextContent('API 密钥');
-    expect(screen.getByRole('button', { name: '验证方式' })).toBeDisabled();
     expect(screen.getByLabelText('API 密钥')).toBeVisible();
   });
 

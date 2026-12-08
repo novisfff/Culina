@@ -12,7 +12,6 @@ import { ConfirmDialog, DropdownSelect, StateBlock, WorkspaceModal, WorkspaceOve
 import type { FamilyModelProfileRebindOptions } from './familyModelSettingsViewTypes';
 import {
   FAMILY_MODEL_ADAPTER_OPTIONS,
-  isFamilyModelRealtimeAdapter,
 } from './familyModelSettingsOptions';
 
 type CreateInput = Omit<FamilyModelProviderProfileCreate, 'idempotency_key'>;
@@ -81,7 +80,6 @@ const AUTH_MODE_OPTIONS = [
 ] as const;
 
 function ProfileScopeSummary(props: { profile: FamilyModelProviderProfile }) {
-  const isRealtime = isFamilyModelRealtimeAdapter(props.profile.adapter_kind);
   const adapterOption = FAMILY_MODEL_ADAPTER_OPTIONS.find((option) => option.value === props.profile.adapter_kind);
   const adapterLabel = adapterOption?.label ?? props.profile.adapter_kind;
 
@@ -92,7 +90,7 @@ function ProfileScopeSummary(props: { profile: FamilyModelProviderProfile }) {
         <strong className="family-model-settings-scope-value">{adapterLabel}</strong>
       </div>
       <div className="family-model-settings-scope-tile">
-        <span className="family-model-settings-scope-label">{isRealtime ? '实时服务地址' : 'API 服务地址'}</span>
+        <span className="family-model-settings-scope-label">API 服务地址</span>
         <strong className="family-model-settings-scope-value is-mono" title={props.profile.api_base_url}>
           {props.profile.api_base_url}
         </strong>
@@ -137,7 +135,6 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
     if (selectedProfile?.id) setCreateForm(INITIAL_CREATE_FORM);
   }, [selectedProfile?.id]);
 
-  const isRealtime = isFamilyModelRealtimeAdapter(createForm.adapterKind);
   const isDashScope = createForm.adapterKind === 'dashscope';
 
   function beginCreate() {
@@ -523,12 +520,8 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
                     setCreateForm((current) => ({
                       ...current,
                       adapterKind,
-                      apiBaseUrl: adapterKind === 'dashscope'
-                        ? ''
-                        : isFamilyModelRealtimeAdapter(current.adapterKind) === isFamilyModelRealtimeAdapter(adapterKind)
-                        ? current.apiBaseUrl
-                        : '',
-                      authMode: adapterKind === 'dashscope' || isFamilyModelRealtimeAdapter(adapterKind) ? 'api_key' : current.authMode,
+                      apiBaseUrl: adapterKind === 'dashscope' ? '' : current.apiBaseUrl,
+                      authMode: adapterKind === 'dashscope' ? 'api_key' : current.authMode,
                     }));
                   }}
                 />
@@ -548,8 +541,8 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
               <h3 className="family-model-settings-form-section-title">连接与验证</h3>
               <div className="family-model-settings-form-grid">
                 <label className="family-model-settings-field">
-                  <span>{isRealtime ? '实时地址' : 'API 地址'}</span>
-                  <input type="url" value={createForm.apiBaseUrl} disabled={props.busy} placeholder={isRealtime ? 'wss://provider.example/realtime' : 'https://provider.example/v1'} onChange={(event) => setCreateForm((current) => ({ ...current, apiBaseUrl: event.target.value }))} required />
+                  <span>API 地址</span>
+                  <input type="url" value={createForm.apiBaseUrl} disabled={props.busy} placeholder="https://provider.example/v1" onChange={(event) => setCreateForm((current) => ({ ...current, apiBaseUrl: event.target.value }))} required />
                 </label>
                 <div className="family-model-settings-field">
                   <span>验证方式</span>
@@ -558,8 +551,8 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
                     triggerAriaLabel="验证方式"
                     placeholder="选择验证方式"
                     value={createForm.authMode}
-                    options={isRealtime ? AUTH_MODE_OPTIONS.slice(0, 1) : AUTH_MODE_OPTIONS}
-                    disabled={props.busy || isRealtime}
+                    options={AUTH_MODE_OPTIONS}
+                    disabled={props.busy}
                     className="family-model-settings-dropdown"
                     onChange={(authMode) => {
                       if (!authMode) return;

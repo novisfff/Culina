@@ -5,13 +5,12 @@ import { ModelAudioOptions } from './ModelAudioOptions';
 import { createEmptyFamilyModelDraft } from './familyModelSettingsModel';
 
 describe('ModelAudioOptions', () => {
-  it('shows the adapter default voice for realtime audio', () => {
-    const binding = createEmptyFamilyModelDraft().bindings.find((item) => item.capability === 'realtime_audio')!;
+  it('shows the adapter default voice for TTS', () => {
+    const binding = createEmptyFamilyModelDraft().bindings.find((item) => item.capability === 'tts')!;
     const { rerender } = render(<ModelAudioOptions binding={binding} dashscope={false} disabled={false} onChange={vi.fn()} />);
     expect(screen.getByLabelText('音色')).toHaveAttribute('placeholder', '默认 alloy');
     rerender(<ModelAudioOptions binding={binding} dashscope disabled={false} onChange={vi.fn()} />);
-    expect(screen.getByLabelText('音色')).toHaveAttribute('placeholder', '使用模型默认音色');
-    expect(screen.getByText('实时语音请选择 Qwen-Omni；Qwen TTS 仅提供播报。')).toBeInTheDocument();
+    expect(screen.getByLabelText('音色')).toHaveAttribute('placeholder', '默认 Cherry');
   });
   it.each([
     ['cosyvoice-v3-plus', '默认 longanyang'],

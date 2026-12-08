@@ -84,9 +84,6 @@ _REQUIRED_METERS: Mapping[ModelUsageCapability, frozenset[ModelUsageMeter]] = Ma
         ),
         ModelUsageCapability.STT: frozenset({ModelUsageMeter.AUDIO_INPUT_SECONDS}),
         ModelUsageCapability.TTS: frozenset({ModelUsageMeter.TTS_CHARACTERS}),
-        ModelUsageCapability.REALTIME_AUDIO: frozenset(
-            {ModelUsageMeter.AUDIO_INPUT_SECONDS, ModelUsageMeter.TTS_CHARACTERS}
-        ),
         ModelUsageCapability.EMBEDDING: frozenset({ModelUsageMeter.EMBEDDING_TOKENS}),
         ModelUsageCapability.RERANK: frozenset({ModelUsageMeter.INPUT_TOKENS}),
     }
@@ -492,34 +489,6 @@ def _validate_enabled_binding(
     )
 
 
-def _validate_fallback_graph(
-    bindings: Sequence[ValidatedCapabilityBinding],
-    *, adapter_kinds: Mapping[str, str] | None = None,
-) -> tuple[DraftValidationIssue, ...]:
-    enabled = {
-        (binding.capability, binding.variant_key)
-        for binding in bindings
-        if binding.enabled
-    }
-    if (ModelUsageCapability.LLM, "fallback") in enabled and (
-        ModelUsageCapability.LLM,
-        "primary",
-    ) not in enabled:
-        return (DraftValidationIssue("family_model_llm_fallback_requires_primary", "bindings"),)
-    llm = {binding.variant_key: binding for binding in bindings
-           if binding.enabled and binding.capability == ModelUsageCapability.LLM}
-    if "primary" in llm and "fallback" in llm:
-        def protocol(binding: ValidatedCapabilityBinding) -> str:
-            adapter = (binding.profile_version.adapter_kind if binding.profile_version is not None
-                       else (adapter_kinds or {}).get(binding.provider_profile_version_id))
-            if adapter == "dashscope":
-                return "dashscope"
-            return str(binding.options.get("runtime_protocol", "chat_completions"))
-        if protocol(llm["primary"]) != protocol(llm["fallback"]):
-            return (DraftValidationIssue("family_model_llm_fallback_protocol_mismatch", "bindings"),)
-    return ()
-
-
 def _active_search_profile(
     db: Session,
     *,
@@ -797,7 +766,6 @@ def _validate_payload(
     network_policy: ProviderNetworkPolicy,
     draft_version_number: int,
     validate_search_transition: bool = True,
-    validate_fallback_graph: bool = True,
     resolve_search_profile: bool = True,
     ignore_disabled_rates: bool = False,
 ) -> DraftValidationResult:
@@ -823,8 +791,6 @@ def _validate_payload(
         if validated is not None:
             bindings.append(validated)
         issues.extend(binding_issues)
-    if validate_fallback_graph:
-        issues.extend(_validate_fallback_graph(bindings))
     if resolve_search_profile:
         search_profile_id, search_profile_issues = _resolve_draft_search_profile_id(
             db,
@@ -878,16 +844,13 @@ def validate_family_model_capability(
     capability: ModelUsageCapability | str,
     network_policy: ProviderNetworkPolicy,
     draft_version_number: int = 0,
-    validate_fallback_graph: bool = False,
     ignore_disabled_rates: bool = False,
     enforce_search_identity: bool = True,
 ) -> DraftValidationResult:
     """Validate one capability group independently from its siblings.
 
-    LLM primary/fallback variants intentionally remain in the same group so
-    their fallback graph is checked together.  Search identity transition is
-    only evaluated for Embedding; an invalid candidate therefore cannot block
-    an unrelated LLM, image or audio save.
+    Search identity transition is only evaluated for Embedding; an invalid
+    candidate therefore cannot block an unrelated LLM, image or audio save.
     """
 
     capability_value = capability.value if isinstance(capability, ModelUsageCapability) else str(capability)
@@ -914,7 +877,6 @@ def validate_family_model_capability(
             capability_value == ModelUsageCapability.EMBEDDING.value
             and enforce_search_identity
         ),
-        validate_fallback_graph=validate_fallback_graph,
         resolve_search_profile=(
             capability_value == ModelUsageCapability.EMBEDDING.value
             and enforce_search_identity
