@@ -51,7 +51,7 @@ describe('ModelUsageDegradationNotice', () => {
     expect(modelUsageErrorCodeFromReason(new Error('model_usage_capability_limit_exceeded'))).toBeNull();
   });
 
-  it('renders a semantic, amount-free realtime fallback notice', () => {
+  it('renders a semantic, amount-free tts degradation notice', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -59,14 +59,14 @@ describe('ModelUsageDegradationNotice', () => {
     act(() => {
       root?.render(
         <ModelUsageDegradationNotice
-          capability="realtime_audio"
+          capability="tts"
           code="model_usage_capability_limit_exceeded"
         />,
       );
     });
 
     const notice = container.querySelector('[role="status"]');
-    expect(notice?.textContent).toContain('语音额度已达到限制，本次会话已结束；可以继续使用文字。');
+    expect(notice?.textContent).toContain('语音播报额度达到限制，文字回复仍可继续阅读。');
     expect(notice?.textContent).not.toMatch(/¥|预算比例|家庭已用/);
   });
 });

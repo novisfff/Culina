@@ -311,7 +311,6 @@ class MediaSecurityTestCase(unittest.TestCase):
             return_value=SimpleNamespace(
                 jwt_secret="media-ticket-test-secret-at-least-32-bytes",
                 media_access_url_ttl_seconds=300,
-                realtime_websocket_ticket_ttl_seconds=45,
             ),
         )
         self.access_ticket_settings_patcher.start()

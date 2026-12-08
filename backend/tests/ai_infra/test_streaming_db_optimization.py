@@ -814,17 +814,17 @@ def test_build_dispatch_credential_resolver_uses_ephemeral_session_without_pool_
         binding = ResolvedCapabilityBinding(
             family_id="fam-1",
             config_revision_id="rev-1",
-            capability="realtime_audio",
+            capability="tts",
             variant_key="default",
             provider_profile_id="prof-1",
             provider_profile_version_id="profv-1",
             adapter_kind="dashscope",
             auth_mode="api_key",
-            endpoint="https://dashscope.aliyuncs.com/compatible-mode/v1",
-            websocket_endpoint="wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
-            requested_model="qwen-omni-turbo-realtime",
-            billing_model="qwen-omni-turbo-realtime",
-            billing_scheme_key="realtime-v1",
+            endpoint="https://dashscope.aliyuncs.com/api/v1",
+            websocket_endpoint="wss://dashscope.aliyuncs.com/api-ws/v1",
+            requested_model="cosyvoice-v3-plus",
+            billing_model="cosyvoice-v3-plus",
+            billing_scheme_key="tts-characters-v1",
             options={},
         )
         credential = callback(binding, "sec-v1")

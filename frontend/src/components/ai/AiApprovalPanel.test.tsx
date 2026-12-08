@@ -530,7 +530,6 @@ beforeEach(() => {
       image_generation: 'available',
       stt: 'available',
       tts: 'available',
-      realtime_audio: 'available',
       embedding: 'available',
       rerank: 'available',
     },

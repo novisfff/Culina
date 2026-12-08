@@ -100,14 +100,7 @@ def _save_all_active_capabilities(context: FamilyModelApiContext) -> None:
         display_name="能力测试 HTTP 服务",
         idempotency_key="capability-test-all-http-profile-1",
     )
-    realtime_profile = context.create_profile(
-        display_name="能力测试实时语音服务",
-        adapter_kind="openai_realtime",
-        api_base_url="wss://provider.example/realtime",
-        idempotency_key="capability-test-all-realtime-profile-1",
-    )
     http_profile_id = str(http_profile["id"])
-    realtime_profile_id = str(realtime_profile["id"])
     bindings = [
         {
             "capability": "llm",
@@ -141,15 +134,6 @@ def _save_all_active_capabilities(context: FamilyModelApiContext) -> None:
             "requested_model": "capability-test-tts",
             "voice": "alloy",
             "output_format": "mp3",
-        },
-        {
-            "capability": "realtime_audio",
-            "variant_key": "default",
-            "enabled": True,
-            "provider_profile_id": realtime_profile_id,
-            "requested_model": "capability-test-realtime",
-            "voice": "alloy",
-            "language_hint": "zh",
         },
         {
             "capability": "embedding",
@@ -189,10 +173,6 @@ def _save_all_active_capabilities(context: FamilyModelApiContext) -> None:
         rate("image_generation", "text", "generated_images"),
         rate("stt", "default", "audio_input_seconds"),
         rate("tts", "default", "tts_characters"),
-        *(rate("realtime_audio", "default", meter) for meter in (
-            "audio_input_seconds",
-            "tts_characters",
-        )),
         rate("embedding", "search", "embedding_tokens"),
         rate("rerank", "search", "input_tokens"),
     ]
@@ -223,7 +203,6 @@ def test_capability_test_registry_is_closed_and_covers_all_runtime_capabilities(
         "image_generation",
         "stt",
         "tts",
-        "realtime_audio",
         "embedding",
         "rerank",
     }
@@ -461,60 +440,30 @@ def test_owner_capability_test_ignores_structurally_corrupt_unrelated_draft_rows
     assert family_model_api.transport.calls[0][3]["model"] == "structural-independent-model"
 
 
-def test_owner_cannot_test_an_llm_fallback_without_a_primary(
+def test_owner_cannot_test_removed_llm_fallback_or_realtime_audio(
     family_model_api: FamilyModelApiContext,
 ) -> None:
-    profile = family_model_api.create_profile(
-        idempotency_key="capability-test-fallback-without-primary-profile-1"
-    )
-    saved = family_model_api.client.put(
-        "/api/family/model-settings/draft",
-        json={
-            "bindings": [
-                {
-                    "capability": "llm",
-                    "variant_key": "fallback",
-                    "enabled": True,
-                    "provider_profile_id": profile["id"],
-                    "requested_model": "fallback-only-model",
-                    "max_output_tokens": 64,
-                }
-            ],
-            "price_rates": [
-                {
-                    "capability": "llm",
-                    "variant_key": "fallback",
-                    "meter": meter,
-                    "unit_quantity": "1000",
-                    "unit_price": "0.01",
-                    "source_currency": "CNY",
-                    "fx_to_cny": "1",
-                }
-                for meter in (
-                    "uncached_input_tokens",
-                    "cached_input_tokens",
-                    "output_tokens",
-                )
-            ],
-            "base_draft_version_number": 0,
-            "idempotency_key": "capability-test-fallback-without-primary-draft-1",
-        },
-    )
-    assert saved.status_code == 200, saved.text
-    assert saved.json()["validation_status"] == "invalid"
+    _save_active_llm(family_model_api)
 
-    tested = family_model_api.client.post(
+    fallback_response = family_model_api.client.post(
         "/api/family/model-settings/capabilities/llm/test",
         json={
             "variant_key": "fallback",
             "confirm_billable": True,
-            "base_draft_version_number": saved.json()["draft_version_number"],
-            "idempotency_key": "capability-test-fallback-without-primary-run-1",
+            "idempotency_key": "capability-test-removed-fallback-1",
         },
     )
+    assert fallback_response.status_code == 422, fallback_response.text
 
-    assert tested.status_code == 422, tested.text
-    assert tested.json()["detail"]["code"] == "family_model_llm_fallback_requires_primary"
+    realtime_response = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/realtime_audio/test",
+        json={
+            "variant_key": "default",
+            "confirm_billable": True,
+            "idempotency_key": "capability-test-removed-realtime-1",
+        },
+    )
+    assert realtime_response.status_code == 422, realtime_response.text
     assert family_model_api.transport.calls == []
 
 
@@ -624,7 +573,6 @@ def test_owner_capability_test_returns_provider_failure_reason(
         ("image_generation", "text", "/images/generations"),
         ("stt", "default", "/audio/transcriptions"),
         ("tts", "default", "/audio/speech"),
-        ("realtime_audio", "default", "/realtime"),
         ("embedding", "search", "/embeddings"),
         ("rerank", "search", "/rerank"),
     ),
@@ -649,15 +597,11 @@ def test_owner_real_capability_test_uses_normal_ledger_for_every_capability(
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "succeeded"
     assert _usage_event_count_for_capability(family_model_api, capability) == 1
-    if capability == "realtime_audio":
-        assert len(family_model_api.transport.websocket_calls) == 2
-        assert expected_path in family_model_api.transport.websocket_calls[0][0]
-    else:
-        assert len(family_model_api.transport.calls) == 1
-        method, url, headers, _ = family_model_api.transport.calls[0]
-        assert method == "POST"
-        assert url.endswith(expected_path)
-        assert headers["Authorization"] == "Bearer sk-family-model-secret-marker"
+    assert len(family_model_api.transport.calls) == 1
+    method, url, headers, _ = family_model_api.transport.calls[0]
+    assert method == "POST"
+    assert url.endswith(expected_path)
+    assert headers["Authorization"] == "Bearer sk-family-model-secret-marker"
 
 
 @pytest.mark.parametrize(

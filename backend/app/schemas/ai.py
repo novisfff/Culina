@@ -63,7 +63,6 @@ class AIStatusResponse(BaseModel):
             "image_generation",
             "stt",
             "tts",
-            "realtime_audio",
             "embedding",
             "rerank",
         ],

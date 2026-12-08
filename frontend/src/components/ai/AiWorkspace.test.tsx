@@ -164,7 +164,6 @@ beforeEach(() => {
       image_generation: 'available',
       stt: 'available',
       tts: 'available',
-      realtime_audio: 'available',
       embedding: 'available',
       rerank: 'available',
     },
@@ -368,7 +367,6 @@ describe('AiWorkspace pending approval restore', () => {
         image_generation: 'unavailable',
         stt: 'unavailable',
         tts: 'unavailable',
-        realtime_audio: 'unavailable',
         embedding: 'unavailable',
         rerank: 'unavailable',
       },
@@ -405,7 +403,6 @@ describe('AiWorkspace pending approval restore', () => {
         image_generation: 'available',
         stt: 'unavailable',
         tts: 'unavailable',
-        realtime_audio: 'unavailable',
         embedding: 'unavailable',
         rerank: 'unavailable',
       },
@@ -3328,7 +3325,6 @@ describe('AiWorkspace pending approval restore', () => {
         image_generation: 'available',
         stt: 'available',
         tts: 'available',
-        realtime_audio: 'available',
       },
     });
     vi.spyOn(api, 'getAiMessages').mockResolvedValue({

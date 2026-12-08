@@ -49,24 +49,3 @@ class SpeechResult:
     audio_stream: object | None
     external_url: str | None
     external_url_expires_at: datetime | None
-
-
-@dataclass(frozen=True)
-class CookingRealtimeSessionRequest:
-    family_id: str
-    user_id: str
-    recipe_id: str
-    cook_session_id: str
-    session_revision: int
-    subject: dict
-    auth_session_id: str | None = None
-
-
-@dataclass(frozen=True)
-class CookingRealtimeSession:
-    mode: Literal["agent_backed_websocket"]
-    session_id: str
-    websocket_url: str
-    websocket_ticket: str
-    websocket_ticket_expires_at: datetime
-    expires_at: datetime

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   CookRecipePreviewResponse,
@@ -92,12 +92,6 @@ export function CookingAssistantPanel({
   const assistantState = useCookingAssistantState();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const playback = useVoicePlayback();
-  const playbackStreamOptionsRef = useRef({ sampleRate: 24000, channels: 1, contentType: 'audio/pcm' });
-  const recordBackendAudioTrace = useCallback((event: { stage: string; elapsed_ms?: number; [key: string]: unknown }) => {
-    const { stage, ...details } = event;
-    const traceStage = stage.startsWith('backend_') || stage.startsWith('tts_') ? stage : `backend_${stage}`;
-    playback.recordTrace(traceStage, details);
-  }, [playback]);
   const avatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
 
   const [voiceInputStatus, setVoiceInputStatus] = useState<'idle' | 'recording' | 'recognizing'>('idle');
@@ -120,6 +114,11 @@ export function CookingAssistantPanel({
   const runtimeStateRef = useRef(runtimeState);
   runtimeStateRef.current = runtimeState;
 
+  const { stop: stopPlayback } = playback;
+  useEffect(() => {
+    stopPlayback();
+  }, [runtimeState.cookSessionId, stopPlayback]);
+
   const handleActionCard = useCallback((card: AiResultCard) => {
     const data = parseCookingUiActionsCard(card);
     if (!data) return null;
@@ -136,29 +135,9 @@ export function CookingAssistantPanel({
     initialMessagesKey: runtimeState.cookSessionId,
     initialMessages: cookSession.aiAssistantMessages,
     onMessagesChange,
-    voicePlaybackEnabled: playback.isEnabled,
-    onAssistantAudioStart: (event) => {
-      playbackStreamOptionsRef.current = {
-        sampleRate: event.sample_rate,
-        channels: event.channels,
-        contentType: event.content_type,
-      };
-      playback.startPcmStream({
-        sampleRate: event.sample_rate,
-        channels: event.channels,
-        contentType: event.content_type,
-      });
+    onReplyComplete: (text) => {
+      void playback.speak(text);
     },
-    onAssistantAudioDelta: (event) => {
-      playback.appendPcmChunk(event.audio, playbackStreamOptionsRef.current);
-    },
-    onAssistantAudioDone: () => {
-      playback.finishStream();
-    },
-    onAssistantAudioError: (event) => {
-      playback.failStream(event.message, event.code ?? null);
-    },
-    onAssistantAudioTrace: recordBackendAudioTrace,
     onCancellationAccepted: () => {
       playback.stop();
     },

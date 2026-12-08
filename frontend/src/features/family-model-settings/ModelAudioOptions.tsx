@@ -4,7 +4,6 @@ import { DropdownSelect } from '../../components/ui-kit';
 
 function voicePlaceholder(binding: FamilyModelBindingDraft, dashscope: boolean): string {
   if (!dashscope) return '默认 alloy';
-  if (binding.capability === 'realtime_audio') return '使用模型默认音色';
   const model = binding.requested_model.trim().toLowerCase();
   if (model.startsWith('cosyvoice-')) {
     return model.startsWith('cosyvoice-v3') ? '默认 longanyang' : '默认 longxiaochun';
@@ -28,20 +27,19 @@ export function ModelAudioOptions({ binding, dashscope, disabled, onChange, onVa
   const fixedWav = dashscope && binding.capability === 'tts'
     && (model.startsWith('qwen-tts') || model.startsWith('qwen3-tts')) && !model.includes('-realtime');
   return <>
-    {binding.capability === 'stt' || binding.capability === 'realtime_audio' ? <div className="family-model-settings-field">
+    {binding.capability === 'stt' ? <div className="family-model-settings-field">
       <span>识别语言</span>
       <DropdownSelect ariaLabel="识别语言选项" triggerAriaLabel="识别语言" placeholder="自动识别" className="family-model-settings-dropdown"
         value={binding.language_hint || ''} disabled={disabled}
         options={[{ value: '', label: '自动识别' }, { value: 'zh', label: '中文' }, { value: 'en', label: '英语' }]}
         onChange={(value) => onChange({ language_hint: value || null })} />
     </div> : null}
-    {binding.capability === 'tts' || binding.capability === 'realtime_audio' ? <label className="family-model-settings-field">
+    {binding.capability === 'tts' ? <label className="family-model-settings-field">
       <span>音色</span>
       <input aria-label="音色" value={binding.voice || ''} maxLength={80} disabled={disabled}
         placeholder={voicePlaceholder(binding, dashscope)}
         onChange={(event) => onChange({ voice: event.target.value.trim() || null })} />
       <small>填写当前模型支持的音色名称；留空使用默认音色。</small>
-      {dashscope && binding.capability === 'realtime_audio' ? <small>实时语音请选择 Qwen-Omni；Qwen TTS 仅提供播报。</small> : null}
     </label> : null}
     {binding.capability === 'stt' && dashscope ? <label className="family-model-settings-field">
       <span>识别热词</span>

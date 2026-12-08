@@ -12,7 +12,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import FamilyModelSearchProfileStatus, ModelUsageCapability
+from app.core.enums import FamilyModelSearchProfileStatus
 from app.models.family_model_settings import (
     FamilyModelCapabilityBinding,
     FamilySearchProfile,
@@ -33,7 +33,14 @@ MemberCapabilityState = Literal[
     "budget_blocked",
 ]
 
-_CAPABILITIES = tuple(capability.value for capability in ModelUsageCapability)
+_CAPABILITIES = (
+    "llm",
+    "image_generation",
+    "stt",
+    "tts",
+    "embedding",
+    "rerank",
+)
 
 
 def _active_search_state(

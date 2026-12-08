@@ -7,7 +7,7 @@ import wave
 
 import pytest
 
-from app.services.family_model_settings.capability_tests import _http_probe_request, _run_realtime_probe
+from app.services.family_model_settings.capability_tests import _http_probe_request
 from app.services.family_model_settings.probe_contracts import audio_preview, probe_response_detail, silence_wav
 from app.services.family_model_settings.probe_contracts import speech_probe_matches
 from app.services.family_model_settings.transport import ProviderResponse
@@ -93,14 +93,3 @@ def test_audio_preview_is_bounded_and_never_exposes_provider_url():
     preview = audio_preview(binding('tts', 'dashscope'), response({'output': {'audio': {'url': 'https://example.com/sample'}}}), transport)
     assert preview.startswith('data:audio/wav;')
     assert calls[0][1]['adapter_kind'] == 'dashscope'
-
-
-def test_realtime_handshake_alone_is_not_success_and_socket_always_closes():
-    events = iter(['{"type":"session.created"}', '{"type":"error"}'])
-    closed = []
-    socket = SimpleNamespace(send=lambda _: None, recv=lambda **_: next(events), close=lambda: closed.append(True))
-    configured = binding('realtime_audio', 'openai_realtime')
-    configured = replace(configured, websocket_endpoint=replace(configured.endpoint, scheme='wss', normalized_url='wss://example.com/realtime'))
-    with pytest.raises(ValueError):
-        _run_realtime_probe(binding=configured, credential=SimpleNamespace(api_key='fake'), transport=SimpleNamespace(connect_websocket=lambda *_, **__: socket))
-    assert closed == [True]

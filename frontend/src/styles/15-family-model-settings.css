@@ -1707,8 +1707,7 @@ input:checked + .family-model-settings-switch-track::after,
 }
 
 .family-model-settings-binding-icon.tone-stt,
-.family-model-settings-binding-icon.tone-tts,
-.family-model-settings-binding-icon.tone-realtime_audio {
+.family-model-settings-binding-icon.tone-tts {
   background: rgba(113, 100, 189, 0.10);
   color: var(--plan);
 }

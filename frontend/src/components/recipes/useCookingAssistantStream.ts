@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import type {
-  AssistantAudioDeltaEvent,
-  AssistantAudioDoneEvent,
-  AssistantAudioErrorEvent,
-  AssistantAudioStartEvent,
-  AssistantAudioTraceEvent,
-  } from '../../api/aiApi';
-import type {
   AiChatResponse,
   AiMessagePart,
   AiResultCard,
@@ -26,12 +19,7 @@ type CookingAssistantStreamArgs = {
   initialMessagesKey: string;
   initialMessages: CookingAssistantMessage[];
   onMessagesChange: (messages: CookingAssistantMessage[]) => void;
-  voicePlaybackEnabled?: boolean;
-  onAssistantAudioStart?: (event: AssistantAudioStartEvent) => void;
-  onAssistantAudioDelta?: (event: AssistantAudioDeltaEvent) => void;
-  onAssistantAudioDone?: (event: AssistantAudioDoneEvent) => void;
-  onAssistantAudioError?: (event: AssistantAudioErrorEvent) => void;
-  onAssistantAudioTrace?: (event: AssistantAudioTraceEvent) => void;
+  onReplyComplete?: (text: string) => void;
   onCancellationAccepted?: () => void;
 };
 
@@ -134,12 +122,7 @@ export function useCookingAssistantStream({
   initialMessagesKey,
   initialMessages,
   onMessagesChange,
-  voicePlaybackEnabled = false,
-  onAssistantAudioStart,
-  onAssistantAudioDelta,
-  onAssistantAudioDone,
-  onAssistantAudioError,
-  onAssistantAudioTrace,
+  onReplyComplete,
   onCancellationAccepted,
 }: CookingAssistantStreamArgs) {
   const [messages, setMessages] = useState<CookingAssistantMessage[]>(() => initialMessages.length ? initialMessages : [WELCOME_MESSAGE]);
@@ -154,6 +137,8 @@ export function useCookingAssistantStream({
   } | null>(null);
   const handledCardIdsRef = useRef<Set<string>>(new Set());
   const onMessagesChangeRef = useRef(onMessagesChange);
+  const onReplyCompleteRef = useRef(onReplyComplete);
+  onReplyCompleteRef.current = onReplyComplete;
   const lastInitialMessagesKeyRef = useRef(initialMessagesKey);
   const runCancellation = useAiRunCancellation({
     onConfirmed: (runId) => {
@@ -188,9 +173,24 @@ export function useCookingAssistantStream({
   useEffect(() => {
     if (lastInitialMessagesKeyRef.current === initialMessagesKey) return;
     lastInitialMessagesKeyRef.current = initialMessagesKey;
+    if (abortRef.current) {
+      abortAiStream(abortRef.current, { type: 'stream_replaced', runId: initialMessagesKey });
+      abortRef.current = null;
+    }
+    activeRequestRef.current = null;
+    setProgressText('');
+    setIsSending(false);
     handledCardIdsRef.current = new Set();
     setMessages(initialMessages.length ? initialMessages : [WELCOME_MESSAGE]);
   }, [initialMessages, initialMessagesKey]);
+
+  useEffect(() => () => {
+    if (abortRef.current) {
+      abortAiStream(abortRef.current, { type: 'component_cleanup' });
+      abortRef.current = null;
+    }
+    activeRequestRef.current = null;
+  }, []);
 
   useEffect(() => {
     onMessagesChangeRef.current(messages.slice(-40));
@@ -301,19 +301,27 @@ export function useCookingAssistantStream({
     appendMessage({ id: clientMessageId, role: 'user', text: message });
     appendMessage({ id: assistantMessageId, role: 'assistant', text: '' });
     let responseHandled = false;
+    let streamedText = '';
     const finishResponse = (response: AiChatResponse) => {
-      if (responseHandled) return;
+      if (responseHandled || controller.signal.aborted) return;
       responseHandled = true;
       handleResponse(response, assistantMessageId);
       if (abortRef.current === controller) {
         setProgressText('');
         setIsSending(false);
       }
+      const isTerminalSuccess = response.run.status !== 'failed'
+        && response.run.status !== 'cancelled'
+        && response.message.status !== 'failed'
+        && response.message.status !== 'cancelled';
+      const replyText = response.message.content.trim() || streamedText.trim();
+      if (isTerminalSuccess && replyText) {
+        onReplyCompleteRef.current?.(replyText);
+      }
     };
     let acceptedCancellation = false;
     try {
-      const stream = voicePlaybackEnabled ? api.streamCookingAssistantVoiceAi : api.streamCookingAssistantChatAi;
-      const response = await stream({
+      const response = await api.streamCookingAssistantChatAi({
         message,
         client_message_id: clientMessageId,
         client_run_id: clientRunId,
@@ -323,13 +331,11 @@ export function useCookingAssistantStream({
       }, {
         signal: controller.signal,
         onProgress: (event: AiRunEvent | { user_message?: string }) => handleProgressEvent(event, assistantMessageId),
-        onMessageDelta: (event) => appendAssistantDelta(assistantMessageId, event.delta),
+        onMessageDelta: (event) => {
+          streamedText += event.delta;
+          appendAssistantDelta(assistantMessageId, event.delta);
+        },
         onMessagePart: (event) => handleMessagePart(event.part, assistantMessageId),
-        onAssistantAudioStart,
-        onAssistantAudioDelta,
-        onAssistantAudioDone,
-        onAssistantAudioError,
-        onAssistantAudioTrace,
         onResponse: finishResponse,
       });
       finishResponse(response);
@@ -368,53 +374,9 @@ export function useCookingAssistantStream({
     handleProgressEvent,
     handleResponse,
     isSending,
-    onAssistantAudioDelta,
-    onAssistantAudioDone,
-    onAssistantAudioError,
-    onAssistantAudioStart,
     onCancellationAccepted,
     runCancellation,
-    voicePlaybackEnabled,
   ]);
-
-  const beginExternalMessage = useCallback((rawMessage: string) => {
-    const message = rawMessage.trim();
-    if (!message || isSending) return '';
-    const clientMessageId = newClientId('cook-user');
-    const assistantMessageId = newClientId('cook-assistant');
-    setIsSending(true);
-    setProgressText('小助手在听这句');
-    appendMessage({ id: clientMessageId, role: 'user', text: message });
-    appendMessage({ id: assistantMessageId, role: 'assistant', text: '' });
-    return assistantMessageId;
-  }, [appendMessage, isSending]);
-
-  const completeExternalMessage = useCallback((assistantMessageId: string, fallbackText = '') => {
-    setMessages((current) => current.map((message) => {
-      if (message.id !== assistantMessageId || !isGenericTaskFallback(message.text)) return message;
-      const text = fallbackText.trim();
-      if (!text) return message;
-      return { ...message, text, parts: [{ id: newClientId('assistant-text-part'), type: 'text', text }] };
-    }));
-    setProgressText('');
-    setIsSending(false);
-  }, []);
-
-  const failExternalMessage = useCallback((assistantMessageId: string, error: unknown) => {
-    const failure = streamFailurePresentation(error);
-    setMessages((current) => current.map((message) => (
-      message.id === assistantMessageId
-        ? {
-            ...message,
-            text: failure.text,
-            tone: failure.tone,
-            parts: [{ id: newClientId('assistant-text-part'), type: 'text', text: failure.text }],
-          }
-        : message
-    )));
-    setProgressText('');
-    setIsSending(false);
-  }, []);
 
   const stop = useCallback(async () => {
     const activeRequest = activeRequestRef.current;
@@ -438,11 +400,6 @@ export function useCookingAssistantStream({
     cancellationPhase: cancellationState.phase,
     cancellationError: cancellationState.error,
     sendMessage,
-    beginExternalMessage,
-    appendExternalAssistantDelta: appendAssistantDelta,
-    handleExternalActionCard: handleActionCard,
-    completeExternalMessage,
-    failExternalMessage,
     stop,
     clearMessages,
   };

@@ -50,7 +50,6 @@ def _as_capability(value: str) -> FamilyModelCapability:
         "image_generation",
         "stt",
         "tts",
-        "realtime_audio",
         "embedding",
         "rerank",
     }:

@@ -166,7 +166,6 @@ export async function installAiAutoExecutionMocks(routingContext, unexpectedRequ
           rerank: 'available',
           stt: 'available',
           tts: 'available',
-          realtime_audio: 'available',
           image_generation: 'available',
         },
       });

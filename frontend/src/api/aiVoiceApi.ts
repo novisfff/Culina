@@ -1,5 +1,4 @@
 import {
-  API_BASE_URL,
   ApiError,
   assertAuthorizedResponseIdentity,
   authorizedFetch,
@@ -12,22 +11,6 @@ export type AudioTranscriptionResponse = {
   text: string;
   language: string | null;
   duration_seconds: number | null;
-};
-
-export type CookingRealtimeSessionRequest = {
-  recipe_id: string;
-  cook_session_id: string;
-  session_revision: number;
-  subject: Record<string, unknown>;
-};
-
-export type CookingRealtimeSessionResponse = {
-  mode: 'agent_backed_websocket';
-  session_id: string;
-  websocket_url: string;
-  websocket_ticket: string;
-  websocket_ticket_expires_at: string;
-  expires_at: string;
 };
 
 function speechErrorDetail(payload: unknown, fallback: string) {
@@ -94,28 +77,7 @@ export async function synthesizeSpeech(args: {
   return audio;
 }
 
-export function createCookingRealtimeSession(payload: CookingRealtimeSessionRequest) {
-  return request<CookingRealtimeSessionResponse>('/api/ai/realtime/cooking/session', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export function cookingRealtimeWebSocketUrl(path: string) {
-  const base = API_BASE_URL || window.location.origin;
-  const url = new URL(path, base);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  return url.toString();
-}
-
-export function cookingRealtimeWebSocketProtocols(ticket: string) {
-  return ['culina-realtime', `culina-ticket.${ticket}`];
-}
-
 export const aiVoiceApi = {
   transcribeAudio,
   synthesizeSpeech,
-  createCookingRealtimeSession,
-  cookingRealtimeWebSocketUrl,
-  cookingRealtimeWebSocketProtocols,
 };

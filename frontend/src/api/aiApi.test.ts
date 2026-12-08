@@ -746,7 +746,7 @@ describe('aiApi', () => {
     expect(timelineSpy).not.toHaveBeenCalled();
   });
 
-  it('parses streamed cooking assistant audio events', async () => {
+  it('streams ephemeral cooking assistant text deltas and final response', async () => {
     const response: AiChatResponse = {
       conversation_id: 'conversation-1',
       message: {
@@ -772,41 +772,20 @@ describe('aiApi', () => {
       events: [],
       included: { result_cards: [], drafts: [], approvals: [] },
     };
-    const audioStart = { content_type: 'audio/pcm', format: 'pcm16', sample_rate: 24000, channels: 1 };
-    const audioDelta = { audio: 'ZmFrZS1hdWRpbw==', sequence: 1 };
-    const audioDone = { sequence: 1 };
-    const audioError = { message: '语音播报失败', code: 'model_usage_capability_limit_exceeded' };
-    const audioTrace = { stage: 'tts_segment_commit', elapsed_ms: 120, segment_sequence: 1 };
     const messageDelta = { delta: '收' };
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(streamFrom(
-      `${sseBlock('assistant_audio_start', audioStart)}${sseBlock('assistant_audio_trace', audioTrace)}${sseBlock('message_delta', messageDelta)}${sseBlock('assistant_audio_delta', audioDelta)}${sseBlock('assistant_audio_done', audioDone)}${sseBlock('assistant_audio_error', audioError)}${sseBlock('response', response)}`,
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(streamFrom(
+      `${sseBlock('message_delta', messageDelta)}${sseBlock('response', response)}`,
     ), { status: 200 }));
-    const startSpy = vi.fn();
     const messageDeltaSpy = vi.fn();
-    const deltaSpy = vi.fn();
-    const doneSpy = vi.fn();
-    const errorSpy = vi.fn();
-    const traceSpy = vi.fn();
 
     await expect(
-      aiApi.streamCookingAssistantVoiceAi(
-        { message: '下一步', subject: { source: 'recipe_cook_page' } },
-        {
-          onAssistantAudioStart: startSpy,
-          onMessageDelta: messageDeltaSpy,
-          onAssistantAudioDelta: deltaSpy,
-          onAssistantAudioDone: doneSpy,
-          onAssistantAudioError: errorSpy,
-          onAssistantAudioTrace: traceSpy,
-        },
+      aiApi.streamCookingAssistantChatAi(
+        { message: '下一步', subject: { source: 'recipe_cook_page' }, persist_history: false },
+        { onMessageDelta: messageDeltaSpy },
       ),
     ).resolves.toEqual(response);
-    expect(startSpy).toHaveBeenCalledWith(audioStart);
-    expect(traceSpy).toHaveBeenCalledWith(audioTrace);
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/api/ai/chat/stream');
     expect(messageDeltaSpy).toHaveBeenCalledWith(messageDelta);
-    expect(deltaSpy).toHaveBeenCalledWith(audioDelta);
-    expect(doneSpy).toHaveBeenCalledWith(audioDone);
-    expect(errorSpy).toHaveBeenCalledWith(audioError);
   });
 
 

@@ -7,7 +7,6 @@ export type ModelUsageNoticeCapability =
   | 'tts'
   | 'image_generation'
   | 'llm'
-  | 'realtime_audio'
   | 'ledger';
 
 type ModelUsageOnsiteOption = {
@@ -83,11 +82,6 @@ export function onsiteModelUsageOption(
       tone: 'warning',
       icon: 'shield',
       message: '当前模型额度受限，已切换到可用模型继续完成回复。',
-    },
-    realtime_audio: {
-      tone: 'warning',
-      icon: 'speaker-off',
-      message: '语音额度已达到限制，本次会话已结束；可以继续使用文字。',
     },
     ledger: {
       tone: 'danger',

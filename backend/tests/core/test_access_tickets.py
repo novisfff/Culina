@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import importlib
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-import jwt
 import pytest
 
 from app.core.utils import utcnow
+
 
 def _ticket_module() -> ModuleType:
     try:
@@ -21,7 +21,6 @@ def _settings():
     return SimpleNamespace(
         jwt_secret="ticket-test-secret-with-at-least-32-bytes",
         media_access_url_ttl_seconds=300,
-        realtime_websocket_ticket_ttl_seconds=45,
     )
 
 
@@ -47,7 +46,6 @@ def test_media_access_ticket_is_deterministic_within_half_ttl_bucket_and_rotates
     settings = SimpleNamespace(
         jwt_secret="ticket-test-secret-with-at-least-32-bytes",
         media_access_url_ttl_seconds=3600,
-        realtime_websocket_ticket_ttl_seconds=45,
     )
     t1 = datetime(2026, 12, 1, 10, 1, 0, tzinfo=UTC)
     t2 = datetime(2026, 12, 1, 10, 29, 59, tzinfo=UTC)
@@ -70,57 +68,3 @@ def test_media_access_ticket_is_deterministic_within_half_ttl_bucket_and_rotates
     assert other_variant.token != first.token
     assert next_bucket.token != first.token
     assert (next_bucket.expires_at - t3).total_seconds() == 3600
-
-
-def test_media_ticket_is_rejected_by_realtime_decoder() -> None:
-    tickets = _ticket_module()
-    with patch.object(tickets, "get_settings", return_value=_settings()):
-        encoded = tickets.create_media_access_ticket(
-            media_id="photo-a",
-            family_id="family-a",
-            variant="original",
-        )
-        with pytest.raises(tickets.AccessTicketInvalid):
-            tickets.decode_realtime_websocket_ticket(encoded.token)
-
-
-def test_realtime_ticket_round_trips_user_family_and_session_claims() -> None:
-    tickets = _ticket_module()
-    with patch.object(tickets, "get_settings", return_value=_settings()):
-        encoded = tickets.create_realtime_websocket_ticket(
-            session_id="voice-a",
-            family_id="family-a",
-            user_id="user-a",
-        )
-        claims = tickets.decode_realtime_websocket_ticket(encoded.token)
-
-    assert (claims.session_id, claims.family_id, claims.user_id) == (
-        "voice-a",
-        "family-a",
-        "user-a",
-    )
-    assert claims.ticket_id == encoded.ticket_id
-    assert 40 <= (encoded.expires_at - utcnow()).total_seconds() <= 45
-
-
-def test_expired_realtime_ticket_is_rejected() -> None:
-    tickets = _ticket_module()
-    now = utcnow()
-    token = jwt.encode(
-        {
-            "aud": tickets.REALTIME_WEBSOCKET_AUDIENCE,
-            "typ": "realtime_websocket",
-            "sub": "user-a",
-            "family_id": "family-a",
-            "session_id": "voice-a",
-            "jti": "voice-ticket-a",
-            "iat": now - timedelta(minutes=2),
-            "exp": now - timedelta(seconds=1),
-        },
-        _settings().jwt_secret,
-        algorithm="HS256",
-    )
-
-    with patch.object(tickets, "get_settings", return_value=_settings()):
-        with pytest.raises(tickets.AccessTicketInvalid):
-            tickets.decode_realtime_websocket_ticket(token)

@@ -36,16 +36,10 @@ class DashScopeChatProvider(OpenAICompatibleChatProvider):
         ]
         | None = None,
         usage_session_factory: Callable[[], Session] | None = None,
-        fallback_model: str = "",
-        fallback_max_output_tokens: int = 0,
-        fallback_provider: OpenAICompatibleChatProvider | None = None,
     ) -> None:
         super().__init__(
             binding=binding,
             transport=transport,
             resolve_dispatch_credential=resolve_dispatch_credential,
             usage_session_factory=usage_session_factory,
-            fallback_model=fallback_model,
-            fallback_max_output_tokens=fallback_max_output_tokens,
-            fallback_provider=fallback_provider,
         )

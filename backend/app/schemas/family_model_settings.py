@@ -38,13 +38,11 @@ FamilyModelCapability = Literal[
     "image_generation",
     "stt",
     "tts",
-    "realtime_audio",
     "embedding",
     "rerank",
 ]
 FamilyModelAdapterKind = Literal[
     "openai_compatible_http",
-    "openai_realtime",
     "dashscope",
 ]
 FamilyModelAuthMode = Literal["api_key", "no_auth"]
@@ -240,7 +238,7 @@ class LlmReasoningProfile(_StrictModel):
 
 class LlmBindingDraft(_StrictModel):
     capability: Literal["llm"]
-    variant_key: Literal["primary", "fast", "fallback"]
+    variant_key: Literal["primary", "fast"]
     enabled: bool
     provider_profile_id: str | None = None
     requested_model: str = Field(default="", max_length=160)
@@ -312,19 +310,6 @@ class TtsBindingDraft(_StrictModel):
     output_format: Literal["mp3", "wav", "ogg", "flac", "mp4"] = "mp3"
 
 
-class RealtimeAudioBindingDraft(_StrictModel):
-    capability: Literal["realtime_audio"]
-    variant_key: Literal["default"] = "default"
-    enabled: bool
-    provider_profile_id: str | None = None
-    requested_model: str = Field(default="", max_length=160)
-    billing_scheme_key: Literal["realtime-asr-seconds-tts-characters-v1"] = (
-        "realtime-asr-seconds-tts-characters-v1"
-    )
-    voice: str | None = Field(default=None, max_length=80)
-    language_hint: str | None = Field(default=None, max_length=32)
-
-
 class EmbeddingBindingDraft(_StrictModel):
     capability: Literal["embedding"]
     variant_key: Literal["search"] = "search"
@@ -351,7 +336,6 @@ FamilyModelBindingDraft: TypeAlias = Annotated[
     | ImageGenerationBindingDraft
     | SttBindingDraft
     | TtsBindingDraft
-    | RealtimeAudioBindingDraft
     | EmbeddingBindingDraft
     | RerankBindingDraft,
     Field(discriminator="capability"),
