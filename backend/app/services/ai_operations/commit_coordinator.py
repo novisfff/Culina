@@ -228,6 +228,12 @@ class DraftCommitCoordinator:
                     persist_message_result=persist_message_result,
                 )
         except OperationalError as error:
+            if not persist_message_result:
+                # Changeset child commits run inside an outer savepoint owned by
+                # `changeset_commit.py`.  Never run inner recovery on a potentially
+                # transaction-aborted connection (for example MySQL 1213 deadlock);
+                # propagate directly so the outer changeset handler rolls back cleanly.
+                raise
             if _is_retryable_database_failure(error):
                 return cls._recover_retryable_database_failure(
                     db,

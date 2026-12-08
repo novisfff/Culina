@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 import json
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
@@ -627,7 +627,7 @@ def list_ai_messages(
 ) -> dict:
     user, membership = auth
     try:
-        require_ai_conversation_access(
+        conversation = require_ai_conversation_access(
             db,
             family_id=membership.family_id,
             user_id=user.id,
@@ -636,6 +636,7 @@ def list_ai_messages(
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    version_before = int(conversation.timeline_version or 0)
     messages = list(
         db.scalars(
             select(AIMessage)
@@ -650,19 +651,15 @@ def list_ai_messages(
     ]
     set_ai_client_aware_headers(response)
     projected_messages = [
-        hydrate_operation_result_server_now(
-            project_ai_message(item, capabilities),
-            response_now,
-        )
+        project_ai_message(item, capabilities)
         for item in serialized_messages
     ]
-    snapshot = AITimelineService(db).snapshot(
-        family_id=membership.family_id,
-        conversation_id=conversation_id,
+    snapshot_sequence = max(
+        [version_before, *(int(getattr(item, "snapshot_sequence", 0) or 0) for item in messages)]
     )
     payload = {
-        "conversation_id": snapshot.conversation_id,
-        "snapshot_sequence": snapshot.snapshot_sequence,
+        "conversation_id": conversation.id,
+        "snapshot_sequence": snapshot_sequence,
         "messages": projected_messages,
     }
     return rehydrate_media_access(
@@ -702,10 +699,23 @@ def list_ai_timeline_events(
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    payload = [
-        project_ai_timeline_event(event.to_dict(), capabilities)
+    response_now = utcnow()
+    projected_events = [
+        hydrate_operation_result_server_now(
+            project_ai_timeline_event(event.to_dict(), capabilities),
+            response_now,
+        )
         for event in events
     ]
+    payload = (
+        rehydrate_media_access(
+            db,
+            family_id=membership.family_id,
+            payload=projected_events,
+        )
+        if projected_events
+        else []
+    )
     set_ai_client_aware_headers(response)
     return {
         "conversation_id": conversation_id,
@@ -755,12 +765,11 @@ async def stream_ai_timeline_events(
     # entering the long-lived async Live-Tail generator so idle SSE holds 0 DB connections.
     await run_in_threadpool(db.close)
 
-    def encode(event_dict: dict) -> str:
-        projected = project_ai_timeline_event(event_dict, capabilities)
+    def encode(projected_event: dict) -> str:
         return (
-            f"id: {projected['event_id']}\n"
+            f"id: {projected_event['event_id']}\n"
             "event: timeline\n"
-            f"data: {json.dumps(jsonable_encoder(projected), ensure_ascii=False)}\n\n"
+            f"data: {json.dumps(jsonable_encoder(projected_event), ensure_ascii=False)}\n\n"
         )
 
     def _verify_live_auth(short_db: Session) -> None:
@@ -868,7 +877,21 @@ async def stream_ai_timeline_events(
                 after_sequence=after_seq,
                 limit=limit,
             )
-            return [event.to_dict() for event in events], has_active_work
+            response_now = utcnow()
+            projected_batch = [
+                hydrate_operation_result_server_now(
+                    project_ai_timeline_event(event.to_dict(), capabilities),
+                    response_now,
+                )
+                for event in events
+            ]
+            if projected_batch:
+                projected_batch = rehydrate_media_access(
+                    short_db,
+                    family_id=family_id,
+                    payload=projected_batch,
+                )
+            return projected_batch, has_active_work
         finally:
             short_db.close()
 
@@ -1237,10 +1260,19 @@ def list_ai_run_llm_exchanges(
     )
     exchanges_by_id = {}
     if exchange_ids:
-        exchanges_by_id = {
-            item.id: item
-            for item in db.scalars(select(AIRunLLMExchange).where(AIRunLLMExchange.id.in_(exchange_ids)))
-        }
+        stmt = select(AIRunLLMExchange).where(AIRunLLMExchange.id.in_(exchange_ids))
+        if not include_payload:
+            # Skip large prompt/response/stream columns when payload is omitted;
+            # keep `request_tools` and `response_tool_calls` loaded because
+            # `serialize_ai_run_llm_exchange` computes tool counts/names from them.
+            stmt = stmt.options(
+                defer(AIRunLLMExchange.request_messages),
+                defer(AIRunLLMExchange.request_options),
+                defer(AIRunLLMExchange.response_message),
+                defer(AIRunLLMExchange.response_text),
+                defer(AIRunLLMExchange.stream_chunks),
+            )
+        exchanges_by_id = {item.id: item for item in db.scalars(stmt)}
     exchanges = [exchanges_by_id[item_id] for item_id in exchange_ids if item_id in exchanges_by_id]
     trace_id = exchanges[0].trace_id if exchanges else ""
     return {

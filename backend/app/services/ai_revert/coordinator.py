@@ -12,7 +12,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, MembershipStatus, UserRole
-from app.models.domain import AIOperation, AITaskDraft, Membership
+from app.models.domain import (
+    AIAgentRun,
+    AIConversation,
+    AIMessage,
+    AIOperation,
+    AITaskDraft,
+    Membership,
+)
 from app.schemas.ai import AIPublicOperationResultCardDTO
 from app.schemas.ai_auto_execution import AIRevertResponseDTO
 from app.repos.ai_operations import (
@@ -87,11 +94,16 @@ class AIRevertCoordinator:
         allow_changeset_child: bool = False,
     ) -> AIRevertResponse:
         del actor_role  # The locked Membership row is the authorization authority.
-        # Discover draft_id without locks first so row locks are always acquired
-        # in the same global order as DraftCommitCoordinator:
+        # Discover scope IDs without locks first so standalone reverts acquire
+        # row locks in the global canonical order:
+        # AIAgentRun (id ASC, FOR SHARE) -> AIConversation (FOR UPDATE) ->
         # AITaskDraft -> AIOperation -> Membership -> Domain.
+        # Changeset child reverts (`allow_changeset_child=True`) run inside
+        # `revert_changeset`, which already holds Run/Conversation/Changeset/
+        # Draft/Operation/Membership/Domain locks in global order and must not
+        # re-acquire Run/Conversation locks.
         discovered = db.execute(
-            select(AIOperation.id, AIOperation.draft_id).where(
+            select(AIOperation.id, AIOperation.draft_id, AIOperation.run_id).where(
                 AIOperation.family_id == family_id,
                 AIOperation.id == operation_id,
             )
@@ -103,6 +115,54 @@ class AIRevertCoordinator:
                 message="未找到该操作",
             )
         discovered_draft_id = discovered[1]
+        discovered_op_run_id = discovered[2]
+        discovered_conversation_id: str | None = None
+        if not allow_changeset_child:
+            discovered_run_ids: set[str] = set()
+            if discovered_op_run_id:
+                discovered_run_ids.add(str(discovered_op_run_id))
+            if discovered_draft_id:
+                draft_scope = db.execute(
+                    select(
+                        AITaskDraft.conversation_id,
+                        AITaskDraft.source_run_id,
+                        AITaskDraft.message_id,
+                    ).where(
+                        AITaskDraft.family_id == family_id,
+                        AITaskDraft.id == discovered_draft_id,
+                    )
+                ).first()
+                if draft_scope is not None:
+                    discovered_conversation_id = draft_scope[0]
+                    if draft_scope[1]:
+                        discovered_run_ids.add(str(draft_scope[1]))
+                    if draft_scope[2]:
+                        message_run_id = db.scalar(
+                            select(AIMessage.run_id).where(
+                                AIMessage.family_id == family_id,
+                                AIMessage.id == draft_scope[2],
+                            )
+                        )
+                        if message_run_id:
+                            discovered_run_ids.add(str(message_run_id))
+            for run_id in sorted(discovered_run_ids):
+                db.scalar(
+                    select(AIAgentRun.id)
+                    .where(
+                        AIAgentRun.family_id == family_id,
+                        AIAgentRun.id == run_id,
+                    )
+                    .with_for_update(read=True)
+                )
+            if discovered_conversation_id:
+                db.scalar(
+                    select(AIConversation.id)
+                    .where(
+                        AIConversation.family_id == family_id,
+                        AIConversation.id == discovered_conversation_id,
+                    )
+                    .with_for_update()
+                )
         draft: AITaskDraft | None = None
         if discovered_draft_id:
             draft = db.scalar(
@@ -133,6 +193,12 @@ class AIRevertCoordinator:
             actor_user_id=actor_user_id,
         )
         if draft is None or operation.draft_id != draft.id:
+            raise ai_revert_error("operation_not_revertible")
+        if (
+            not allow_changeset_child
+            and discovered_conversation_id is not None
+            and draft.conversation_id != discovered_conversation_id
+        ):
             raise ai_revert_error("operation_not_revertible")
         if draft.changeset_id is not None and not allow_changeset_child:
             raise ai_revert_error(
@@ -183,7 +249,12 @@ class AIRevertCoordinator:
                 db,
                 operation=operation,
                 draft=draft,
-                entities=cls._existing_public_entities(db, operation=operation, draft=draft),
+                entities=cls._existing_public_entities(
+                    db,
+                    operation=operation,
+                    draft=draft,
+                    persist_message_result=persist_message_result,
+                ),
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
@@ -264,7 +335,12 @@ class AIRevertCoordinator:
                 db,
                 operation=operation,
                 draft=draft,
-                entities=cls._existing_public_entities(db, operation=operation, draft=draft),
+                entities=cls._existing_public_entities(
+                    db,
+                    operation=operation,
+                    draft=draft,
+                    persist_message_result=persist_message_result,
+                ),
                 cache_scopes=cls._stored_cache_scopes(operation),
                 now=now,
                 replayed=False,
@@ -541,11 +617,15 @@ class AIRevertCoordinator:
         persist_message_result: bool = True,
     ) -> AIRevertResponse:
         locked_draft = draft if draft is not None else cls._require_draft(db, operation=operation)
-        current_card = find_message_operation_result_card(
-            db,
-            message_id=locked_draft.message_id,
-            draft_id=locked_draft.id,
-            family_id=locked_draft.family_id,
+        current_card = (
+            find_message_operation_result_card(
+                db,
+                message_id=locked_draft.message_id,
+                draft_id=locked_draft.id,
+                family_id=locked_draft.family_id,
+            )
+            if persist_message_result
+            else None
         ) or {}
         current_data = current_card.get("data") if isinstance(current_card.get("data"), dict) else {}
         projection = project_ai_operation_result(
@@ -602,7 +682,10 @@ class AIRevertCoordinator:
         *,
         operation: AIOperation,
         draft: AITaskDraft | None = None,
+        persist_message_result: bool = True,
     ) -> tuple[dict[str, Any], ...]:
+        if not persist_message_result:
+            return ()
         locked_draft = draft if draft is not None else cls._require_draft(db, operation=operation)
         card = find_message_operation_result_card(
             db,

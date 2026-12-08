@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, Mapping
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import or_, select
+from sqlalchemy import inspect as sa_inspect, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.utils import create_id, utcnow
@@ -421,6 +421,92 @@ class AITimelineService:
             upsert=True,
             allow_after_terminal=allow_after_terminal,
         )
+
+    def update_part(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        message_id: str,
+        part_id: str,
+        updater: Callable[[dict[str, Any] | None], dict[str, Any]],
+        run_id: str | None = None,
+        created_by: str | None = None,
+        event_id: str | None = None,
+        allow_after_terminal: bool = False,
+    ) -> TimelineMutation:
+        """Atomically read-modify-write one message part under canonical locks."""
+
+        conversation = self._lock_conversation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id,
+            message_id=message_id,
+        )
+        existing = self._existing_event(
+            event_id=event_id,
+            family_id=family_id,
+            conversation_id=conversation_id,
+        )
+        if existing is not None:
+            return self._mutation_from_row(existing)
+        message = self._lock_message(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
+        self._ensure_run_scope(run_id=run_id, family_id=family_id, conversation_id=conversation_id)
+        self._ensure_not_terminal(
+            conversation_id=conversation_id,
+            message=message,
+            allow_after_terminal=allow_after_terminal,
+        )
+        current_part: dict[str, Any] | None = None
+        for part in message.parts or []:
+            if isinstance(part, dict) and str(part.get("id") or "") == part_id:
+                current_part = deepcopy(part)
+                break
+        next_part = deepcopy(updater(current_part))
+        payload: dict[str, Any] = {"part": next_part}
+        sequence = self._next_sequence(conversation)
+        try:
+            next_parts = reduce_message_snapshot(
+                message.parts,
+                TimelineEvent(
+                    event_id=event_id or "pending",
+                    conversation_id=conversation_id,
+                    run_id=run_id,
+                    message_id=message_id,
+                    sequence=sequence,
+                    event_type="part.replaced",
+                    operation="replace",
+                    part_id=part_id,
+                    payload=payload,
+                ),
+            )
+        except TimelineIntegrityError:
+            conversation.timeline_version = sequence - 1
+            raise
+        message.parts = self._json(next_parts)
+        message.content_type = "parts"
+        message.content = _aggregate_text_from_parts(next_parts)
+        message.snapshot_sequence = sequence
+        self.db.flush()
+        event = self._add_event(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            run_id=run_id or message.run_id,
+            message_id=message.id,
+            sequence=sequence,
+            event_id=event_id,
+            event_type="part.replaced",
+            operation="replace",
+            part_id=part_id,
+            payload=payload,
+            is_terminal=False,
+            created_by=created_by,
+        )
+        return TimelineMutation(event=self._event_value(event), message=message)
 
     def replace_part(
         self,
@@ -892,6 +978,7 @@ class AITimelineService:
                 )
                 .with_for_update(read=True)
             )
+        dirty_conversation_attrs = self._capture_dirty_column_attrs(AIConversation, conversation_id)
         conversation = self.db.scalar(
             select(AIConversation)
             .where(
@@ -899,9 +986,11 @@ class AITimelineService:
                 AIConversation.family_id == family_id,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if conversation is None:
             raise _timeline_error("conversation does not belong to family")
+        self._restore_dirty_column_attrs(conversation, dirty_conversation_attrs)
         return conversation
 
     def _load_conversation(self, *, family_id: str, conversation_id: str) -> AIConversation:
@@ -916,6 +1005,7 @@ class AITimelineService:
         return conversation
 
     def _lock_message(self, *, family_id: str, conversation_id: str, message_id: str) -> AIMessage:
+        dirty_message_attrs = self._capture_dirty_column_attrs(AIMessage, message_id)
         message = self.db.scalar(
             select(AIMessage)
             .where(
@@ -924,21 +1014,49 @@ class AITimelineService:
                 AIMessage.conversation_id == conversation_id,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if message is None:
             raise _timeline_error("message does not belong to conversation")
+        self._restore_dirty_column_attrs(message, dirty_message_attrs)
         return message
+
+    def _capture_dirty_column_attrs(self, model_cls: type[Any], row_id: str) -> dict[str, Any]:
+        """Snapshot caller-mutated unflushed column values before `populate_existing=True`.
+
+        `populate_existing=True` is required to discard stale identity-map reads
+        under concurrent writers, but SQLAlchemy overwrites unflushed in-memory
+        attribute changes when `autoflush=False`. Preserving only columns whose
+        attribute history has local changes lets untouched columns (such as
+        `timeline_version` and `parts`) refresh from the locked DB row while
+        keeping earlier in-transaction mutations intact without forcing an early
+        session-wide flush.
+        """
+        for obj in self.db.dirty:
+            if isinstance(obj, model_cls) and getattr(obj, "id", None) == row_id:
+                state = sa_inspect(obj)
+                return {
+                    attr.key: getattr(obj, attr.key)
+                    for attr in state.mapper.column_attrs
+                    if state.attrs[attr.key].history.has_changes()
+                }
+        return {}
+
+    @staticmethod
+    def _restore_dirty_column_attrs(obj: Any, dirty_attrs: dict[str, Any]) -> None:
+        for key, value in dirty_attrs.items():
+            setattr(obj, key, value)
 
     def _ensure_run_scope(self, *, run_id: str | None, family_id: str, conversation_id: str) -> None:
         if not run_id:
             return
-        run = self.db.scalar(
-            select(AIAgentRun).where(
+        row = self.db.execute(
+            select(AIAgentRun.id, AIAgentRun.conversation_id).where(
                 AIAgentRun.id == run_id,
                 AIAgentRun.family_id == family_id,
             )
-        )
-        if run is None or run.conversation_id != conversation_id:
+        ).first()
+        if row is None or row[1] != conversation_id:
             raise _timeline_error("run does not belong to conversation")
 
     def _ensure_not_terminal(

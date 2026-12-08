@@ -40,6 +40,7 @@ from app.ai.harness.dispatcher import (
 )
 from app.ai.harness.tape import (
     TapeEntrySnapshot,
+    append_tape_entries,
     append_tape_entry,
     compute_offload_watermark,
     find_existing_side_effect_receipt,
@@ -1407,10 +1408,12 @@ class AgentLoopEngine:
                         AIAgentRun.family_id == self.family_id,
                     )
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
                 # Merge updates into fresh persisted execution_state so any keys
                 # mutated by tool handlers during execution are never clobbered.
                 updated_state = dict(run.execution_state or {}) if run is not None else dict(execution_state)
+                batch_entries: list[dict[str, Any]] = []
                 for result in ordered_results:
                     entry_type = "skill_injection" if result.name == "skill.inject" else "tool_result"
                     summary_text = (
@@ -1418,25 +1421,22 @@ class AgentLoopEngine:
                         if result.is_offloadable
                         else None
                     )
-                    append_tape_entry(
-                        db,
-                        family_id=self.family_id,
-                        run_id=self.run_id,
-                        conversation_id=self.conversation_id,
-                        step_index=step_index,
-                        entry_type=entry_type,
-                        role="tool",
-                        tool_call_id=result.call_id,
-                        tool_name=result.name,
-                        content_json={
-                            "output": result.output,
-                            "modelName": result.model_name,
-                            "status": result.status,
-                            "errorCode": result.error_code,
-                            "durationMs": result.duration_ms,
-                        },
-                        summary_text=summary_text,
-                        is_offloadable=result.is_offloadable,
+                    batch_entries.append(
+                        {
+                            "entry_type": entry_type,
+                            "role": "tool",
+                            "tool_call_id": result.call_id,
+                            "tool_name": result.name,
+                            "content_json": {
+                                "output": result.output,
+                                "modelName": result.model_name,
+                                "status": result.status,
+                                "errorCode": result.error_code,
+                                "durationMs": result.duration_ms,
+                            },
+                            "summary_text": summary_text,
+                            "is_offloadable": result.is_offloadable,
+                        }
                     )
                     if (
                         result.name == "plan.update"
@@ -1460,6 +1460,15 @@ class AgentLoopEngine:
                     if not is_error and sig not in seen_signatures:
                         step_made_progress = True
                     seen_signatures.add(sig)
+                if batch_entries:
+                    append_tape_entries(
+                        db,
+                        family_id=self.family_id,
+                        run_id=self.run_id,
+                        conversation_id=self.conversation_id,
+                        step_index=step_index,
+                        entries=batch_entries,
+                    )
 
                 if invoked_non_preread and not updated_state.get("imagesOffloaded"):
                     updated_state["imagesOffloaded"] = True

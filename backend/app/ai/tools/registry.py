@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 from app.ai.tools.base import ToolDefinition
@@ -56,7 +57,8 @@ def _card_output_types_from_schema(schema: dict[str, Any]) -> set[str]:
     return {str(item).strip() for item in enum_values if str(item).strip()}
 
 
-def build_workspace_tool_registry() -> ToolRegistry:
+@lru_cache(maxsize=1)
+def _cached_workspace_tool_definitions() -> tuple[ToolDefinition, ...]:
     from app.ai.tools.catalog import (
         register_changeset_tools,
         register_family_context_tools,
@@ -95,4 +97,11 @@ def build_workspace_tool_registry() -> ToolRegistry:
     register_resolution_tools(registry)
     register_shopping_tools(registry)
     register_meal_plan_tools(registry)
+    return tuple(registry.list())
+
+
+def build_workspace_tool_registry() -> ToolRegistry:
+    """Return a fresh mutable ToolRegistry populated from the validated cached catalog."""
+    registry = ToolRegistry()
+    registry._tools = {definition.name: definition for definition in _cached_workspace_tool_definitions()}
     return registry

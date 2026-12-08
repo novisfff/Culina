@@ -145,6 +145,7 @@ class AutoExecutionPolicyContext:
     is_composite: bool
     has_external_side_effect: bool
     registered_revert_adapters: frozenset[str]
+    preloaded_targets: Any = None
 
 
 class AutoExecutionActionPolicy(Protocol):

@@ -480,6 +480,139 @@ def append_tape_entry(
     return entry
 
 
+def append_tape_entries(
+    db: Session,
+    *,
+    family_id: str,
+    run_id: str,
+    conversation_id: str | None,
+    step_index: int,
+    entries: Sequence[dict[str, Any]],
+) -> list[AIRunTapeEntry]:
+    """Append a batch of tape entries in one `AIAgentRun FOR UPDATE` lock + single flush.
+
+    Deduplicates `tool_call_id` both against existing DB rows (via a single batched
+    `IN (...)` query) and within the incoming batch itself so duplicate call IDs
+    return the first persisted row idempotently without wasting sequence numbers.
+    """
+    if not entries:
+        return []
+    for item in entries:
+        entry_type = str(item.get("entry_type") or "")
+        role = str(item.get("role") or "")
+        if entry_type not in TAPE_ENTRY_TYPES:
+            raise ValueError(f"Unsupported tape entry_type: {entry_type}")
+        if role not in TAPE_ROLES:
+            raise ValueError(f"Unsupported tape role: {role}")
+
+    if any(isinstance(obj, AIAgentRun) and obj.id == run_id for obj in db.dirty):
+        db.flush()
+    run = db.scalar(
+        select(AIAgentRun)
+        .where(
+            AIAgentRun.id == run_id,
+            AIAgentRun.family_id == family_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if run is None:
+        raise LookupError(f"AI agent run not found for tape append: {run_id}")
+
+    tool_call_ids = sorted(
+        {
+            str(item["tool_call_id"])
+            for item in entries
+            if item.get("tool_call_id")
+        }
+    )
+    existing_by_tool_call_id: dict[str, AIRunTapeEntry] = {}
+    if tool_call_ids:
+        for row in db.scalars(
+            select(AIRunTapeEntry).where(
+                AIRunTapeEntry.family_id == family_id,
+                AIRunTapeEntry.run_id == run_id,
+                AIRunTapeEntry.tool_call_id.in_(tool_call_ids),
+            )
+        ):
+            if row.tool_call_id and row.tool_call_id not in existing_by_tool_call_id:
+                existing_by_tool_call_id[row.tool_call_id] = row
+
+    has_approval_outcome = any(
+        str(item.get("entry_type") or "") == "approval_outcome"
+        for item in entries
+    )
+    existing_by_approval_id: dict[str, AIRunTapeEntry] = {}
+    if has_approval_outcome:
+        for row in db.scalars(
+            select(AIRunTapeEntry).where(
+                AIRunTapeEntry.family_id == family_id,
+                AIRunTapeEntry.run_id == run_id,
+                AIRunTapeEntry.entry_type == "approval_outcome",
+            )
+        ):
+            if isinstance(row.content_json, dict):
+                aid = str(row.content_json.get("approvalId") or "").strip()
+                if aid and aid not in existing_by_approval_id:
+                    existing_by_approval_id[aid] = row
+
+    persisted: list[AIRunTapeEntry] = []
+    added_any = False
+    next_seq = int(run.next_tape_seq or 0)
+    now = utcnow()
+    for item in entries:
+        entry_type = str(item["entry_type"])
+        role = str(item["role"])
+        raw_tool_call_id = item.get("tool_call_id")
+        tool_call_id_str = str(raw_tool_call_id) if raw_tool_call_id else None
+        if tool_call_id_str and tool_call_id_str in existing_by_tool_call_id:
+            persisted.append(existing_by_tool_call_id[tool_call_id_str])
+            continue
+        content_json = item.get("content_json") or {}
+        approval_id = (
+            str(content_json.get("approvalId") or "").strip()
+            if entry_type == "approval_outcome" and isinstance(content_json, dict)
+            else ""
+        )
+        if approval_id and approval_id in existing_by_approval_id:
+            persisted.append(existing_by_approval_id[approval_id])
+            continue
+
+        next_seq += 1
+        encoded_content = jsonable_encoder(content_json)
+        tool_name = item.get("tool_name")
+        summary_text = item.get("summary_text")
+        entry = AIRunTapeEntry(
+            id=create_id("tape"),
+            family_id=family_id,
+            run_id=run_id,
+            conversation_id=conversation_id,
+            seq=next_seq,
+            step_index=max(0, int(step_index)),
+            entry_type=entry_type,
+            role=role,
+            tool_call_id=tool_call_id_str,
+            tool_name=str(tool_name)[:120] if tool_name else None,
+            content_json=encoded_content,
+            summary_text=str(summary_text)[:500] if summary_text else None,
+            token_estimate=estimate_json_tokens(encoded_content),
+            is_offloadable=bool(item.get("is_offloadable", False)),
+            created_at=now,
+        )
+        db.add(entry)
+        added_any = True
+        persisted.append(entry)
+        if tool_call_id_str:
+            existing_by_tool_call_id[tool_call_id_str] = entry
+        if approval_id:
+            existing_by_approval_id[approval_id] = entry
+
+    if added_any:
+        run.next_tape_seq = next_seq
+        db.flush()
+    return persisted
+
+
 def find_unmatched_assistant_tool_calls(
     entries: Sequence[AIRunTapeEntry | TapeEntrySnapshot],
 ) -> tuple[int | None, list[dict[str, Any]]]:

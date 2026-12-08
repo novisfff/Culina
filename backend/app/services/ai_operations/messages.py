@@ -36,6 +36,7 @@ def find_message_operation_result_card(
             AIMessage.family_id == family_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if message is None:
         return None

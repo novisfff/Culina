@@ -260,9 +260,14 @@ def _preview_food_profile(payload: dict[str, Any]) -> str:
 def _preview_ingredient_profile(payload: dict[str, Any]) -> str:
     if isinstance(payload.get("operations"), list):
         return f"创建 {len(payload.get('operations') or [])} 个食材"
-    action = "更新" if payload.get("action") == "update" else "创建"
+    raw_action = str(payload.get("action") or "create")
     item_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
-    return f"{action}食材 · {item_payload.get('name') or '未命名食材'}"
+    before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
+    name = item_payload.get("name") or before.get("name") or "未命名食材"
+    if raw_action == "transition_tracking_mode":
+        return f"切换管理方式 · {name}"
+    action = "更新" if raw_action == "update" else "创建"
+    return f"{action}食材 · {name}"
 
 
 def profile_operation_specs() -> list[DraftOperationSpec]:

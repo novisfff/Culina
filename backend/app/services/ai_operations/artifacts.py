@@ -76,12 +76,13 @@ def operation_result_entity_type(*, draft_type: str, business_entity_type: str) 
         "meal_plan": "meal_plan",
         "meal_log": "meal_log",
         "food_profile": "food",
-        "ingredient_profile": "food_profile",
+        "ingredient_profile": "ingredient",
     }
     if draft_type in draft_type_mapping:
         return draft_type_mapping[draft_type]
     entity_type_mapping = {
         "Food": "food",
+        "Ingredient": "ingredient",
         "Recipe": "recipe",
         "FoodPlanItem": "meal_plan",
         "MealLog": "meal_log",
