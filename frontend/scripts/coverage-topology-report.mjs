@@ -81,7 +81,7 @@ function coverageDomain(file) {
   if (file.startsWith('components/ingredients/')) return 'ingredients';
   if (file.startsWith('components/foods/')) return 'foods';
   if (file.startsWith('features/eat/')) return 'eat';
-  if (file.startsWith('components/ai/')) return 'ai';
+  if (file.startsWith('features/ai/')) return 'ai';
   if (file.startsWith('features/family/') || file.startsWith('features/family-model-settings/')) return 'family';
   if (file.startsWith('features/inventory/')) return 'inventory';
   return 'other';

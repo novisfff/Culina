@@ -82,7 +82,7 @@ describe('classifyChangedFiles', () => {
   });
 
   it('adds the AI contract gate for AI workspace changes', () => {
-    const result = classifyChangedFiles(['frontend/src/components/ai/AiWorkspace.tsx']);
+    const result = classifyChangedFiles(['frontend/src/features/ai/workspace/AiWorkspace.tsx']);
     assert.equal(result.gates.frontend_ai_contract, true);
     assert.equal(result.gates.frontend_build, true);
     assert.equal(result.domains.includes('frontend'), true);

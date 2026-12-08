@@ -10,8 +10,8 @@ import type {
 import { resolveAssetUrl } from '../../lib/assets';
 import { ActionButton, ConfirmDialog } from '../ui-kit';
 import { DashboardIcon } from '../../app/shellIcons';
-import { AiVoiceInputButton } from '../ai/AiVoiceInputButton';
-import { useAiThreadAutoScroll } from '../ai/useAiThreadAutoScroll';
+import { AiVoiceInputButton } from '../../features/ai/workspace/AiVoiceInputButton';
+import { useAiThreadAutoScroll } from '../../features/ai/workspace/useAiThreadAutoScroll';
 import { useVoicePlayback } from '../../hooks/useVoicePlayback';
 import {
   hasOnsiteModelUsageOption,
