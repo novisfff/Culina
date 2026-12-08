@@ -156,22 +156,25 @@ export function useAiTimelineStore({
     }
   }, [commitDirtyConversations]);
 
-  const seedMessagesForConversation = useCallback((conversationId: string): AiMessage[] => {
-    const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(
+  const seedSnapshotForConversation = useCallback((conversationId: string): AiConversationSnapshot => {
+    const cached = queryClient.getQueryData<AiConversationSnapshot>(
       scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(conversationId)),
     );
-    if (Array.isArray(cached)) return cached;
-    if (cached && typeof cached === 'object' && Array.isArray(cached.messages)) return cached.messages;
-    return [];
+    if (cached && typeof cached === 'object' && Array.isArray(cached.messages)) return cached;
+    return {
+      conversation_id: conversationId,
+      snapshot_sequence: 0,
+      messages: [],
+    };
   }, [familyScope, queryClient]);
 
   const hydrateSnapshot = useCallback((
     conversationId: string,
-    snapshot: AiConversationSnapshot | AiMessage[],
+    snapshot: AiConversationSnapshot,
     snapshotSequence: number,
   ): AiTimelineState | null => {
     const incoming = createAiTimelineState(
-      Array.isArray(snapshot) ? snapshot : { ...snapshot, snapshot_sequence: snapshotSequence },
+      { ...snapshot, snapshot_sequence: snapshotSequence },
       conversationId,
     );
     const previous = timelineByConversationRef.current[conversationId];
@@ -201,7 +204,7 @@ export function useAiTimelineStore({
 
     let state = timelineByConversationRef.current[conversationId];
     if (!state) {
-      state = createAiTimelineState(seedMessagesForConversation(conversationId), conversationId);
+      state = createAiTimelineState(seedSnapshotForConversation(conversationId), conversationId);
       timelineByConversationRef.current = {
         ...timelineByConversationRef.current,
         [conversationId]: state,
@@ -291,7 +294,7 @@ export function useAiTimelineStore({
     }).finally(() => {
       replayingConversationsRef.current.delete(conversationId);
     });
-  }, [seedMessagesForConversation, writeTimelineDelta, writeTimelineStateSync]);
+  }, [seedSnapshotForConversation, writeTimelineDelta, writeTimelineStateSync]);
 
   const applyChatResponse = useCallback((response: AiChatResponse, sourceConversationKey?: string) => {
     if (response.timeline_events?.length) {
@@ -304,7 +307,7 @@ export function useAiTimelineStore({
     // in unit tests or recovery responses): upsert response.message directly.
     const conversationId = response.conversation_id;
     const existing = timelineByConversationRef.current[conversationId]
-      ?? createAiTimelineState(seedMessagesForConversation(conversationId), conversationId);
+      ?? createAiTimelineState(seedSnapshotForConversation(conversationId), conversationId);
     const messagesById = { ...existing.messagesById, [response.message.id]: response.message };
     const messageOrder = existing.messageOrder.includes(response.message.id)
       ? existing.messageOrder
@@ -325,7 +328,7 @@ export function useAiTimelineStore({
       activeRunId,
       terminalMessageIds,
     });
-  }, [applyTimelineEvent, seedMessagesForConversation, writeTimelineStateSync]);
+  }, [applyTimelineEvent, seedSnapshotForConversation, writeTimelineStateSync]);
 
   const addOptimisticUserMessage = useCallback((scopeKey: string, message: AiMessage) => {
     setOptimisticUserMessagesByScope((current) => ({
@@ -626,10 +629,10 @@ export function useAiTimelineStore({
         lastEventId: timeline.lastEventId,
       };
     }
-    const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(
+    const cached = queryClient.getQueryData<AiConversationSnapshot>(
       scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(conversationId)),
     );
-    const snapshotSequence = cached && !Array.isArray(cached) ? Number(cached.snapshot_sequence || 0) : 0;
+    const snapshotSequence = cached ? Number(cached.snapshot_sequence || 0) : 0;
     return { lastSequence: snapshotSequence, lastEventId: null };
   }, [familyScope, queryClient]);
 

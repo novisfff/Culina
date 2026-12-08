@@ -1115,8 +1115,6 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                     ),
                     auto_execution_attempted=True,
                     has_continuation=False,
-                    is_composite=False,
-                    has_external_side_effect=False,
                     registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
                 )
             )

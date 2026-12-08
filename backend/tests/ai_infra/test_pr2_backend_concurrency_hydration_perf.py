@@ -13,7 +13,6 @@ from app.ai.skills.registry import build_workspace_skill_registry
 from app.ai.tools.registry import build_workspace_tool_registry
 from app.core.enums import (
     AIConversationVisibility,
-    AiMode,
     FoodType,
     IngredientQuantityTrackingMode,
     InventoryStatus,
@@ -79,7 +78,6 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
             family_id=self.family.id,
             owner_user_id=self.user.id,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="",
             response="",
             context={},
@@ -1341,8 +1339,6 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
                     ),
                     auto_execution_attempted=True,
                     has_continuation=False,
-                    is_composite=False,
-                    has_external_side_effect=False,
                     registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
                 )
                 # _load_server_targets should only have been invoked ONCE (inside preload_targets), not twice!
@@ -1371,8 +1367,6 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
                 ),
                 auto_execution_attempted=True,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
                 preloaded_targets=sentinel_targets,
             )
@@ -1424,7 +1418,7 @@ class PR2BackendConcurrencyHydrationPerfTestCase(AIAgentInfraTestCase):
         }
         projected = project_ai_chat_response(
             raw,
-            DraftContractCapabilities(values=frozenset({"recipe_cook_operation.v1"})),
+            DraftContractCapabilities(values=frozenset()),
         )
         # Original input must be completely untouched.
         self.assertEqual(raw["message"]["parts"][0]["type"], "draft")

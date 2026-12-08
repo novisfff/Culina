@@ -652,7 +652,6 @@ class PR1RuntimeHardeningIntegrationTests(AIAgentInfraTestCase):
         conversation = AIConversation(
             id=f"conv-pr1-{suffix}",
             family_id=self.family.id,
-            mode="workspace",
             prompt="",
             response="",
             title="PR1 test",

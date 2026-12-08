@@ -1340,8 +1340,6 @@ class DraftCommitCoordinator:
                 authorization=authorization,
                 auto_execution_attempted=False,
                 has_continuation=bool((draft.ai_metadata or {}).get("continuation")),
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({policy.revert_adapter_key}),
             )
         )

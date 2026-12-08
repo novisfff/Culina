@@ -270,18 +270,14 @@ function validateIngredientProfilePayloadForSubmit(payload: Record<string, unkno
   return '';
 }
 
-type RecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' | 'unknown';
+type RecipeCookSchemaVersion = 'recipe_cook_operation.v2' | 'unknown';
 
 function resolveRecipeCookSchemaVersion(approval: AiApprovalRequest, draft: Record<string, unknown>): RecipeCookSchemaVersion {
   const candidates = [asText(draft.schemaVersion), asText(approval.draft_schema_version)];
   for (const candidate of candidates) {
-    if (candidate === 'recipe_cook_operation.v1' || candidate === 'recipe_cook_operation.v2') {
+    if (candidate === 'recipe_cook_operation.v2') {
       return candidate;
     }
-  }
-  // Legacy cook drafts without an explicit version keep v1 semantics.
-  if (asText(draft.draftType) === 'recipe_cook' || approval.approval_type.startsWith('recipe.cook')) {
-    return 'recipe_cook_operation.v1';
   }
   return 'unknown';
 }
@@ -803,7 +799,7 @@ export function ApprovalPanel({
     if (childDraftType === 'recipe') return validateRecipeOperationDraftForSubmit(payload);
     if (childDraftType === 'recipe_cook') {
       const schemaVersion = asText(payload.schemaVersion);
-      const resolvedVersion = schemaVersion === 'recipe_cook_operation.v1' || schemaVersion === 'recipe_cook_operation.v2'
+      const resolvedVersion = schemaVersion === 'recipe_cook_operation.v2'
         ? schemaVersion
         : 'unknown';
       return validateRecipeCookDraftForSubmit(payload, resolvedVersion);

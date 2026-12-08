@@ -537,7 +537,7 @@ describe('MessageBubble human input rendering', () => {
     expect(rendered.container.textContent).not.toContain('回答已提交');
     expect(rendered.container.querySelector('.ai-human-input-answer-summary')).toBeNull();
     expect(
-      Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-clarification-option'))
+      Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-human-input-option'))
         .every((button) => button.disabled),
     ).toBe(true);
     expect(respond).not.toHaveBeenCalled();
@@ -558,7 +558,7 @@ describe('MessageBubble human input rendering', () => {
 
     expect(rendered.container.querySelector('.ai-approval-panel.is-expanded')).not.toBeNull();
     await act(async () => {
-      rendered.container.querySelector<HTMLButtonElement>('.ai-clarification-option')?.click();
+      rendered.container.querySelector<HTMLButtonElement>('.ai-human-input-option')?.click();
     });
     await flushAsync();
 
@@ -607,7 +607,7 @@ describe('MessageBubble human input rendering', () => {
     );
 
     await act(async () => {
-      rendered.container.querySelector<HTMLButtonElement>('.ai-clarification-option')?.click();
+      rendered.container.querySelector<HTMLButtonElement>('.ai-human-input-option')?.click();
       await Promise.resolve();
     });
 
@@ -664,7 +664,7 @@ describe('MessageBubble human input rendering', () => {
     );
 
     expect(rendered.container.querySelector('.ai-human-input-manual-panel')).toBeNull();
-    const options = rendered.container.querySelectorAll<HTMLButtonElement>('.ai-clarification-option');
+    const options = rendered.container.querySelectorAll<HTMLButtonElement>('.ai-human-input-option');
     expect(options).toHaveLength(2);
     expect(options[1].textContent).toContain('手动输入');
 
@@ -700,7 +700,7 @@ describe('MessageBubble human input rendering', () => {
       />,
     );
 
-    const options = rendered.container.querySelectorAll<HTMLButtonElement>('.ai-clarification-option');
+    const options = rendered.container.querySelectorAll<HTMLButtonElement>('.ai-human-input-option');
     await act(async () => {
       options[1].click();
     });

@@ -11,8 +11,6 @@ import type {
   AiResultCard,
   AiRunEvent,
   AiTodayRecommendationItem,
-  Food,
-  Ingredient,
   UserSummary,
 } from '../../api/types';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
@@ -427,8 +425,6 @@ export type { AiHumanInputResponseSubmit };
 export const MessageBubble = memo(function MessageBubble({
   message,
   user,
-  foods = [],
-  ingredients = [],
   resourceOptionLoader,
   isThinking = false,
   isLatestAssistant = false,
@@ -452,8 +448,6 @@ export const MessageBubble = memo(function MessageBubble({
 }: {
   message: AiMessage;
   user: UserSummary | null;
-  foods?: Food[];
-  ingredients?: Ingredient[];
   resourceOptionLoader?: AiResourceOptionLoader;
   isThinking?: boolean;
   isLatestAssistant?: boolean;
@@ -817,8 +811,6 @@ export const MessageBubble = memo(function MessageBubble({
                     <Suspense fallback={<div className="subtle" role="status">正在加载待确认内容…</div>}>
                       <LazyAiApprovalEntry
                         approval={part.approval}
-                        foods={foods}
-                        ingredients={ingredients}
                         resourceOptionLoader={resourceOptionLoader}
                         onDecision={onApprovalDecision}
                         isLatest={isLatestAssistant}

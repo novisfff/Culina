@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery } from '../../test/renderWithQuery';
 import { AiWorkspace } from './AiWorkspace';
-import { conversation, qualityMetrics } from './aiWorkspaceTestFixtures';
+import { conversation, qualityMetrics, messagesSnapshot } from './aiWorkspaceTestFixtures';
 
 afterEach(() => {
   cleanupTestDomAndMocks();
@@ -32,7 +32,7 @@ beforeEach(() => {
 
 describe('AiWorkspace quality diagnostics', () => {
   it('opens recent run quality metrics from the AI status pill', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const qualitySpy = vi.spyOn(api, 'getAiQualityMetrics').mockResolvedValue(qualityMetrics());
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);

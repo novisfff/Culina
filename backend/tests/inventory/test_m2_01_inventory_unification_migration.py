@@ -827,7 +827,6 @@ def test_null_ingredient_id_food_batches_are_isolated_from_existing_ingredient_p
         agent_ctx = load_agent_context(
             db,
             family_id=ids["family_id"],
-            mode=None,
             subject={},
             include_inventory=True,
             include_meal_logs=False,

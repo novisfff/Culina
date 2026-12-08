@@ -926,7 +926,7 @@ async function submitHumanInputAnswer(panel, policy, label) {
       throw new Error(`[${label}] 人工确认问题不符合预期：缺少“${expected}”\nquestion=${question}`);
     }
   }
-  const options = panel.locator('.ai-clarification-option:not(.ai-clarification-option-manual)');
+  const options = panel.locator('.ai-human-input-option:not(.ai-human-input-option-manual)');
   const optionTexts = (await options.allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim());
   const selected = chooseHumanInputOption(optionTexts, policy.optionHints ?? []);
   await options.nth(selected.index).click();
@@ -1001,8 +1001,10 @@ async function fetchAiMessages(page, backendUrl, conversationId) {
     backendUrl,
     `/api/ai/conversations/${encodeURIComponent(conversationId)}/messages`
   );
-  if (!Array.isArray(payload)) throw new Error('AI 消息接口返回格式无效。');
-  return payload;
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.messages)) {
+    throw new Error('AI 消息接口返回格式无效。');
+  }
+  return payload.messages;
 }
 
 async function fetchPendingApprovals(page, backendUrl, conversationId) {

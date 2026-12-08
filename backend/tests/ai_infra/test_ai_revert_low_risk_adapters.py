@@ -162,7 +162,7 @@ class AIRevertLowRiskAdaptersTest(AIAgentInfraTestCase):
             operation_type=f"{draft_type}.task_11",
             status="completed",
             execution_mode="policy_auto",
-            authorization_source="member_preference",
+            authorization_source="catalog_default",
             authorization_snapshot_json={},
             committed_payload_json=payload,
             result_json={

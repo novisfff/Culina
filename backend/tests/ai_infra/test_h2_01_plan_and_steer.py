@@ -23,7 +23,7 @@ from app.ai.runtime.single_turn import (
 )
 from app.ai.tools.progress_facts import verifiable_tool_progress_message
 from app.ai.tools.registry import build_workspace_tool_registry
-from app.core.enums import AiMode, AIConversationVisibility, MembershipStatus, UserRole
+from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
 from app.models.domain import (
     AIAgentRun,
     AIConversation,
@@ -180,7 +180,6 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="retention",
                 response="",
                 compacted_summary_json={"summaryText": "x", "audienceVisibility": "private", "lastCompactedTimelinePosition": 1},
@@ -428,7 +427,6 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="排五天晚餐",
                 response="",
                 created_by=self.user.id,
@@ -939,7 +937,6 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="帮我做五天晚餐分析",
                 response="",
                 created_by=self.user.id,

@@ -13,7 +13,6 @@ from app.ai.tools.executor import ToolExecutor
 from app.ai.tools.registry import build_workspace_tool_registry
 from app.core.enums import (
     AIConversationVisibility,
-    AiMode,
     Difficulty,
     FoodType,
     IngredientExpiryMode,
@@ -213,7 +212,6 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
                 id="conv-family-public",
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
-                mode=AiMode.RECOMMENDATION,
                 prompt="今晚吃什么",
                 response="",
                 title="全家公开会话",
@@ -224,7 +222,6 @@ class BatchAndSnapshotToolsTestCase(AIAgentInfraTestCase):
                 id="conv-member-private",
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
-                mode=AiMode.RECOMMENDATION,
                 prompt="今晚吃什么",
                 response="",
                 title="个人私有会话",

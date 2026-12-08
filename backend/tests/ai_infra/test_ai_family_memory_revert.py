@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.core.enums import AIConversationVisibility, AiMode, MembershipStatus, UserRole
+from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -63,7 +63,6 @@ class AIFamilyMemoryRevertTestCase(AIAgentInfraTestCase):
         conv = AIConversation(
             id=f"conv-mem-{suffix}",
             family_id=self.family.id,
-            mode=AiMode.FOOD_QA,
             prompt="",
             response="",
             title=f"记忆测试 {suffix}",

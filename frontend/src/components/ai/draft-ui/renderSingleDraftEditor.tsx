@@ -31,7 +31,7 @@ export type SingleDraftEditorContext = {
   ingredients: readonly Ingredient[];
   onDraftChange: (next: Record<string, unknown>) => void;
   onLoadResourceOptions: AiResourceOptionLoader;
-  recipeCookSchemaVersion?: 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' | 'unknown';
+  recipeCookSchemaVersion?: 'recipe_cook_operation.v2' | 'unknown';
   recipeCookRequiresRegeneration?: boolean;
   allowFlatRecipeDraft?: boolean;
   fallback?: ReactNode;
@@ -101,7 +101,7 @@ export function renderSingleDraftEditor({
     case 'recipe_cook': {
       const rawSchemaVersion = asText(draft.schemaVersion);
       const resolvedSchemaVersion = recipeCookSchemaVersion ?? (
-        rawSchemaVersion === 'recipe_cook_operation.v1' || rawSchemaVersion === 'recipe_cook_operation.v2'
+        rawSchemaVersion === 'recipe_cook_operation.v2'
           ? rawSchemaVersion
           : 'unknown'
       );

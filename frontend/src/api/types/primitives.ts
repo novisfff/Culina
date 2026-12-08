@@ -5,7 +5,6 @@ export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type InventoryStatus = 'fresh' | 'opened' | 'frozen' | 'expiring';
 export type IngredientExpiryMode = 'days' | 'manual_date' | 'none';
-export type AiMode = 'foodQa' | 'inventoryQa' | 'recommendation' | 'recipeDraft';
 export type MediaSource = 'upload' | 'ai';
 export type ImageGenerationMode = 'reference' | 'text';
 export type MediaEntityType = 'user' | 'family' | 'ingredient' | 'food' | 'recipe' | 'recipe_scene' | 'food_scene' | 'meal_log';

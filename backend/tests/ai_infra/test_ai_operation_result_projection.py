@@ -14,7 +14,6 @@ from sqlalchemy.pool import StaticPool
 
 from ._support import AIAgentInfraTestCase
 
-from app.core.enums import AiMode
 from app.models.domain import AIMessage, Food
 from app.models.domain import AIConversation, Base, Family
 from app.services.ai_auto_execution.policy_types import (
@@ -131,7 +130,6 @@ class _MessageSession:
             id=message.conversation_id,
             family_id=message.family_id,
             owner_user_id=None,
-            mode=AiMode.RECOMMENDATION,
             prompt="结果投影测试",
             response="",
             context={},

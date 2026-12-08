@@ -81,10 +81,10 @@ describe('HumanInputRequestPanel', () => {
     act(() => toggleButton?.click());
     expect(toggleButton?.getAttribute('aria-expanded')).toBe('true');
     expect(expandCue?.textContent).toContain('收起');
-    const selectedOption = container.querySelector<HTMLElement>('.ai-clarification-option.is-resolved-choice');
+    const selectedOption = container.querySelector<HTMLElement>('.ai-human-input-option.is-resolved-choice');
     expect(selectedOption?.textContent).toContain('清淡一点');
     expect(selectedOption?.textContent).toContain('已选');
-    expect(container.querySelector('.ai-clarification-manual-trigger')).toBeNull();
+    expect(container.querySelector('.ai-human-input-manual-trigger')).toBeNull();
   });
 
   it('shows submitted custom manual text inside expanded options when no preset option was selected', () => {
@@ -174,7 +174,7 @@ describe('HumanInputRequestPanel', () => {
       );
     });
 
-    const optionButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-clarification-option'))[0];
+    const optionButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-human-input-option'))[0];
     expect(optionButton).toBeTruthy();
     await act(async () => {
       optionButton?.click();
@@ -216,7 +216,7 @@ describe('HumanInputRequestPanel', () => {
       );
     });
 
-    const optionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-clarification-option.is-interactive'));
+    const optionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-human-input-option.is-interactive'));
     expect(optionButtons).toHaveLength(2);
     act(() => {
       optionButtons[0]?.click();
@@ -226,7 +226,7 @@ describe('HumanInputRequestPanel', () => {
     expect(optionButtons[0]?.getAttribute('aria-pressed')).toBe('true');
     expect(optionButtons[1]?.getAttribute('aria-pressed')).toBe('true');
 
-    const manualTrigger = container.querySelector<HTMLButtonElement>('.ai-clarification-manual-trigger');
+    const manualTrigger = container.querySelector<HTMLButtonElement>('.ai-human-input-manual-trigger');
     act(() => {
       manualTrigger?.click();
     });
@@ -282,7 +282,7 @@ describe('HumanInputRequestPanel', () => {
       );
     });
 
-    const manualTrigger = container.querySelector<HTMLButtonElement>('.ai-clarification-manual-trigger');
+    const manualTrigger = container.querySelector<HTMLButtonElement>('.ai-human-input-manual-trigger');
     act(() => manualTrigger?.click());
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea.text-input');
     act(() => {
@@ -297,7 +297,7 @@ describe('HumanInputRequestPanel', () => {
     const submitWhenNoneSelected = container.querySelector<HTMLButtonElement>('button.ai-human-input-submit');
     expect(submitWhenNoneSelected?.disabled).toBe(true);
 
-    const optionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-clarification-option.is-interactive'));
+    const optionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-human-input-option.is-interactive'));
     act(() => {
       optionButtons[0]?.click();
       optionButtons[1]?.click();

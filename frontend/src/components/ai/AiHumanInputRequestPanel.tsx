@@ -187,7 +187,7 @@ export function HumanInputRequestPanel({
   return (
     <div className={`ai-message-part ai-human-input-request${isResolved ? ' is-resolved' : ''}${isCancelled ? ' is-cancelled' : ''}`}>
       <section
-        className={`ai-approval-panel ai-human-input-card ai-clarification-surface ${isResolved && !isExpanded ? 'is-collapsed is-human-input-resolved' : 'is-expanded'}${isResolved && !isCancelled ? ' is-answered-surface' : ''}${isCancelled ? ' is-cancelled-surface' : ''}`}
+        className={`ai-approval-panel ai-human-input-card ai-human-input-surface ${isResolved && !isExpanded ? 'is-collapsed is-human-input-resolved' : 'is-expanded'}${isResolved && !isCancelled ? ' is-answered-surface' : ''}${isCancelled ? ' is-cancelled-surface' : ''}`}
         aria-label={isResolved ? (isCancelled ? '已取消的补充问题' : '已提交的补充问题') : '需要补充信息'}
       >
         {isResolved ? (
@@ -269,7 +269,7 @@ export function HumanInputRequestPanel({
         <div ref={bodyWrapperRef} className="ai-approval-body-wrapper" aria-hidden={isCollapsed}>
           <div className="ai-approval-body-content">
             {hasOptions ? (
-              <div className="ai-clarification-options ai-human-input-options">
+              <div className="ai-human-input-options">
                 {request.options.map((option, index) => {
                   const isSelected = selectedIds.includes(option.id);
                   const optionStateClass = isResolved
@@ -283,12 +283,12 @@ export function HumanInputRequestPanel({
                     <button
                       key={option.id}
                       type="button"
-                      className={`ai-clarification-option is-interactive${optionStateClass}`}
+                      className={`ai-human-input-option is-interactive${optionStateClass}`}
                       aria-pressed={allowMultiple ? isSelected : undefined}
                       onClick={() => handleChoiceClick({ id: option.id, label: option.label })}
                       disabled={isDisabled}
                     >
-                      <span className="ai-clarification-option-index" aria-hidden="true">
+                      <span className="ai-human-input-option-index" aria-hidden="true">
                         {isResolved && isSelected ? (
                           <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                             <polyline points="20 6 9 17 4 12" />
@@ -297,7 +297,7 @@ export function HumanInputRequestPanel({
                           index + 1
                         )}
                       </span>
-                      <span className="ai-clarification-option-copy">
+                      <span className="ai-human-input-option-copy">
                         <strong>{option.label}</strong>
                         {option.description ? <p>{option.description}</p> : null}
                       </span>
@@ -308,11 +308,11 @@ export function HumanInputRequestPanel({
                           <span className="ai-human-input-choice-spacer" aria-hidden="true" />
                         )
                       ) : isSelected ? (
-                        <svg className="ai-clarification-option-arrow is-selected" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <svg className="ai-human-input-option-arrow is-selected" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <polyline points="20 6 9 17 4 12" />
                         </svg>
                       ) : (
-                        <svg className="ai-clarification-option-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <svg className="ai-human-input-option-arrow" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <polyline points="9 6 15 12 9 18" />
                         </svg>
                       )}
@@ -322,7 +322,7 @@ export function HumanInputRequestPanel({
                 {canType && !isResolved ? (
                   <button
                     type="button"
-                    className={`ai-clarification-option ai-clarification-option-manual ai-clarification-manual-trigger${isManualOpen ? ' is-selected' : ''}`}
+                    className={`ai-human-input-option ai-human-input-option-manual ai-human-input-manual-trigger${isManualOpen ? ' is-selected' : ''}`}
                     onClick={() => {
                       if (isDisabled) return;
                       setPendingOption(null);
@@ -339,9 +339,9 @@ export function HumanInputRequestPanel({
                         <path d="M12 20h9" />
                         <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
                       </svg>
-                      <span className="ai-clarification-manual-copy">手动输入其他做法或要求…</span>
+                      <span className="ai-human-input-manual-copy">手动输入其他做法或要求…</span>
                     </span>
-                    <span className="ai-clarification-manual-action">{isManualOpen ? '收起输入' : '展开输入'}</span>
+                    <span className="ai-human-input-manual-action">{isManualOpen ? '收起输入' : '展开输入'}</span>
                   </button>
                 ) : null}
                 {allowMultiple && !isResolved && !isManualOpen ? (

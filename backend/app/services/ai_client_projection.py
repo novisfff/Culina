@@ -5,7 +5,6 @@ from typing import Any
 
 from app.services.ai_contracts.draft_contracts import (
     CHANGESET_BUNDLE_V1,
-    RECIPE_COOK_V1,
     RECIPE_COOK_V2,
     ClientContractUpgradeRequired,
     DraftContractCapabilities,
@@ -15,8 +14,7 @@ UPGRADE_TEXT = "当前应用版本不支持新的做菜确认，请刷新并更�
 CHANGESET_UPGRADE_TEXT = "当前应用版本不支持组合方案单确认，请刷新并更新后继续。原方案单仍会安全保留。"
 PUBLIC_CONVERSATION_CONTEXT_KEYS = frozenset({"activeRunId", "thinking_tier"})
 
-_GATED_RECIPE_COOK_VERSIONS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2})
-_GATED_CONTRACT_VERSIONS = frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2, CHANGESET_BUNDLE_V1})
+_GATED_CONTRACT_VERSIONS = frozenset({RECIPE_COOK_V2, CHANGESET_BUNDLE_V1})
 
 
 def approval_contract_schema(approval: Any) -> str | None:
@@ -30,13 +28,11 @@ def approval_contract_schema(approval: Any) -> str | None:
 
 def require_viewer_contract(schema_version: str | None, capabilities: DraftContractCapabilities) -> None:
     schema = str(schema_version or "").strip()
-    if not schema or schema == RECIPE_COOK_V1:
+    if not schema:
         return
     if schema == CHANGESET_BUNDLE_V1 and not capabilities.supports_changeset_bundle_v1:
         raise ClientContractUpgradeRequired(CHANGESET_UPGRADE_TEXT)
     if schema == RECIPE_COOK_V2 and RECIPE_COOK_V2 not in capabilities.recipe_cook_versions:
-        raise ClientContractUpgradeRequired()
-    if schema in _GATED_RECIPE_COOK_VERSIONS and schema not in capabilities.recipe_cook_versions:
         raise ClientContractUpgradeRequired()
 
 

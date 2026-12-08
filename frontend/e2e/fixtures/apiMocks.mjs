@@ -31,7 +31,6 @@ const family = {
   image: null,
   created_at: now,
   updated_at: now,
-  ai_recommendations: [],
 };
 
 const member = {

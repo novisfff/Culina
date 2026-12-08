@@ -185,7 +185,7 @@ def _recipe_cook_policy_tool_registry() -> ToolRegistry:
 
     def draft_handler(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
         del context, payload
-        return {"draft": {"draftType": "recipe_cook", "schemaVersion": "recipe_cook_operation.v1"}}
+        return {"draft": {"draftType": "recipe_cook", "schemaVersion": "recipe_cook_operation.v2"}}
 
     def register_fake_tool(
         name: str,
@@ -913,7 +913,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
                     visibility=AIConversationVisibility.PRIVATE,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="test",
                     response="",
                     created_by=self.user.id,
@@ -4806,7 +4805,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
                     visibility=AIConversationVisibility.PRIVATE,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="继续运行",
                     response="",
                     title="轮次上限",

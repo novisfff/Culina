@@ -126,7 +126,7 @@ class AIRevertCoordinatorTest(AIAgentInfraTestCase):
             operation_type="food_profile.set_favorite",
             status="completed",
             execution_mode="policy_auto",
-            authorization_source="member_preference",
+            authorization_source="catalog_default",
             authorization_snapshot_json={},
             committed_payload_json={},
             result_json={

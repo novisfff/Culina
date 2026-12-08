@@ -14,7 +14,6 @@ from sqlalchemy.sql.expression import ClauseElement
 from app.core.enums import (
     ActivityAction,
     ActivityHighlightKind,
-    AiMode,
     AIConversationVisibility,
     Difficulty,
     FoodType,
@@ -106,7 +105,6 @@ class Family(AuditMixin, Base):
     ai_conversation_events: Mapped[list["AIConversationEvent"]] = relationship(
         back_populates="family", cascade="all, delete-orphan"
     )
-    ai_recommendations: Mapped[list["AIRecommendation"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_agent_runs: Mapped[list["AIAgentRun"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_messages: Mapped[list["AIMessage"]] = relationship(back_populates="family", cascade="all, delete-orphan")
     ai_run_events: Mapped[list["AIRunEvent"]] = relationship(back_populates="family", cascade="all, delete-orphan")
@@ -1005,7 +1003,6 @@ class AIConversation(Base):
         default=AIConversationVisibility.PRIVATE,
         nullable=False,
     )
-    mode: Mapped[AiMode] = mapped_column(SqlEnum(AiMode, native_enum=False), nullable=False)
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     response: Mapped[str] = mapped_column(Text, nullable=False)
     context: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
@@ -1034,18 +1031,6 @@ class AIConversation(Base):
         cascade="all, delete-orphan",
         order_by=lambda: AIConversationEvent.sequence,
     )
-
-
-class AIRecommendation(Base):
-    __tablename__ = "ai_recommendations"
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: create_id("recommendation"))
-    family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
-    title: Mapped[str] = mapped_column(String(120), nullable=False)
-    detail: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-
-    family: Mapped["Family"] = relationship(back_populates="ai_recommendations")
 
 
 class AIAgentRun(Base):
@@ -1240,9 +1225,6 @@ class AIRunEvent(Base):
     user_message: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    # Observability-only correlation to the canonical visible timeline.
-    timeline_event_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
-    timeline_sequence: Mapped[int | None] = mapped_column(sa.BigInteger(), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     family: Mapped["Family"] = relationship(back_populates="ai_run_events")
@@ -1468,9 +1450,7 @@ class AITaskDraft(Base):
     policy_key: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     policy_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
     policy_reason_codes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
-    policy_evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True, index=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -1512,7 +1492,6 @@ class AIApprovalRequest(Base):
     decision: Mapped[str | None] = mapped_column(String(32), nullable=True)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     created_by: Mapped[str | None] = mapped_column(String(64), nullable=True)

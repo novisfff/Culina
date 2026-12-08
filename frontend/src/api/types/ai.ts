@@ -11,7 +11,6 @@ import type { MealLogCandidate, RecordMealTarget } from './meal';
 import type { IngredientUnitConversion, MediaAsset } from './media';
 import type { FamilyModelCapability, ModelUsageErrorCode } from './modelUsage';
 import type {
-  AiMode,
   Difficulty,
   FoodType,
   ImageGenerationMode,
@@ -25,7 +24,6 @@ import type {
 import type { CookRecipeShortage, FoodScene, Recipe, RecipePayload } from './recipe';
 import type { SearchIndexJobErrorCode } from './search';
 import type { Member, UserSummary } from './shell';
-export type { AiRecommendation } from './shell';
 
 export type AiConversationVisibility = 'private' | 'family';
 export type AiThinkingTier = 'fast' | 'standard' | 'deep';
@@ -37,7 +35,6 @@ export interface AiConversation {
   owner_display_name: string;
   visibility: AiConversationVisibility;
   is_owner: boolean;
-  mode: AiMode;
   prompt: string;
   response: string;
   created_at: string;
@@ -83,15 +80,10 @@ export type AiMessageRole = 'user' | 'assistant' | 'system';
 export type AiMessagePartType = 'text' | 'reasoning' | 'image' | 'result_card' | 'draft' | 'approval_request' | 'human_input_request' | 'error_recovery' | 'run_activity' | 'plan_progress';
 export type AiResultCardType =
   | 'today_recommendation'
-  | 'recipe_draft'
   | 'approval_request'
   | 'error_recovery'
   | 'inventory_summary'
   | 'operation_result'
-  | 'meal_plan_draft'
-  | 'shopping_list_draft'
-  | 'meal_log_draft'
-  | 'food_profile_draft'
   | 'ui_actions'
   | 'recipe_shortage'
   | 'meal_idea_proposal';
@@ -111,7 +103,7 @@ export interface AiMealIdeaIngredient {
   available: boolean;
 }
 export type AiTaskDraftType = 'recipe' | 'recipe_cook' | 'ingredient_profile' | 'shopping_list' | 'inventory_intake' | 'meal_plan' | 'meal_log' | 'food_profile' | 'inventory_operation' | 'family_memory';
-export type AiRecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2';
+export type AiRecipeCookSchemaVersion = 'recipe_cook_operation.v2';
 export type AiApprovalDecision = 'approved' | 'rejected';
 
 export interface AiEvidenceItem {
@@ -534,7 +526,6 @@ export interface AiTaskDraft {
   version: number;
   schema_version: string;
   validation_errors: Array<Record<string, unknown>>;
-  expires_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -574,7 +565,6 @@ export interface AiApprovalRequest {
   decision?: AiApprovalDecision | null;
   comment?: string | null;
   resolved_at?: string | null;
-  expires_at?: string | null;
   created_at: string;
 }
 

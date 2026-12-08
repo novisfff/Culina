@@ -4,7 +4,6 @@ from app.schemas.activity import ActivityLogOut
 from app.schemas.ai import (
     AIConversationOut,
     AIRecipeDraftOut,
-    AIRecommendationOut,
     GenerateRecipeDraftRequest,
     GenerateRecipeDraftResponse,
 )

@@ -281,7 +281,7 @@ def policy_seed(model_usage_db: Session) -> PolicySeed:
 
 
 def _authorization() -> EffectiveAuthorization:
-    return EffectiveAuthorization(True, "member_preference", {"member_preference_version": 1}, ())
+    return EffectiveAuthorization(True, "catalog_default", {"member_preference_version": 1}, ())
 
 
 def _action_message(action_key: str, payload: dict[str, Any]) -> str:
@@ -364,8 +364,6 @@ def _evaluate(
         authorization=_authorization(),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=REVERT_ADAPTER_KEYS,
     )
 
@@ -383,8 +381,6 @@ def _no_change_context(seed: PolicySeed, *, draft_type: str, payload: dict[str, 
         authorization=_authorization(),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=REVERT_ADAPTER_KEYS,
     )
 
@@ -1074,8 +1070,6 @@ def test_simple_meal_never_claims_no_change_or_a_target_lock_contract(policy_see
         authorization=_authorization(),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=REVERT_ADAPTER_KEYS,
     )
 
@@ -1117,8 +1111,6 @@ def test_simple_meal_rejects_stock_media_plan_participants_and_operation_create(
                 authorization=_authorization(),
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=REVERT_ADAPTER_KEYS,
             )
         ))
@@ -1235,8 +1227,6 @@ def test_simple_plan_rejects_operation_status_and_user_override(policy_seed: Pol
             authorization=_authorization(),
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=REVERT_ADAPTER_KEYS,
         ))
         assert decision.route == "manual_confirmation"

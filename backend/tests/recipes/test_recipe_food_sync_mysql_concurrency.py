@@ -788,8 +788,6 @@ def test_mysql_repeatable_read_no_change_recheck_sees_concurrent_cook_log_rating
             authorization=SimpleNamespace(enabled=True),
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
         )
         # Initial evaluation opens a REPEATABLE READ Read View seeing cook_log.rating == None.
@@ -824,8 +822,6 @@ def test_mysql_repeatable_read_no_change_recheck_sees_concurrent_cook_log_rating
             authorization=SimpleNamespace(enabled=True),
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
         )
         initial_rated_eval = policy.evaluate(ctx)

@@ -20,7 +20,6 @@ from . import _support as _ai_infra_support  # noqa: F401 - initialize the AI te
 
 from app.core.enums import (
     AIConversationVisibility,
-    AiMode,
     FoodType,
     MembershipStatus,
     UserRole,
@@ -217,7 +216,7 @@ def _seed_operation(
         operation_type="food_profile.set_favorite",
         status="completed",
         execution_mode="policy_auto",
-        authorization_source="member_preference",
+        authorization_source="catalog_default",
         authorization_snapshot_json={},
         committed_payload_json={},
         result_json={
@@ -299,7 +298,6 @@ def mysql_revert_context() -> MysqlRevertContext:
                 family_id=FAMILY_ID,
                 owner_user_id=actor_id,
                 visibility=AIConversationVisibility.FAMILY,
-                mode=AiMode.FOOD_QA,
                 prompt="",
                 response="",
                 context={},

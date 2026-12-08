@@ -89,8 +89,6 @@ def base_context() -> AutoExecutionPolicyContext:
         ),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({_FakeActionPolicy.revert_adapter_key}),
     )
 
@@ -116,7 +114,6 @@ def base_context() -> AutoExecutionPolicyContext:
         )}, "action_not_allowed"),
         ({"registered_revert_adapters": frozenset()}, "revert_adapter_missing"),
         ({"has_continuation": True}, "continuation_not_allowed"),
-        ({"is_composite": True}, "composite_not_allowed"),
         ({"auto_execution_attempted": True}, "auto_execution_already_attempted"),
     ],
 )
@@ -130,16 +127,6 @@ def test_global_gate_downgrades_to_manual(
 
     assert decision.route == "manual_confirmation"
     assert reason in decision.reason_codes
-
-
-def test_external_side_effect_is_not_auto_executed(
-    registry: AutoExecutionPolicyRegistry,
-    base_context: AutoExecutionPolicyContext,
-) -> None:
-    decision = registry.evaluate(replace(base_context, has_external_side_effect=True))
-
-    assert decision.route == "manual_confirmation"
-    assert decision.reason_codes == ("domain_constraint_failed",)
 
 
 def test_unauthorized_already_satisfied_target_still_requires_confirmation(
@@ -221,7 +208,6 @@ def test_reason_codes_are_deduplicated_without_losing_gate_order(
         authorization=authorization,
         registered_revert_adapters=frozenset(),
         has_continuation=True,
-        is_composite=True,
         auto_execution_attempted=True,
         payload={
             "action": "safe_action",
@@ -235,7 +221,6 @@ def test_reason_codes_are_deduplicated_without_losing_gate_order(
         "action_not_allowed",
         "revert_adapter_missing",
         "continuation_not_allowed",
-        "composite_not_allowed",
         "auto_execution_already_attempted",
         "target_stale",
     )
@@ -293,8 +278,6 @@ def test_resolve_then_validate_uses_policy_requirements_before_global_gates(
         authorization=base_context.authorization,
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=base_context.registered_revert_adapters,
     )
 
@@ -344,8 +327,8 @@ class AIAutoExecutionAuthorizationResolverTestCase(AIAgentInfraTestCase):
             })
 
 
-def test_existing_draft_specs_default_to_manual_server_metadata() -> None:
+def test_existing_draft_specs_do_not_expose_legacy_policy_fields() -> None:
     for draft_type in draft_operation_registry.keys():
         spec = draft_operation_registry.get(draft_type)
-        assert spec.auto_execution_policy_key is None, draft_type
-        assert spec.revert_adapter_key is None, draft_type
+        assert not hasattr(spec, "auto_execution_policy_key"), draft_type
+        assert not hasattr(spec, "revert_adapter_key"), draft_type

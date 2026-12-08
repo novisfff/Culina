@@ -4,7 +4,7 @@ import asyncio
 from threading import Thread
 import time
 
-from app.core.enums import AIConversationVisibility, AiMode
+from app.core.enums import AIConversationVisibility
 from app.models.domain import AIAgentRun, AIConversation
 from app.services.ai_event_broker import get_conversation_event_broker
 from app.services.ai_timeline import AITimelineService
@@ -20,7 +20,6 @@ class AsyncSSEAndBrokerTestCase(AIAgentInfraTestCase):
                     id="conv-broker-commit",
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="测试",
                     response="",
                     title="Broker 测试",
@@ -65,7 +64,6 @@ class AsyncSSEAndBrokerTestCase(AIAgentInfraTestCase):
                 id="conv-live-sse",
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
-                mode=AiMode.RECOMMENDATION,
                 prompt="今晚吃什么",
                 response="",
                 title="Live Tail 会话",
@@ -157,7 +155,6 @@ class AsyncSSEAndBrokerTestCase(AIAgentInfraTestCase):
                     id="conv-broker-sp",
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="测试",
                     response="",
                     title="SAVEPOINT 测试",
@@ -212,7 +209,6 @@ class AsyncSSEAndBrokerTestCase(AIAgentInfraTestCase):
                 id="conv-multi-run-sse",
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
-                mode=AiMode.RECOMMENDATION,
                 prompt="多轮测试",
                 response="",
                 title="多轮 SSE",

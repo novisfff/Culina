@@ -742,8 +742,6 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
                 authorization=auth,
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
             )
 
@@ -781,8 +779,6 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
                     authorization=auth,
                     auto_execution_attempted=False,
                     has_continuation=False,
-                    is_composite=False,
-                    has_external_side_effect=False,
                     registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
                 ),
                 expected_policy_key=decision.policy_key,
@@ -847,8 +843,6 @@ def test_shopping_safe_write_policy_handles_satisfied_and_partial_untracked_crea
                 authorization=auth,
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
             ),
             expected_policy_key=stale_decision.policy_key,

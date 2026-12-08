@@ -151,7 +151,7 @@ def _auth_snapshot(db: Session, user, membership) -> dict:
     return {
         "user": serialize_user(user, user_media_map),
         "membership": serialize_membership(membership),
-        "family": serialize_family(family, [], family_media_map),
+        "family": serialize_family(family, family_media_map),
     }
 
 

@@ -19,7 +19,6 @@ from app.api.inventory_operations import router as inventory_operations_router
 from app.api.meal_log_recording import router as meal_log_recording_router
 from app.core.deps import get_current_auth
 from app.core.enums import (
-    AiMode,
     FoodType,
     IngredientQuantityTrackingMode,
     InventoryOperationStatus,
@@ -994,7 +993,6 @@ def test_ai_revert_coordinator_lock_order_non_permanent_errors_and_sql_filters(
             id="conv-rev-1",
             family_id=ctx.family_id,
             owner_user_id=ctx.member_id,
-            mode=AiMode.INVENTORY_QA,
             prompt="消耗鸡蛋",
             response="已记录",
             title="测试会话",
@@ -1552,7 +1550,6 @@ def test_r1_audit_fixes_food_profile_restore_empty_meal_preserve_ai_sync_and_rep
             id="conv-sync-1",
             family_id=ctx.family_id,
             owner_user_id=ctx.owner_id,
-            mode=AiMode.INVENTORY_QA,
             prompt="消耗鸡蛋",
             response="已记录",
             title="同步测试",
@@ -1682,7 +1679,6 @@ def test_r2_ai_intake_sync_blocked_non_bypass_noop_expiry_and_tz_aware_meal_ops(
             id="conv-r2-1",
             family_id=ctx.family_id,
             owner_user_id=ctx.owner_id,
-            mode=AiMode.INVENTORY_QA,
             prompt="入库测试",
             response="ok",
             title="r2",

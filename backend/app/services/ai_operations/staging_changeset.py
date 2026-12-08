@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -23,7 +23,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.enums import MealType
-from app.core.utils import create_id, utcnow
+from app.core.utils import create_id
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
@@ -1213,7 +1213,6 @@ class StagingChangesetService:
             dry_run_status=dry_run.status,
             dry_run_diagnostics=jsonable_encoder(dry_run.diagnostics),
             selected_for_commit=True,
-            expires_at=utcnow() + timedelta(hours=24),
             created_by=user_id,
             updated_by=user_id,
         )
@@ -1709,7 +1708,6 @@ class StagingChangesetService:
             ],
             initial_values=jsonable_encoder(initial_values),
             submitted_values={},
-            expires_at=utcnow() + timedelta(hours=24),
             created_by=user_id,
             updated_by=user_id,
         )

@@ -197,7 +197,8 @@ describe('AI legacy style cleanup', () => {
     expect(aiStyles).toContain('.ai-result-card');
     expect(aiStyles).toContain('.ai-query-result-card');
     expect(aiStyles).toContain('.ai-operation-result-footer');
-    expect(aiStyles).toContain('.ai-clarification-options');
+    expect(aiStyles).toContain('.ai-human-input-options');
+    expect(aiStyles).not.toContain('ai-clarification-');
     expect(aiStyles).toContain('.ai-recommendation-plan-modal');
     expect(aiStyles).toContain('.ai-plan-feedback');
     expect(foodStyles).not.toContain('ai-result-card');

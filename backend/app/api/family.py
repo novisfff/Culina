@@ -11,7 +11,7 @@ from app.core.utils import create_id
 from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.db.session import get_db
 from app.db.transactions import commit_session
-from app.models.domain import AIRecommendation, Membership, User, UserCredential
+from app.models.domain import Membership, User, UserCredential
 from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.repos.auth import get_user_by_username
 from app.schemas.family import (
@@ -46,16 +46,8 @@ router = APIRouter(tags=["family"])
 @router.get("/api/family", response_model=FamilyDetailOut)
 def get_family(auth: tuple = Depends(get_current_auth), db: Session = Depends(get_db)) -> dict:
     _, membership = auth
-    recommendations = list(
-        db.scalars(
-            select(AIRecommendation)
-            .where(AIRecommendation.family_id == membership.family_id)
-            .order_by(AIRecommendation.created_at.desc())
-            .limit(3)
-        )
-    )
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="family", entity_ids=[membership.family_id]))
-    return serialize_family(membership.family, recommendations, media_map)
+    return serialize_family(membership.family, media_map)
 
 
 @router.patch("/api/family", response_model=FamilyDetailOut)
@@ -116,7 +108,7 @@ def update_family(
     commit_session(db)
     db.refresh(family)
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="family", entity_ids=[family.id]))
-    return serialize_family(family, [], media_map)
+    return serialize_family(family, media_map)
 
 
 @router.get("/api/members", response_model=list[MemberOut])

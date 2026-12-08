@@ -8,7 +8,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.core.enums import AiMode
 from app.db.base import Base
 from app.models.domain import AIConversation, AIConversationEvent, AIMessage, Family
 
@@ -28,7 +27,6 @@ def db() -> Session:
         conversation = AIConversation(
             id="conversation-timeline",
             family_id=family.id,
-            mode=AiMode.RECOMMENDATION,
             prompt="",
             response="",
             context={},
@@ -72,7 +70,6 @@ def test_conversation_event_sequence_can_restart_for_another_conversation(db: Se
     second = AIConversation(
         id="conversation-timeline-2",
         family_id="family-timeline",
-        mode=AiMode.RECOMMENDATION,
         prompt="",
         response="",
         context={},

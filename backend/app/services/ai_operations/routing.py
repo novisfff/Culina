@@ -138,8 +138,6 @@ def route_draft(
         authorization=final_authorization,
         auto_execution_attempted=bool(run.auto_execution_attempted),
         has_continuation=bool(request.continuation),
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=registered_revert_adapters,
     )
     if request.skill_approval_policy != "draft_then_policy" and "skill_requires_confirmation" not in final_decision.reason_codes:
@@ -184,7 +182,6 @@ def route_draft(
     draft.policy_key = final_decision.policy_key
     draft.policy_version = final_decision.policy_version
     draft.policy_reason_codes = list(final_decision.reason_codes)
-    draft.policy_evaluated_at = utcnow()
     draft.updated_by = request.actor_user_id
     if final_decision.route == "no_change":
         draft.execution_route = "policy_no_change"
@@ -370,8 +367,6 @@ def _recheck_no_change_under_target_lock(
         authorization=authorization,
         auto_execution_attempted=False,
         has_continuation=bool(request.continuation),
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=registered_revert_adapters,
     )
     locked_decision = policy_registry.recheck_no_change_under_lock(
@@ -521,7 +516,6 @@ def _route_manual(
     draft.policy_key = decision.policy_key
     draft.policy_version = decision.policy_version
     draft.policy_reason_codes = list(decision.reason_codes)
-    draft.policy_evaluated_at = utcnow()
     draft.updated_by = request.actor_user_id
     approval = _ensure_approval(db, request=request, draft=draft, failure_summary=failure_summary)
     outcome = DraftRouteOutcome(

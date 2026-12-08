@@ -11,7 +11,7 @@ import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftEntityThumb, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 
-type RecipeCookSchemaVersion = 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' | 'unknown';
+type RecipeCookSchemaVersion = 'recipe_cook_operation.v2' | 'unknown';
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },

@@ -16,7 +16,6 @@ from app.models.domain import (
     AIApprovalRequest,
     AIMessage,
     AIOperation,
-    AIRecommendation,
     AIRunCancelRequest,
     AIRunChangeset,
     AIRunEvent,
@@ -145,7 +144,6 @@ def serialize_membership(membership: Membership) -> dict:
 
 def serialize_family(
     family: Family,
-    recommendations: list[AIRecommendation] | None = None,
     media_map: dict[tuple[str, str], list[MediaAsset]] | None = None,
 ) -> dict:
     media = (media_map or {}).get(("family", family.id), [])
@@ -159,7 +157,6 @@ def serialize_family(
         "image": serialize_media(media[0]) if media else None,
         "created_at": _utc_datetime(family.created_at),
         "updated_at": _utc_datetime(family.updated_at),
-        "ai_recommendations": [serialize_ai_recommendation(item) for item in (recommendations or [])],
     }
 
 
@@ -627,7 +624,6 @@ def serialize_ai_conversation(item: AIConversation, *, owner_display_name: str, 
         "owner_display_name": owner_display_name,
         "visibility": item.visibility,
         "is_owner": item.owner_user_id == current_user_id,
-        "mode": item.mode,
         "prompt": item.prompt,
         "response": item.response,
         "created_at": _utc_datetime(item.created_at),
@@ -638,16 +634,6 @@ def serialize_ai_conversation(item: AIConversation, *, owner_display_name: str, 
         "status": item.status,
         "last_message_at": _utc_datetime(item.last_message_at),
         "last_run_status": item.last_run_status,
-    }
-
-
-def serialize_ai_recommendation(item: AIRecommendation) -> dict:
-    return {
-        "id": item.id,
-        "family_id": item.family_id,
-        "title": item.title,
-        "detail": item.detail,
-        "created_at": _utc_datetime(item.created_at),
     }
 
 
@@ -869,7 +855,6 @@ def serialize_ai_task_draft(item: AITaskDraft) -> dict:
         "dry_run_status": item.dry_run_status,
         "dry_run_diagnostics": list(item.dry_run_diagnostics or []),
         "selected_for_commit": bool(item.selected_for_commit),
-        "expires_at": _utc_datetime(item.expires_at),
         "created_at": _utc_datetime(item.created_at),
         "updated_at": _utc_datetime(item.updated_at),
     }
@@ -934,7 +919,6 @@ def serialize_ai_approval_request(item: AIApprovalRequest) -> dict:
         "decision": item.decision,
         "comment": item.comment,
         "resolved_at": _utc_datetime(item.resolved_at),
-        "expires_at": _utc_datetime(item.expires_at),
         "created_at": _utc_datetime(item.created_at),
     }
 

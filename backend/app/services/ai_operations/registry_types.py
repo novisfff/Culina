@@ -132,8 +132,6 @@ class DraftOperationSpec:
     result_metadata: DraftResultMetadata = DEFAULT_DRAFT_RESULT_METADATA
     business_entity_records: BusinessEntityRecordsExtractor | None = None
     load_current_value: RecoveryCurrentValueLoader | None = None
-    auto_execution_policy_key: str | None = None
-    revert_adapter_key: str | None = None
 
 
 class DraftOperationRegistry:
@@ -294,19 +292,6 @@ def default_business_entity_records(entity_payload: Any, entity_type: str) -> li
                 )
                 continue
             records.append(item)
-        return records
-    if isinstance(entity_payload.get("steps"), list):
-        records = []
-        for step in entity_payload.get("steps") or []:
-            if not isinstance(step, dict):
-                continue
-            payload = step.get("payload") if isinstance(step.get("payload"), dict) else {}
-            if isinstance(payload.get("operations"), list):
-                for item in payload.get("operations") or []:
-                    if isinstance(item, dict):
-                        records.append({**item, "_operation": step.get("domain"), "_stepId": step.get("stepId")})
-                continue
-            records.append(step)
         return records
     if isinstance(entity_payload.get("items"), list):
         return [item for item in entity_payload.get("items") or [] if isinstance(item, dict)]

@@ -10,13 +10,12 @@ from ._support import *
 
 from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
-    RECIPE_COOK_V1,
     RECIPE_COOK_V2,
     ClientContractUpgradeRequired,
     DraftContractCapabilities,
 )
 from fastapi.encoders import jsonable_encoder
-from app.core.enums import AIConversationVisibility, AiMode, Difficulty, FoodType, MealType
+from app.core.enums import AIConversationVisibility, Difficulty, FoodType, MealType
 from app.models.domain import (
     AIApprovalRequest,
     AIConversation,
@@ -52,11 +51,7 @@ def old_capabilities() -> DraftContractCapabilities:
 
 
 def new_capabilities() -> DraftContractCapabilities:
-    return DraftContractCapabilities(values=frozenset({RECIPE_COOK_V1, RECIPE_COOK_V2}))
-
-
-def v1_capabilities() -> DraftContractCapabilities:
-    return DraftContractCapabilities(values=frozenset({RECIPE_COOK_V1}))
+    return DraftContractCapabilities(values=frozenset({RECIPE_COOK_V2}))
 
 
 def _v2_cook_payload(*, recipe_id: str = "recipe-projection-cook") -> dict[str, Any]:
@@ -281,11 +276,11 @@ class AIClientProjectionUnitTestCase(unittest.TestCase):
             "draft_type": "recipe_cook",
             "payload": _v2_cook_payload(),
         }
-        v1_draft = {
-            "id": "draft-v1",
-            "schema_version": RECIPE_COOK_V1,
-            "draft_type": "recipe_cook",
-            "payload": {**_v2_cook_payload(), "schemaVersion": RECIPE_COOK_V1, "createMealLog": True},
+        ungated_draft = {
+            "id": "draft-ungated",
+            "schema_version": "shopping_list.v1",
+            "draft_type": "shopping_list",
+            "payload": {"draftType": "shopping_list", "schemaVersion": "shopping_list.v1", "items": []},
         }
         approval = {
             "id": "approval-1",
@@ -314,14 +309,14 @@ class AIClientProjectionUnitTestCase(unittest.TestCase):
             "events": [],
             "included": {
                 "result_cards": [{"id": "card-1", "type": "ui_actions", "title": "x", "data": {}}],
-                "drafts": [draft, v1_draft],
+                "drafts": [draft, ungated_draft],
                 "approvals": [approval],
             },
         }
         projected = project_ai_chat_response(chat, old_capabilities())
         self.assertEqual(projected["message"]["parts"][0]["type"], "error_recovery")
         self.assertEqual(projected["message"]["parts"][1]["type"], "text")
-        self.assertEqual([item["id"] for item in projected["included"]["drafts"]], ["draft-v1"])
+        self.assertEqual([item["id"] for item in projected["included"]["drafts"]], ["draft-ungated"])
         self.assertEqual(projected["included"]["approvals"], [])
         self.assertEqual(len(projected["included"]["result_cards"]), 1)
 
@@ -369,7 +364,7 @@ class AIClientProjectionUnitTestCase(unittest.TestCase):
         self.assertEqual(final["included"]["drafts"], [])
 
     def test_require_viewer_contract_gates_v2(self) -> None:
-        require_viewer_contract(RECIPE_COOK_V1, old_capabilities())
+        require_viewer_contract("shopping_list.v1", old_capabilities())
         require_viewer_contract(None, old_capabilities())
         with self.assertRaises(ClientContractUpgradeRequired) as raised:
             require_viewer_contract(RECIPE_COOK_V2, old_capabilities())
@@ -407,12 +402,12 @@ class AIClientProjectionUnitTestCase(unittest.TestCase):
         self.assertEqual(projected_event["part"]["type"], "error_recovery")
         self.assertEqual(event["part"]["type"], "draft")
 
-    def test_v1_first_nested_v2_is_stripped_for_old_viewer(self) -> None:
-        """Composite trees can surface v1 before nested v2; strip must not short-circuit."""
+    def test_ungated_outer_with_nested_v2_is_stripped_for_old_viewer(self) -> None:
+        """Nested trees can surface an ungated schema before nested v2; strip must not short-circuit."""
         decision = {
             "business_entity": {
-                "schemaVersion": RECIPE_COOK_V1,
-                "title": "outer-v1",
+                "schemaVersion": "meal_log.v1",
+                "title": "outer-ungated",
                 "nested": {
                     "schemaVersion": RECIPE_COOK_V2,
                     "recipeId": "recipe-nested-v2",
@@ -430,7 +425,7 @@ class AIClientProjectionUnitTestCase(unittest.TestCase):
 
         event = {
             "payload": {
-                "schemaVersion": RECIPE_COOK_V1,
+                "schemaVersion": "meal_log.v1",
                 "child": {"schemaVersion": RECIPE_COOK_V2, "recipeId": "recipe-event-v2"},
             }
         }
@@ -507,7 +502,6 @@ class AIClientProjectionRouteTestCase(AIAgentInfraTestCase):
             family_id=self.family.id,
             owner_user_id=self.user.id,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="做菜",
             response="",
             created_by=self.user.id,
@@ -646,7 +640,7 @@ class AIClientProjectionRouteTestCase(AIAgentInfraTestCase):
 
         capable = self.client.get(
             f"/api/ai/conversations/{conversation_id}/messages",
-            headers={AI_DRAFT_CONTRACTS_HEADER: f"{RECIPE_COOK_V1},{RECIPE_COOK_V2}"},
+            headers={AI_DRAFT_CONTRACTS_HEADER: RECIPE_COOK_V2},
         )
         self.assertEqual(capable.status_code, 200, capable.text)
         capable_message = next(item for item in capable.json()["messages"] if item["id"] == message_id)
@@ -701,7 +695,7 @@ class AIClientProjectionRouteTestCase(AIAgentInfraTestCase):
 
         capable_pending = self.client.get(
             f"/api/ai/conversations/{conversation_id}/approvals/pending",
-            headers={AI_DRAFT_CONTRACTS_HEADER: f"{RECIPE_COOK_V1},{RECIPE_COOK_V2}"},
+            headers={AI_DRAFT_CONTRACTS_HEADER: RECIPE_COOK_V2},
         )
         self.assertEqual(capable_pending.status_code, 200, capable_pending.text)
         self.assertEqual(capable_pending.json()[0]["draft_schema_version"], RECIPE_COOK_V2)
@@ -792,7 +786,7 @@ class AIClientProjectionRouteTestCase(AIAgentInfraTestCase):
             new = self.client.post(
                 "/api/ai/chat",
                 json={"message": "做菜"},
-                headers={AI_DRAFT_CONTRACTS_HEADER: f"{RECIPE_COOK_V1},{RECIPE_COOK_V2}"},
+                headers={AI_DRAFT_CONTRACTS_HEADER: RECIPE_COOK_V2},
             )
         self.assertEqual(new.status_code, 200, new.text)
         new_body = new.json()

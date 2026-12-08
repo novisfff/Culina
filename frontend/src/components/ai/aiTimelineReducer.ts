@@ -255,11 +255,10 @@ function applyPayload(state: AiTimelineState, event: AiTimelineEvent): AiTimelin
 }
 
 export function createAiTimelineState(
-  snapshot: AiConversationSnapshot | AiMessage[],
+  snapshot: AiConversationSnapshot,
   conversationIdOverride?: string,
 ): AiTimelineState {
-  const isSnapshot = !Array.isArray(snapshot);
-  const messages = (isSnapshot ? snapshot.messages : snapshot).map(cloneMessage);
+  const messages = snapshot.messages.map(cloneMessage);
   const messagesById: Record<string, AiMessage> = {};
   messages.forEach((message) => { messagesById[message.id] = message; });
   const positivePositions = messages.some((message) => Number(message.timeline_position ?? 0) > 0);
@@ -269,14 +268,16 @@ export function createAiTimelineState(
       return positionDiff || messages.indexOf(a) - messages.indexOf(b);
     })
     : messages;
-  const lastSequence = isSnapshot ? Number(snapshot.snapshot_sequence || 0) : Math.max(0, ...messages.map((message) => Number(message.snapshot_sequence ?? 0)));
+  const lastSequence = Number(snapshot.snapshot_sequence || 0);
   return {
     // A newly-created conversation can receive its first canonical event
     // before the optimistic message has migrated into the real conversation
     // key.  Keep the transport identity supplied by the caller instead of
     // creating an unusable state with an empty conversation id.
     conversationId: conversationIdOverride
-      || (isSnapshot ? snapshot.conversation_id : messages[0]?.conversation_id ?? ''),
+      || snapshot.conversation_id
+      || messages[0]?.conversation_id
+      || '',
     messagesById,
     messageOrder: orderedMessages.map((message) => message.id),
     lastSequence,

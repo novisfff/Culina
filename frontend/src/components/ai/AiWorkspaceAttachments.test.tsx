@@ -4,7 +4,7 @@ import { api } from '../../api/client';
 import type { AiChatResponse } from '../../api/types';
 import { changeInputValue, cleanupTestDomAndMocks, flushAsync, renderWithQuery } from '../../test/renderWithQuery';
 import { AiWorkspace } from './AiWorkspace';
-import { conversation, qualityMetrics } from './aiWorkspaceTestFixtures';
+import { conversation, qualityMetrics, messagesSnapshot } from './aiWorkspaceTestFixtures';
 
 afterEach(() => {
   cleanupTestDomAndMocks();
@@ -42,7 +42,7 @@ describe('AiWorkspace attachments', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURLSpy });
 
     try {
-      vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+      vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
       vi.spyOn(api, 'uploadMedia').mockResolvedValue({
         id: 'media-image-1',
         name: 'fridge.png',
@@ -146,7 +146,7 @@ describe('AiWorkspace attachments', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURLSpy });
 
     try {
-      vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+      vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
       vi.spyOn(api, 'uploadMedia').mockResolvedValue({
         id: 'media-image-new',
         name: 'receipt.png',

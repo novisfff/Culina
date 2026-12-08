@@ -245,7 +245,6 @@ export function aiChangesetCommitConflictFromError(error: unknown): AiChangesetC
 }
 
 export const AI_DRAFT_CONTRACT_CAPABILITIES = [
-  'recipe_cook_operation.v1',
   'recipe_cook_operation.v2',
   'changeset_bundle.v1',
 ] as const;
@@ -739,7 +738,7 @@ export const aiApi = {
     ),
   streamRetryAiRun,
   getAiMessages: (conversationId: string, options?: { signal?: AbortSignal }) =>
-    aiRequest<AiConversationSnapshot | AiMessage[]>(
+    aiRequest<AiConversationSnapshot>(
       `/api/ai/conversations/${conversationId}/messages`,
       options?.signal ? { signal: options.signal } : undefined,
     ),

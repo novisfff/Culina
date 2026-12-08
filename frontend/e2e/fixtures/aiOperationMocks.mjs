@@ -129,6 +129,7 @@ function operationMessageFixture(card, index) {
     status: 'completed',
     metadata: {},
     created_at: `2026-08-24T10:${String(index).padStart(2, '0')}:00.000Z`,
+    timeline_position: index + 1,
   };
 }
 
@@ -180,7 +181,6 @@ export async function installAiAutoExecutionMocks(routingContext, unexpectedRequ
         owner_display_name: 'Smoke User',
         visibility: 'private',
         is_owner: true,
-        mode: 'recommendation',
         prompt: '自动执行验收',
         response: '已完成验收夹具。',
         created_at: '2026-08-24T10:00:00.000Z',
@@ -200,10 +200,18 @@ export async function installAiAutoExecutionMocks(routingContext, unexpectedRequ
       const cards = storedCards.map((card) => (
         reverted && card.data.draft_id === 'draft-auto' ? revertedAutoOperationCard() : card
       ));
-      await fulfillAiJson(route, cards.map((card, index) => operationMessageFixture(
-        hydrateOperationCard(card, hydratedServerNow),
-        index,
-      )));
+      const messages = cards.map((card, index) => ({
+        ...operationMessageFixture(
+          hydrateOperationCard(card, hydratedServerNow),
+          index,
+        ),
+        snapshot_sequence: messagesRequestCount,
+      }));
+      await fulfillAiJson(route, {
+        conversation_id: AI_CONVERSATION_ID,
+        snapshot_sequence: messagesRequestCount,
+        messages,
+      });
       return;
     }
 

@@ -15,7 +15,6 @@ function makeConversation(overrides: Partial<AiConversation> = {}): AiConversati
     owner_display_name: '我',
     visibility: 'private',
     is_owner: true,
-    mode: 'recommendation',
     prompt: '今晚吃什么',
     response: '番茄炒蛋',
     created_at: '2026-05-30T00:00:00Z',

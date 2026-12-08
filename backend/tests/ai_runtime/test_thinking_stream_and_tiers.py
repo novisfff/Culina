@@ -18,7 +18,7 @@ from app.ai.runtime.single_turn import (
     SingleTurnRequest,
     SingleTurnResult,
 )
-from app.core.enums import AIConversationVisibility, AiMode
+from app.core.enums import AIConversationVisibility
 from app.core.utils import create_id
 from app.db.base import Base
 from app.models.domain import AIAgentRun, AIConversation, Family, User
@@ -212,7 +212,6 @@ def test_timeline_reasoning_delta_does_not_pollute_message_content() -> None:
             family_id=family.id,
             owner_user_id=user.id,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="测试",
             response="",
             context={},
@@ -288,7 +287,6 @@ def test_agent_loop_engine_emits_reasoning_delta_and_done_before_text() -> None:
             family_id=family.id,
             owner_user_id=user.id,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="测试",
             response="",
             context={},
@@ -393,7 +391,6 @@ def test_patch_conversation_thinking_tier_persists_and_enforces_visibility(
             family_id="family-a",
             owner_user_id="owner-a",
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="私人问题",
             response="",
             context={},
@@ -404,7 +401,6 @@ def test_patch_conversation_thinking_tier_persists_and_enforces_visibility(
             family_id="family-a",
             owner_user_id="owner-a",
             visibility=AIConversationVisibility.FAMILY,
-            mode=AiMode.RECOMMENDATION,
             prompt="家庭共享问题",
             response="",
             context={},
@@ -450,7 +446,6 @@ def test_cancelled_or_failed_run_closes_reasoning_part_in_engine_and_timeline() 
             family_id=family.id,
             owner_user_id=user.id,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="中途取消测试",
             response="",
             context={},
