@@ -1000,7 +1000,7 @@ export function AiWorkspace({
     if (!runId) return;
     stopThinking(runId);
     timelineStore.recordSendFailureMessage(conversationKey, runId, text);
-    void refreshConversationState(conversationKey);
+    void refreshConversationState(conversationKey, runId);
   }
   function hasSuccessfulOperationResultForRun(runId: string | null | undefined) {
     if (!runId) return false;
@@ -1072,10 +1072,10 @@ export function AiWorkspace({
         current && (current.runId === runId || current.conversationId === activeConversationId) ? null : current
       ));
       delete chatAbortByRunIdRef.current[runId];
-      void refreshConversationState(matchedRealConversationId);
+      void refreshConversationState(matchedRealConversationId, runId);
     },
-    onConflict: () => {
-      void refreshConversationState(activeConversationId);
+    onConflict: (runId) => {
+      void refreshConversationState(activeConversationId, runId);
     },
   });
   const {
@@ -1754,7 +1754,7 @@ export function AiWorkspace({
       // the backend error through cancellationState.
     }
   }
-  async function refreshConversationState(conversationId?: string | null) {
+  async function refreshConversationState(conversationId?: string | null, runId?: string | null) {
     const targetConversationId =
       conversationId && !isPendingConversationKey(conversationId)
         ? conversationId
@@ -1762,12 +1762,15 @@ export function AiWorkspace({
     const tasks: Array<Promise<unknown>> = [
       queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations }),
     ];
+    let refetchPromise: ReturnType<typeof messagesQuery.refetch> | null = null;
     if (targetConversationId && targetConversationId === activeConversationId) {
-      tasks.push(messagesQuery.refetch());
+      refetchPromise = messagesQuery.refetch();
+      tasks.push(refetchPromise);
     } else if (targetConversationId) {
       tasks.push(queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(targetConversationId) }));
     } else if (activeConversationId) {
-      tasks.push(messagesQuery.refetch());
+      refetchPromise = messagesQuery.refetch();
+      tasks.push(refetchPromise);
     }
     if (targetConversationId) {
       tasks.push(
@@ -1777,6 +1780,20 @@ export function AiWorkspace({
       );
     }
     await Promise.all(tasks);
+    if (runId && refetchPromise) {
+      const refetched = await refetchPromise;
+      const scopeConversationId = targetConversationId ?? refetched.data?.conversation_id ?? null;
+      if (scopeConversationId && Array.isArray(refetched.data?.messages)) {
+        for (const message of refetched.data.messages) {
+          if (message.run_id !== runId) continue;
+          for (const part of message.parts ?? []) {
+            if (part.type === 'result_card' && part.card) {
+              invalidateSettledOperationBusinessScopes(scopeConversationId, part.card);
+            }
+          }
+        }
+      }
+    }
   }
   async function refreshAfterApprovalSettled() {
     void invalidateAfterAiApprovalSettled(queryClient, activeConversationId);

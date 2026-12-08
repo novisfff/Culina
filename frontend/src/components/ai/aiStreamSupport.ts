@@ -18,8 +18,8 @@ export type StreamMutationContext = {
   markStreamingAssistantStopped: (conversationKey: string, runId: string | null, text?: string) => void;
   hasSuccessfulOperationResultForRun: (runId: string | null | undefined) => boolean;
   clearInaccessibleConversation: (conversationId: string) => void;
-  /** Lightweight conversation-only refresh (aiMessages + aiConversations + revertibles). */
-  refreshConversationState: (conversationId?: string | null) => Promise<void>;
+  /** Lightweight conversation-only refresh (aiMessages + aiConversations + revertibles + settled business scopes for runId). */
+  refreshConversationState: (conversationId?: string | null, runId?: string | null) => Promise<void>;
   /** Broad app-wide fallback invalidation reserved for uncertain approved-write failures. */
   refreshAfterApprovalSettled: () => Promise<void>;
   isApprovalDecisionSettledPart: (part: AiMessagePart, approvalId: string) => boolean;
@@ -81,13 +81,13 @@ export function handleInaccessibleStreamError(
 
 async function runBestEffortRefresh(
   context: StreamMutationContext,
-  options: { useBroad: boolean; conversationId: string | null },
+  options: { useBroad: boolean; conversationId: string | null; runId?: string | null },
 ) {
   try {
     if (options.useBroad) {
       await context.refreshAfterApprovalSettled();
     } else {
-      await context.refreshConversationState(options.conversationId);
+      await context.refreshConversationState(options.conversationId, options.runId);
     }
   } catch {
     // A failed refresh must never mask the primary stream error or abort.
@@ -180,9 +180,11 @@ export async function runAiTimelineStream(
       await runBestEffortRefresh(ctx, {
         useBroad: useBroadRefreshOnUncertainError && !alreadyPersisted,
         conversationId: streamedConversationId,
+        runId: effectiveRunId,
       });
+      const latestCtx = getContext();
       const persistedAfterRefresh = alreadyPersisted
-        || Boolean(checkPersistedOperationResult && ctx.hasSuccessfulOperationResultForRun(effectiveRunId));
+        || Boolean(checkPersistedOperationResult && latestCtx.hasSuccessfulOperationResultForRun(effectiveRunId));
       if (persistedAfterRefresh && resolveOnPersistedOperationResult) {
         return null;
       }
@@ -217,26 +219,31 @@ export async function runAiTimelineStream(
     }
 
     let operationResultPersisted = initiallyPersisted;
-    if (checkPersistedOperationResult && !operationResultPersisted) {
+    if (checkPersistedOperationResult) {
       await runBestEffortRefresh(ctx, {
-        useBroad: useBroadRefreshOnUncertainError,
+        useBroad: useBroadRefreshOnUncertainError && !operationResultPersisted,
         conversationId: streamedConversationId,
+        runId: effectiveRunId,
       });
-      operationResultPersisted = ctx.hasSuccessfulOperationResultForRun(effectiveRunId);
+      const latestCtx = getContext();
+      if (!operationResultPersisted) {
+        operationResultPersisted = latestCtx.hasSuccessfulOperationResultForRun(effectiveRunId);
+      }
     }
 
     if (operationResultPersisted && resolveOnPersistedOperationResult) {
       return null;
     }
 
-    ctx.stopThinking(runId);
+    const latestCtx = getContext();
+    latestCtx.stopThinking(runId);
     const shouldMarkStopped = !operationResultPersisted
       && (markFailureMode === 'always' || sawCanonicalTimelineEvent);
     if (shouldMarkStopped) {
-      ctx.markStreamingAssistantStopped(
+      latestCtx.markStreamingAssistantStopped(
         conversationKey,
         effectiveRunId,
-        `AI 处理失败：${ctx.streamFailureMessage(error)}`,
+        `AI 处理失败：${latestCtx.streamFailureMessage(error)}`,
       );
     }
     if (sawCanonicalTimelineEvent) {

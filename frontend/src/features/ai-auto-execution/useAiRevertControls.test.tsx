@@ -5,6 +5,7 @@ import {
   HIGH_IMPACT_REVERT_CONFIRM_RESET_MS,
   computeNextRevertClockDelayMs,
   useAiHighImpactRevertConfirm,
+  useAiRevertClock,
 } from './useAiRevertControls';
 
 describe('useAiRevertControls', () => {
@@ -92,6 +93,97 @@ describe('useAiRevertControls', () => {
     });
     expect(container.querySelector('[data-testid="confirm"]')).toBeNull();
     expect(document.activeElement).toBe(container.querySelector('[data-testid="trigger"]'));
+
+    // Re-enter, click outside so focus moves to document.body, and verify 5s timeout does NOT steal focus.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="trigger"]')!.click();
+    });
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HIGH_IMPACT_REVERT_CONFIRM_RESET_MS);
+    });
+    expect(container.querySelector('[data-testid="confirm"]')).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('reschedules useAiRevertClock on same-ms wakeup and accounts for elapsed time when deadlines shrink mid-window', async () => {
+    vi.useFakeTimers();
+    const baseMs = Date.parse('2026-12-08T10:59:00.000Z');
+    vi.setSystemTime(baseMs);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    let latestNow = 0;
+    function ClockHarness({ deadlines }: { deadlines: string[] }) {
+      latestNow = useAiRevertClock('2026-12-08T10:59:00.000Z', deadlines);
+      return null;
+    }
+
+    // 1. Same-ms wake simulation at exact 60_000ms boundary: first wake reads unchanged Date.now(),
+    //    must keep rescheduling instead of freezing forever.
+    const realDateNow = Date.now;
+    let freezeOnce = true;
+    vi.spyOn(Date, 'now').mockImplementation(() => {
+      const current = realDateNow();
+      if (freezeOnce && current === baseMs + 1) {
+        freezeOnce = false;
+        return baseMs;
+      }
+      return current;
+    });
+
+    await act(async () => {
+      root.render(<ClockHarness deadlines={['2026-12-08T11:00:00.000Z']} />);
+    });
+    expect(latestNow).toBe(baseMs);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(latestNow).toBe(baseMs);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(latestNow).toBe(baseMs + 2);
+
+    vi.restoreAllMocks();
+
+    // 2. Deadlines shrink 30s into a 60s window without serverNow changing:
+    //    remaining time must deduct the 30s already elapsed so item B expires on time.
+    const start2 = Date.parse('2026-12-08T12:00:00.000Z');
+    vi.setSystemTime(start2);
+    const deadlineA = '2026-12-08T12:00:40.000Z';
+    const deadlineB = '2026-12-08T12:00:45.000Z';
+
+    function MultiClockHarness({ deadlines }: { deadlines: string[] }) {
+      latestNow = useAiRevertClock('2026-12-08T12:00:00.000Z', deadlines);
+      return null;
+    }
+
+    await act(async () => {
+      root.render(<MultiClockHarness deadlines={[deadlineA, deadlineB]} />);
+    });
+
+    // Advance 30s (still before deadlineA's 40_001ms timer fires), then remove deadlineA.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    await act(async () => {
+      root.render(<MultiClockHarness deadlines={[deadlineB]} />);
+    });
+    // Only 15_001ms should remain until deadlineB expires — NOT 45_001ms!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_001);
+    });
+    expect(latestNow).toBe(Date.parse(deadlineB) + 1);
 
     await act(async () => {
       root.unmount();

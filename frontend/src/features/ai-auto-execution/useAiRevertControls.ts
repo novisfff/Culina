@@ -49,19 +49,21 @@ export function useAiRevertClock(
         ? parsed - clientNowMs
         : (fallbackToClientNow ? 0 : Number.NaN),
       clientNowMs,
+      tick: 0,
     };
   });
 
   useEffect(() => {
     const parsed = Date.parse(serverNow);
     const clientNowMs = Date.now();
-    setClock({
+    setClock((current) => ({
       serverNow,
       offsetMs: Number.isFinite(parsed)
         ? parsed - clientNowMs
         : (fallbackToClientNow ? 0 : Number.NaN),
       clientNowMs,
-    });
+      tick: current.tick + 1,
+    }));
   }, [fallbackToClientNow, serverNow]);
 
   const parsedCurrentServerNow = Date.parse(serverNow);
@@ -75,11 +77,19 @@ export function useAiRevertClock(
 
   useEffect(() => {
     if (nextDelayMs === null) return undefined;
+    const elapsedMs = clock.serverNow === serverNow
+      ? Math.max(0, Date.now() - clock.clientNowMs)
+      : 0;
+    const scheduledDelayMs = Math.max(1, nextDelayMs - elapsedMs);
     const timer = window.setTimeout(() => {
-      setClock((current) => ({ ...current, clientNowMs: Date.now() }));
-    }, nextDelayMs);
+      setClock((current) => ({
+        ...current,
+        clientNowMs: Date.now(),
+        tick: current.tick + 1,
+      }));
+    }, scheduledDelayMs);
     return () => window.clearTimeout(timer);
-  }, [effectiveNowMs, nextDelayMs]);
+  }, [clock.clientNowMs, clock.serverNow, clock.tick, effectiveNowMs, nextDelayMs, serverNow]);
 
   return effectiveNowMs;
 }
@@ -130,7 +140,7 @@ export function useAiHighImpactRevertConfirm(args: {
     cancelBtnRef.current?.focus();
     const resetTimer = window.setTimeout(() => {
       const active = document.activeElement;
-      if (active === document.body || (active && confirmGroupRef.current?.contains(active))) {
+      if (active && confirmGroupRef.current?.contains(active)) {
         restoreTriggerFocusRef.current = true;
       }
       setConfirming(false);

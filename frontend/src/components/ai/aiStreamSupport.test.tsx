@@ -329,4 +329,57 @@ describe('runAiTimelineStream & useAiConversationStreams', () => {
     expect(context.refreshConversationState).not.toHaveBeenCalled();
     await hook.unmount();
   });
+
+  it('still refreshes conversation state (never broad caches) on trailing ApiError after local operation_result arrived', async () => {
+    const context = createContext();
+    vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_convId, _apprId, _payload, handlers) => {
+      const cardEvent: AiTimelineEvent = {
+        event_id: 'evt-op-card-1',
+        conversation_id: 'conv-1',
+        run_id: 'run-trailing-err',
+        message_id: 'msg-1',
+        sequence: 6,
+        event_type: 'part.appended',
+        operation: 'append',
+        payload: {
+          part: {
+            id: 'part-op-1',
+            type: 'result_card',
+            card: {
+              id: 'card-op-1',
+              type: 'operation_result',
+              title: '已加入清单',
+              data: {
+                approvalId: 'appr-trailing',
+                result_status: 'completed',
+                operation_status: 'completed',
+              },
+            },
+          },
+        },
+        is_terminal: false,
+      };
+      handlers?.onTimelineEvent?.(cardEvent);
+      throw new ApiError({ status: 500, detail: '后续总结模型超时', path: '/api/ai/approvals', payload: {} });
+    });
+    const hook = await mountStreams(context);
+
+    await act(async () => {
+      await hook.current.startApproval({
+        approval: {
+          id: 'appr-trailing',
+          conversation_id: 'conv-1',
+          run_id: 'run-trailing-err',
+          draft_version: 1,
+        } as never,
+        decision: 'approved',
+        values: {},
+      });
+    });
+
+    expect(context.refreshConversationState).toHaveBeenCalledWith('conv-1', 'run-trailing-err');
+    expect(context.refreshAfterApprovalSettled).not.toHaveBeenCalled();
+    expect(context.markStreamingAssistantStopped).not.toHaveBeenCalled();
+    await hook.unmount();
+  });
 });
