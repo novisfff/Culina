@@ -45,6 +45,19 @@ from app.services.ai_operations.recovery_loaders import (
     build_meal_plan_current_value,
     build_shopping_list_current_value,
 )
+from app.services.inventory_operation_locking import probe_committed_mysql_ids
+
+
+def _discover_locked_candidate_ids(db: Session, id_stmt: Any) -> set[str]:
+    """Discover candidate row IDs under MySQL REPEATABLE READ without cross-index OR FOR UPDATE."""
+    found: set[str] = set()
+    probed_ok, probed_ids = probe_committed_mysql_ids(db, id_stmt)
+    if probed_ok:
+        found.update(db.scalars(id_stmt))
+        found.update(probed_ids)
+    else:
+        found.update(db.scalars(id_stmt.with_for_update()))
+    return found
 
 
 @dataclass(slots=True)
@@ -144,7 +157,11 @@ def _dry_run_ingredient_profile(
             .order_by(Ingredient.id.asc())
         )
         if locked:
-            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+            stmt = (
+                stmt.with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         for row in db.scalars(stmt):
             ingredients_by_id[row.id] = row
 
@@ -305,7 +322,11 @@ def _dry_run_meal_plan(
             .order_by(Food.id.asc())
         )
         if locked:
-            food_stmt = food_stmt.with_for_update().execution_options(populate_existing=True)
+            food_stmt = (
+                food_stmt.with_hint(Food, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         for food_row in db.scalars(food_stmt):
             foods_by_id[food_row.id] = food_row
 
@@ -327,35 +348,67 @@ def _dry_run_meal_plan(
 
     plan_items_by_id: dict[str, FoodPlanItem] = {}
     duplicate_by_slot: dict[tuple[date, MealType, str], FoodPlanItem] = {}
-    plan_filters = []
-    if target_plan_ids:
-        plan_filters.append(FoodPlanItem.id.in_(sorted(target_plan_ids)))
-    if slot_dates and slot_food_ids:
-        plan_filters.append(
-            and_(
+    if locked:
+        # Discover duplicate-slot IDs via committed-read probe (after Food PKs are locked)
+        # so the FOR UPDATE query strictly uses PRIMARY (id ASC) with zero secondary-index OR escalation.
+        candidate_plan_ids = set(target_plan_ids)
+        existing_slot_food_ids = sorted(slot_food_ids & set(foods_by_id.keys()))
+        if slot_dates and existing_slot_food_ids:
+            slot_id_stmt = select(FoodPlanItem.id).where(
+                FoodPlanItem.family_id == family_id,
                 FoodPlanItem.status == "planned",
                 FoodPlanItem.plan_date.in_(sorted(slot_dates)),
-                FoodPlanItem.food_id.in_(sorted(slot_food_ids)),
+                FoodPlanItem.food_id.in_(existing_slot_food_ids),
             )
-        )
-    if plan_filters:
-        plan_stmt = (
-            select(FoodPlanItem)
-            .where(
-                FoodPlanItem.family_id == family_id,
-                or_(*plan_filters) if len(plan_filters) > 1 else plan_filters[0],
-            )
-            .order_by(FoodPlanItem.id.asc())
-        )
-        if locked:
-            plan_stmt = plan_stmt.with_for_update().execution_options(populate_existing=True)
-        for plan_row in db.scalars(plan_stmt):
-            plan_items_by_id[plan_row.id] = plan_row
-            if str(getattr(plan_row.status, "value", plan_row.status)) == "planned":
-                duplicate_by_slot.setdefault(
-                    (plan_row.plan_date, plan_row.meal_type, plan_row.food_id),
-                    plan_row,
+            candidate_plan_ids.update(_discover_locked_candidate_ids(db, slot_id_stmt))
+        if candidate_plan_ids:
+            plan_stmt = (
+                select(FoodPlanItem)
+                .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    FoodPlanItem.family_id == family_id,
+                    FoodPlanItem.id.in_(sorted(candidate_plan_ids)),
                 )
+                .order_by(FoodPlanItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            for plan_row in db.scalars(plan_stmt):
+                plan_items_by_id[plan_row.id] = plan_row
+                if str(getattr(plan_row.status, "value", plan_row.status)) == "planned":
+                    duplicate_by_slot.setdefault(
+                        (plan_row.plan_date, plan_row.meal_type, plan_row.food_id),
+                        plan_row,
+                    )
+    else:
+        plan_filters = []
+        if target_plan_ids:
+            plan_filters.append(FoodPlanItem.id.in_(sorted(target_plan_ids)))
+        existing_slot_food_ids = sorted(slot_food_ids & set(foods_by_id.keys()))
+        if slot_dates and existing_slot_food_ids:
+            plan_filters.append(
+                and_(
+                    FoodPlanItem.status == "planned",
+                    FoodPlanItem.plan_date.in_(sorted(slot_dates)),
+                    FoodPlanItem.food_id.in_(existing_slot_food_ids),
+                )
+            )
+        if plan_filters:
+            plan_stmt = (
+                select(FoodPlanItem)
+                .where(
+                    FoodPlanItem.family_id == family_id,
+                    or_(*plan_filters) if len(plan_filters) > 1 else plan_filters[0],
+                )
+                .order_by(FoodPlanItem.id.asc())
+            )
+            for plan_row in db.scalars(plan_stmt):
+                plan_items_by_id[plan_row.id] = plan_row
+                if str(getattr(plan_row.status, "value", plan_row.status)) == "planned":
+                    duplicate_by_slot.setdefault(
+                        (plan_row.plan_date, plan_row.meal_type, plan_row.food_id),
+                        plan_row,
+                    )
 
     for op in operations:
         if not isinstance(op, dict):
@@ -608,7 +661,11 @@ def _dry_run_shopping_list(
             .order_by(Ingredient.id.asc())
         )
         if locked:
-            ing_stmt = ing_stmt.with_for_update().execution_options(populate_existing=True)
+            ing_stmt = (
+                ing_stmt.with_hint(Ingredient, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         for ing_row in db.scalars(ing_stmt):
             ingredients_by_id[ing_row.id] = ing_row
 
@@ -624,7 +681,11 @@ def _dry_run_shopping_list(
             .order_by(Food.id.asc())
         )
         if locked:
-            food_stmt = food_stmt.with_for_update().execution_options(populate_existing=True)
+            food_stmt = (
+                food_stmt.with_hint(Food, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         for food_row in db.scalars(food_stmt):
             foods_by_id[food_row.id] = food_row
 
@@ -633,41 +694,77 @@ def _dry_run_shopping_list(
     open_by_food_id: dict[str, ShoppingListItem] = {}
     existing_ing_ids = sorted(ingredients_by_id.keys())
     existing_food_ids = sorted(foods_by_id.keys())
-    item_filters = []
-    if target_item_ids:
-        item_filters.append(ShoppingListItem.id.in_(sorted(target_item_ids)))
-    if existing_ing_ids:
-        item_filters.append(
-            and_(
+    if locked:
+        # Parent Ingredient/Food PKs are already locked above; discover open shopping item IDs
+        # without cross-index OR FOR UPDATE, then lock all candidate PKs strictly in id ASC order.
+        candidate_item_ids = set(target_item_ids)
+        if existing_ing_ids:
+            ing_item_id_stmt = select(ShoppingListItem.id).where(
+                ShoppingListItem.family_id == family_id,
                 ShoppingListItem.done.is_(False),
                 ShoppingListItem.ingredient_id.in_(existing_ing_ids),
             )
-        )
-    if existing_food_ids:
-        item_filters.append(
-            and_(
+            candidate_item_ids.update(_discover_locked_candidate_ids(db, ing_item_id_stmt))
+        if existing_food_ids:
+            food_item_id_stmt = select(ShoppingListItem.id).where(
+                ShoppingListItem.family_id == family_id,
                 ShoppingListItem.done.is_(False),
                 ShoppingListItem.food_id.in_(existing_food_ids),
             )
-        )
-    if item_filters:
-        item_stmt = (
-            select(ShoppingListItem)
-            .where(
-                ShoppingListItem.family_id == family_id,
-                or_(*item_filters) if len(item_filters) > 1 else item_filters[0],
+            candidate_item_ids.update(_discover_locked_candidate_ids(db, food_item_id_stmt))
+        if candidate_item_ids:
+            item_stmt = (
+                select(ShoppingListItem)
+                .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.id.in_(sorted(candidate_item_ids)),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            .order_by(ShoppingListItem.id.asc())
-        )
-        if locked:
-            item_stmt = item_stmt.with_for_update().execution_options(populate_existing=True)
-        for item_row in db.scalars(item_stmt):
-            items_by_id[item_row.id] = item_row
-            if not item_row.done:
-                if item_row.ingredient_id:
-                    open_by_ingredient_id.setdefault(item_row.ingredient_id, item_row)
-                if item_row.food_id:
-                    open_by_food_id.setdefault(item_row.food_id, item_row)
+            for item_row in db.scalars(item_stmt):
+                items_by_id[item_row.id] = item_row
+                if not item_row.done:
+                    if item_row.ingredient_id:
+                        open_by_ingredient_id.setdefault(item_row.ingredient_id, item_row)
+                    if item_row.food_id:
+                        open_by_food_id.setdefault(item_row.food_id, item_row)
+    else:
+        item_filters = []
+        if target_item_ids:
+            item_filters.append(ShoppingListItem.id.in_(sorted(target_item_ids)))
+        if existing_ing_ids:
+            item_filters.append(
+                and_(
+                    ShoppingListItem.done.is_(False),
+                    ShoppingListItem.ingredient_id.in_(existing_ing_ids),
+                )
+            )
+        if existing_food_ids:
+            item_filters.append(
+                and_(
+                    ShoppingListItem.done.is_(False),
+                    ShoppingListItem.food_id.in_(existing_food_ids),
+                )
+            )
+        if item_filters:
+            item_stmt = (
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    or_(*item_filters) if len(item_filters) > 1 else item_filters[0],
+                )
+                .order_by(ShoppingListItem.id.asc())
+            )
+            for item_row in db.scalars(item_stmt):
+                items_by_id[item_row.id] = item_row
+                if not item_row.done:
+                    if item_row.ingredient_id:
+                        open_by_ingredient_id.setdefault(item_row.ingredient_id, item_row)
+                    if item_row.food_id:
+                        open_by_food_id.setdefault(item_row.food_id, item_row)
 
     for op in operations:
         if not isinstance(op, dict):
