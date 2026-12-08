@@ -169,4 +169,89 @@ describe('useAiRunCancellation', () => {
       await promiseB;
     });
   });
+
+  it('stops polling cleanly when unmounted during 202 cancellation polling', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(aiApi, 'cancelAiRun').mockResolvedValue(cancellationResponse('run-unmount', 'cancel_requested'));
+    const getSpy = vi.spyOn(aiApi, 'getAiRunCancellation')
+      .mockResolvedValue(cancellationResponse('run-unmount', 'cancel_requested'));
+    const onConfirmed = vi.fn();
+    const { result, unmount } = renderHook(() => useAiRunCancellation({ pollIntervalMs: 50, onConfirmed }));
+
+    let pending!: Promise<AiRunCancellationResponse>;
+    await act(async () => {
+      pending = result.current.cancelRun('run-unmount', new AbortController());
+      await Promise.resolve();
+    });
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+      await pending;
+    });
+    expect(getSpy).not.toHaveBeenCalled();
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('fails with non-cancelled timeout error instead of false cancelled state when polling exceeds maxPollDurationMs', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(aiApi, 'cancelAiRun').mockResolvedValue(cancellationResponse('run-timeout', 'cancel_requested'));
+    vi.spyOn(aiApi, 'getAiRunCancellation').mockResolvedValue(cancellationResponse('run-timeout', 'cancel_requested'));
+    const onConfirmed = vi.fn();
+    const { result } = renderHook(() => useAiRunCancellation({
+      pollIntervalMs: 25,
+      maxPollDurationMs: 50,
+      onConfirmed,
+    }));
+
+    let caughtError: unknown = null;
+    await act(async () => {
+      const promise = result.current.cancelRun('run-timeout', new AbortController()).catch((err) => {
+        caughtError = err;
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      await promise;
+    });
+
+    expect(caughtError).toBeInstanceOf(Error);
+    expect((caughtError as Error).message).toContain('超时');
+    expect(result.current.getCancellationState('run-timeout').phase).toBe('failed');
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('stops polling and triggers onConflict when polled run reaches terminal completed status', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(aiApi, 'cancelAiRun').mockResolvedValue(cancellationResponse('run-done', 'cancel_requested'));
+    vi.spyOn(aiApi, 'getAiRunCancellation').mockResolvedValue({
+      ...cancellationResponse('run-done', 'cancel_requested'),
+      run: {
+        id: 'run-done',
+        agent_key: 'workspace_orchestrator',
+        intent: 'workspace_orchestrator',
+        status: 'completed',
+        model: 'fake',
+        created_at: '2026-07-23T00:00:00Z',
+      },
+    });
+    const onConflict = vi.fn();
+    const onConfirmed = vi.fn();
+    const { result } = renderHook(() => useAiRunCancellation({
+      pollIntervalMs: 25,
+      onConflict,
+      onConfirmed,
+    }));
+
+    let caughtError: unknown = null;
+    await act(async () => {
+      const promise = result.current.cancelRun('run-done', new AbortController()).catch((err) => {
+        caughtError = err;
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      await promise;
+    });
+
+    expect(caughtError).toBeInstanceOf(Error);
+    expect(result.current.getCancellationState('run-done').phase).toBe('failed');
+    expect(onConflict).toHaveBeenCalledWith('run-done');
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
 });

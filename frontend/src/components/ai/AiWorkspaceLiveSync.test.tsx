@@ -857,7 +857,9 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
-    expect(desktopView.textContent).toContain('确认创建菜谱');
+    await vi.waitFor(() => {
+      expect(desktopView.textContent).toContain('确认创建菜谱');
+    });
     expect(desktopView.textContent).toContain('已创建菜谱');
     await rendered.rerender(<AiWorkspace conversations={[conversation()]} isLoading={false} isPhoneViewport />);
     const mobileView = rendered.container.querySelector('.ai-mobile-page') as HTMLElement;
@@ -1038,7 +1040,9 @@ describe('AiWorkspace live sync and conversation migration', () => {
     });
     await flushAsync();
     expect(rendered.container.textContent).toContain('已生成确认表单。');
-    expect(rendered.container.textContent).toContain('确认创建菜谱');
+    await vi.waitFor(() => {
+      expect(rendered.container.textContent).toContain('确认创建菜谱');
+    });
     rendered.unmount();
   });
 
@@ -1126,7 +1130,9 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
-    expect(desktopView.textContent).toContain('确认创建菜谱');
+    await vi.waitFor(() => {
+      expect(desktopView.textContent).toContain('确认创建菜谱');
+    });
     expect(desktopView.textContent).toContain('确认功能暂时不可用，请稍后再试。');
     expect(desktopView.querySelector('.ai-approval-actions .solid-button')).toBeNull();
     expect(desktopView.querySelector('.ai-conversation-item.is-waiting .ai-history-waiting-icon')).not.toBeNull();
@@ -1247,7 +1253,9 @@ describe('AiWorkspace live sync and conversation migration', () => {
       rendered.container.querySelector<HTMLFormElement>('form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushAsync();
-    expect(rendered.container.textContent).toContain('确认创建餐食计划');
+    await vi.waitFor(() => {
+      expect(rendered.container.textContent).toContain('确认创建餐食计划');
+    });
     await act(async () => {
       resolveStream?.({
         conversation_id: 'conversation-1',

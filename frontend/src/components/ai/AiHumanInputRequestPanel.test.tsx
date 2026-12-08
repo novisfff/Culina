@@ -192,4 +192,69 @@ describe('HumanInputRequestPanel', () => {
     expect(css).toContain('button.ai-human-input-toggle-btn');
     expect(css).not.toMatch(/\.ai-human-input-resolved-head\s+\.ai-approval-status\.status-approved\s*\{\s*display:\s*none;/);
   });
+
+  it('supports multi-select options with optional text and marks collapsed resolved body inert', async () => {
+    const onResponse = vi.fn(async () => undefined);
+    const multiRequest: AiHumanInputRequest = {
+      ...sampleRequest,
+      id: 'req-multi',
+      allowMultiple: true,
+    };
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <HumanInputRequestPanel
+          message={sampleMessage}
+          request={multiRequest}
+          isLatest
+          isPending
+          isCancelled={false}
+          onResponse={onResponse}
+        />,
+      );
+    });
+
+    const optionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-clarification-option.is-interactive'));
+    expect(optionButtons).toHaveLength(2);
+    act(() => {
+      optionButtons[0]?.click();
+      optionButtons[1]?.click();
+    });
+    expect(onResponse).not.toHaveBeenCalled();
+    expect(optionButtons[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(optionButtons[1]?.getAttribute('aria-pressed')).toBe('true');
+
+    const manualTrigger = container.querySelector<HTMLButtonElement>('.ai-clarification-manual-trigger');
+    act(() => {
+      manualTrigger?.click();
+    });
+    expect(optionButtons[0]?.getAttribute('aria-pressed')).toBe('true');
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.text-input');
+    expect(textarea).not.toBeNull();
+    act(() => {
+      if (textarea) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        setter?.call(textarea, '少放盐');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+
+    const submitButton = container.querySelector<HTMLButtonElement>('button.ai-human-input-submit');
+    await act(async () => {
+      submitButton?.click();
+    });
+    expect(onResponse).toHaveBeenCalledWith(sampleMessage, multiRequest, {
+      selected_option_ids: ['opt-1', 'opt-2'],
+      text: '少放盐',
+    });
+
+    const bodyWrapper = container.querySelector<HTMLDivElement>('.ai-approval-body-wrapper');
+    expect(bodyWrapper?.hasAttribute('inert')).toBe(true);
+    const toggleBtn = container.querySelector<HTMLButtonElement>('button.ai-human-input-toggle-btn');
+    act(() => toggleBtn?.click());
+    expect(bodyWrapper?.hasAttribute('inert')).toBe(false);
+  });
 });

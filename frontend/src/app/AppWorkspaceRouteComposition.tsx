@@ -691,7 +691,7 @@ function AiRouteComposer({
 }: Pick<AppWorkspaceRouteCompositionProps, 'navigation' | 'shell' | 'session' | 'queries' | 'mutations'>) {
   return (
     <AppAiWorkspaceRoute
-      familyId={queries.family?.id ?? ''}
+      familyId={queries.family?.id ?? session.membership?.family_id ?? ''}
       conversations={queries.aiConversations}
       isLoading={queries.aiConversationsQuery.isLoading}
       currentUser={session.user}

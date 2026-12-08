@@ -8,23 +8,13 @@ import type {
 } from '../../../../api/types';
 import { StatusBadge } from '../../../ui-kit';
 import type { AiResourceOption, AiResourceOptionLoader } from '../../AiApprovalFields';
-import { AiInventoryIntakeApproval } from '../../AiInventoryIntakeApproval';
-import { AiInventoryOperationEditor } from '../../AiInventoryOperationEditor';
-import { inventoryOperationDraftFromRecord } from '../../aiInventoryOperationDraftModel';
-import { asDraftArray, asText } from '../../aiDraftValueUtils';
+import { asText } from '../../aiDraftValueUtils';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
 import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftDomainIcon, draftTypeToIconKind } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
-import { AiFoodProfileDraftView } from './AiFoodProfileDraftView';
-import { AiGeneratedRecipeDraftView } from './AiGeneratedRecipeDraftView';
-import { AiIngredientProfileDraftView } from './AiIngredientProfileDraftView';
-import { AiMealLogDraftView } from './AiMealLogDraftView';
-import { AiMealPlanDraftView } from './AiMealPlanDraftView';
-import { AiRecipeOperationDraftView } from './AiRecipeOperationDraftView';
-import { AiShoppingListDraftView } from './AiShoppingListDraftView';
-import { recipeDraftFromRecord } from './aiRecipeDraftViewModel';
+import { renderSingleDraftEditor } from '../renderSingleDraftEditor';
 import {
   canApplyLatestConflictState,
   draftTypeDisplayLabel,
@@ -63,153 +53,24 @@ function renderChildDraftEditor(
   props: AiChangesetBundleDraftViewProps,
   onPayloadChange: (nextPayload: Record<string, unknown>) => void,
 ) {
-  switch (item.draftType) {
-    case 'meal_plan':
-      return (
-        <AiMealPlanDraftView
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          foodOptions={props.foodOptions}
-          ingredientOptions={props.ingredientOptions}
-          onDraftChange={onPayloadChange}
-          onLoadResourceOptions={props.onLoadResourceOptions}
-        />
-      );
-    case 'shopping_list':
-      return (
-        <AiShoppingListDraftView
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          ingredientOptions={props.ingredientOptions}
-          foodOptions={props.foodOptions}
-          onDraftChange={onPayloadChange}
-          onLoadResourceOptions={props.onLoadResourceOptions}
-        />
-      );
-    case 'meal_log':
-      return (
-        <AiMealLogDraftView
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          foodOptions={props.foodOptions}
-          onDraftChange={onPayloadChange}
-          onLoadResourceOptions={props.onLoadResourceOptions}
-        />
-      );
-    case 'food_profile':
-      return (
-        <AiFoodProfileDraftView
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          categoryOptions={props.foodCategoryOptions}
-          ingredients={props.ingredients}
-          ingredientOptions={props.ingredientOptions}
-          onLoadResourceOptions={props.onLoadResourceOptions}
-          onDraftChange={onPayloadChange}
-        />
-      );
-    case 'ingredient_profile':
-      return (
-        <AiIngredientProfileDraftView
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          onDraftChange={onPayloadChange}
-        />
-      );
-    case 'recipe': {
-      const action = asText(item.payload.action);
-      const isFlatRecipeDraft = !action && asText(item.payload.schemaVersion) !== 'recipe_operation.v1';
-      if (isFlatRecipeDraft) {
-        const flatRecipe = recipeDraftFromRecord(item.payload);
-        return (
-          <AiGeneratedRecipeDraftView
-            recipe={flatRecipe}
-            readonly={props.readonly}
-            status={props.status}
-            ingredients={props.ingredients}
-            ingredientOptions={props.ingredientOptions}
-            onRecipeChange={(next) => {
-              onPayloadChange({
-                ...item.payload,
-                title: next.title,
-                servings: next.servings,
-                prep_minutes: next.prep_minutes,
-                difficulty: next.difficulty,
-                ingredient_items: next.ingredient_items,
-                steps: next.steps,
-                tips: next.tips,
-                scene_tags: next.scene_tags,
-                media_ids: next.media_ids,
-              });
-            }}
-            onLoadResourceOptions={props.onLoadResourceOptions}
-          />
-        );
-      }
-      return (
-        <AiRecipeOperationDraftView
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          ingredients={props.ingredients}
-          ingredientOptions={props.ingredientOptions}
-          onDraftChange={onPayloadChange}
-          onLoadResourceOptions={props.onLoadResourceOptions}
-        />
-      );
-    }
-    case 'inventory_intake':
-      return (
-        <AiInventoryIntakeApproval
-          draft={item.payload}
-          readonly={props.readonly}
-          status={props.status}
-          foodOptions={props.foodOptions}
-          ingredientOptions={props.ingredientOptions}
-          onChange={onPayloadChange}
-        />
-      );
-    case 'inventory_operation': {
-      const draft = inventoryOperationDraftFromRecord(item.payload);
-      return (
-        <AiInventoryOperationEditor
-          draft={draft}
-          readonly={props.readonly}
-          status={props.status}
-          foodOptions={props.foodOptions}
-          ingredientOptions={props.ingredientOptions}
-          onUpdateItem={(index, patch) => {
-            const operations = asDraftArray(item.payload.operations);
-            onPayloadChange({
-              ...item.payload,
-              operations: operations.map((entry, entryIndex) => (
-                entryIndex === index ? { ...entry, ...patch } : entry
-              )),
-            });
-          }}
-          onRemoveItem={(index) => {
-            const operations = asDraftArray(item.payload.operations);
-            if (operations.length <= 1) return;
-            onPayloadChange({
-              ...item.payload,
-              operations: operations.filter((_, entryIndex) => entryIndex !== index),
-            });
-          }}
-        />
-      );
-    }
-    default:
-      return (
-        <p className="subtle">
-          {item.previewSummary || `${draftTypeDisplayLabel(item.draftType)}内容已准备就绪。`}
-        </p>
-      );
-  }
+  return renderSingleDraftEditor({
+    draftType: item.draftType,
+    draft: item.payload,
+    readonly: props.readonly,
+    status: props.status,
+    foodOptions: props.foodOptions,
+    foodCategoryOptions: props.foodCategoryOptions,
+    ingredientOptions: props.ingredientOptions,
+    ingredients: props.ingredients,
+    onDraftChange: onPayloadChange,
+    onLoadResourceOptions: props.onLoadResourceOptions,
+    allowFlatRecipeDraft: true,
+    fallback: (
+      <p className="subtle">
+        {item.previewSummary || `${draftTypeDisplayLabel(item.draftType)}内容已准备就绪。`}
+      </p>
+    ),
+  });
 }
 
 function extractRefDisplayLabel(item: AiChangesetBundleItem): string {

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import type {
   AiChatResponse,
   AiConversationSnapshot,
@@ -24,6 +25,7 @@ import type { AiLiveTailCursor } from './useAiConversationLiveTail';
 
 type UseAiTimelineStoreArgs = {
   queryClient: QueryClient;
+  familyId?: string | null;
   onTimelineEventSideEffect?: (event: AiTimelineEvent) => void;
   onReplayFallbackRefetch?: (conversationId: string) => void;
 };
@@ -69,9 +71,11 @@ function dedupeOptimisticUserMessages(
 
 export function useAiTimelineStore({
   queryClient,
+  familyId,
   onTimelineEventSideEffect,
   onReplayFallbackRefetch,
 }: UseAiTimelineStoreArgs) {
+  const familyScope = useFamilyIdScope(familyId?.trim() || undefined);
   const [timelineByConversationId, setTimelineByConversationId] = useState<Record<string, AiTimelineState>>({});
   const timelineByConversationRef = useRef<Record<string, AiTimelineState>>({});
   const [optimisticUserMessagesByScope, setOptimisticUserMessagesByScope] = useState<Record<string, AiMessage[]>>({});
@@ -154,12 +158,12 @@ export function useAiTimelineStore({
 
   const seedMessagesForConversation = useCallback((conversationId: string): AiMessage[] => {
     const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(
-      queryKeys.aiMessages(conversationId),
+      scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(conversationId)),
     );
     if (Array.isArray(cached)) return cached;
     if (cached && typeof cached === 'object' && Array.isArray(cached.messages)) return cached.messages;
     return [];
-  }, [queryClient]);
+  }, [familyScope, queryClient]);
 
   const hydrateSnapshot = useCallback((
     conversationId: string,
@@ -623,11 +627,11 @@ export function useAiTimelineStore({
       };
     }
     const cached = queryClient.getQueryData<AiConversationSnapshot | AiMessage[]>(
-      queryKeys.aiMessages(conversationId),
+      scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(conversationId)),
     );
     const snapshotSequence = cached && !Array.isArray(cached) ? Number(cached.snapshot_sequence || 0) : 0;
     return { lastSequence: snapshotSequence, lastEventId: null };
-  }, [queryClient]);
+  }, [familyScope, queryClient]);
 
   const selectMessages = useCallback((
     scopeKey: string | null,

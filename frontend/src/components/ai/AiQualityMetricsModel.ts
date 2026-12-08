@@ -9,15 +9,23 @@ export const AI_SKILL_LABELS: Record<string, string> = {
   ingredient_profile: '食材信息整理',
   recipe_draft: '菜谱整理',
   recipe_cook: '按菜谱做菜',
+  cooking_assistant: '烹饪助手',
+  family_memory: '家庭记忆',
 };
 
 export const AI_INTENT_LABELS: Record<string, string> = {
   meal_plan: '餐食计划',
   shopping_list: '采购清单',
   recipe_draft: '菜谱',
+  recipe_cook: '按菜谱做菜',
   inventory_analysis: '库存',
+  meal_log: '用餐记录',
+  food_profile: '食物信息',
+  ingredient_profile: '食材信息',
+  cooking_assistant: '烹饪助手',
+  family_memory: '家庭记忆',
+  general_chat: '日常问答',
   multi_skill: '多步骤',
-  planner_failed: '需求未识别',
 };
 
 /** User-facing names for diagnostic keys returned by the quality endpoint. */

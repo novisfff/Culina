@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { aiVoiceApi, type AiVoiceProvider } from '../api/aiVoiceApi';
+import { aiVoiceApi } from '../api/aiVoiceApi';
 import {
   hasOnsiteModelUsageOption,
   modelUsageErrorCodeFromReason,
@@ -350,7 +350,7 @@ export function useVoicePlayback() {
     markTrace(stage, details);
   }, [markTrace]);
 
-  const speak = useCallback(async (text: string, options: { provider?: AiVoiceProvider } = {}) => {
+  const speak = useCallback(async (text: string) => {
     if (!isEnabled || !text.trim()) return;
     stop();
     setError('');
@@ -359,7 +359,6 @@ export function useVoicePlayback() {
       const blob = await aiVoiceApi.synthesizeSpeech({
         surface: 'recipe_cook_page',
         text,
-        provider: options.provider,
       });
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;

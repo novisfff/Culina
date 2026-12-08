@@ -22,4 +22,17 @@ describe('AI secondary entries', () => {
     expect(source).not.toContain("../AiConversationThread");
     expect(source).toContain("../AiHumanInputRequestPanel");
   });
+
+  it('prevents main AI chunk files from statically importing or re-exporting secondary approval/human-input modules', () => {
+    const guardedFiles = [
+      'AiResultCards.tsx',
+      'AiConversationThread.tsx',
+      'AiWorkspace.tsx',
+    ];
+    for (const fileName of guardedFiles) {
+      const source = readFileSync(resolve(__dirname, fileName), 'utf8');
+      expect(source).not.toMatch(/^\s*(import|export)\s+(?!type\b)[^;]*?from\s+['"]\.\/AiApprovalPanel['"]/m);
+      expect(source).not.toMatch(/^\s*(import|export)\s+(?!type\b)[^;]*?from\s+['"]\.\/AiHumanInputRequestPanel['"]/m);
+    }
+  });
 });

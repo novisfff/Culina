@@ -86,6 +86,8 @@ describe('synthesizeSpeech', () => {
 
     expect(audio).toMatchObject({ size: 11, type: 'audio/mpeg' });
     expect(fetchSpy.mock.calls).toHaveLength(3);
+    const speechBody = JSON.parse(String(fetchSpy.mock.calls[2]?.[1]?.body ?? '{}')) as Record<string, unknown>;
+    expect(speechBody).not.toHaveProperty('provider');
     expect(fetchSpy.mock.calls.every(([, init]) => init?.credentials === 'include')).toBe(true);
     expect(new Headers(fetchSpy.mock.calls[2]?.[1]?.headers).get('Authorization'))
       .toBe('Bearer fresh-access-token');

@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
 import type { AiConversationReplay, AiMessage, AiResultCard, AiTimelineEvent } from '../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery } from '../../test/renderWithQuery';
 import { createPendingConversationKey } from './AiConversationHistory';
@@ -52,6 +53,7 @@ function makeEvent(
 }
 
 async function mountStore(options: {
+  familyId?: string | null;
   onTimelineEventSideEffect?: (event: AiTimelineEvent) => void;
   onReplayFallbackRefetch?: (conversationId: string) => void;
 } = {}) {
@@ -63,6 +65,7 @@ async function mountStore(options: {
     const queryClient = useQueryClient();
     latestStore = useAiTimelineStore({
       queryClient,
+      familyId: options.familyId,
       onTimelineEventSideEffect: options.onTimelineEventSideEffect,
       onReplayFallbackRefetch: options.onReplayFallbackRefetch,
     });
@@ -495,6 +498,47 @@ describe('useAiTimelineStore', () => {
       mounted.store.replaceMessage(assistantMessage({ id: 'msg-1', content: '已更新', status: 'completed', parts: [{ id: 't-1', type: 'text', text: '已更新' }] }));
     });
     expect(mounted.store.selectMessages('conv-1', 'conv-1', [])[0]?.content).toBe('已更新');
+    mounted.unmount();
+  });
+
+  it('reads family-scoped aiMessages cache for getCursor and live-event seeding', async () => {
+    const mounted = await mountStore({ familyId: 'fam-9' });
+    mounted.queryClient.setQueryData(
+      scopeFamilyQueryKey('fam-9', queryKeys.aiMessages('conv-scoped')),
+      {
+        conversation_id: 'conv-scoped',
+        snapshot_sequence: 7,
+        messages: [
+          assistantMessage({
+            id: 'msg-prev',
+            conversation_id: 'conv-scoped',
+            status: 'completed',
+            content: '历史消息',
+            parts: [{ id: 'p-prev', type: 'text', text: '历史消息' }],
+            timeline_position: 1,
+            snapshot_sequence: 7,
+          }),
+        ],
+      },
+    );
+
+    expect(mounted.store.getCursor('conv-scoped')).toEqual({ lastSequence: 7, lastEventId: null });
+
+    act(() => {
+      mounted.store.applyTimelineEvent(
+        makeEvent(8, 'message.created', {
+          message: assistantMessage({
+            id: 'msg-new',
+            conversation_id: 'conv-scoped',
+            status: 'running',
+            timeline_position: 2,
+            snapshot_sequence: 8,
+          }),
+        }, { conversation_id: 'conv-scoped', message_id: 'msg-new' }),
+      );
+    });
+    const visible = mounted.store.selectMessages('conv-scoped', 'conv-scoped', []);
+    expect(visible.map((item) => item.id)).toEqual(['msg-prev', 'msg-new']);
     mounted.unmount();
   });
 });

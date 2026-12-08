@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
-import { aiVoiceApi, type AiVoiceProvider, type AiVoiceSurface } from '../api/aiVoiceApi';
+import { aiVoiceApi, type AiVoiceSurface } from '../api/aiVoiceApi';
 import {
   hasOnsiteModelUsageOption,
   modelUsageErrorCodeFromReason,
@@ -14,7 +14,6 @@ export function useVoiceTranscription() {
   const transcribe = useCallback(async (args: {
     blob: Blob;
     surface: AiVoiceSurface;
-    provider?: AiVoiceProvider;
     languageHint?: string;
   }) => {
     abortRef.current?.abort();
@@ -27,7 +26,6 @@ export function useVoiceTranscription() {
       const result = await aiVoiceApi.transcribeAudio({
         file: args.blob,
         surface: args.surface,
-        provider: args.provider,
         languageHint: args.languageHint ?? 'zh',
         signal: controller.signal,
       });

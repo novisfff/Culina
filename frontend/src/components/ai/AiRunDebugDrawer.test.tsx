@@ -197,7 +197,7 @@ describe('AiRunDebugDrawer', () => {
     expect(rendered.container.textContent).toContain('执行结果');
     expect(rendered.container.textContent).toContain('工具处理：搜索食材');
     expect(rendered.container.textContent).toContain('触发信息');
-    expect(exchangesSpy).toHaveBeenCalledWith('run-debug-1', { includePayload: false });
+    expect(exchangesSpy).toHaveBeenCalledWith('run-debug-1', expect.objectContaining({ includePayload: false, signal: expect.any(AbortSignal) }));
     expect(detailSpy).not.toHaveBeenCalled();
 
     const modelSummary = Array.from(rendered.container.querySelectorAll('summary')).find((summary) => summary.textContent?.includes('模型处理 1 · 第 1 轮处理'));
@@ -219,7 +219,7 @@ describe('AiRunDebugDrawer', () => {
     });
     await waitForText(rendered.container, '番茄还有吗');
 
-    expect(detailSpy).toHaveBeenCalledWith('run-debug-1', 'exchange-1');
+    expect(detailSpy).toHaveBeenCalledWith('run-debug-1', 'exchange-1', { signal: expect.any(AbortSignal) });
     expect(rendered.container.textContent).toContain('番茄还有吗');
     expect(rendered.container.querySelector('.ai-debug-node-token-row')).toBeNull();
 

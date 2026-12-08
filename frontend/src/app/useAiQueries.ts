@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api/client';
-import { queryKeys } from '../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../api/queryKeys';
 import type { AiConversation } from '../api/types';
+import { useFamilyIdScope } from '../auth/AuthContext';
 
 const RUNNING_CONVERSATION_STATUSES = new Set(['pending', 'running', 'cancelling']);
 const WAITING_CONVERSATION_STATUSES = new Set(['waiting_approval', 'waiting_input']);
@@ -31,12 +32,21 @@ export function resolveAiConversationsRefetchInterval(
   return hasWaiting ? AI_CONVERSATIONS_WAITING_POLL_MS : AI_CONVERSATIONS_IDLE_POLL_MS;
 }
 
-export function useAiQueries({ isAuthenticated, enabled }: { isAuthenticated: boolean; enabled: boolean }) {
+export function useAiQueries({
+  isAuthenticated,
+  enabled,
+  familyId,
+}: {
+  isAuthenticated: boolean;
+  enabled: boolean;
+  familyId?: string | null;
+}) {
+  const familyScope = useFamilyIdScope(familyId?.trim() || undefined);
   const active = isAuthenticated && enabled;
   return {
     aiConversationsQuery: useQuery({
-      queryKey: queryKeys.aiConversations,
-      queryFn: api.getAiConversations,
+      queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiConversations),
+      queryFn: ({ signal }) => api.getAiConversations(signal ? { signal } : undefined),
       enabled: active,
       refetchInterval: (query) => resolveAiConversationsRefetchInterval(query.state.data, active),
       refetchIntervalInBackground: false,

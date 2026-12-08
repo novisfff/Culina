@@ -575,8 +575,12 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
       steer: {
         id: 'steer-row-1',
         run_id: 'run-live',
+        conversation_id: 'conv-1',
+        user_id: 'user-1',
         client_message_id: 'steer-1',
+        content: '补充说明',
         status: 'queued',
+        created_at: '2026-12-03T08:00:00Z',
       },
       run: {
         id: 'run-live',

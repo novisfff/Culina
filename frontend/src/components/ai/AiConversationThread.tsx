@@ -54,9 +54,7 @@ import {
   runActivityCollapseKey,
 } from './aiWorkspaceHelpers';
 
-export { ApprovalPanel } from './AiApprovalPanel';
 export type { AiApprovalDecisionSubmit, AiResourceOptionLoader } from './AiApprovalPanel';
-export { HumanInputRequestPanel } from './AiHumanInputRequestPanel';
 import type { AiHumanInputResponseSubmit } from './AiHumanInputRequestPanel';
 
 type AiResultCardReplacement = (card: AiResultCard, messageId: string, partId: string) => void;
@@ -96,8 +94,7 @@ const UNFINISHED_ASSISTANT_MESSAGE_STATUSES = new Set(['pending', 'running', 'wa
 
 function isPendingApprovalPart(part: AiMessage['parts'][number]) {
   if (part.type !== 'approval_request' || !part.approval) return false;
-  const status = part.approval.status.toLowerCase();
-  return status === 'pending' || status === 'pending_retry';
+  return part.approval.status.toLowerCase() === 'pending';
 }
 
 function isUnfinishedAssistantMessage(message: AiMessage) {

@@ -18,7 +18,7 @@ import {
   type AiOperationRevertController,
 } from '../../features/ai-auto-execution/useAiOperationRevert';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { approvalStatusText } from './AiApprovalPanel';
+import { approvalStatusText } from './aiApprovalLabels';
 import { AiMealIdeaProposal } from './AiMealIdeaProposal';
 import {
   AiDraftEntityPlaceholderIcon,
