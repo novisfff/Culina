@@ -531,7 +531,9 @@ describe('MessageBubble human input rendering', () => {
       />,
     );
 
-    expect(rendered.container.textContent).toContain('这次处理已取消，回答未提交');
+    await vi.waitFor(() => {
+      expect(rendered.container.textContent).toContain('这次处理已取消，回答未提交');
+    });
     expect(rendered.container.textContent).not.toContain('回答已提交');
     expect(rendered.container.querySelector('.ai-human-input-answer-summary')).toBeNull();
     expect(
