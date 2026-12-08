@@ -18,6 +18,8 @@ const revokeObjectUrlSpy = vi.fn();
 const originalCreateObjectUrlDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
 const originalRevokeObjectUrlDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
 
+let nextPlayError: unknown = null;
+
 class FakeAudioElement {
   onended: (() => void) | null = null;
   onerror: (() => void) | null = null;
@@ -30,6 +32,11 @@ class FakeAudioElement {
 
   play() {
     this.playCalls += 1;
+    if (nextPlayError) {
+      const error = nextPlayError;
+      nextPlayError = null;
+      return Promise.reject(error);
+    }
     return Promise.resolve();
   }
 
@@ -58,6 +65,7 @@ beforeEach(() => {
   root = createRoot(container);
   latest = null;
   createdAudioInstances = [];
+  nextPlayError = null;
   createObjectUrlSpy.mockClear();
   revokeObjectUrlSpy.mockClear();
   vi.stubGlobal('Audio', FakeAudioElement);
@@ -209,5 +217,40 @@ describe('useVoicePlayback', () => {
 
     expect(latest?.errorCode).toBe('model_usage_guardrail_quantity_unavailable');
     expect(latest?.error).toBe(message);
+  });
+
+  it('cleans up isSpeaking and revokes object URL when audio.play() rejects with an external AbortError', async () => {
+    vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob(['audio'], { type: 'audio/mpeg' }),
+    );
+    nextPlayError = new DOMException('Playback interrupted by system', 'AbortError');
+    renderProbe();
+
+    await act(async () => {
+      await latest?.speak('先小火慢炖。');
+    });
+
+    expect(latest?.isSpeaking).toBe(false);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:voice-test');
+    expect(latest?.error).toBe('语音播报失败');
+  });
+
+  it('ignores speak() after unmount so no billable TTS request or object URL is created', async () => {
+    const synthSpy = vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob(['audio'], { type: 'audio/mpeg' }),
+    );
+    renderProbe();
+    const speakAfterUnmount = latest?.speak;
+
+    act(() => {
+      root?.unmount();
+    });
+
+    await act(async () => {
+      await speakAfterUnmount?.('收汁装盘。');
+    });
+
+    expect(synthSpy).not.toHaveBeenCalled();
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
   });
 });

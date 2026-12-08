@@ -88,11 +88,11 @@ function progressEvent(overrides: Partial<AiRunEvent>): AiRunEvent {
   };
 }
 
-function Probe() {
+function Probe({ initialMessagesKey = 'cook-session-1' }: { initialMessagesKey?: string }) {
   const assistant = useCookingAssistantStream({
     buildSubject: () => ({ source: 'recipe_cook_page' }),
     onActionCard: actionCardHandler,
-    initialMessagesKey: 'cook-session-1',
+    initialMessagesKey,
     initialMessages: [],
     onMessagesChange: vi.fn(),
     onReplyComplete: replyCompleteHandler,
@@ -120,9 +120,9 @@ function Probe() {
   return null;
 }
 
-function renderProbe() {
+function renderProbe(initialMessagesKey = 'cook-session-1') {
   act(() => {
-    root?.render(<Probe />);
+    root?.render(<Probe initialMessagesKey={initialMessagesKey} />);
   });
 }
 
@@ -384,5 +384,79 @@ describe('useCookingAssistantStream', () => {
       await sendPromise;
     });
     expect(replyCompleteHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not invoke onReplyComplete when the terminal run or message is failed or cancelled', async () => {
+    const failedResponse = chatResponse('本次处理失败，请重试。');
+    failedResponse.run.status = 'failed';
+    const cancelledResponse = chatResponse('已取消这次回复');
+    cancelledResponse.run.status = 'cancelled';
+    cancelledResponse.message.status = 'cancelled';
+
+    vi.spyOn(api, 'streamCookingAssistantChatAi')
+      .mockResolvedValueOnce(failedResponse)
+      .mockResolvedValueOnce(cancelledResponse);
+    renderProbe();
+
+    await act(async () => {
+      await latest?.sendMessage('下一步');
+    });
+    await act(async () => {
+      await latest?.sendMessage('再试一次');
+    });
+
+    expect(replyCompleteHandler).not.toHaveBeenCalled();
+  });
+
+  it('aborts in-flight cooking stream on session switch and unmount without firing onReplyComplete', async () => {
+    let firstSignal: AbortSignal | undefined;
+    let resolveFirst!: (response: AiChatResponse) => void;
+    let secondSignal: AbortSignal | undefined;
+    let resolveSecond!: (response: AiChatResponse) => void;
+    vi.spyOn(api, 'streamCookingAssistantChatAi')
+      .mockImplementationOnce((_payload, handlers) => {
+        firstSignal = handlers?.signal;
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      })
+      .mockImplementationOnce((_payload, handlers) => {
+        secondSignal = handlers?.signal;
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      });
+
+    renderProbe('cook-session-1');
+    let firstSend: Promise<void> | undefined;
+    await act(async () => {
+      firstSend = latest?.sendMessage('下一步');
+      await Promise.resolve();
+    });
+
+    // Switch cook session while first stream is in flight
+    renderProbe('cook-session-2');
+    expect(firstSignal?.aborted).toBe(true);
+    await act(async () => {
+      resolveFirst(chatResponse('旧会话回复'));
+      await firstSend;
+    });
+    expect(replyCompleteHandler).not.toHaveBeenCalled();
+
+    // Start second stream and unmount while in flight
+    let secondSend: Promise<void> | undefined;
+    await act(async () => {
+      secondSend = latest?.sendMessage('定时三分钟');
+      await Promise.resolve();
+    });
+    act(() => {
+      root?.unmount();
+    });
+    expect(secondSignal?.aborted).toBe(true);
+    await act(async () => {
+      resolveSecond(chatResponse('卸载后回复'));
+      await secondSend;
+    });
+    expect(replyCompleteHandler).not.toHaveBeenCalled();
   });
 });

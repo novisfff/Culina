@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   CookRecipePreviewResponse,
@@ -113,6 +113,11 @@ export function CookingAssistantPanel({
   const runtimeState = useMemo(() => buildCookingAssistantRuntimeState(subjectArgs), [subjectArgs]);
   const runtimeStateRef = useRef(runtimeState);
   runtimeStateRef.current = runtimeState;
+
+  const { stop: stopPlayback } = playback;
+  useEffect(() => {
+    stopPlayback();
+  }, [runtimeState.cookSessionId, stopPlayback]);
 
   const handleActionCard = useCallback((card: AiResultCard) => {
     const data = parseCookingUiActionsCard(card);

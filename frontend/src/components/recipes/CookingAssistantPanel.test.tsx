@@ -165,5 +165,39 @@ describe('CookingAssistantPanel', () => {
     speakSpy.mockClear();
     capturedOnReplyComplete?.('中大火快炒 30 秒即可。');
     expect(speakSpy).toHaveBeenCalledWith('中大火快炒 30 秒即可。');
+
+    // Switching recipe / cook session stops active voice playback
+    stopPlaybackSpy.mockClear();
+    const otherCard = makeCard();
+    otherCard.recipe.id = 'recipe-2';
+    view.rerender(
+      <CookingAssistantPanel
+        activeCookCard={otherCard}
+        cookSession={makeSession()}
+        cookSteps={otherCard.recipe.steps}
+        currentCookStep={otherCard.recipe.steps[0]!}
+        cookPreview={null}
+        timers={[]}
+        activeTimerId="timer-1"
+        activeMobileTab="step"
+        actions={{
+          goNextStep: vi.fn(),
+          goPreviousStep: vi.fn(),
+          jumpToStep: vi.fn(),
+          switchTab: vi.fn(),
+          startTimer: vi.fn(),
+          pauseTimer: vi.fn(),
+          resetTimer: vi.fn(),
+          addTimerSeconds: vi.fn(),
+          setTimer: vi.fn(),
+          resetCookSession: vi.fn(),
+          deleteTimer: vi.fn(),
+          finishCooking: vi.fn(),
+          openShoppingDialog: vi.fn(),
+        }}
+        onMessagesChange={onMessagesChange}
+      />,
+    );
+    expect(stopPlaybackSpy).toHaveBeenCalledTimes(1);
   });
 });

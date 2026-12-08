@@ -16,15 +16,12 @@ function normalizeSpeechText(raw: string): string {
   return chars.slice(0, MAX_SPEECH_TEXT_LENGTH).join('').trimEnd();
 }
 
-function isAbortError(reason: unknown): boolean {
-  return reason instanceof DOMException && reason.name === 'AbortError';
-}
-
 export function useVoicePlayback() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isEnabled, setIsEnabled] = useState(true);
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const mountedRef = useRef(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string>('');
   const speechAbortRef = useRef<AbortController | null>(null);
@@ -51,15 +48,21 @@ export function useVoicePlayback() {
       speechAbortRef.current = null;
     }
     clearObjectAudio();
-    setIsSpeaking(false);
+    if (mountedRef.current) {
+      setIsSpeaking(false);
+    }
   }, [clearObjectAudio]);
 
-  useEffect(() => () => {
-    stop();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stop();
+    };
   }, [stop]);
 
   const speak = useCallback(async (text: string) => {
-    if (!isEnabled) return;
+    if (!mountedRef.current || !isEnabled) return;
     const normalized = normalizeSpeechText(text);
     if (!normalized) return;
 
@@ -76,23 +79,23 @@ export function useVoicePlayback() {
         text: normalized,
         signal: controller.signal,
       });
-      if (playbackIdRef.current !== playbackId || controller.signal.aborted) {
-        return;
-      }
       if (speechAbortRef.current === controller) {
         speechAbortRef.current = null;
+      }
+      if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
+        return;
       }
       const url = URL.createObjectURL(blob);
       objectUrlRef.current = url;
       const audio = new Audio(url);
       audioRef.current = audio;
       audio.onended = () => {
-        if (playbackIdRef.current === playbackId) {
+        if (mountedRef.current && playbackIdRef.current === playbackId) {
           stop();
         }
       };
       audio.onerror = () => {
-        if (playbackIdRef.current === playbackId) {
+        if (mountedRef.current && playbackIdRef.current === playbackId) {
           setError('语音播报失败');
           stop();
         }
@@ -103,7 +106,7 @@ export function useVoicePlayback() {
       if (speechAbortRef.current === controller) {
         speechAbortRef.current = null;
       }
-      if (playbackIdRef.current !== playbackId || controller.signal.aborted || isAbortError(reason)) {
+      if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
         return;
       }
       const nextErrorCode = modelUsageErrorCodeFromReason(reason);

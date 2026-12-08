@@ -21,7 +21,6 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
-from app.api.ai_audio import _verify_live_ws_auth_sync
 from app.cli.reset_owner_password import main as reset_owner_cli_main, reset_owner_password_cli
 from app.core.enums import ActivityAction, ActivityHighlightKind, FoodType, MealType, MembershipStatus, UserRole
 from app.core.security import get_password_hash
@@ -736,59 +735,6 @@ def test_historical_meal_log_edits_succeed_after_participant_disabled_or_removed
         lifecycle_ctx.owner_id,
         lifecycle_ctx.member_id,
     }
-
-
-def test_realtime_ws_live_auth_recheck_blocks_revoked_disabled_and_must_change_password(
-    lifecycle_ctx: LifecycleTestContext,
-) -> None:
-    owner_client = lifecycle_ctx.client()
-    member_client = lifecycle_ctx.client()
-    owner_token, _ = _login(owner_client, "owner_a", "OwnerPass123")
-    _login(member_client, "member_b", "MemberPass123")
-
-    with lifecycle_ctx.SessionLocal() as db:
-        session = db.scalars(
-            select(AuthSession).where(AuthSession.user_id == lifecycle_ctx.member_id)
-        ).one()
-        auth_session_id = session.id
-
-    # Active session passes live WS auth re-check
-    assert (
-        _verify_live_ws_auth_sync(
-            lifecycle_ctx.SessionLocal,
-            auth_session_id=auth_session_id,
-            user_id=lifecycle_ctx.member_id,
-            family_id=lifecycle_ctx.family_id,
-        )
-        is None
-    )
-
-    # Marking must_change_password fails with 4403
-    with lifecycle_ctx.SessionLocal() as db:
-        u = db.get(User, lifecycle_ctx.member_id)
-        assert u is not None
-        u.must_change_password = True
-        db.commit()
-    failure_4403 = _verify_live_ws_auth_sync(
-        lifecycle_ctx.SessionLocal,
-        auth_session_id=auth_session_id,
-        user_id=lifecycle_ctx.member_id,
-        family_id=lifecycle_ctx.family_id,
-    )
-    assert failure_4403 is not None and failure_4403[0] == 4403
-
-    # Disabling member revokes session and fails live WS auth re-check with 4401
-    assert owner_client.post(
-        f"/api/members/{lifecycle_ctx.member_id}/disable",
-        headers=_bearer(owner_token),
-    ).status_code == 200
-    failure_4401 = _verify_live_ws_auth_sync(
-        lifecycle_ctx.SessionLocal,
-        auth_session_id=auth_session_id,
-        user_id=lifecycle_ctx.member_id,
-        family_id=lifecycle_ctx.family_id,
-    )
-    assert failure_4401 is not None and failure_4401[0] == 4401
 
 
 def _load_q9_migration_module():

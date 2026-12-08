@@ -173,9 +173,24 @@ export function useCookingAssistantStream({
   useEffect(() => {
     if (lastInitialMessagesKeyRef.current === initialMessagesKey) return;
     lastInitialMessagesKeyRef.current = initialMessagesKey;
+    if (abortRef.current) {
+      abortAiStream(abortRef.current, { type: 'stream_replaced', runId: initialMessagesKey });
+      abortRef.current = null;
+    }
+    activeRequestRef.current = null;
+    setProgressText('');
+    setIsSending(false);
     handledCardIdsRef.current = new Set();
     setMessages(initialMessages.length ? initialMessages : [WELCOME_MESSAGE]);
   }, [initialMessages, initialMessagesKey]);
+
+  useEffect(() => () => {
+    if (abortRef.current) {
+      abortAiStream(abortRef.current, { type: 'component_cleanup' });
+      abortRef.current = null;
+    }
+    activeRequestRef.current = null;
+  }, []);
 
   useEffect(() => {
     onMessagesChangeRef.current(messages.slice(-40));
@@ -288,15 +303,19 @@ export function useCookingAssistantStream({
     let responseHandled = false;
     let streamedText = '';
     const finishResponse = (response: AiChatResponse) => {
-      if (responseHandled) return;
+      if (responseHandled || controller.signal.aborted) return;
       responseHandled = true;
       handleResponse(response, assistantMessageId);
       if (abortRef.current === controller) {
         setProgressText('');
         setIsSending(false);
       }
+      const isTerminalSuccess = response.run.status !== 'failed'
+        && response.run.status !== 'cancelled'
+        && response.message.status !== 'failed'
+        && response.message.status !== 'cancelled';
       const replyText = response.message.content.trim() || streamedText.trim();
-      if (replyText && !controller.signal.aborted) {
+      if (isTerminalSuccess && replyText) {
         onReplyCompleteRef.current?.(replyText);
       }
     };
