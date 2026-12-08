@@ -48,8 +48,8 @@ export function renderSingleDraftEditor({
   ingredients,
   onDraftChange,
   onLoadResourceOptions,
-  recipeCookSchemaVersion = 'unknown',
-  recipeCookRequiresRegeneration = false,
+  recipeCookSchemaVersion,
+  recipeCookRequiresRegeneration,
   allowFlatRecipeDraft = false,
   fallback = null,
 }: SingleDraftEditorContext): ReactNode {
@@ -98,18 +98,28 @@ export function renderSingleDraftEditor({
         />
       );
     }
-    case 'recipe_cook':
+    case 'recipe_cook': {
+      const rawSchemaVersion = asText(draft.schemaVersion);
+      const resolvedSchemaVersion = recipeCookSchemaVersion ?? (
+        rawSchemaVersion === 'recipe_cook_operation.v1' || rawSchemaVersion === 'recipe_cook_operation.v2'
+          ? rawSchemaVersion
+          : 'unknown'
+      );
+      const resolvedRequiresRegeneration = recipeCookRequiresRegeneration ?? (
+        resolvedSchemaVersion !== 'recipe_cook_operation.v2'
+      );
       return (
         <AiRecipeCookDraftView
           draft={draft}
           readonly={readonly}
           status={status}
-          schemaVersion={recipeCookSchemaVersion}
-          requiresRegeneration={recipeCookRequiresRegeneration}
+          schemaVersion={resolvedSchemaVersion}
+          requiresRegeneration={resolvedRequiresRegeneration}
           ingredientOptions={ingredientOptions}
           onDraftChange={onDraftChange}
         />
       );
+    }
     case 'meal_plan':
       return (
         <AiMealPlanDraftView

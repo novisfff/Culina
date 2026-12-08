@@ -838,6 +838,13 @@ export function ApprovalPanel({
   );
   const validateChildDraftPayload = useCallback((childDraftType: string, payload: Record<string, unknown>) => {
     if (childDraftType === 'recipe') return validateRecipeOperationDraftForSubmit(payload);
+    if (childDraftType === 'recipe_cook') {
+      const schemaVersion = asText(payload.schemaVersion);
+      const resolvedVersion = schemaVersion === 'recipe_cook_operation.v1' || schemaVersion === 'recipe_cook_operation.v2'
+        ? schemaVersion
+        : 'unknown';
+      return validateRecipeCookDraftForSubmit(payload, resolvedVersion);
+    }
     if (childDraftType === 'inventory_operation') return validateInventoryOperationDraftForSubmit(inventoryOperationDraftFromRecord(payload));
     if (childDraftType === 'ingredient_profile') return validateIngredientProfileDraftForSubmit(payload);
     if (childDraftType === 'meal_log') return validateMealLogDraftForSubmit(payload);

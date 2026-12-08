@@ -257,4 +257,60 @@ describe('HumanInputRequestPanel', () => {
     act(() => toggleBtn?.click());
     expect(bodyWrapper?.hasAttribute('inert')).toBe(false);
   });
+
+  it('keeps multi-select submit disabled after collapsing manual text with no options selected and omits trailing semicolons in summary', async () => {
+    const onResponse = vi.fn(async () => undefined);
+    const multiRequest: AiHumanInputRequest = {
+      ...sampleRequest,
+      id: 'req-multi-edge',
+      allowMultiple: true,
+      required: true,
+    };
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <HumanInputRequestPanel
+          message={sampleMessage}
+          request={multiRequest}
+          isLatest
+          isPending
+          isCancelled={false}
+          onResponse={onResponse}
+        />,
+      );
+    });
+
+    const manualTrigger = container.querySelector<HTMLButtonElement>('.ai-clarification-manual-trigger');
+    act(() => manualTrigger?.click());
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.text-input');
+    act(() => {
+      if (textarea) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+        setter?.call(textarea, '不要香菜');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    // Collapse manual input without selecting any option: submit button must remain disabled.
+    act(() => manualTrigger?.click());
+    const submitWhenNoneSelected = container.querySelector<HTMLButtonElement>('button.ai-human-input-submit');
+    expect(submitWhenNoneSelected?.disabled).toBe(true);
+
+    const optionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('button.ai-clarification-option.is-interactive'));
+    act(() => {
+      optionButtons[0]?.click();
+      optionButtons[1]?.click();
+    });
+    const submitSelected = container.querySelector<HTMLButtonElement>('button.ai-human-input-submit');
+    expect(submitSelected?.disabled).toBe(false);
+    await act(async () => {
+      submitSelected?.click();
+    });
+    expect(onResponse).toHaveBeenCalledWith(sampleMessage, multiRequest, {
+      selected_option_ids: ['opt-1', 'opt-2'],
+      text: undefined,
+    });
+    expect(container.querySelector('.ai-human-input-answer-value')?.textContent).toBe('清淡一点；下饭硬菜');
+  });
 });

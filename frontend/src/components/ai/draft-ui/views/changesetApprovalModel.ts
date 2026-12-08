@@ -193,6 +193,8 @@ export function draftTypeDisplayLabel(draftType: string): string {
       return '采购清单';
     case 'recipe':
       return '菜谱';
+    case 'recipe_cook':
+      return '按菜谱做菜';
     case 'meal_log':
       return '餐食记录';
     case 'inventory_intake':

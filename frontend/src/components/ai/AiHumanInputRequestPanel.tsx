@@ -17,7 +17,7 @@ function buildHumanInputAnswerSummary(request: AiHumanInputRequest, selectedIds:
     .map((id) => request.options.find((option) => option.id === id)?.label)
     .filter((label): label is string => Boolean(label));
   const trimmedText = text.trim();
-  return [...selectedLabels, trimmedText].join('；');
+  return [...selectedLabels, trimmedText].filter(Boolean).join('；');
 }
 
 function humanInputResponseSummary(request: AiHumanInputRequest, response?: AiHumanInputResponse | null) {
@@ -59,7 +59,7 @@ export function HumanInputRequestPanel({
   const allowMultiple = Boolean(request.allowMultiple) && hasOptions;
   const manualText = text.trim();
   const hasManualAnswer = manualText.length > 0 || (allowMultiple && selectedIds.length > 0) || !request.required;
-  const hasMultipleChoiceAnswer = selectedIds.length > 0 || manualText.length > 0 || !request.required;
+  const hasMultipleChoiceAnswer = selectedIds.length > 0 || !request.required;
   const isResolved = isCancelled || isAnswered || !isPending;
   const isInteractive = isLatest && isPending && !isResolved && Boolean(onResponse);
   const isDisabled = !isInteractive || isSubmitting;
