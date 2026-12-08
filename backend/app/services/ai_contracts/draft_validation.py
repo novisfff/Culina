@@ -2462,20 +2462,8 @@ _LEGACY_TIMESTAMP_OCC_FIELDS = (
 
 
 def _reject_legacy_timestamp_occ(mapping: dict[str, Any], *, phase: str = "proposal") -> None:
-    has_plan_link = bool(
-        mapping.get("planItemId")
-        or mapping.get("plan_item_id")
-        or mapping.get("food_plan_item_id")
-    )
     for legacy_key in _LEGACY_TIMESTAMP_OCC_FIELDS:
         if legacy_key not in mapping:
-            continue
-        if (
-            phase == "approval"
-            and legacy_key in {"planItemBaseUpdatedAt", "plan_item_base_updated_at"}
-            and mapping[legacy_key] is None
-            and not has_plan_link
-        ):
             continue
         if phase == "approval":
             raise ValueError("该草稿生成于系统版本校验升级前，请刷新后重新生成草稿")

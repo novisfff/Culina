@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.core.enums import AiMode, AIConversationVisibility, Difficulty
+from app.core.enums import AIConversationVisibility, Difficulty
 from app.schemas.ai_auto_execution import AIOperationResultProjectionOut
 from app.services.ai_auto_execution.policy_types import AICacheScope
 from app.schemas.media import MediaAssetOut
@@ -19,7 +19,6 @@ class AIConversationOut(BaseModel):
     owner_display_name: str
     visibility: AIConversationVisibility
     is_owner: bool
-    mode: AiMode
     prompt: str
     response: str
     created_at: datetime
@@ -41,14 +40,6 @@ AiThinkingTier = Literal["fast", "standard", "deep"]
 
 class AIConversationThinkingTierRequest(BaseModel):
     thinking_tier: AiThinkingTier
-
-
-class AIRecommendationOut(BaseModel):
-    id: str
-    family_id: str
-    title: str
-    detail: str
-    created_at: datetime
 
 
 class RecipeCookContractsProbe(BaseModel):
@@ -129,15 +120,10 @@ AIMessagePartType = Literal[
 ]
 AIResultCardType = Literal[
     "today_recommendation",
-    "recipe_draft",
     "approval_request",
     "error_recovery",
     "inventory_summary",
     "operation_result",
-    "meal_plan_draft",
-    "shopping_list_draft",
-    "meal_log_draft",
-    "food_profile_draft",
     "ui_actions",
     "recipe_shortage",
     "meal_idea_proposal",
@@ -511,7 +497,6 @@ class AITaskDraftDTO(BaseModel):
     dry_run_status: Literal["valid", "warning", "error"] | None = None
     dry_run_diagnostics: list[dict] = Field(default_factory=list)
     selected_for_commit: bool = True
-    expires_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -564,7 +549,6 @@ class AIApprovalRequestDTO(BaseModel):
     decision: AIApprovalDecision | None = None
     comment: str | None = None
     resolved_at: datetime | None = None
-    expires_at: datetime | None = None
     created_at: datetime
 
 

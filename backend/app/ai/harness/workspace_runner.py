@@ -2231,8 +2231,6 @@ class WorkspaceHarnessRunner:
                 part=jsonable_encoder(part),
                 created_by=state.get("user_id"),
             )
-            event.timeline_event_id = persisted.event_id
-            event.timeline_sequence = persisted.sequence
             self.db.flush()
             self._commit_visible_event(state, persisted, run_status=event.status)
             serialized_event = serialize_ai_run_event(event)

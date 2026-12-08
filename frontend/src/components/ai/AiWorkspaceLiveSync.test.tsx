@@ -6,7 +6,7 @@ import { queryKeys } from '../../api/queryKeys';
 import type { AiChatResponse, AiConversation, AiConversationSnapshot, AiMessage, AiOperationResultProjection, AiOperationRevertResponse, AiResultCard, AiTaskDraft, AiTimelineEvent } from '../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery, waitForAsync } from '../../test/renderWithQuery';
 import { AiWorkspace } from './AiWorkspace';
-import { approval, conversation, mealPlanApproval, qualityMetrics } from './aiWorkspaceTestFixtures';
+import { approval, conversation, mealPlanApproval, qualityMetrics, messagesSnapshot } from './aiWorkspaceTestFixtures';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -180,7 +180,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   it('shares pending and request identity across desktop and mobile instances through a viewport switch', async () => {
     const initialMessage = operationResultMessage();
     vi.spyOn(api, 'getAiMessages')
-      .mockResolvedValueOnce([initialMessage])
+      .mockResolvedValueOnce(messagesSnapshot([initialMessage]))
       .mockImplementation(() => new Promise(() => undefined));
     const revertedProjection = operationProjection({
       result_status: 'reverted',
@@ -256,7 +256,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('replaces an active-chat operation result through the canonical timeline stream path', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let emitReplacement: (() => void) | null = null;
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'run-live-operation';
@@ -331,10 +331,10 @@ describe('AiWorkspace live sync and conversation migration', () => {
 
   it('hydrates the response-level server clock from refreshed messages instead of resetting the persisted window', async () => {
     const revertSpy = vi.spyOn(aiApi, 'revertAiOperation');
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([operationResultMessage(operationProjection({
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([operationResultMessage(operationProjection({
       server_now: '2026-08-24T10:30:00+08:00',
       revertible_until: '2026-08-24T11:00:00+08:00',
-    }))]);
+    }))]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -391,7 +391,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('merges a pending local conversation into the server conversation before the stream settles', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
@@ -447,7 +447,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps appending streamed text after a pending conversation migrates to the server id', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let emitSecondDelta: (() => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -511,7 +511,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('replaces the migrated live assistant message when the final response arrives', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let emitSecondDelta: (() => void) | null = null;
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
@@ -614,7 +614,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     };
     vi.spyOn(api, 'getAiMessages').mockImplementation(async (conversationId) => {
       if (conversationId === 'conversation-2') {
-        return [
+        return messagesSnapshot([
           {
             id: 'message-conversation-2',
             conversation_id: 'conversation-2',
@@ -627,9 +627,9 @@ describe('AiWorkspace live sync and conversation migration', () => {
             metadata: {},
             created_at: '2026-05-30T00:01:00Z',
           },
-        ];
+        ], conversationId);
       }
-      return [];
+      return messagesSnapshot([], conversationId);
     });
     let emitDelta: (() => void) | null = null;
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
@@ -722,7 +722,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       context: { activeRunId: 'run-live-remote' },
       last_run_status: 'running',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-user-live',
         conversation_id: 'conversation-1',
@@ -746,7 +746,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
         metadata: { liveStreaming: true },
         created_at: '2026-05-30T00:00:01Z',
       },
-    ]);
+    ]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[runningConversation]} isLoading={false} />);
     await flushAsync();
@@ -759,7 +759,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps server draft and result cards when a newer snapshot hydrates for the same run', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamedRunId = '';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? 'run-local-copy';
@@ -805,7 +805,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
       version: 1,
       schema_version: 'recipe.v1',
       validation_errors: [],
-      expires_at: null,
       created_at: '2026-05-30T00:00:00Z',
       updated_at: '2026-05-30T00:00:00Z',
     };
@@ -879,7 +878,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       last_run_status: 'running',
       last_message_at: '2026-05-30T00:02:00Z',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[idleConversation, runningConversation]} isLoading={false} />);
     await flushAsync();
@@ -914,7 +913,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       last_run_status: 'waiting_input',
       last_message_at: '2026-05-30T00:01:00Z',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(
       <AiWorkspace conversations={[waitingApprovalConversation, waitingInputConversation]} isLoading={false} />,
@@ -942,7 +941,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       last_run_status: 'completed',
       last_message_at: '2026-05-30T00:02:00Z',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[completedConversationWithStaleRun]} isLoading={false} />);
     await flushAsync();
@@ -954,7 +953,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('shows embedded approvals immediately when the streamed response settles', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -1047,7 +1046,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps streamed approvals locked until the draft stream settles', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     const pending = approval({
@@ -1181,7 +1180,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps streamed draft approval parts when the final response includes activity parts', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     let builtDraft: AiTaskDraft | null = null;
@@ -1206,7 +1205,6 @@ describe('AiWorkspace live sync and conversation migration', () => {
         version: 1,
         schema_version: 'meal_plan.v1',
         validation_errors: [],
-        expires_at: null,
         created_at: '2026-05-30T00:00:00Z',
         updated_at: '2026-05-30T00:00:00Z',
       };
@@ -1309,7 +1307,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('shows feedback when inventory operation draft creation fails', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-inventory',
         conversation_id: 'conversation-1',
@@ -1357,7 +1355,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     vi.spyOn(api, 'createAiInventoryOperationDraft').mockRejectedValue(new Error('库存批次已变化'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -1371,7 +1369,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('renders streamed assistant text before the final response arrives', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -1434,7 +1432,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('deduplicates a completed remote reply against a local live stream copy with the same run id', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
@@ -1492,7 +1490,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('deduplicates a running remote live reply against a local stream copy with the same run id', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
@@ -1550,7 +1548,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('starts streamed assistant text on a new paragraph after progress events', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -1651,7 +1649,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps streamed text after progress events below the inline activity', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -1746,7 +1744,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps canonical streaming part order when a lagging remote snapshot arrives with a lower sequence', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? streamedRunId;
@@ -1899,7 +1897,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   }
 
   it('sends and completes two different conversations concurrently', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const pending = new Map<string, (response: AiChatResponse) => void>();
     vi.spyOn(api, 'streamChatAi').mockImplementation((payload) => new Promise((resolve) => {
       pending.set(payload.conversation_id as string, resolve);
@@ -1922,7 +1920,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps cancellation state isolated between two conversations', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const signals = new Map<string, AbortSignal>();
     const pending = new Map<string, (response: AiChatResponse) => void>();
     vi.spyOn(api, 'streamChatAi').mockImplementation((payload, handlers) => new Promise((resolve, reject) => {
@@ -1995,7 +1993,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     });
     vi.spyOn(api, 'getAiMessages').mockImplementation(async (conversationId) => {
       if (conversationId === 'conversation-b') {
-        return [
+        return messagesSnapshot([
           {
             id: 'message-b-approval',
             conversation_id: 'conversation-b',
@@ -2011,9 +2009,9 @@ describe('AiWorkspace live sync and conversation migration', () => {
             metadata: {},
             created_at: '2026-07-11T12:00:00Z',
           },
-        ];
+        ], conversationId);
       }
-      return [];
+      return messagesSnapshot([], conversationId);
     });
     vi.spyOn(api, 'streamChatAi').mockImplementation(() => new Promise(() => undefined));
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(() => new Promise(() => undefined));
@@ -2063,7 +2061,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('marks the local assistant failed when startChat rejects with a non-abort error', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('AI 服务暂时不可用，请稍后重试。'));
 
     const rendered = await renderWithQuery(
@@ -2086,7 +2084,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
       if (conversationId === 'shared') {
         throw new ApiError({ status: 404, detail: '会话不存在', path: `/api/ai/conversations/${conversationId}/messages`, payload: {} });
       }
-      return [];
+      return messagesSnapshot([], conversationId);
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[shared, mine]} isLoading={false} />);
     await flushAsync();
@@ -2120,7 +2118,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
           });
         }
       }
-      return [];
+      return messagesSnapshot([], conversationId);
     });
     vi.spyOn(api, 'streamChatAi').mockImplementation((_payload, handlers) => new Promise((_resolve, reject) => {
       streamSignal = handlers?.signal;
@@ -2466,7 +2464,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('keeps a newly-created pending conversation visible in history after user message.created deduplicates optimistic input', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'run-new-sidebar';
       const userMsg: AiMessage = {
@@ -2521,7 +2519,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
   });
 
   it('cancels a newly-created pending conversation cleanly and migrates it to the real conversation scope', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamedRunId = '';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       streamedRunId = payload.client_run_id ?? 'run-new-cancel';

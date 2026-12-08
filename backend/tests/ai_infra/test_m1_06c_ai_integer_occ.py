@@ -729,7 +729,6 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
             policy_key="food.set_favorite",
             policy_version="food.set_favorite.v1",
             policy_reason_codes=[],
-            policy_evaluated_at=now,
             idempotency_key=f"capture-retry-{suffix}",
             created_by=self.user.id,
             updated_by=self.user.id,
@@ -1057,11 +1056,10 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                 )
             db.rollback()
 
-    def test_upgrade_window_pre_deploy_unlinked_meal_log_draft_approves_and_legacy_conflict_hides_internal_keys(self) -> None:
+    def test_legacy_plan_item_base_updated_at_is_rejected_in_both_phases_and_hides_internal_keys(self) -> None:
         with self.SessionLocal() as db:
             food, _ingredient, _recipe, _plan, _shopping, _meal_log, _entry = self._seed_entities(db)
 
-            # Pre-deploy unlinked meal_log create draft stored `"planItemBaseUpdatedAt": None`.
             legacy_unlinked_create = {
                 "draftType": "meal_log",
                 "schemaVersion": "meal_log.v1",
@@ -1075,7 +1073,7 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                 "planItemId": None,
                 "planItemBaseUpdatedAt": None,
             }
-            # Proposal phase still fails closed; approval phase smoothly upgrades null placeholder.
+            # Both proposal and approval phases fail closed on any legacy timestamp field.
             with self.assertRaisesRegex(ValueError, "不再支持旧时间戳并发字段"):
                 normalize_meal_log_draft(
                     db,
@@ -1084,16 +1082,15 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
                     payload=legacy_unlinked_create,
                     phase="proposal",
                 )
-            normalized = normalize_meal_log_draft(
-                db,
-                family_id=self.family.id,
-                user_id=self.user.id,
-                payload=legacy_unlinked_create,
-                phase="approval",
-            )
-            self.assertIsNone(normalized["planItemId"])
-            self.assertIsNone(normalized["expectedPlanItemRowVersion"])
-            self.assertNotIn("planItemBaseUpdatedAt", normalized)
+            with self.assertRaises(ValueError) as unlinked_approval_err:
+                normalize_meal_log_draft(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload=legacy_unlinked_create,
+                    phase="approval",
+                )
+            self.assertNotIn("planItemBaseUpdatedAt", str(unlinked_approval_err.exception))
 
             # Non-null legacy timestamp in approval phase fails closed WITHOUT leaking internal English key name.
             with self.assertRaises(ValueError) as raised:

@@ -338,7 +338,6 @@ describe('useAiTimelineStore', () => {
               decision: null,
               comment: null,
               resolved_at: null,
-              expires_at: null,
               created_at: '2026-05-30T00:00:00Z',
             },
           },

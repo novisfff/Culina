@@ -812,8 +812,6 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                     authorization=SimpleNamespace(enabled=True),
                     auto_execution_attempted=False,
                     has_continuation=False,
-                    is_composite=False,
-                    has_external_side_effect=False,
                     registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
                 )
             )
@@ -873,8 +871,6 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                     authorization=SimpleNamespace(enabled=True),
                     auto_execution_attempted=False,
                     has_continuation=False,
-                    is_composite=False,
-                    has_external_side_effect=False,
                     registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
                 )
             )
@@ -1162,14 +1158,12 @@ class M105BCacheScopesTestCase(AIAgentInfraTestCase):
                 ),
                 authorization=EffectiveAuthorization(
                     enabled=True,
-                    source="member_and_family_policy",
+                    source="catalog_default",
                     snapshot={},
                     reason_codes=(),
                 ),
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"meal_log.rating.v1"}),
             )
             registry = AutoExecutionPolicyRegistry([MealRatingPolicy()])

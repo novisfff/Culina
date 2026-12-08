@@ -16,7 +16,6 @@ from app.services.ai_contracts.draft_validation import (
 )
 from app.core.deps import get_current_auth
 from app.core.enums import (
-    AiMode,
     FoodType,
     IngredientQuantityTrackingMode,
     InventoryOperationStatus,
@@ -618,8 +617,6 @@ def test_ai_meal_log_deduct_stock_uses_unified_batches_and_simple_policy_denies(
                 ),
                 auto_execution_attempted=True,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"meal_log.simple_create.v1"}),
             )
         )
@@ -767,7 +764,6 @@ def test_ai_inventory_operation_food_consume_dispose_approval_and_quick_card(
             id="conv-card",
             family_id="family-02b",
             owner_user_id="user-02b",
-            mode=AiMode.INVENTORY_QA,
             prompt="库存",
             response="",
             created_by="user-02b",
@@ -1058,7 +1054,6 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
             id="conv-r1-card",
             family_id="family-02b",
             owner_user_id="user-02b",
-            mode=AiMode.INVENTORY_QA,
             prompt="库存",
             response="",
             created_by="user-02b",
@@ -1501,7 +1496,6 @@ def test_round2_audit_regressions_single_deduct_replay_conversion_drift_dispose_
             id="conv-r2-low",
             family_id="family-02b",
             owner_user_id="user-02b",
-            mode=AiMode.INVENTORY_QA,
             prompt="低库存",
             response="",
             created_by="user-02b",

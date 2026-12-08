@@ -495,7 +495,6 @@ def test_execution_fence_does_not_credit_lock_wait_time_to_remaining_lease(db, m
 
 def test_shared_heartbeat_manager_renews_multiple_leases_in_single_thread(tmp_path):
     from sqlalchemy import create_engine
-    from app.core.enums import AiMode
     from app.db.base import Base
     from app.models.domain import AIConversation, AIRunExecutionLease, Family, Membership, User
     from app.services.ai_operations.execution_scope import RunHeartbeatManager
@@ -508,7 +507,7 @@ def test_shared_heartbeat_manager_renews_multiple_leases_in_single_thread(tmp_pa
             session.add(User(id="u-hb", username="u-hb", display_name="HB"))
             session.add(Family(id="f-hb", name="HB Family"))
             session.add(Membership(id="m-hb", user_id="u-hb", family_id="f-hb", role="owner", status="active"))
-            session.add(AIConversation(id="c-hb", family_id="f-hb", owner_user_id="u-hb", mode=AiMode.FOOD_QA, title="HB", prompt="hi", response="", summary=""))
+            session.add(AIConversation(id="c-hb", family_id="f-hb", owner_user_id="u-hb", title="HB", prompt="hi", response="", summary=""))
             session.add(AIAgentRun(id="r-hb-1", family_id="f-hb", conversation_id="c-hb", agent_key="workspace_orchestrator", feature_key="ai_chat", intent="general_chat", status="running", created_by="u-hb"))
             session.add(AIAgentRun(id="r-hb-2", family_id="f-hb", conversation_id="c-hb", agent_key="workspace_orchestrator", feature_key="ai_chat", intent="general_chat", status="running", created_by="u-hb"))
             session.commit()

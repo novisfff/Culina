@@ -437,7 +437,6 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
                     visibility=AIConversationVisibility.PRIVATE,
-                    mode=AiMode.INVENTORY_QA,
                     prompt="库存怎么样",
                     response="库存概览",
                     context={},
@@ -632,7 +631,6 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
                     visibility=AIConversationVisibility.PRIVATE,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="处理中",
                     response="",
                     context={"workspace": True},
@@ -676,7 +674,6 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                             family_id=self.family.id,
                             owner_user_id=self.user.id,
                             visibility=AIConversationVisibility.PRIVATE,
-                            mode=AiMode.RECOMMENDATION,
                             prompt="处理中",
                             response="",
                             context={"workspace": True},
@@ -759,11 +756,11 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 response = self.client.post(
                     "/api/ai/chat",
                     json={"message": "库存怎么样"},
-                    headers={AI_DRAFT_CONTRACTS_HEADER: "recipe_cook_operation.v1,recipe_cook_operation.v2"},
+                    headers={AI_DRAFT_CONTRACTS_HEADER: "recipe_cook_operation.v2"},
                 )
             self.assertEqual(response.status_code, 200, response.text)
             self.assertIn(
-                frozenset({"recipe_cook_operation.v1", "recipe_cook_operation.v2"}),
+                frozenset({"recipe_cook_operation.v2"}),
                 captured,
             )
             self.assertEqual(response.headers.get("Cache-Control"), "private, no-store")

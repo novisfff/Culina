@@ -257,7 +257,6 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="安排晚餐",
                 response="",
                 context={"activeRunId": "agent_run-cancelling-finalize", "workspace": True},

@@ -26,8 +26,6 @@ ConcurrencyStrategy = Literal[
 AuthorizationSource = Literal[
     "approval_request",
     "catalog_default",
-    "member_preference",
-    "member_and_family_policy",
 ]
 AICacheScope = Literal[
     "food",
@@ -134,8 +132,6 @@ class AutoExecutionPolicyContext:
     authorization: EffectiveAuthorization
     auto_execution_attempted: bool
     has_continuation: bool
-    is_composite: bool
-    has_external_side_effect: bool
     registered_revert_adapters: frozenset[str]
     preloaded_targets: Any = None
 

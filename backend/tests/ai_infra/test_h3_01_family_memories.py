@@ -28,7 +28,7 @@ from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.family_memory import execute_family_memory_read
 from app.ai.tools.catalog.kitchen import kitchen_read_planning_snapshot
 from app.ai.tools.registry import build_workspace_tool_registry
-from app.core.enums import AIConversationVisibility, AiMode
+from app.core.enums import AIConversationVisibility
 from app.models.domain import (
     ActivityLog,
     AIConversation,
@@ -358,7 +358,6 @@ class PRH301FamilyMemoriesTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="私密会话",
                 response="",
                 created_by=self.user.id,
@@ -368,7 +367,6 @@ class PRH301FamilyMemoriesTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.FAMILY,
-                mode=AiMode.RECOMMENDATION,
                 prompt="公开家庭会话",
                 response="",
                 created_by=self.user.id,

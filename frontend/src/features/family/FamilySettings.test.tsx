@@ -42,7 +42,6 @@ const family: FamilyDetail = {
   food_avoidances: [],
   created_at: '2026-07-10T00:00:00Z',
   updated_at: '2026-07-10T00:00:00Z',
-  ai_recommendations: [],
 };
 
 function emptyActivityQuery(overrides: Partial<FamilyActivityQueryState> = {}): FamilyActivityQueryState {

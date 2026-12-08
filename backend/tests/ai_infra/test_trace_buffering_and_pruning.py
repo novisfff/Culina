@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.ai.harness.tape import append_tape_entry
 from app.ai.observability.tracer import AIRunTracer
-from app.core.enums import AIConversationVisibility, AiMode
+from app.core.enums import AIConversationVisibility
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -27,7 +27,6 @@ class TraceBufferingAndPruningTestCase(AIAgentInfraTestCase):
             id=f"conv-{run_id}",
             family_id=self.family.id,
             owner_user_id=self.user.id,
-            mode=AiMode.RECOMMENDATION,
             prompt="测试",
             response="",
             title="Trace 测试",

@@ -18,7 +18,7 @@ from ._support import AIAgentInfraTestCase, FakeChatProvider
 
 from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workspace_service import AIApplicationService
-from app.core.enums import AiMode, FoodType, MembershipStatus, UserRole
+from app.core.enums import FoodType, MembershipStatus, UserRole
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -155,7 +155,6 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
             policy_key="food.set_favorite",
             policy_version="food.set_favorite.v1",
             policy_reason_codes=[],
-            policy_evaluated_at=now,
             idempotency_key=f"draft-capture-{suffix}",
             created_by=self.user.id,
             updated_by=self.user.id,
@@ -998,7 +997,6 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
                     id="conversation-concurrent-retry",
                     family_id=family.id,
                     owner_user_id=actor.id,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="收藏并发恢复食物",
                     response="",
                     context={"workspace": True},
@@ -1088,7 +1086,6 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
                     policy_key="food.set_favorite",
                     policy_version="food.set_favorite.v1",
                     policy_reason_codes=[],
-                    policy_evaluated_at=now,
                     idempotency_key="draft-capture-concurrent-retry",
                     created_by=actor.id,
                     updated_by=actor.id,

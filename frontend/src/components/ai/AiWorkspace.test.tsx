@@ -6,7 +6,7 @@ import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
 import type { AiChatResponse, AiConversation, AiMessage, AiResultCard, AiRunCancellationResponse, AiRunEvent, AiTimelineEvent } from '../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery, waitForAsync } from '../../test/renderWithQuery';
 import { AiWorkspace } from './AiWorkspace';
-import { approval, conversation, qualityMetrics } from './aiWorkspaceTestFixtures';
+import { approval, conversation, qualityMetrics, messagesSnapshot } from './aiWorkspaceTestFixtures';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -120,7 +120,7 @@ function timelineEvent(
 }
 
 async function renderActiveWorkspaceStream() {
-  vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+  vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
   let streamSignal: AbortSignal | undefined;
   let runId = '';
   vi.spyOn(api, 'streamChatAi').mockImplementation((payload, handlers) => {
@@ -192,7 +192,7 @@ describe('AiWorkspace pending approval restore', () => {
   it('defaults to collapsed history on iPad width even when desktop preference is expanded', async () => {
     setViewportWidth(1180);
     window.localStorage.setItem('ai_sidebar_collapsed', 'false');
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -205,7 +205,7 @@ describe('AiWorkspace pending approval restore', () => {
   it('keeps desktop history expanded when the saved desktop preference is expanded', async () => {
     setViewportWidth(1440);
     window.localStorage.setItem('ai_sidebar_collapsed', 'false');
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -223,7 +223,7 @@ describe('AiWorkspace pending approval restore', () => {
       message_id: 'message-background-approval',
       run_id: 'run-background-approval',
     });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-background-approval',
         conversation_id: 'conversation-1',
@@ -239,7 +239,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     const rendered = await renderWithQuery(
       <AiWorkspace
         conversations={[
@@ -263,7 +263,7 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('pauses both composers but keeps the pending approval run cancellable', async () => {
     const pending = approval();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-1',
         conversation_id: 'conversation-1',
@@ -279,7 +279,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     const streamSpy = vi.spyOn(api, 'streamChatAi').mockResolvedValue({
       conversation_id: 'conversation-1',
       message: {
@@ -373,7 +373,7 @@ describe('AiWorkspace pending approval restore', () => {
         rerank: 'unavailable',
       },
     });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const streamSpy = vi.spyOn(api, 'streamChatAi').mockResolvedValue({} as AiChatResponse);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -410,7 +410,7 @@ describe('AiWorkspace pending approval restore', () => {
         rerank: 'unavailable',
       },
     });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(
       <AiWorkspace familyId="family-a" conversations={[conversation()]} isLoading={false} />,
@@ -428,7 +428,7 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('does not claim AI is ready when the capability status cannot be loaded', async () => {
     vi.spyOn(api, 'getAiStatus').mockRejectedValue(new Error('status unavailable'));
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
 
     const rendered = await renderWithQuery(
       <AiWorkspace familyId="family-a" conversations={[conversation()]} isLoading={false} />,
@@ -448,7 +448,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('does not pause composers for answered human input request parts', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-human-input',
         conversation_id: 'conversation-1',
@@ -481,7 +481,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
 
@@ -491,7 +491,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('keeps both composers on the cancellable pause button while human input is pending', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-human-input',
         conversation_id: 'conversation-1',
@@ -522,7 +522,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     const cancelSpy = vi.spyOn(aiApi, 'cancelAiRun').mockResolvedValue({
       outcome: 'cancelled',
       request: {
@@ -574,7 +574,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('keeps the human input submission status in composer placeholders only', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-human-input',
         conversation_id: 'conversation-1',
@@ -605,7 +605,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation(() => new Promise<AiChatResponse>(() => undefined));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -614,7 +614,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.useFakeTimers();
 
     await act(async () => {
-      desktopView.querySelector<HTMLButtonElement>('.ai-clarification-option')?.click();
+      desktopView.querySelector<HTMLButtonElement>('.ai-human-input-option')?.click();
       await Promise.resolve();
     });
     await advanceTimers(300);
@@ -632,7 +632,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('streams assistant text after submitting a human input answer', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-human-input-stream',
         conversation_id: 'conversation-1',
@@ -663,7 +663,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation((_conversationId, _requestId, _payload, handlers) => {
       handlers?.onTimelineEvent?.(timelineEvent(
         1,
@@ -685,7 +685,7 @@ describe('AiWorkspace pending approval restore', () => {
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
 
     await act(async () => {
-      desktopView.querySelector<HTMLButtonElement>('.ai-clarification-option')?.click();
+      desktopView.querySelector<HTMLButtonElement>('.ai-human-input-option')?.click();
       await Promise.resolve();
     });
     await flushAsync();
@@ -699,7 +699,7 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('keeps thinking after a human input answer is submitted before the next output arrives', async () => {
     vi.useFakeTimers();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-human-input-resume',
         conversation_id: 'conversation-1',
@@ -730,14 +730,14 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation(() => new Promise<AiChatResponse>(() => undefined));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await advanceTimers(0);
     const desktopView = rendered.container.querySelector('.ai-desktop-view') as HTMLElement;
     await act(async () => {
-      desktopView.querySelector<HTMLButtonElement>('.ai-clarification-option')?.click();
+      desktopView.querySelector<HTMLButtonElement>('.ai-human-input-option')?.click();
       await Promise.resolve();
     });
     await advanceTimers(300);
@@ -783,7 +783,7 @@ describe('AiWorkspace pending approval restore', () => {
       created_at: '2026-05-30T00:00:00Z',
     };
     let decisionSettled = false;
-    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => messagesSnapshot([decisionSettled ? finalMessage : pendingMessage]));
     const streamDecisionSpy = vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async () => {
       decisionSettled = true;
       return {
@@ -858,7 +858,7 @@ describe('AiWorkspace pending approval restore', () => {
       created_at: '2026-05-30T00:00:00Z',
     };
     let decisionSettled = false;
-    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => messagesSnapshot([decisionSettled ? finalMessage : pendingMessage]));
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async () => {
       decisionSettled = true;
       return {
@@ -910,7 +910,7 @@ describe('AiWorkspace pending approval restore', () => {
       metadata: {},
       created_at: '2026-05-30T00:00:00Z',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([pendingMessage]));
     vi.spyOn(api, 'streamAiApprovalDecision').mockRejectedValue(new Error('AI 服务暂时不可用，请稍后重试。'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -974,7 +974,7 @@ describe('AiWorkspace pending approval restore', () => {
         workspaceHint: '可前往食物库查看',
       },
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([pendingMessage]));
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
       handlers?.onTimelineEvent?.(timelineEvent(
         1,
@@ -1050,7 +1050,7 @@ describe('AiWorkspace pending approval restore', () => {
       metadata: {},
       created_at: '2026-05-30T00:00:00Z',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([message]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([message]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -1091,7 +1091,7 @@ describe('AiWorkspace pending approval restore', () => {
       status: 'completed',
     };
     let decisionSettled = false;
-    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => messagesSnapshot([decisionSettled ? finalMessage : pendingMessage]));
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
       handlers?.onTimelineEvent?.(timelineEvent(
         1,
@@ -1164,7 +1164,7 @@ describe('AiWorkspace pending approval restore', () => {
       status: 'completed',
     };
     let decisionSettled = false;
-    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => messagesSnapshot([decisionSettled ? finalMessage : pendingMessage]));
     const finalResponse: AiChatResponse = {
       conversation_id: 'conversation-1',
       message: finalMessage,
@@ -1274,7 +1274,7 @@ describe('AiWorkspace pending approval restore', () => {
       status: 'completed',
     };
     let decisionSettled = false;
-    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => [decisionSettled ? finalMessage : pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => messagesSnapshot([decisionSettled ? finalMessage : pendingMessage]));
     const finalResponse: AiChatResponse = {
       conversation_id: 'conversation-1',
       message: finalMessage,
@@ -1335,7 +1335,7 @@ describe('AiWorkspace pending approval restore', () => {
     vi.useFakeTimers();
     const pending = approval();
     const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-1',
         conversation_id: 'conversation-1',
@@ -1351,7 +1351,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     let streamHandlers: Parameters<typeof api.streamAiApprovalDecision>[3] | undefined;
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
       streamHandlers = handlers;
@@ -1426,7 +1426,7 @@ describe('AiWorkspace pending approval restore', () => {
   it('keeps mobile approval continuation text and subsequent activity in canonical order', async () => {
     const pending = approval();
     const approved = { ...pending, status: 'approved' as const, decision: 'approved' as const, submitted_values: pending.initial_values };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-1',
         conversation_id: 'conversation-1',
@@ -1455,7 +1455,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     let streamHandlers: Parameters<typeof api.streamAiApprovalDecision>[3] | undefined;
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation(async (_conversationId, _approvalId, _payload, handlers) => {
       streamHandlers = handlers;
@@ -1565,7 +1565,7 @@ describe('AiWorkspace pending approval restore', () => {
     await act(async () => {
       await import('./MarkdownMessage');
     });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-1',
         conversation_id: 'conversation-1',
@@ -1578,7 +1578,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
     await flushAsync();
@@ -1590,7 +1590,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('renders an LLM fallback notice only from explicit stable message metadata', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-fallback',
         conversation_id: 'conversation-1',
@@ -1620,7 +1620,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:01Z',
       },
-    ]);
+    ]));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
@@ -1635,7 +1635,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('restores collapsed run progress when reopening a conversation', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-1',
         conversation_id: 'conversation-1',
@@ -1658,7 +1658,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ]);
+    ]));
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
     await flushAsync();
@@ -1677,7 +1677,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('shows a confirmation modal before deleting a conversation from history', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const deleteSpy = vi.spyOn(api, 'deleteAiConversation').mockResolvedValue(undefined);
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await act(async () => {
@@ -1703,7 +1703,7 @@ describe('AiWorkspace pending approval restore', () => {
   it('shows owner controls only on owned conversations', async () => {
     const owned = conversation({ visibility: 'private', is_owner: true });
     const shared = conversation({ id: 'conversation-shared', visibility: 'family', is_owner: false, owner_display_name: '家人' });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const rendered = await renderWithQuery(<AiWorkspace conversations={[owned, shared]} isLoading={false} />);
     await flushAsync();
     expect(rendered.container.textContent).toContain('家庭公开');
@@ -1715,7 +1715,7 @@ describe('AiWorkspace pending approval restore', () => {
   it('closes the manage menu when another conversation is selected', async () => {
     const first = conversation({ id: 'conversation-1', title: '第一会话', prompt: '第一会话' });
     const second = conversation({ id: 'conversation-2', title: '第二会话', prompt: '第二会话' });
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     const rendered = await renderWithQuery(<AiWorkspace conversations={[first, second]} isLoading={false} />);
     await flushAsync();
 
@@ -1844,7 +1844,7 @@ describe('AiWorkspace pending approval restore', () => {
       metadata: {},
       created_at: '2026-07-23T00:00:00Z',
     };
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([pendingMessage]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([pendingMessage]));
     let approvalSignal: AbortSignal | undefined;
     vi.spyOn(api, 'streamAiApprovalDecision').mockImplementation((_conversationId, _approvalId, _payload, handlers) => {
       approvalSignal = handlers?.signal;
@@ -1915,7 +1915,7 @@ describe('AiWorkspace pending approval restore', () => {
     let messageReads = 0;
     vi.spyOn(api, 'getAiMessages').mockImplementation(async () => {
       messageReads += 1;
-      return messageReads === 1 ? [pendingMessage] : [cancelledMessage];
+      return messagesSnapshot(messageReads === 1 ? [pendingMessage] : [cancelledMessage]);
     });
     let inputSignal: AbortSignal | undefined;
     vi.spyOn(api, 'streamAiHumanInputResponse').mockImplementation((_conversationId, _requestId, _payload, handlers) => {
@@ -1929,7 +1929,7 @@ describe('AiWorkspace pending approval restore', () => {
     await flushAsync();
 
     await act(async () => {
-      rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-clarification-option')?.click();
+      rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-human-input-option')?.click();
       await Promise.resolve();
     });
     await flushAsync();
@@ -1949,7 +1949,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('restores cancelled status from refreshed messages', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([{
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([{
       id: 'message-refreshed-cancelled',
       conversation_id: 'conversation-1',
       role: 'assistant',
@@ -1975,7 +1975,7 @@ describe('AiWorkspace pending approval restore', () => {
       status: 'cancelled',
       metadata: {},
       created_at: '2026-07-23T00:00:00Z',
-    }]);
+    }]));
     const rendered = await renderWithQuery(
       <AiWorkspace
         conversations={[conversation({ context: {}, last_run_status: 'cancelled' })]}
@@ -1986,7 +1986,7 @@ describe('AiWorkspace pending approval restore', () => {
 
     expect(rendered.container.textContent).toContain('这次处理已取消，回答未提交');
     expect(
-      Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-desktop-view .ai-clarification-option'))
+      Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-desktop-view .ai-human-input-option'))
         .every((button) => button.disabled),
     ).toBe(true);
     expect(rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-send-button')?.getAttribute('aria-label')).toBe('发送消息');
@@ -1994,7 +1994,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('cancels the server run for an in-flight streamed message', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamAborted = false;
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'agent_run-client';
@@ -2086,7 +2086,7 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('shows a local thinking cue until the first streamed delta or active tool progress', async () => {
     vi.useFakeTimers();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamHandlers: Parameters<typeof api.streamChatAi>[1] | undefined;
     let streamedRunId = 'agent_run-client';
@@ -2177,7 +2177,7 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('shows a thinking cue between a completed tool call and the next streamed content', async () => {
     vi.useFakeTimers();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let streamHandlers: Parameters<typeof api.streamChatAi>[1] | undefined;
     let streamedRunId = 'agent_run-client';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -2264,7 +2264,7 @@ describe('AiWorkspace pending approval restore', () => {
 
   it('renders streamed progress in an assistant message before any text delta arrives', async () => {
     vi.useFakeTimers();
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveStream: ((response: AiChatResponse) => void) | null = null;
     let streamedRunId = 'agent_run-client';
     const skillEvent = {
@@ -2445,7 +2445,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('keeps canonical events for a newly-created conversation instead of falling back to local append order', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const conversationId = 'conversation-new';
       const runId = payload.client_run_id ?? 'run-new';
@@ -2511,7 +2511,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('does not render inventory intake candidate product-loop buttons', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'message-inventory-summary',
         conversation_id: 'conversation-1',
@@ -2541,7 +2541,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-05-30T00:00:00Z',
       },
-    ] as AiMessage[]);
+    ]));
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
     await flushAsync();
 
@@ -2554,7 +2554,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('invalidates business caches from settled operation_result cards when a chat response completes', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockImplementation(async () => ({
       conversation_id: 'conversation-1',
       run: {
@@ -2630,7 +2630,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('invalidates business caches even if SSE stream drops after a settled operation_result card arrives', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'run-dropped-auto';
       const assistant = assistantMessageForRun('conversation-1', runId, 'message-dropped-auto');
@@ -2695,7 +2695,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('restores draft text and shows danger feedback when sending a message fails', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('network failed'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
@@ -2716,7 +2716,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('does not restore draft or show send failure when stream aborts with cancel_accepted reason', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, options) => {
       const reason = { type: 'cancel_accepted' as const, runId: 'run-cancelled-1' };
       return new Promise((_resolve, reject) => {
@@ -2745,7 +2745,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('restores draft text when sending the first message in a new conversation fails immediately', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockRejectedValue(new Error('gateway timeout'));
 
     const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} />);
@@ -2765,7 +2765,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('clears queued steer feedback and renders inline steer notice once steer run_activity arrives', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let emitTimeline: ((event: AiTimelineEvent) => void) | undefined;
     let streamedRunId = 'agent_run-steer-live';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -2876,7 +2876,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('clears queued steer feedback on a brand-new pending conversation when steer run_activity arrives with server conversation id', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let emitTimeline: ((event: AiTimelineEvent) => void) | undefined;
     let streamedRunId = 'agent_run-new-steer';
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
@@ -2975,7 +2975,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('supports editing, deleting with undo, and auto-dispatching queued messages when the active run completes', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     let resolveFirstRun!: (value: AiChatResponse) => void;
     let firstRunId = 'run-1';
     const sentMessages: string[] = [];
@@ -3088,7 +3088,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('retries the latest failed assistant message via streamRetryAiRun in place', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
       {
         id: 'user-msg-1',
         conversation_id: 'conversation-1',
@@ -3113,7 +3113,7 @@ describe('AiWorkspace pending approval restore', () => {
         metadata: {},
         created_at: '2026-12-04T00:00:01Z',
       },
-    ]);
+    ]));
     const retrySpy = vi.spyOn(api, 'streamRetryAiRun').mockImplementation(async (_runId, payload, handlers) => {
       const nextRunId = payload?.client_run_id ?? 'agent_run-retried';
       const assistant = assistantMessageForRun('conversation-1', nextRunId, 'assistant-retried-1');
@@ -3175,7 +3175,7 @@ describe('AiWorkspace pending approval restore', () => {
   });
 
   it('does not restore duplicate draft text when a persisted server run fails mid-stream', async () => {
-    vi.spyOn(api, 'getAiMessages').mockResolvedValue([]);
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
     vi.spyOn(api, 'streamChatAi').mockImplementation(async (payload, handlers) => {
       const runId = payload.client_run_id ?? 'agent_run-persisted-fail';
       const assistant = assistantMessageForRun('conversation-1', runId, 'assistant-persisted-fail');
@@ -3208,22 +3208,25 @@ describe('AiWorkspace pending approval restore', () => {
     const convA = conversation({ id: 'conversation-1', title: '会话 A' });
     const convB = conversation({ id: 'conversation-2', title: '会话 B' });
     vi.spyOn(api, 'getAiMessages').mockImplementation(async (conversationId) => (
-      conversationId === 'conversation-1'
-        ? [
-          {
-            id: 'assistant-failed-a',
-            conversation_id: 'conversation-1',
-            role: 'assistant',
-            content: '会话 A 失败',
-            content_type: 'parts',
-            parts: [{ id: 'part-a', type: 'text', text: '会话 A 失败' }],
-            run_id: 'run-failed-a',
-            status: 'failed',
-            metadata: {},
-            created_at: '2026-12-04T00:00:01Z',
-          },
-        ]
-        : []
+      messagesSnapshot(
+        conversationId === 'conversation-1'
+          ? [
+            {
+              id: 'assistant-failed-a',
+              conversation_id: 'conversation-1',
+              role: 'assistant',
+              content: '会话 A 失败',
+              content_type: 'parts',
+              parts: [{ id: 'part-a', type: 'text', text: '会话 A 失败' }],
+              run_id: 'run-failed-a',
+              status: 'failed',
+              metadata: {},
+              created_at: '2026-12-04T00:00:01Z',
+            },
+          ]
+          : [],
+        conversationId,
+      )
     ));
 
     let rejectRetry!: (reason: unknown) => void;

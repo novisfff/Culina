@@ -146,7 +146,6 @@ def _seed_family(db: Session) -> dict[str, Any]:
         id="conv-t1",
         family_id=family.id,
         owner_user_id=user.id,
-        mode="workspace",
         prompt="",
         response="",
         title="测试会话",
@@ -362,8 +361,6 @@ def test_meal_log_simple_create_with_plan_item_auto_executes_and_reverts_atomica
         authorization=_auth("meal_log.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_log.simple_create.v1"}),
     )
     assert decision.route == "auto_execute"
@@ -381,8 +378,6 @@ def test_meal_log_simple_create_with_plan_item_auto_executes_and_reverts_atomica
         authorization=_auth("meal_log.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_log.simple_create.v1"}),
     )
     assert excluded_decision.route == "manual_confirmation"
@@ -601,8 +596,6 @@ def test_shopping_free_text_restore_and_complete_auto_execute_and_revert(db_sess
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert decision.route == "auto_execute"
@@ -620,8 +613,6 @@ def test_shopping_free_text_restore_and_complete_auto_execute_and_revert(db_sess
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert stock_decision.route == "manual_confirmation"
@@ -663,8 +654,6 @@ def test_shopping_free_text_restore_and_complete_auto_execute_and_revert(db_sess
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert collide_decision.route == "manual_confirmation"
@@ -729,8 +718,6 @@ def test_shopping_free_text_restore_and_complete_auto_execute_and_revert(db_sess
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert restore_decision.route == "auto_execute"
@@ -871,8 +858,6 @@ def test_shopping_pending_delete_auto_executes_reconstructs_and_blocks_unsafe_re
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert decision.route == "auto_execute"
@@ -908,8 +893,6 @@ def test_shopping_pending_delete_auto_executes_reconstructs_and_blocks_unsafe_re
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert ref_decision.route == "manual_confirmation"
@@ -936,8 +919,6 @@ def test_shopping_pending_delete_auto_executes_reconstructs_and_blocks_unsafe_re
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert wrong_target_decision.route == "manual_confirmation"
@@ -1108,8 +1089,6 @@ def test_meal_plan_operations_update_set_status_delete_and_v2_revert(db_session:
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert upd_decision.route == "auto_execute"
@@ -1196,8 +1175,6 @@ def test_meal_plan_operations_update_set_status_delete_and_v2_revert(db_session:
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert skip_decision.route == "auto_execute"
@@ -1278,8 +1255,6 @@ def test_meal_plan_operations_update_set_status_delete_and_v2_revert(db_session:
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert del_decision.route == "auto_execute"
@@ -1465,8 +1440,6 @@ def test_meal_plan_delete_rejects_cook_log_referenced_plan_and_recent_titles(db_
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert decision.route == "manual_confirmation"
@@ -1607,8 +1580,6 @@ def test_tier1_no_change_recheck_and_red_team_intent_guards(db_session: Session)
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert create_decision.route == "auto_execute"
@@ -1664,8 +1635,6 @@ def test_tier1_no_change_recheck_and_red_team_intent_guards(db_session: Session)
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert nc_decision.route == "no_change"
@@ -1739,8 +1708,6 @@ def test_tier1_no_change_recheck_and_red_team_intent_guards(db_session: Session)
             authorization=_auth("meal_plan.simple_create"),
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
         )
         assert bad_decision.route == "manual_confirmation", bad_message
@@ -2193,8 +2160,6 @@ def test_meal_plan_set_status_strict_occ_and_archived_parent_no_change_recheck(
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert stale_decision.route == "manual_confirmation"
@@ -2463,8 +2428,6 @@ def test_revert_prelock_m1_order_deletion_fence_delete_symmetry_and_untracked_pr
         authorization=_auth("shopping_list.safe_write"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
     )
     assert bad_del_decision.route == "manual_confirmation"
@@ -2744,8 +2707,6 @@ def test_intent_evidence_red_team_and_natural_chinese_regressions(db_session: Se
             authorization=_auth(action_key),
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=frozenset({"shopping_list.safe_write.v1", "meal_plan.simple_create.v1", "meal_log.simple_create.v1"}),
         )
         return dec.route
@@ -3667,8 +3628,6 @@ def test_round2_audit_regressions(db_session: Session) -> None:
             authorization=_auth(action_key),
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=frozenset({"shopping_list.safe_write.v1", "meal_plan.simple_create.v1"}),
         )
         return dec.route
@@ -3981,8 +3940,6 @@ def test_round2_audit_regressions(db_session: Session) -> None:
         authorization=_auth("meal_plan.simple_create"),
         auto_execution_attempted=False,
         has_continuation=False,
-        is_composite=False,
-        has_external_side_effect=False,
         registered_revert_adapters=frozenset({"meal_plan.simple_create.v1"}),
     )
     assert arch_skip_dec.route == "manual_confirmation"

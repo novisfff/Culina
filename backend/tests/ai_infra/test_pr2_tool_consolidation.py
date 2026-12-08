@@ -599,14 +599,12 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 trusted_resolution_sources=trusted,
                 authorization=EffectiveAuthorization(
                     enabled=True,
-                    source="member_and_family_policy",
+                    source="catalog_default",
                     snapshot={},
                     reason_codes=(),
                 ),
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"food.favorite.v1"}),
             )
             self.assertEqual(decision.route, "manual_confirmation")
@@ -650,14 +648,12 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 trusted_resolution_sources=food_read_trusted,
                 authorization=EffectiveAuthorization(
                     enabled=True,
-                    source="member_and_family_policy",
+                    source="catalog_default",
                     snapshot={},
                     reason_codes=(),
                 ),
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"food.favorite.v1"}),
             )
             self.assertEqual(control_decision.route, "auto_execute")
@@ -713,14 +709,12 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
                 trusted_resolution_sources=trusted,
                 authorization=EffectiveAuthorization(
                     enabled=True,
-                    source="member_and_family_policy",
+                    source="catalog_default",
                     snapshot={},
                     reason_codes=(),
                 ),
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
             )
             self.assertEqual(shopping_decision.route, "auto_execute")

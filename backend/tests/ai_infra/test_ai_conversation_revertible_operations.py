@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from app.core.enums import AIConversationVisibility, AiMode, MembershipStatus, UserRole
+from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -133,7 +133,6 @@ class AIConversationRevertibleOperationsTestCase(AIAgentInfraTestCase):
             conv_shared = AIConversation(
                 id="conv-revbar-shared",
                 family_id=self.family.id,
-                mode=AiMode.FOOD_QA,
                 prompt="",
                 response="",
                 title="共享会话",
@@ -145,7 +144,6 @@ class AIConversationRevertibleOperationsTestCase(AIAgentInfraTestCase):
             conv_other = AIConversation(
                 id="conv-revbar-other",
                 family_id=self.family.id,
-                mode=AiMode.FOOD_QA,
                 prompt="",
                 response="",
                 title="另一个会话",

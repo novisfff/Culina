@@ -179,8 +179,6 @@ def test_ai_free_text_shopping_draft_normalizes_and_always_requires_manual_confi
             authorization=auth,
             auto_execution_attempted=False,
             has_continuation=False,
-            is_composite=False,
-            has_external_side_effect=False,
             registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
         )
         assert decision.route == "manual_confirmation"
@@ -397,8 +395,6 @@ def test_ai_free_text_restore_requires_manual_confirmation_even_in_mixed_batch(
                 authorization=auth,
                 auto_execution_attempted=False,
                 has_continuation=False,
-                is_composite=False,
-                has_external_side_effect=False,
                 registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
             )
             assert decision.route == "manual_confirmation"

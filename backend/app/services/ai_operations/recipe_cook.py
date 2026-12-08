@@ -134,12 +134,6 @@ def recipe_cook_command_from_ai_payload(
     plan_item_id = str(plan_item_id) if plan_item_id else None
     for legacy_key in ("baseUpdatedAt", "base_updated_at", "planItemBaseUpdatedAt", "plan_item_base_updated_at"):
         if legacy_key in payload:
-            if (
-                legacy_key in {"planItemBaseUpdatedAt", "plan_item_base_updated_at"}
-                and payload[legacy_key] is None
-                and not plan_item_id
-            ):
-                continue
             raise ValueError("该做菜草稿生成于系统版本校验升级前，请刷新后重新生成草稿")
 
     raw_plan_item_version = extract_supplied_row_version(

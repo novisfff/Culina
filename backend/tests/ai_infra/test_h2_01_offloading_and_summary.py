@@ -38,7 +38,7 @@ from app.ai.workflows.conversation_summary import (
 from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
 from app.ai.workflows.timeline import build_orchestrator_conversation
-from app.core.enums import AiMode, AIConversationVisibility
+from app.core.enums import AIConversationVisibility
 from app.models.domain import (
     AIAgentRun,
     AIConversation,
@@ -171,7 +171,6 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="查大库存并回读",
                 response="",
                 created_by=self.user.id,
@@ -394,7 +393,6 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="长期排期对话",
                 response="",
                 created_by=self.user.id,
@@ -538,7 +536,6 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="并发压缩测试",
                 response="",
                 created_by=self.user.id,

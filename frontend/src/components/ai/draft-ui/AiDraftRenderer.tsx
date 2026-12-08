@@ -24,7 +24,7 @@ export type AiDraftRendererProps = {
   foodCategoryOptions: Array<{ value: string; label: string; description?: string }>;
   ingredientOptions: readonly AiResourceOption[];
   ingredients: readonly Ingredient[];
-  recipeCookSchemaVersion: 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' | 'unknown';
+  recipeCookSchemaVersion: 'recipe_cook_operation.v2' | 'unknown';
   recipeCookRequiresRegeneration: boolean;
   onRecipeChange: (next: AiGeneratedRecipeDraft) => void;
   onStructuredDraftChange: (next: Record<string, unknown>) => void;

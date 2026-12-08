@@ -128,7 +128,6 @@ function makeChangesetApproval(overrides: Partial<AiApprovalRequest> = {}): AiAp
     decision: null,
     comment: null,
     resolved_at: null,
-    expires_at: null,
     created_at: '2026-12-03T08:00:00Z',
     ...overrides,
   };
@@ -608,7 +607,6 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
             owner_display_name: '测试成员',
             visibility: 'family',
             is_owner: true,
-            mode: 'recommendation',
             prompt: '',
             response: '',
             created_at: '2026-12-03T08:00:00Z',

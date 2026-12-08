@@ -57,11 +57,11 @@ function recipeOperationApproval(action: 'update' | 'delete', overrides: Partial
 function recipeCookApproval(
   draftOverrides: Record<string, unknown> = {},
   overrides: Partial<AiApprovalRequest> = {},
-  schemaVersion: 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2' = 'recipe_cook_operation.v2',
+  schemaVersion: 'recipe_cook_operation.v2' | 'unknown' = 'recipe_cook_operation.v2',
 ): AiApprovalRequest {
   const draft = {
     draftType: 'recipe_cook',
-    schemaVersion,
+    ...(schemaVersion === 'recipe_cook_operation.v2' ? { schemaVersion } : {}),
     recipeId: 'recipe-tomato-egg',
     title: '番茄炒蛋',
     expectedRowVersion: 1,
@@ -82,7 +82,6 @@ function recipeCookApproval(
     mealType: 'dinner',
     participantUserIds: ['user-1'],
     notes: '少油',
-    ...(schemaVersion === 'recipe_cook_operation.v1' ? { createMealLog: true } : {}),
     planItemId: 'plan-item-1',
     expectedPlanItemRowVersion: 1,
     resultNote: '口味刚好',
@@ -114,7 +113,7 @@ function recipeCookApproval(
     title: '确认做菜执行',
     approve_label: '确认做菜',
     reject_label: '暂不执行',
-    draft_schema_version: schemaVersion,
+    draft_schema_version: schemaVersion === 'recipe_cook_operation.v2' ? schemaVersion : null,
     field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
     initial_values: { draft },
     submitted_values: {},
@@ -123,7 +122,7 @@ function recipeCookApproval(
 }
 
 function makeRecipeCookApproval(
-  schemaVersion: 'recipe_cook_operation.v1' | 'recipe_cook_operation.v2',
+  schemaVersion: 'recipe_cook_operation.v2' | 'unknown',
   draftOverrides: Record<string, unknown> = {},
 ) {
   return recipeCookApproval(draftOverrides, {}, schemaVersion);
@@ -557,20 +556,19 @@ describe('ApprovalPanel', () => {
             { id: 'progress-skill-waiting-part', type: 'run_activity', activity: { id: 'progress-skill-waiting', run_id: 'run-waiting', type: 'skill', internal_code: 'shopping_list.waiting_clarification', user_message: '购物清单等待补充信息', status: 'waiting', created_at: '2026-05-30T00:00:02Z' } },
             { id: 'part-text', type: 'text', text: '购物清单里有 4 条“三文鱼”，请问要删除哪一条？' },
             {
-              id: 'part-card',
-              type: 'result_card',
-              card: {
-                id: 'card-clarification',
-                type: 'clarification_request',
-                title: '需要确认',
-                data: {
-                  question: '购物清单里有 4 条“三文鱼”，请问要删除哪一条？也可以回复“全部删除”。',
-                  questionType: 'entity_disambiguation',
-                  missingFields: ['目标条目'],
-                  candidates: [],
-                  allowFreeText: true,
-                },
-              } as unknown as AiResultCard,
+              id: 'part-human-input',
+              type: 'human_input_request',
+              status: 'pending',
+              request: {
+                id: 'req-salmon',
+                question: '购物清单里有 4 条“三文鱼”，请问要删除哪一条？也可以回复“全部删除”。',
+                inputMode: 'text',
+                options: [],
+                allowMultiple: false,
+                required: true,
+                sourceSkills: ['shopping_list'],
+                resumeHint: {},
+              },
             },
           ],
           run_id: 'run-waiting',
@@ -592,28 +590,6 @@ describe('ApprovalPanel', () => {
     expect(skillRows.some((row) => row.textContent === '正在处理：购物清单')).toBe(true);
     expect(skillRows.some((row) => row.querySelector('.ai-process-step-icon.icon-skill'))).toBe(true);
     expect(skillRows.some((row) => row.className.includes('status-waiting'))).toBe(false);
-    rendered.unmount();
-  });
-
-  it('renders unit conversion clarification cards without a generic error', async () => {
-    const card: AiResultCard = {
-      id: 'card-unit-mismatch',
-      type: 'clarification_request',
-      title: '需要确认单位换算',
-      data: {
-        question: '鸡蛋当前主单位是 个，尚未设置 盒。请确认这次 1 盒等于多少 个；确认后只按本次换算继续入库，不会自动保存为副单位。',
-        questionType: 'unit_conversion',
-        missingFields: ['单位换算'],
-        candidates: [],
-        allowFreeText: true,
-      },
-    } as unknown as AiResultCard;
-    const rendered = await renderWithQuery(<ResultCard card={card} />);
-
-    expect(rendered.container.textContent).toContain('需要确认单位换算');
-    expect(rendered.container.textContent).toContain('鸡蛋当前主单位是 个');
-    expect(rendered.container.textContent).toContain('请确认这次 1 盒等于多少 个');
-    expect(rendered.container.textContent).not.toContain('AI 规划暂时失败');
     rendered.unmount();
   });
 
@@ -1436,9 +1412,9 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
-  it('shows v1 createMealLog as requiring regeneration', async () => {
+  it('shows unversioned recipe cook drafts as requiring regeneration', async () => {
     const rendered = await renderWithQuery(
-      <ApprovalPanel approval={makeRecipeCookApproval('recipe_cook_operation.v1', { createMealLog: true })} onDecision={() => undefined} />,
+      <ApprovalPanel approval={makeRecipeCookApproval('unknown', { createMealLog: true })} onDecision={() => undefined} />,
     );
 
     expect(rendered.container.textContent).toContain('这份做菜建议已过期，请刷新后重新生成');
@@ -1467,8 +1443,8 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
-  it('marks v1 false as requiring regeneration instead of making it editable', async () => {
-    const pending = makeRecipeCookApproval('recipe_cook_operation.v1', { createMealLog: false });
+  it('blocks submission for unknown recipe cook schema versions instead of making it editable', async () => {
+    const pending = makeRecipeCookApproval('unknown', { createMealLog: false });
     const decideSpy = vi.fn().mockResolvedValue(undefined);
     const rendered = await renderWithQuery(<ApprovalPanel approval={pending} onDecision={decideSpy} />);
 

@@ -38,7 +38,6 @@ const authPayload: LoginResponse = {
     food_avoidances: [],
     created_at: '2026-08-24T00:00:00Z',
     updated_at: '2026-08-24T00:00:00Z',
-    ai_recommendations: [],
   },
 };
 

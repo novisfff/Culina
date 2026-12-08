@@ -1,6 +1,5 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { AiReasoningBlock } from '../AiReasoningBlock';
-import { loadAiMarkdown } from '../entries';
 
 export type NormalizedAiMessagePart = {
   type: string;
@@ -10,8 +9,6 @@ export type NormalizedAiMessagePart = {
   duration_ms?: number;
   [key: string]: unknown;
 };
-
-const LazyMarkdownMessage = lazy(loadAiMarkdown);
 
 export function AiMessagePartRenderer(props: {
   part: NormalizedAiMessagePart;
@@ -27,9 +24,6 @@ export function AiMessagePartRenderer(props: {
         durationMs={typeof part.duration_ms === 'number' ? part.duration_ms : undefined}
       />
     );
-  }
-  if (part.type === 'markdown') {
-    return <Suspense fallback={<div className="ai-message-markdown-loading" role="status">正在准备内容…</div>}><LazyMarkdownMessage text={part.text ?? ''} /></Suspense>;
   }
   // Draft data is rendered by ApprovalPanel through its approval_request part.
   // Keep this persistence/streaming part out of the conversational transcript.

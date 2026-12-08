@@ -6,7 +6,6 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.core.enums import (
-    AiMode,
     FoodType,
     IngredientQuantityTrackingMode,
     MembershipStatus,
@@ -39,7 +38,6 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
         conv = AIConversation(
             id=f"conv-pr3-{suffix}",
             family_id=self.family.id,
-            mode=AiMode.FOOD_QA,
             prompt="",
             response="",
             title=f"PR3 {suffix}",

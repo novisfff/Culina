@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.enums import UserRole
 from app.core.security import validate_password_strength
-from app.schemas.ai import AIRecommendationOut
 from app.schemas.media import MediaAssetOut
 
 
@@ -115,4 +114,3 @@ class FamilyDetailOut(FamilyFoodContext):
     image: MediaAssetOut | None = None
     created_at: datetime
     updated_at: datetime
-    ai_recommendations: list[AIRecommendationOut] = Field(default_factory=list)

@@ -17,7 +17,7 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     STREAM_RESUME_CLAIM_TTL,
     current_stream_resume_claim,
 )
-from app.core.enums import AiMode, AIConversationVisibility, MembershipStatus, UserRole
+from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -120,7 +120,6 @@ def resume_context() -> Iterator[_ResumeContext]:
             family_id=family_id,
             owner_user_id=user_id,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="请选择食物",
             response="请选择食物",
             context={"workspace": True, "taskState": {"pendingHumanInput": PENDING_INPUT}},

@@ -58,7 +58,6 @@ class RuntimeFailurePersisterTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="收藏番茄小炒",
                 response="",
                 context={"activeRunId": run_id, "workspace": True},

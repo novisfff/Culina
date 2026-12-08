@@ -1,4 +1,4 @@
-import type { AiApprovalRequest, AiConversation, AiGeneratedRecipeDraft, AiQualityMetrics } from '../../api/types';
+import type { AiApprovalRequest, AiConversation, AiConversationSnapshot, AiGeneratedRecipeDraft, AiMessage, AiQualityMetrics } from '../../api/types';
 
 export function recipeDraft(title = '番茄鸡蛋面'): AiGeneratedRecipeDraft {
   return {
@@ -40,7 +40,6 @@ export function approval(overrides: Partial<AiApprovalRequest> = {}): AiApproval
     decision: null,
     comment: null,
     resolved_at: null,
-    expires_at: null,
     created_at: '2026-05-30T00:00:00Z',
     ...overrides,
   };
@@ -102,7 +101,6 @@ export function conversation(overrides: Partial<AiConversation> = {}): AiConvers
     owner_display_name: '小林',
     visibility: 'private',
     is_owner: true,
-    mode: 'recommendation',
     prompt: '帮我生成菜谱',
     response: '',
     created_at: '2026-05-30T00:00:00Z',
@@ -114,6 +112,23 @@ export function conversation(overrides: Partial<AiConversation> = {}): AiConvers
     last_message_at: '2026-05-30T00:00:00Z',
     last_run_status: 'completed',
     ...overrides,
+  };
+}
+
+export function messagesSnapshot(
+  messages: AiMessage[] = [],
+  conversationId?: string,
+  snapshotSequence?: number,
+): AiConversationSnapshot {
+  const resolvedConversationId = conversationId ?? messages[0]?.conversation_id ?? 'conversation-1';
+  const resolvedSequence = snapshotSequence ?? Math.max(
+    0,
+    ...messages.map((message) => Number(message.snapshot_sequence ?? 0)),
+  );
+  return {
+    conversation_id: resolvedConversationId,
+    snapshot_sequence: resolvedSequence,
+    messages,
   };
 }
 

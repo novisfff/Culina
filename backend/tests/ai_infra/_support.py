@@ -44,7 +44,7 @@ from app.ai.workflows.orchestrator.context_assembler import (
 )
 from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.deps import get_current_auth
-from app.core.enums import AiMode, AIConversationVisibility, Difficulty, FamilyModelConfigRevisionStatus, FamilyModelProviderStatus, FoodType, ImageGenerationMode, IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryStatus, MealType, MediaEntityType, MediaSource, MembershipStatus, ModelUsageCapability, UserRole
+from app.core.enums import AIConversationVisibility, Difficulty, FamilyModelConfigRevisionStatus, FamilyModelProviderStatus, FoodType, ImageGenerationMode, IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryStatus, MealType, MediaEntityType, MediaSource, MembershipStatus, ModelUsageCapability, UserRole
 from app.core.utils import utcnow
 from app.db.session import get_db
 from app.main import app
@@ -1585,7 +1585,6 @@ class AIAgentInfraTestCase(unittest.TestCase):
                 family_id=self.family.id,
                 owner_user_id=owner_user_id,
                 visibility=visibility,
-                mode=AiMode.RECOMMENDATION,
                 prompt=run_id,
                 response="",
                 context={"workspace": True},

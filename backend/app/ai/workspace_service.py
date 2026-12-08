@@ -43,7 +43,7 @@ from app.ai.workflows.run_lifecycle import (
     build_retry_chat_request,
     recover_or_replay_draft_run,
 )
-from app.core.enums import AiMode, ModelUsageAttributionKind, ModelUsageOperationSource
+from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.core.utils import create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -207,7 +207,6 @@ class AIApplicationService:
         context = load_agent_context(
             self.db,
             family_id=family_id,
-            mode=AiMode.RECIPE_DRAFT,
             subject=subject,
             include_inventory=False,
             include_meal_logs=False,

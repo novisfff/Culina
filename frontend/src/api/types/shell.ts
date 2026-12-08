@@ -2,14 +2,6 @@
 import type { MediaAsset } from './media';
 import type { UserRole } from './primitives';
 
-export interface AiRecommendation {
-  id: string;
-  family_id: string;
-  title: string;
-  detail: string;
-  created_at: string;
-}
-
 export interface UserSummary {
   id: string;
   username: string;
@@ -41,7 +33,6 @@ export interface FamilyDetail {
   image?: MediaAsset | null;
   created_at: string;
   updated_at: string;
-  ai_recommendations: AiRecommendation[];
 }
 
 export interface AuthSnapshot {

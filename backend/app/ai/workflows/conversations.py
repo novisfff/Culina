@@ -12,7 +12,7 @@ from app.services.ai_contracts.access import (
     require_ai_run_access,
 )
 from app.services.ai_contracts.run_status import ACTIVE_RUN_STATUSES
-from app.core.enums import AiMode, AIConversationVisibility
+from app.core.enums import AIConversationVisibility
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage, Food, Ingredient, Recipe
 
@@ -141,7 +141,6 @@ def get_or_create_conversation(
         family_id=family_id,
         owner_user_id=user_id,
         visibility=AIConversationVisibility.PRIVATE,
-        mode=AiMode.RECOMMENDATION,
         prompt=prompt,
         response="",
         context={"workspace": True},

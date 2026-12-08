@@ -77,7 +77,6 @@ const refreshedSession: LoginResponse = {
     food_avoidances: [],
     created_at: '2026-08-24T00:00:00Z',
     updated_at: '2026-08-24T00:00:00Z',
-    ai_recommendations: [],
   },
 };
 
@@ -496,7 +495,7 @@ describe('aiApi', () => {
     await invokeAiMethod(method);
 
     expect(lastFetchHeaders(fetchSpy).get(AI_DRAFT_CONTRACTS_HEADER))
-      .toBe('recipe_cook_operation.v1,recipe_cook_operation.v2,changeset_bundle.v1');
+      .toBe('recipe_cook_operation.v2,changeset_bundle.v1');
   });
 
   it.each(STREAM_METHODS)('%s sends capability on every stream connection', async (method) => {
@@ -507,7 +506,7 @@ describe('aiApi', () => {
     await invokeAiStream(method);
 
     expect(lastFetchHeaders(fetchSpy).get(AI_DRAFT_CONTRACTS_HEADER))
-      .toBe('recipe_cook_operation.v1,recipe_cook_operation.v2,changeset_bundle.v1');
+      .toBe('recipe_cook_operation.v2,changeset_bundle.v1');
   });
 
   it('parses streamed events with multi-line data fields', async () => {

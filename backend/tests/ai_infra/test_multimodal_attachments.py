@@ -19,7 +19,7 @@ from app.ai.workflows.runner_support.attachments import (
     validate_current_attachment_ids,
 )
 from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
-from app.core.enums import AIConversationVisibility, AiMode, Difficulty, MealType, MediaSource
+from app.core.enums import AIConversationVisibility, Difficulty, MealType, MediaSource
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft, Food, Ingredient, MealLog, MediaAsset, Recipe, RecipeIngredient, RecipeStep
 from app.services.ai_operations.approval_requests import _initial_draft_payload_hash
 from app.services.ai_operations.registry import draft_operation_registry
@@ -577,7 +577,6 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="查看图片",
                 response="",
                 context={},
@@ -689,7 +688,6 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.INVENTORY_QA,
                 prompt="处理库存图片",
                 response="",
                 context={},

@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.enums import (
-    AiMode,
     IngredientExpiryMode,
     IngredientQuantityTrackingMode,
     MembershipStatus,
@@ -386,7 +385,6 @@ def _seed_ai_route_context(
         id=conv_id,
         family_id=family_id,
         owner_user_id=user_id,
-        mode=AiMode.INVENTORY_QA,
         prompt=prompt,
         response="",
         context={},

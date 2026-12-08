@@ -12,7 +12,6 @@ from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
     ClientContractUpgradeRequired,
     DraftContractCapabilities,
-    RECIPE_COOK_V1,
     RECIPE_COOK_V2,
     accepted_recipe_cook_versions,
     generated_recipe_cook_version,
@@ -72,7 +71,6 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="请生成这份草稿",
                 response="",
                 context={"workspace": True},
@@ -245,10 +243,10 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         capabilities = parse_draft_contract_capabilities(
             " recipe_cook_operation.v2,unknown.v9,recipe_cook_operation.v1 "
         )
-        # Historical v1 token may be present in header values but is not accepted for cook.
+        # Retired v1 token and unknown tokens are ignored; only v2 is recognized.
         self.assertEqual(
             capabilities.values,
-            frozenset({"recipe_cook_operation.v1", "recipe_cook_operation.v2"}),
+            frozenset({"recipe_cook_operation.v2"}),
         )
         self.assertEqual(
             capabilities.recipe_cook_versions,
@@ -261,9 +259,9 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         empty = DraftContractCapabilities(values=frozenset())
         capable = DraftContractCapabilities(values=frozenset({RECIPE_COOK_V2}))
         with self.assertRaises(ClientContractUpgradeRequired):
-            select_recipe_cook_generation_version(empty, generated_version=RECIPE_COOK_V1)
+            select_recipe_cook_generation_version(empty, generated_version="recipe_cook_operation.v1")
         with self.assertRaises(ClientContractUpgradeRequired):
-            select_recipe_cook_generation_version(capable, generated_version=RECIPE_COOK_V1)
+            select_recipe_cook_generation_version(capable, generated_version="recipe_cook_operation.v1")
 
     def test_select_recipe_cook_generation_version_requires_v2_capability(self) -> None:
         empty = DraftContractCapabilities(values=frozenset())
@@ -339,7 +337,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
                 "/api/ai/chat",
                 json={"message": "库存怎么样"},
                 headers={
-                    AI_DRAFT_CONTRACTS_HEADER: "recipe_cook_operation.v1,recipe_cook_operation.v2",
+                    AI_DRAFT_CONTRACTS_HEADER: "recipe_cook_operation.v2",
                 },
             )
         self.assertEqual(response.status_code, 200, response.text)
@@ -350,12 +348,12 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         )
         self.assertTrue(captured)
         self.assertIn(
-            frozenset({"recipe_cook_operation.v1", "recipe_cook_operation.v2"}),
+            frozenset({"recipe_cook_operation.v2"}),
             captured,
         )
 
     def test_generation_entrypoint_service_methods_forward_current_request_capability(self) -> None:
-        contracts = frozenset({"recipe_cook_operation.v1", "recipe_cook_operation.v2"})
+        contracts = frozenset({"recipe_cook_operation.v2"})
         with self.SessionLocal() as db:
             service = AIApplicationService(db, provider=FakeChatProvider())
             with patch(

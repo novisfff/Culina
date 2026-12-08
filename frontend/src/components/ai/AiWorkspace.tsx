@@ -402,7 +402,6 @@ export function AiWorkspace({
         owner_display_name: currentUser?.display_name ?? '我',
         visibility: 'private' as const,
         is_owner: true,
-        mode: 'recommendation' as const,
         prompt: getConversationTitleFromMessages(messages),
         response: 'AI 正在回复',
         created_at: messages[0]?.created_at ?? new Date().toISOString(),
@@ -610,17 +609,12 @@ export function AiWorkspace({
     refetchInterval: useLiveTailFallbackPolling ? 5000 : false,
     refetchIntervalInBackground: false,
   });
-  const remoteSnapshotMessages = useMemo<AiMessage[]>(() => {
-    const data = messagesQuery.data;
-    return Array.isArray(data) ? data : data?.messages ?? [];
-  }, [messagesQuery.data]);
-  const remoteSnapshotSequence = useMemo(() => {
-    const data = messagesQuery.data;
-    if (!data || Array.isArray(data)) {
-      return Math.max(0, ...remoteSnapshotMessages.map((message) => Number(message.snapshot_sequence ?? 0)));
-    }
-    return Number(data.snapshot_sequence || 0);
-  }, [messagesQuery.data, remoteSnapshotMessages]);
+  const remoteSnapshotMessages = useMemo<AiMessage[]>(() => (
+    messagesQuery.data?.messages ?? []
+  ), [messagesQuery.data]);
+  const remoteSnapshotSequence = useMemo(() => (
+    Number(messagesQuery.data?.snapshot_sequence || 0)
+  ), [messagesQuery.data]);
   useEffect(() => {
     if (!activeConversationId || messagesQuery.isError || !messagesQuery.data) return;
     const mergedIncoming = hydrateTimelineSnapshot(
@@ -653,11 +647,10 @@ export function AiWorkspace({
     enabled: isQualityModalOpen,
     staleTime: 60_000,
   });
-  const canQueryAutoExecutionPreference = typeof api.getAiAutoExecutionPreference === 'function';
   const autoExecutionPreferenceQuery = useQuery({
     queryKey: queryKeys.aiAutoExecutionPreference(resolvedFamilyId),
     queryFn: ({ signal }) => api.getAiAutoExecutionPreference(signal ? { signal } : undefined),
-    enabled: isQualityModalOpen && Boolean(resolvedFamilyId) && canQueryAutoExecutionPreference,
+    enabled: isQualityModalOpen && Boolean(resolvedFamilyId),
     staleTime: 60_000,
   });
   const [autoExecutionPrefError, setAutoExecutionPrefError] = useState('');
@@ -673,11 +666,10 @@ export function AiWorkspace({
       setAutoExecutionPrefError(error instanceof Error ? error.message : '保存设置失败，请稍后重试');
     },
   });
-  const canQueryRevertibleOps = typeof api.getAiConversationRevertibleOperations === 'function';
   const recentRevertibleQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiConversationRevertibleOperations(activeConversationId)),
     queryFn: ({ signal }) => api.getAiConversationRevertibleOperations(activeConversationId as string, signal ? { signal } : undefined),
-    enabled: Boolean(activeConversationId) && canQueryRevertibleOps,
+    enabled: Boolean(activeConversationId),
     staleTime: 15_000,
   });
   const activeConversationRecordForRunning = activeConversationId
@@ -1015,7 +1007,6 @@ export function AiWorkspace({
       .findAll({ queryKey: queryKeys.aiMessagesRoot })
       .flatMap((query) => {
         const data = query.state.data;
-        if (Array.isArray(data)) return data as AiMessage[];
         if (data && typeof data === 'object' && 'messages' in data && Array.isArray((data as AiConversationSnapshot).messages)) {
           return (data as AiConversationSnapshot).messages;
         }
@@ -2403,7 +2394,7 @@ export function AiWorkspace({
           autoExecutionLoadError={autoExecutionPreferenceQuery.error instanceof Error ? autoExecutionPreferenceQuery.error.message : ''}
           autoExecutionUpdating={autoExecutionPreferenceMutation.isPending}
           autoExecutionError={autoExecutionPrefError}
-          onToggleAutoExecution={canQueryAutoExecutionPreference && Boolean(resolvedFamilyId) ? (nextEnabled) => {
+          onToggleAutoExecution={Boolean(resolvedFamilyId) ? (nextEnabled) => {
             autoExecutionPreferenceMutation.mutate(nextEnabled);
           } : undefined}
           onRetryAutoExecution={() => void autoExecutionPreferenceQuery.refetch()}

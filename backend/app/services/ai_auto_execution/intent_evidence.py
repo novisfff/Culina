@@ -2756,10 +2756,8 @@ def _collect_tool_item_facts(
         version = item.get("rowVersion")
     elif "row_version" in item:
         version = item.get("row_version")
-    elif "updatedAt" in item:
-        version = item.get("updatedAt")
     else:
-        version = item.get("updated_at")
+        version = None
     if entity_id:
         versions[entity_id] = version
         values[entity_id] = (

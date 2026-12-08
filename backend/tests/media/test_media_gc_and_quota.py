@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.ai.workflows.runner_support.attachments import build_user_message_parts
-from app.core.enums import AiMode, MediaSource
+from app.core.enums import MediaSource
 from app.core.utils import utcnow
 from app.models.domain import (
     AIConversation,
@@ -444,7 +444,6 @@ def test_media_gc_preserves_chat_message_attachments_detached_from_entity_and_ad
             id="conv-chat-1",
             family_id="fam-a",
             owner_user_id="user-a",
-            mode=AiMode.FOOD_QA,
             prompt="帮我记一下这个食物",
             response="",
             title="聊天附件",
@@ -566,7 +565,6 @@ def test_media_gc_heals_1000_detached_chat_attachments_without_starving_other_fa
             id="conv-bulk-chat",
             family_id="fam-a",
             owner_user_id="user-a",
-            mode=AiMode.FOOD_QA,
             prompt="批量图片",
             response="",
             title="批量聊天附件",

@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.enums import AiMode, FoodType, InventoryTargetType
+from app.core.enums import FoodType, InventoryTargetType
 from app.models.domain import Family, Food, Ingredient, IngredientInventoryState, InventoryItem, MealLog, MealLogFood, Recipe
 from app.services.food_inventory import is_food_stock_managed
 from app.services.inventory_usage import tracks_quantity
@@ -46,10 +46,10 @@ def load_agent_context(
     db: Session,
     *,
     family_id: str,
-    mode: AiMode | None,
     subject: dict[str, Any],
     include_inventory: bool = True,
     include_meal_logs: bool = True,
+    include_recommendation_foods: bool = False,
 ) -> AgentContext:
     food_id = _subject_value(subject, "foodId", "food_id")
     ingredient_ids = list(_subject_value(subject, "ingredientIds", "ingredient_ids", []) or [])
@@ -145,7 +145,7 @@ def load_agent_context(
                 .options(selectinload(Food.recipe).selectinload(Recipe.ingredient_items))
             )
         )
-        if mode == AiMode.RECOMMENDATION
+        if include_recommendation_foods
         else []
     )
 

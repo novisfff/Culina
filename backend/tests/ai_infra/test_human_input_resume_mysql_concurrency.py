@@ -15,7 +15,7 @@ from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workflows.runner_support.approval_resume_preparer import ApprovalResumePreparer
 from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
 from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer
-from app.core.enums import AiMode, AIConversationVisibility, MembershipStatus, UserRole
+from app.core.enums import AIConversationVisibility, MembershipStatus, UserRole
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
@@ -125,7 +125,6 @@ def mysql_resume_context() -> Iterator[_MysqlResumeContext]:
             family_id=FAMILY_ID,
             owner_user_id=USER_ID,
             visibility=AIConversationVisibility.PRIVATE,
-            mode=AiMode.RECOMMENDATION,
             prompt="请选择食物",
             response="请选择食物",
             context={"workspace": True, "taskState": {"pendingHumanInput": PENDING_INPUT}},

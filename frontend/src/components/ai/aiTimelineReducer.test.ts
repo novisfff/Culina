@@ -143,7 +143,7 @@ describe('aiTimelineReducer', () => {
   });
 
   it('initializes an empty live conversation with the transport conversation id', () => {
-    const state = createAiTimelineState([], 'conversation-1');
+    const state = createAiTimelineState(snapshot([]), 'conversation-1');
     const result = applyAiTimelineEvent(
       state,
       event(1, 'message.created', { message: message('user-1', 'user', 1) }, {

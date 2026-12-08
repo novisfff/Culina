@@ -29,7 +29,7 @@ from app.ai.runtime.single_turn import (
 )
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.registry import build_workspace_tool_registry
-from app.core.enums import AIConversationVisibility, AiMode
+from app.core.enums import AIConversationVisibility
 from app.db.base import Base
 from app.models.domain import (
     AIAgentRun,
@@ -82,7 +82,6 @@ def _seed_run(session_factory) -> tuple[str, str, str, Any]:
             id="conv-eng",
             family_id=family.id,
             owner_user_id=user.id,
-            mode=AiMode.RECOMMENDATION,
             prompt="今晚吃什么",
             response="",
             title="引擎测试会话",

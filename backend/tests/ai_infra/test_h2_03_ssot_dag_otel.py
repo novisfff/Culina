@@ -47,7 +47,6 @@ from app.ai.tools.catalog.kitchen import kitchen_read_planning_snapshot
 from app.ai.tools.registry import build_workspace_tool_registry
 from app.core.enums import (
     AIConversationVisibility,
-    AiMode,
     FoodType,
     IngredientQuantityTrackingMode,
     InventoryStatus,
@@ -418,7 +417,6 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
                     family_id=self.family.id,
                     owner_user_id=self.user.id,
                     visibility=AIConversationVisibility.FAMILY,
-                    mode=AiMode.RECOMMENDATION,
                     prompt="DAG Test",
                     response="",
                     context={"workspace": True},

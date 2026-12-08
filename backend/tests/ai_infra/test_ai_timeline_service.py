@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from datetime import timedelta
 
-from app.core.enums import AiMode
 from app.core.utils import utcnow
 from app.services.ai_contracts.timeline import TimelineIntegrityError
 from app.ai.workflows.timeline import build_orchestrator_conversation
@@ -28,7 +27,6 @@ def make_db() -> Session:
     conversation = AIConversation(
         id="conversation-service",
         family_id=family.id,
-        mode=AiMode.RECOMMENDATION,
         prompt="",
         response="",
         context={},

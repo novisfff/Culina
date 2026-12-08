@@ -30,7 +30,6 @@ from app.ai.runtime.single_turn import (
 )
 from app.ai.workspace_service import AIApplicationService
 from app.core.enums import (
-    AiMode,
     AIConversationVisibility,
     IngredientExpiryMode,
     IngredientQuantityTrackingMode,
@@ -627,7 +626,6 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
                 family_id=self.family.id,
                 owner_user_id=self.user.id,
                 visibility=AIConversationVisibility.PRIVATE,
-                mode=AiMode.RECOMMENDATION,
                 prompt="merge test",
                 response="",
                 created_by=self.user.id,

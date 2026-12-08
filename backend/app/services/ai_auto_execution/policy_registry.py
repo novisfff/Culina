@@ -109,12 +109,8 @@ class AutoExecutionPolicyRegistry:
             reason_codes.append("action_not_allowed")
         if policy.revert_adapter_key not in context.registered_revert_adapters:
             reason_codes.append("revert_adapter_missing")
-        if context.has_external_side_effect:
-            reason_codes.append("domain_constraint_failed")
         if context.has_continuation:
             reason_codes.append("continuation_not_allowed")
-        if context.is_composite:
-            reason_codes.append("composite_not_allowed")
         if context.auto_execution_attempted:
             reason_codes.append("auto_execution_already_attempted")
         reason_codes.extend(action_evaluation.reason_codes)
@@ -220,8 +216,6 @@ class AutoExecutionPolicyRegistry:
         authorization: EffectiveAuthorization,
         auto_execution_attempted: bool,
         has_continuation: bool,
-        is_composite: bool,
-        has_external_side_effect: bool,
         registered_revert_adapters: frozenset[str],
     ) -> tuple[IntentEvidenceValidation, AutoExecutionDecision]:
         """Resolve server policy metadata before validating its evidence requirements."""
@@ -268,8 +262,6 @@ class AutoExecutionPolicyRegistry:
             authorization=authorization,
             auto_execution_attempted=auto_execution_attempted,
             has_continuation=has_continuation,
-            is_composite=is_composite,
-            has_external_side_effect=has_external_side_effect,
             registered_revert_adapters=registered_revert_adapters,
             preloaded_targets=preloaded_targets,
         )

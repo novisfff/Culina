@@ -111,7 +111,6 @@ export function buildAppHomeViewModel(args: UseAppHomeViewModelArgs) {
 
   const currentUser = args.user;
   const isOwner = args.membershipRole === 'Owner';
-  const aiRecommendationCount = (args.family?.ai_recommendations ?? []).length;
   const recentMeals = args.mealLogs.slice(0, 6);
   const editingMember = args.members.find((member) => member.id === args.memberEditMemberId);
   const homeHighlightsViewModel = buildHomeHighlightsViewModel(args.activityHighlights);
@@ -179,7 +178,6 @@ export function buildAppHomeViewModel(args: UseAppHomeViewModelArgs) {
       inventoryActionGroups: EMPTY_GROUPS,
       inventoryAlerts: EMPTY_ALERTS,
       businessDateKey: businessDate,
-      aiRecommendationCount,
       recentMeals,
       editingMember,
       headerName,
@@ -274,7 +272,6 @@ export function buildAppHomeViewModel(args: UseAppHomeViewModelArgs) {
     inventoryActionGroups,
     inventoryAlerts,
     businessDateKey: businessDate,
-    aiRecommendationCount,
     recentMeals,
     editingMember,
     headerName,

@@ -122,13 +122,6 @@ class IngredientQuantityTrackingMode(str, Enum):
     NOT_TRACK_QUANTITY = "not_track_quantity"
 
 
-class AiMode(str, Enum):
-    FOOD_QA = "foodQa"
-    INVENTORY_QA = "inventoryQa"
-    RECOMMENDATION = "recommendation"
-    RECIPE_DRAFT = "recipeDraft"
-
-
 class AIConversationVisibility(str, Enum):
     PRIVATE = "private"
     FAMILY = "family"

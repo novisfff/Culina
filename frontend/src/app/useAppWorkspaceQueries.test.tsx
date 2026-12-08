@@ -117,7 +117,6 @@ function stubHomeBootQueries() {
     food_avoidances: [],
     created_at: '2026-07-01T00:00:00.000Z',
     updated_at: '2026-07-01T00:00:00.000Z',
-    ai_recommendations: [],
   });
   vi.spyOn(api, 'getMembers').mockResolvedValue([]);
   vi.spyOn(api, 'getIngredients').mockResolvedValue([]);

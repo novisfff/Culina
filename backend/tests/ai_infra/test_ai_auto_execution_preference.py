@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from app.core.enums import AiMode, MembershipStatus, UserRole
+from app.core.enums import MembershipStatus, UserRole
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -103,7 +103,6 @@ class AIAutoExecutionPreferenceTestCase(AIAgentInfraTestCase):
             conv = AIConversation(
                 id="conv-pref-toggle",
                 family_id=self.family.id,
-                mode=AiMode.FOOD_QA,
                 prompt="",
                 response="",
                 title="开关测试",
@@ -220,7 +219,6 @@ class AIAutoExecutionPreferenceTestCase(AIAgentInfraTestCase):
             conv = AIConversation(
                 id="conv-pref-retry",
                 family_id=self.family.id,
-                mode=AiMode.FOOD_QA,
                 prompt="",
                 response="",
                 title="重试开关测试",

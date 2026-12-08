@@ -800,7 +800,6 @@ def test_recommendations_search_signals_deletion_guards_and_ai_tools_for_food_ba
             agent_ctx = load_agent_context(
                 db,
                 family_id=ids["family_id"],
-                mode=None,
                 subject={},
                 include_inventory=True,
                 include_meal_logs=False,
