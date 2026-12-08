@@ -19,7 +19,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.services.ai_contracts.errors import ApprovalRequired
 from app.ai.runtime.tool_loop import _IMAGE_PRESERVING_PREREAD_TOOLS
@@ -780,10 +780,9 @@ class ToolSchemaQualityGatesTestCase(AIAgentInfraTestCase):
         all_handoffs: list[tuple[str, str, Any]] = []
         for skill in skills:
             manifest = skill.manifest
-            self.assertEqual(
-                tuple(manifest.script_files or ()),
-                (),
-                f"Skill {manifest.key!r} must have 0 built-in script_files after PR 2.",
+            self.assertFalse(
+                hasattr(manifest, "script_files"),
+                f"Skill {manifest.key!r} must not expose retired script_files after sandbox removal.",
             )
             for tool_name in manifest.tools:
                 self.assertIn(

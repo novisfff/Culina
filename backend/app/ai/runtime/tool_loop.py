@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any
 
-from app.ai.errors import (
+from app.services.ai_contracts.errors import (
     AIExecutionCancelled,
     ApprovalRequired,
     AutoExecutionBlockRequired,
@@ -62,17 +62,9 @@ _IMAGE_PRESERVING_PREREAD_TOOLS = frozenset(
         "kitchen.read_planning_snapshot",
         "family.read_context",
         "shopping.read",
-        "shopping.read_pending",
-        "shopping.read_by_id",
         "inventory.read",
-        "inventory.read_summary",
-        "inventory.read_available_items",
-        "inventory.read_expiring_items",
-        "inventory.read_low_stock_items",
         "meal_plan.read_existing",
-        "meal_plan.read_by_id",
         "meal_log.read_recent",
-        "meal_log.read_by_id",
         "recipe.read_by_id",
         "recipe.search",
         "recipe.preview_cook",

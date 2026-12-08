@@ -186,13 +186,14 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
             self.assertIn("未来安排交给 `meal_plan`", meal_record)
 
             registry = build_workspace_skill_registry()
-            food_profile_record = registry.get("food_profile").manifest.to_execution_record()
-            meal_plan_record = registry.get("meal_plan").manifest.to_execution_record()
+            food_profile_record = registry.get("food_profile").manifest.to_routing_record()
+            meal_plan_record = registry.get("meal_plan").manifest.to_routing_record()
             self.assertNotIn("安排外卖晚餐", food_profile_record["routeHints"])
             self.assertNotIn("外卖安排", food_profile_record["routeHints"])
-            self.assertNotIn("把棒约翰意面安排为今天晚餐", food_profile_record["examples"])
-            self.assertIn("把棒约翰意面安排为今天晚餐", meal_plan_record["examples"])
-            self.assertIn("把这个外卖安排为今天晚餐并记录已吃", meal_plan_record["examples"])
+            self.assertNotIn("examples", food_profile_record)
+            self.assertNotIn("把棒约翰意面安排为今天晚餐", food_profile_record["routing"]["includeExamples"])
+            self.assertIn("把棒约翰意面安排为今天晚餐", meal_plan_record["routing"]["includeExamples"])
+            self.assertIn("把这个外卖安排为今天晚餐并记录已吃", meal_plan_record["routing"]["includeExamples"])
 
         def test_skill_loader_rejects_skill_without_runtime_contract(self) -> None:
             with tempfile.TemporaryDirectory() as tmp_dir:
@@ -313,7 +314,8 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                 )
                 self.assertTrue(skills[0].manifest.completion_policy.requires_terminal_output)
                 self.assertFalse(skills[0].manifest.completion_policy.terminal_text_allowed)
-                self.assertEqual(skills[0].manifest.to_execution_record()["routeHints"], ["simple_quick_task"])
+                self.assertEqual(skills[0].manifest.to_routing_record()["routeHints"], ["simple_quick_task"])
+                self.assertNotIn("routeHints", skills[0].manifest.to_execution_record())
                 self.assertEqual(
                     skills[0].manifest.to_execution_record()["toolBudget"],
                     {"max_tool_calls": 5, "max_same_read_calls": 1},
@@ -913,7 +915,7 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
 
                 with self.assertRaisesRegex(
                     ValueError,
-                    "completion_policy must cover non-draft tools: script.preview",
+                    "must not declare retired field: script_files",
                 ):
                     SkillDirectoryLoader(catalog_dir, tool_registry=build_workspace_tool_registry()).load()
 
@@ -1082,231 +1084,6 @@ class AISkillLoaderTestCase(AIAgentInfraTestCase):
                         continue
                     with self.subTest(skill=manifest.key, tool=tool_name):
                         self.assertIn(tool_name, declared_tools)
-                script_catalog = getattr(skill, "script_catalog", None)
-                if script_catalog is None:
-                    continue
-                for function in script_catalog.functions():
-                    with self.subTest(skill=manifest.key, tool=function.tool_name):
-                        self.assertIn(function.tool_name, declared_tools)
-
-        def test_skill_loader_exposes_declared_scripts_as_model_tools(self) -> None:
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                catalog_dir = Path(tmp_dir)
-                skill_dir = catalog_dir / "fixture-script-skill"
-                scripts_dir = skill_dir / "scripts"
-                scripts_dir.mkdir(parents=True)
-                (skill_dir / "SKILL.md").write_text(
-                    "---\n"
-                    "name: fixture-script-skill\n"
-                    "description: Fixture skill for script sandbox verification.\n"
-                    "---\n",
-                    encoding="utf-8",
-                )
-                (skill_dir / "skill.yaml").write_text(
-                    "version: 3\n"
-                    "routing:\n"
-                    "  modes: [query]\n"
-                    "  include_examples: []\n"
-                    "  exclude_examples: []\n"
-                    "attachment_policy:\n"
-                    "  accepted_kinds: []\n"
-                    "  usages: []\n"
-                    "  bindable_fields: []\n"
-                    "key: fixture_script_skill\n"
-                    "display_name: 脚本沙箱夹具\n"
-                    "approval_policy: none\n"
-                    "allowed_tools: []\n"
-                    "draft_types: []\n"
-                    "script_files:\n"
-                    "  - scripts/fixture_helpers.py\n"
-                    "completion_policy:\n"
-                    "  followup_required_tools:\n"
-                    "    script.expand_slots: 展开后继续说明结果。\n"
-                    "    script.render_preview: 预览后继续说明结果。\n",
-                    encoding="utf-8",
-                )
-                (scripts_dir / "fixture_helpers.py").write_text(
-                    "def expand_slots(start_date: str, days: int) -> dict:\n"
-                    "    return {'start_date': start_date, 'days': days}\n\n"
-                    "def render_preview(title: str) -> str:\n"
-                    "    return f'preview:{title}'\n",
-                    encoding="utf-8",
-                )
-                loaded = SkillDirectoryLoader(catalog_dir, tool_registry=build_workspace_tool_registry()).load()
-                skill = loaded[0]
-                definitions = {
-                    definition.name: definition
-                    for definition in SkillScriptExecutor(
-                        skill.script_catalog,
-                        SkillContext(
-                            db=MagicMock(),
-                            family_id="family-test",
-                            user_id="user-test",
-                            conversation_id="conversation-test",
-                            run_id="run-test",
-                            conversation=[],
-                            current_message="",
-                            tool_executor=MagicMock(),
-                        ),
-                    ).tool_definitions()
-                }
-
-                self.assertEqual(set(definitions), {"script.expand_slots", "script.render_preview"})
-                self.assertEqual(definitions["script.expand_slots"].input_schema["required"], ["start_date", "days"])
-                self.assertEqual(definitions["script.render_preview"].output_schema["properties"]["result"]["type"], "string")
-                self.assertEqual(definitions["script.expand_slots"].permission, "skill:script")
-
-        def test_skill_script_helpers_expand_slots_and_lint_recipe_draft(self) -> None:
-            context = SkillContext(
-                db=MagicMock(),
-                family_id="family-test",
-                user_id="user-test",
-                conversation_id="conversation-test",
-                run_id="run-test",
-                conversation=[],
-                current_message="",
-                tool_executor=MagicMock(),
-            )
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                skill_dir = Path(tmp_dir)
-                scripts_dir = skill_dir / "scripts"
-                scripts_dir.mkdir(parents=True)
-                (scripts_dir / "helpers.py").write_text(
-                    "def expand_slots(days: int, meal_types: list[str]) -> dict:\n"
-                    "    return {'valid': days > 0, 'count': days * len(meal_types)}\n\n"
-                    "def check_draft(draft: dict) -> dict:\n"
-                    "    ok = bool(draft.get('title'))\n"
-                    "    return {'valid': ok, 'errors': [] if ok else ['missing title']}\n",
-                    encoding="utf-8",
-                )
-                catalog = SkillScriptCatalog(skill_dir, ["scripts/helpers.py"])
-                executor = SkillScriptExecutor(catalog, context)
-                expanded = executor.call(
-                    "script.expand_slots",
-                    {"days": 2, "meal_types": ["dinner", "lunch"]},
-                )["result"]
-                self.assertTrue(expanded["valid"])
-                self.assertEqual(expanded["count"], 4)
-                checked = executor.call(
-                    "script.check_draft",
-                    {"draft": {"title": "番茄鸡蛋面"}},
-                )["result"]
-                self.assertTrue(checked["valid"])
-                self.assertEqual(checked["errors"], [])
-
-        def test_skill_loader_rejects_unsafe_script_imports(self) -> None:
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                catalog_dir = Path(tmp_dir)
-                skill_dir = catalog_dir / "unsafe-skill"
-                scripts_dir = skill_dir / "scripts"
-                scripts_dir.mkdir(parents=True)
-                (skill_dir / "SKILL.md").write_text(
-                    "---\n"
-                    "name: unsafe-skill\n"
-                    "description: Unsafe script.\n"
-                    "---\n",
-                    encoding="utf-8",
-                )
-                (skill_dir / "skill.yaml").write_text(
-                    "version: 3\n"
-                    "routing:\n"
-                    "  modes: [query]\n"
-                    "  include_examples: []\n"
-                    "  exclude_examples: []\n"
-                    "attachment_policy:\n"
-                    "  accepted_kinds: []\n"
-                    "  usages: []\n"
-                    "  bindable_fields: []\n"
-                    "key: unsafe_skill\n"
-                    "display_name: Unsafe Skill\n"
-                    "approval_policy: none\n"
-                    "allowed_tools: []\n"
-                    "draft_types: []\n"
-                    "script_files: [scripts/unsafe.py]\n",
-                    encoding="utf-8",
-                )
-                (scripts_dir / "unsafe.py").write_text(
-                    "import os\n\n"
-                    "def inspect_environment() -> dict:\n"
-                    "    return dict(os.environ)\n",
-                    encoding="utf-8",
-                )
-
-                with self.assertRaisesRegex(ValueError, "unsupported import"):
-                    SkillDirectoryLoader(catalog_dir).load()
-
-        def test_skill_loader_rejects_script_reflection_escape(self) -> None:
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                catalog_dir = Path(tmp_dir)
-                skill_dir = catalog_dir / "unsafe-skill"
-                scripts_dir = skill_dir / "scripts"
-                scripts_dir.mkdir(parents=True)
-                (skill_dir / "SKILL.md").write_text(
-                    "---\n"
-                    "name: unsafe-skill\n"
-                    "description: Unsafe script.\n"
-                    "---\n",
-                    encoding="utf-8",
-                )
-                (skill_dir / "skill.yaml").write_text(
-                    "version: 3\n"
-                    "routing:\n"
-                    "  modes: [query]\n"
-                    "  include_examples: []\n"
-                    "  exclude_examples: []\n"
-                    "attachment_policy:\n"
-                    "  accepted_kinds: []\n"
-                    "  usages: []\n"
-                    "  bindable_fields: []\n"
-                    "key: unsafe_skill\n"
-                    "display_name: Unsafe Skill\n"
-                    "approval_policy: none\n"
-                    "allowed_tools: []\n"
-                    "draft_types: []\n"
-                    "script_files: [scripts/unsafe.py]\n",
-                    encoding="utf-8",
-                )
-                (scripts_dir / "unsafe.py").write_text(
-                    "def inspect_environment() -> dict:\n"
-                    "    importer = getattr(__builtins__, '__import__')\n"
-                    "    return {'os': str(importer('os'))}\n",
-                    encoding="utf-8",
-                )
-
-                with self.assertRaisesRegex(ValueError, "forbidden call"):
-                    SkillDirectoryLoader(catalog_dir).load()
-
-        def test_skill_script_executor_times_out_and_records_failure(self) -> None:
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                skill_dir = Path(tmp_dir) / "slow-skill"
-                scripts_dir = skill_dir / "scripts"
-                scripts_dir.mkdir(parents=True)
-                (scripts_dir / "slow.py").write_text(
-                    "def wait_forever() -> dict:\n"
-                    "    while True:\n"
-                    "        pass\n",
-                    encoding="utf-8",
-                )
-                catalog = SkillScriptCatalog(skill_dir, ["scripts/slow.py"])
-                executor = SkillScriptExecutor(
-                    catalog,
-                    SkillContext(
-                        db=MagicMock(),
-                        family_id="family-test",
-                        user_id="user-test",
-                        conversation_id="conversation-test",
-                        run_id="run-test",
-                        conversation=[],
-                        current_message="",
-                        tool_executor=MagicMock(),
-                    ),
-                    timeout_seconds=0.05,
-                )
-
-                with self.assertRaisesRegex(RuntimeError, "timed out"):
-                    executor.call("script.wait_forever", {})
-
-                self.assertEqual(executor.records()[0]["status"], "failed")
 
         def test_skill_loader_rejects_unknown_allowed_tool_when_registry_is_available(self) -> None:
             with tempfile.TemporaryDirectory() as tmp_dir:

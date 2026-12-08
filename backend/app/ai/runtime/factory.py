@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -302,14 +301,3 @@ class FamilyChatProviderFactory:
             resolve_dispatch_credential=resolve_dispatch_credential,
             usage_session_factory=self.session_factory,
         )
-
-
-def build_chat_provider(*args: Any, **kwargs: Any) -> BaseChatProvider:
-    """Removed global-provider entry point.
-
-    Keeping a hard failure instead of a silent environment fallback makes stale
-    callers visible during the staged cutover.
-    """
-
-    del args, kwargs
-    raise RuntimeError("family_chat_provider_factory_required")

@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ai.tools.draft_validation import (
+from app.services.ai_contracts.draft_validation import (
     normalize_food_profile_draft_for_tools,
     normalize_meal_log_draft,
     normalize_meal_plan_draft,

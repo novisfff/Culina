@@ -46,9 +46,10 @@ from app.services.ai_auto_execution.policy_types import (
 from app.services.ai_auto_execution.settings import resolve_effective_authorization
 from app.services.ai_operations.artifacts import (
     approval_decision_artifacts,
-    build_approval_result_card,
+    approval_result_title,
+    build_operation_result_entities,
 )
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     extract_supplied_row_version,
     is_database_lock_conflict,
 )
@@ -66,7 +67,7 @@ from app.services.ai_operations.result_projection import (
 )
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.registry_types import DraftPostExecuteContext
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_EXECUTION_FAILED,
     DRAFT_EXECUTED,
     DRAFT_PENDING_RETRY,
@@ -1544,28 +1545,29 @@ class DraftCommitCoordinator:
                 business_entity=receipt.business_entity or None,
             )
         )
-        legacy_card = build_approval_result_card(
-            approval=approval_record,
-            draft=draft_record,
-            operation=operation_record,
-            draft_config=draft_operation_registry.approval_config_for_payload(
-                draft.draft_type,
-                draft.payload,
-            ),
-            business_artifacts=[
-                artifact
-                for artifact in internal_artifacts
-                if artifact.get("kind") == "business_entity"
-            ],
+        draft_config = draft_operation_registry.approval_config_for_payload(
+            draft.draft_type,
+            draft.payload,
         )
-        entities = tuple(
-            dict(entity)
-            for entity in (
-                legacy_card.get("data", {}).get("entities", [])
-                if isinstance(legacy_card, dict)
-                else []
+        is_completed_result = (
+            approval_record.get("status") == "approved"
+            and is_operation_completed(operation_record.get("status"))
+        )
+        entities = (
+            tuple(
+                build_operation_result_entities(
+                    draft_type=draft.draft_type,
+                    approval_type=str(approval_record.get("approval_type") or ""),
+                    draft_payload=draft.payload if isinstance(draft.payload, dict) else {},
+                    business_artifacts=[
+                        artifact
+                        for artifact in internal_artifacts
+                        if artifact.get("kind") == "business_entity"
+                    ],
+                )
             )
-            if isinstance(entity, dict)
+            if is_completed_result
+            else ()
         )
         projection = project_ai_operation_result(
             operation=operation,
@@ -1594,8 +1596,8 @@ class DraftCommitCoordinator:
         card = build_operation_result_card(
             projection,
             title=(
-                str(legacy_card.get("title") or "")
-                if isinstance(legacy_card, dict)
+                approval_result_title(draft_config.get("title"), fallback=draft.draft_type)
+                if is_completed_result
                 else "自动执行未完成"
             ),
             workspace_label=workspace_label,

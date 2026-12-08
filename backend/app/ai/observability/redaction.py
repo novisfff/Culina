@@ -65,16 +65,6 @@ def redact_for_trace(
     return _truncate_to_bytes(encoded, max_bytes=max_bytes)
 
 
-def summarize_keys(value: Any) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return {"keys": sorted(str(key) for key in value.keys())}
-    if isinstance(value, list):
-        return {"count": len(value)}
-    if isinstance(value, str):
-        return {"length": len(value)}
-    return {"type": type(value).__name__}
-
-
 def _safe_jsonable(value: Any) -> Any:
     try:
         return jsonable_encoder(value)

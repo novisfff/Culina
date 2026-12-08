@@ -23,9 +23,8 @@ def preview_tool_call_progress(
         else state.preview_event_ids_by_key.get(preview_key) or create_id("ai_run_event")
     )
     state.preview_event_ids_by_key[preview_key] = event_id
-    event_type = "script" if tool_name in state.current_script_executors else "tool"
     visible_status, user_message = tool_progress_message(state, tool_name, status)
-    context.emit_progress(event_type, tool_name, user_message, status=visible_status, event_id=event_id)
+    context.emit_progress("tool", tool_name, user_message, status=visible_status, event_id=event_id)
     return event_id
 
 

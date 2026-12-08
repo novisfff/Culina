@@ -7,8 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.ai.errors import AIConflictError
-from app.ai.tools.draft_validation import normalize_meal_plan_draft
+from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_contracts.draft_validation import normalize_meal_plan_draft
 from app.core.enums import ActivityHighlightKind, MealType
 from app.models.domain import ActivityLog, Food, FoodPlanItem, MealLog, SearchDocument, SearchIndexJob
 from app.services import food_plan_writes, food_writes

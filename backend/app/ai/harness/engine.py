@@ -25,7 +25,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.ai.errors import (
+from app.services.ai_contracts.errors import (
     AIExecutionCancelled,
     ApprovalRequired,
     AutoExecutionBlockRequired,

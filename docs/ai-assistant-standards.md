@@ -1,20 +1,19 @@
 # AI 助手规范
 
-更新时间：2026-08-26
+更新时间：2026-12-08
 
 本文档定义 Culina AI 助手、Skill 机制、Tool 权限、草稿审批和前后端稳定协议。AI 助手是家庭饮食管理的受控辅助能力，不是拥有直接写权限的自由代理。
 
 ## 1. 文档定位
 
-Culina AI 工作台由 LangGraph Orchestrator、Skill Runtime、Tool、Skill Script 和业务 Service 组成：
+Culina AI 工作台由原生 Harness（`WorkspaceHarnessRunner`、`AgentLoopEngine`、`ai_run_tape_entries` 执行 Tape）、Orchestrator、Skill Runtime、Tool 和业务 Service 组成：
 
 - `WorkspaceOrchestratorAgent` 是默认主路径，负责直接回复、按需注入一个或多个 Skill，并在同一个模型工具循环中调度工具。
 - Skill 是能力包和上下文注入单元，不是独立子 agent；注入后本 run 内持续可见，状态使用 `injected_skill_keys` 和注入历史，不使用单选 `activeSkill`。
-- `CatalogSkill` 是 Skill catalog 包的运行时表示，承载 manifest、instructions 和 scripts；AI workspace 不再保留 Planner、`ToolCallingSkill` 或单 Skill runtime 路径。
-- Tool 提供家庭范围内的业务读取和草稿校验能力。
-- Skill Script 提供不访问业务状态的确定性计算能力，并以 `script.*` 工具暴露给模型。
-- LangGraph 负责 orchestrator 节点循环、approval interrupt、human input interrupt 和恢复。
-- `AIApplicationService` 是应用门面，负责连接 API、会话、运行生命周期和 `WorkspaceGraphRunner`。
+- `CatalogSkill` 是 Skill catalog 包的运行时表示，承载 manifest 和 instructions；AI workspace 不再保留 Planner、`ToolCallingSkill`、Skill Script Sandbox 或单 Skill runtime 路径。
+- Tool 提供家庭范围内的业务读取、控制和草稿校验能力（当前注册 37 个工具）。
+- 原生 Harness（`WorkspaceHarnessRunner` + `AgentLoopEngine`）负责显式状态机循环、Tape 持久化、有界并发只读工具调度（`BoundedToolDispatcher`）、approval interrupt、human input interrupt 和断点恢复。
+- `AIApplicationService` 是应用门面，负责连接 API、会话、运行生命周期和 `WorkspaceHarnessRunner`。
 - `backend/app/services/ai_operations/` 承载通过 commit gate 后的领域写入、草稿归一化、恢复信息、结果卡片和组合操作执行。
 
 AI 结果必须基于当前家庭上下文。没有家庭上下文时，不能返回库存、餐食计划、推荐、购物清单或家庭成员相关内容。
@@ -23,30 +22,30 @@ AI 结果必须基于当前家庭上下文。没有家庭上下文时，不能�
 
 1. `SKILL.md` 是标准 Skill 入口，`skill.yaml` 是 Culina runtime contract。
 2. 工作台路径统一使用 `WorkspaceOrchestratorAgent`；不再保留旧 Planner 或单 Skill runtime。
-3. 主 agent 只能调用基础工具和已注入 Skill 的 `allowed_tools` / scripts。
+3. 主 agent 只能调用基础工具和已注入 Skill 的 `allowed_tools`。
 4. 模型不能接触 `write` 工具。
 5. 正式写入必须经过 `draft -> server policy commit gate -> service commit`；是否需要真实用户确认由服务端策略决定，模型没有决定权。
 6. 草稿必须来自 draft tool 的校验结果，不能由模型在最终 JSON 中直接伪造。
 7. Orchestrator 负责选择是否注入 Skill、调用工具、组织回复；Skill 不接管流程控制。
 8. 即时推荐和正式餐食计划由同一个 `meal_plan` Skill 根据请求模式处理。
 9. 对外响应使用 `AIChatResponse`、消息 part、卡片、草稿和审批 DTO。
-10. Script 只能做纯计算；数据库读取、草稿创建和正式写入必须使用 Tool。
-11. `workspace_service.py` 只能作为应用门面和兼容调度层；新的领域写入、审批执行、结果卡片和恢复逻辑必须进入 `services/ai_operations/`。
-12. 不允许用后置 fallback、静默吞错、结果反修正或按单个异常形状硬编码恢复来掩盖 Skill/Tool/审批契约问题；必须先修正根因，只有历史兼容或外部系统降级等场景才允许可观测、可测试的兜底。
+10. `workspace_service.py` 只能作为应用门面和调度层；新的领域写入、审批执行、结果卡片和恢复逻辑必须进入 `services/ai_operations/`。
+11. 不允许用后置 fallback、静默吞错、结果反修正或按单个异常形状硬编码恢复来掩盖 Skill/Tool/审批契约问题；必须先修正根因，只有历史兼容或外部系统降级等场景才允许可观测、可测试的兜底。
 
 ## 3. 目录与职责
 
 ```text
 backend/app/ai/
+  harness/         # 原生 WorkspaceHarnessRunner、AgentLoopEngine、Tape、有界并发调度与 Worker Pool
   runtime/         # 模型 provider、工具调用接口和运行时 schema
-  workflows/       # LangGraph Runner、会话运行、checkpoint 和 Orchestrator runtime
+  workflows/       # 会话运行、跨轮摘要压缩、结果卡片与 Orchestrator runtime
     orchestrator/  # Orchestrator agent loop、profile、prompt、tool gateway、completion policy
-    runner_support/# Runner 消息 part、审批恢复和 run summary 纯辅助函数
-  skills/          # Skill loader、registry、runtime、script worker
-  tools/           # Tool registry、executor、schemas、validation
+    runner_support/# Runner 状态初始化、消息 part、审批/补充信息恢复和 run summary 辅助模块
+  skills/          # Skill loader、registry、runtime、continuation state schemas
+  tools/           # Tool registry、executor、schemas、参数修正与校验（37 个注册工具）
   images/          # AI 图片生成任务
   kitchen/         # 厨房上下文和菜谱草稿能力
-  observability/   # Trace、LLM exchange、脱敏和结构化错误码
+  observability/   # Trace、LLM exchange、OTel GenAI 导出、脱敏和结构化错误码
   evals/           # 确定性 Skill 评测用例、评分和阈值模型
   workspace_service.py  # AIApplicationService 应用门面
 
@@ -69,11 +68,14 @@ backend/app/services/ai_operations/
 
 `observability/` 负责记录可审计的运行事实、错误码和脱敏后的诊断信息；追踪写入不得改变业务提交结果或泄露家庭数据。`evals/` 负责确定性 Skill 评测的数据加载、评分和阈值判断；评测 case、报告和阈值是发布门禁的一部分，不属于 Provider 的线上业务逻辑。
 
-Skill catalog：
+Skill catalog（共 10 个正式 Skill）：
 
 ```text
 backend/app/ai/skills/catalog/
   cooking-assistant/
+    SKILL.md
+    skill.yaml
+  family-memory/
     SKILL.md
     skill.yaml
   food-profile/
@@ -88,20 +90,19 @@ backend/app/ai/skills/catalog/
   shopping-list/
 ```
 
-`cooking_assistant` 只在 `recipe_cook_page` 固定 Profile 中使用，不属于主工作台允许动态注入的 8 个业务 Skill；它只读取做菜现场并提出 `ui.propose_actions`，不生成业务草稿。
+`cooking_assistant` 只在 `recipe_cook_page` 固定 Profile 中使用，不属于主工作台允许动态注入的 9 个业务 Skill；它只读取做菜现场并提出 `ui.propose_actions`，不生成业务草稿。
 
 存在真实分支复杂度的 Skill 可以使用 `references/workflows.md`。简单 Skill 的流程、确认规则和边界直接写在 `SKILL.md` 中。
 
 ## 4. Skill 包格式
 
-每个 catalog Skill 目录使用 v3 包格式；Loader 仍可读取 v2 包，用于分阶段升级和存量测试，但当前九个正式 Skill 都必须声明 `version: 3`：
+每个 catalog Skill 目录统一使用 v3 包格式，全部 10 个正式 Skill 均声明 `version: 3`：
 
 ```text
 <skill-slug>/
   SKILL.md
   skill.yaml
   references/
-  scripts/
 ```
 
 `SKILL.md` 只承载标准 Skill 入口信息和 Markdown 指令：
@@ -120,13 +121,10 @@ version: 3
 key: meal_plan
 display_name: 餐食安排
 allowed_tools:
-  - inventory.read_available_items
+  - inventory.read
   - meal_plan.create_draft
 context_policy:
   - inventory
-script_files:
-  - scripts/validate_meal_plan.py
-  - scripts/render_plan_preview.py
 output_types:
   - today_recommendation
 draft_types:
@@ -168,11 +166,10 @@ attachment_policy:
 
 - `SKILL.md:name`：目录 slug，必须与目录名一致。
 - `SKILL.md:description`：Orchestrator catalog 使用的路由摘要，必须明确适用和不适用范围。
-- `skill.yaml:version`：正式 catalog 当前为 `3`；Loader 兼容 `2` 和 `3`，v2 只使用默认 routing 且不声明 handoff。
+- `skill.yaml:version`：正式 catalog 统一为 `3`。
 - `skill.yaml:key`：Orchestrator 和 Runtime 使用的稳定 Skill key。
 - `skill.yaml:display_name`：进度事件中的用户可见名称。
 - `skill.yaml:allowed_tools`：模型可以调用的工具白名单。
-- `skill.yaml:script_files`：模型可以调用的 Skill 私有脚本白名单；公开函数以 `script.<函数名>` 暴露。
 - `skill.yaml:context_policy`：提供给 Orchestrator catalog 和诊断接口的上下文标签，不触发 Runtime 自动预读。
 - `skill.yaml:output_types`：允许返回的结果卡片类型。
 - `skill.yaml:draft_types`：允许返回的草稿类型。
@@ -182,8 +179,9 @@ attachment_policy:
 - `skill.yaml:routing`：必须提供非空 `modes`、`include_examples`、至少三个 `exclude_examples` 和 `conflict_rules`；include/exclude 不得重叠。
 - `skill.yaml:handoffs`：按 reason code 声明 `target_skill`、`required_draft_type`、`resume_skill` 和 `state_schema`。Registry 构建时校验目标/恢复 Skill、目标草稿类型和 continuation state schema，任一引用无效都启动失败。
 - `skill.yaml:attachment_policy`：声明可接受附件类型、用途和可绑定字段。只有 `food_profile`、`ingredient_profile`、`recipe_draft`、`meal_log` 可以绑定图片；绑定必须限定当前消息并要求用户有明确意图。
+- 已下线的 `script_files` 字段由 Loader 直接拒绝，不得重新引入。
 
-`SKILL.md` frontmatter 不放 Culina runtime 字段，例如 `allowed_tools`、`script_files`、`output_types`、`draft_types`、`approval_policy`、`intent`、`agent_key`。这些字段必须进入 `skill.yaml`。
+`SKILL.md` frontmatter 不放 Culina runtime 字段，例如 `allowed_tools`、`output_types`、`draft_types`、`approval_policy`、`intent`、`agent_key`。这些字段必须进入 `skill.yaml`。
 
 Runner 固定为 `toolcall`。所有 draft tool 继续声明 `requires_confirmation=True`，表示 Draft 必须进入服务端 commit gate；`approval_policy` 再决定它始终等待用户，还是允许服务端低风险策略免确认提交。
 
@@ -191,23 +189,25 @@ Runner 固定为 `toolcall`。所有 draft tool 继续声明 `requires_confirmat
 
 Skill manifest 对模型提供两种记录，不能混用：
 
-- Routing Record 只用于初始 catalog，包含 Skill key、展示名、description、routing modes/examples/conflicts、输出/草稿类型、route hints 和是否需要审批；不得包含工具白名单、预算、draft contract 或 handoff 执行细节。
-- Execution Record 只在 Skill 注入后提供，在 Routing Record 基础上增加 `contractVersion`、`allowedTools`、`scriptFiles`、`toolBudget`、`completionPolicy`、`draftContract`、`approvalPolicy`、`handoffs` 和 `attachmentPolicy`。
+- Routing Record 只用于初始 catalog，包含 Skill key、展示名、description、routing modes/examples/conflicts、输出/草稿类型、route hints 和是否需要审批；不得包含工具白名单、预算、draft contract 或 handoff 执行细节，也不重复输出与 `routing.include_examples` 冗余的 `examples`。
+- Execution Record 只在 Skill 注入后提供，保留 `key`、`displayName`、`contractVersion`、`outputs`、`draftTypes`、`requiresApproval`、`approvalPolicy`、`allowedTools`、`toolBudget`、`completionPolicy`、`draftContract`、`handoffs` 和 `attachmentPolicy`，省略已在 Routing Record 中提供的冗长路由摘要字段。
 
-初始 prompt 使用 Routing Record 控制体积和路由泄漏；注入后的同一 Orchestrator tool loop 使用完整 Execution Record 执行。`to_catalog_record()` 只保留为兼容 alias，新代码应显式选择 record 类型。
+初始 prompt 使用 Routing Record 控制体积和路由泄漏；注入后的同一 Orchestrator tool loop 使用精简 Execution Record 执行。`to_catalog_record()` 只保留为兼容 alias，新代码应显式选择 record 类型。
 
 ## 5. Skill 职责矩阵
 
 | Skill key | 职责 | 卡片 | 草稿 |
 | --- | --- | --- | --- |
-| `inventory_analysis` | 库存查询；入库、消耗和销毁确认 | `inventory_summary` | `inventory_operation` |
+| `inventory_analysis` | 库存查询；统一采购入库、消耗和销毁确认 | `inventory_summary` | `inventory_intake`、`inventory_operation` |
 | `meal_plan` | 即时餐食推荐；餐食计划创建和修改 | `today_recommendation` | `meal_plan` |
-| `shopping_list` | 独立购物清单、从计划派生、修改清单；单项/批量采购完成与原子入库 | 无 | `shopping_list`、`shopping_intake` |
-| `meal_log` | 记录已经发生的用餐 | 无 | `meal_log` |
+| `shopping_list` | 独立购物清单、从计划派生、修改与恢复待买清单 | 无 | `shopping_list` |
+| `meal_log` | 记录已经发生的用餐、评分与菜品组成更正 | 无 | `meal_log` |
 | `recipe_draft` | 创建、更新和删除菜谱草稿 | 无 | `recipe` |
 | `food_profile` | 创建、更新或收藏食物资料 | 无 | `food_profile` |
-| `ingredient_profile` | 创建或更新食材档案 | 无 | `ingredient_profile` |
+| `ingredient_profile` | 创建、更新或切换计量模式的食材档案 | 无 | `ingredient_profile` |
 | `recipe_cook` | 预览并确认做菜、库存扣减和计划完成 | 无 | `recipe_cook` |
+| `family_memory` | 读取与管理当前会话可见受众的家庭软事实记忆 | 无 | `family_memory` |
+| `cooking_assistant` | 做菜页现场答疑与页面动作建议（固定 `recipe_cook_page` Profile） | 无 | 无 |
 
 ### 即时推荐与正式计划
 
@@ -222,22 +222,21 @@ Skill manifest 对模型提供两种记录，不能混用：
 
 ## 6. Orchestrator 与 Runtime
 
-默认主路径位于 `backend/app/ai/workflows/orchestrator/` 包入口，`WorkspaceOrchestratorAgent` 的当前实现位于 `backend/app/ai/workflows/orchestrator/agent.py`，并由 `WorkspaceGraphRunner` 调用。
+默认主路径位于 `backend/app/ai/workflows/orchestrator/` 包入口，`WorkspaceOrchestratorAgent` 的当前实现位于 `backend/app/ai/workflows/orchestrator/agent.py`，并由 `WorkspaceHarnessRunner`（`backend/app/ai/harness/workspace_runner.py`）和 `AgentLoopEngine`（`backend/app/ai/harness/engine.py`）驱动。
 
-Orchestrator 输入完整对话、Routing Records、已注入 Skill 的 Execution Records 和当前 run artifacts。它可以直接输出普通 assistant 文本，也可以调用工具。需要新能力时，主 agent 调用 `skill.inject` control tool 注入一个或多个 Skill；注入后，同一个 provider tool loop 的下一轮获得该 Skill 的 `SKILL.md` instructions 和完整执行契约，并继续由同一个主 agent 调用工具。
+Orchestrator 输入完整对话、Routing Records、已注入 Skill 的 Execution Records 和当前 run artifacts。它可以直接输出普通 assistant 文本，也可以调用工具。需要新能力时，主 agent 调用 `skill.inject` control tool 注入一个或多个 Skill；注入后，同一个 provider tool loop 的下一轮获得该 Skill 的 `SKILL.md` instructions 和执行契约，并继续由同一个主 agent 调用工具。
 
 Runtime 加载流程：
 
 1. `SkillDirectoryLoader` 扫描 `catalog/*/SKILL.md`。
-2. 同目录必须存在 `skill.yaml`，并按 v2/v3 runtime contract 解析；正式 v3 catalog 的 routing、handoff 和 attachment 引用在 registry 构建完成后统一校验，缺失或无效时启动失败。
+2. 同目录必须存在 `skill.yaml`，并按 v3 runtime contract 解析；routing、handoff 和 attachment 引用在 registry 构建完成后统一校验，缺失、无效或包含已下线 `script_files` 时启动失败。
 3. 加载 `SKILL.md` 正文。
 4. 如果同目录存在 `references/workflows.md`，按约定自动追加；根目录 `workflows.md` 不再读取。
-5. 校验 `script_files`，从公开函数签名生成模型 Tool Schema。
-6. 创建统一的 Skill catalog 包，供 Orchestrator 注入 instructions、tools、scripts 和输出契约。
+5. 创建统一的 Skill catalog 包，供 Orchestrator 注入 instructions、tools 和输出契约。
 
-Orchestrator scoped injection 负责暴露工具白名单、执行脚本和业务 Tool、通过 `generate_with_tools()` 让模型在已授权工具内自主选择工具、捕获 draft tool 的真实输出和显式 tool card 输出，并由程序状态判断 run 是否 completed、waiting_input、waiting_approval 或 failed。
+Orchestrator scoped injection 负责暴露工具白名单、经 `AgentLoopEngine` 与 `BoundedToolDispatcher` 调度只读与草稿 Tool、捕获 draft tool 的真实输出和显式 tool card 输出，并由程序状态判断 run 是否 completed、waiting_input、waiting_approval 或 failed。
 
-`WorkspaceGraphRunner` 执行 LangGraph orchestrator 节点，并负责运行状态、SSE 进度、消息持久化、draft 持久化、approval interrupt、human input interrupt 和恢复。不要因为前端时间戳相同就假设后端并行执行多个 Tool。
+`WorkspaceHarnessRunner` 执行显式事务状态机（`initialize -> orchestrator -> approval_interrupt | human_input_interrupt | finalize`），将挂起状态持久化于 `AIAgentRun.execution_state`，将执行步骤持久化于 `ai_run_tape_entries`，并负责运行状态、SSE 进度、消息持久化、draft 持久化、审批/补充信息恢复。只读工具批次由 `BoundedToolDispatcher` 在全局/单 run 并发上限内并行调度，草稿与控制工具串行执行。
 
 模型输出协议：
 
@@ -266,43 +265,36 @@ Runtime 不再解析 `<visible_text>` 或 `<structured_result>`。普通 assista
 - 连接及等待响应头由已有 connect/request timeout 限制；响应体使用有界网络预取，在原调用线程轮询 Run 取消，不能在读取线程使用 SQLAlchemy Session。取消、异常、超限和提前 close 必须中断并关闭上游连接；浏览器断开不取消持久 Run。
 - 最终 usage 经既有 ledger 结算；正常结束但缺少 usage 沿用估算标记，截断/取消/关闭保持 uncertain。家庭 Provider 的未知调用和空响应不自动重发；已提交业务不随流式失败回滚或重做。
 
-## 7. Tool、Script 与权限
+## 7. Tool 与权限
 
-Tool 注册在 `backend/app/ai/tools/catalog/`。
+Tool 注册在 `backend/app/ai/tools/catalog/`（当前共 37 个注册工具）。
 
 工具副作用：
 
 - `read`：读取家庭范围内的业务数据。
 - `draft`：校验并归一化草稿，不写正式业务表。
 - `write`：正式写入能力，不暴露给模型。
-- `control`：控制 agent loop，例如注入 Skill 或请求用户补充信息，不写正式业务表。
+- `control`：控制 agent loop，例如注入 Skill、更新多步任务进度、提交组合变更篮或请求用户补充信息，不写正式业务表。
 
 通用 control 工具：
 
 - `skill.inject`：按需注入一个或多个 Skill；调用后同一个 provider tool loop 的下一轮暴露对应工具集合。
 - `human.request_input`：信息不足、需要用户选择候选项或补充自由文本时使用。它只收集信息，不代表批准写入。
+- `plan.update`：4 步以上复杂任务中维护进度清单。
+- `changeset.update_item` / `changeset.remove_item` / `changeset.submit`：管理组合暂存变更篮并统一打包提交人工确认。
 
 通用上下文读取工具：
 
 - `workspace.read_artifact`：按 ID 读取当前家庭、当前会话中的完整 AI 草稿或审批详情。Orchestrator 传给模型的历史 artifact 默认是摘要索引；模型需要复用完整草稿内容时必须显式调用该工具，不能根据摘要补全完整 payload。
+- `workspace.read_tape_entry`：按 `seq` 回读已被 Tier-1 Offloading 折叠的历史大体积工具输出原文。
 
 Orchestrator 根据已注入 Skill 的 `approval_policy` 创建 Tool 作用域：
 
-- 未注入业务 Skill：只允许基础 control 工具，例如 `skill.inject`、`human.request_input`。
-- 已注入 Skill 且 `approval_policy: none`：允许基础 control 工具、该 Skill 声明的 `read` 工具和 scripts。
-- 已注入 Skill 且 `approval_policy: draft_then_confirm`：允许基础 control 工具、该 Skill 声明的 `read`、`draft` 工具和 scripts。
-- 已注入 Skill 且 `approval_policy: draft_then_policy`：模型侧权限与 `draft_then_confirm` 相同，只允许 control、read、draft 和 scripts；免确认资格只由服务端 commit gate 判断。
+- 未注入业务 Skill：只允许基础 control 工具和当前 Profile 允许的基座只读工具（如 `kitchen.read_planning_snapshot`、`skill.inject`、`human.request_input`）。
+- 已注入 Skill 且 `approval_policy: none`：允许基础 control 工具与该 Skill 声明的 `read` 工具。
+- 已注入 Skill 且 `approval_policy: draft_then_confirm`：允许基础 control 工具与该 Skill 声明的 `read`、`draft` 工具。
+- 已注入 Skill 且 `approval_policy: draft_then_policy`：模型侧权限与 `draft_then_confirm` 相同，只允许 control、read 和 draft；免确认资格只由服务端 commit gate 判断。
 - `write` 工具永远不暴露给模型。
-
-Script 约束：
-
-- `script_files` 路径必须位于所属 Skill 的 `scripts/` 目录。
-- 只暴露不以下划线开头的同步函数。
-- 输入和输出都必须通过 JSON Schema 校验并可 JSON 序列化。
-- 脚本在独立的 `python -I` 子进程执行，默认超时 5 秒。
-- 加载阶段拒绝未授权 import、`open`、`eval`、`exec`、`compile`、`input`、`__import__`、装饰器和可执行顶层语句。
-- Script 不接收数据库 Session、家庭上下文、Token 或 ToolExecutor。
-- Script 只能做纯计算，不访问数据库、网络、文件系统或正式业务写入能力。
 
 ### 7.1 工具参数修正、报错与熔断
 
@@ -336,7 +328,7 @@ Script 约束：
 ```text
 模型调用 requires_confirmation=True 的 draft tool
   -> Runtime 校验顶层 arguments.intentEvidence（严禁嵌套进 draft/payload），Tool 校验并归一化业务 payload
-  -> WorkspaceGraphRunner 持久化 AITaskDraft
+  -> WorkspaceHarnessRunner 持久化 AITaskDraft
   -> route_draft 取得并锁定 Run，执行服务端 policy preflight
   -> 不满足策略：创建唯一 AIApprovalRequest，等待真实用户决定
   -> 满足策略：复核 catalog 授权与目标，标记本消息的单次门禁（auto_execution_attempted=True）
@@ -472,11 +464,11 @@ continuation 只恢复能力和上下文，Runtime 不得自动生成或提交�
 
 以下接口属于前后端共享契约，修改时必须同步后端测试、前端 AI workspace contract 和 UI 渲染：
 
-- Skill keys：`inventory_analysis`、`ingredient_profile`、`meal_plan`、`shopping_list`、`meal_log`、`recipe_draft`、`recipe_cook`、`food_profile`
+- Skill keys：`inventory_analysis`、`ingredient_profile`、`meal_plan`、`shopping_list`、`meal_log`、`recipe_draft`、`recipe_cook`、`food_profile`、`family_memory`、`cooking_assistant`
 - `workspace_orchestrator` run agent key；`meal_plan`、`multi_skill`、`general_chat` 等 run intent
 - `today_recommendation`、`inventory_summary` 等结果卡片类型
 - `operation_result` 的安全投影、Draft-keyed 卡片/part/artifact ID、fresh `server_now`、`cache_scopes` 和审批失败恢复信息中的 `currentValue`、`recoveryHint`
-- `recipe`、`ingredient_profile`、`shopping_list`、`shopping_intake`、`meal_plan`、`meal_log`、`food_profile`、`recipe_cook`、`inventory_operation` 草稿类型
+- `recipe`、`ingredient_profile`、`shopping_list`、`inventory_intake`、`meal_plan`、`meal_log`、`food_profile`、`recipe_cook`、`inventory_operation`、`family_memory` 草稿类型
 - `AIChatResponse`、消息 parts、`human_input_request`、SSE `message_delta` 和 progress 事件格式
 - `approval_policy` 的 `none`、`draft_then_confirm`、`draft_then_policy` 语义，以及 `catalog_default` 与五个 action key
 - `POST /api/ai/operations/{operation_id}/revert` 的幂等请求、HTTP 结果替换、稳定错误和一小时 inclusive 边界
@@ -511,7 +503,7 @@ continuation 只恢复能力和上下文，Runtime 不得自动生成或提交�
 7. 所有草稿类型通过 commit gate 后能由共享 `DraftCommitCoordinator` 写入对应业务实体；人工确认和策略免确认保持同一领域语义与幂等事实。
 8. 工具调用期间的可见文本保持真实流式输出并按块换行。
 9. 后端和前端卡片、草稿类型契约保持一致。
-10. 库存查询不创建草稿；入库、消耗和销毁必须生成 `inventory_operation` 草稿并等待确认。
+10. 库存查询不创建草稿；统一采购入库必须生成 `inventory_intake` 草稿，消耗和销毁必须生成 `inventory_operation` 草稿并等待确认。
 11. 库存操作只能引用当前家庭真实食材和库存批次，消费量与销毁量分开记录。
 12. 家庭库存查询和写操作统一覆盖食材 `InventoryItem(target_type='ingredient')` 与成品/速食/包装食品 `InventoryItem(target_type='food')`；入库统一走 `inventory_intake`，消耗/销毁统一走 `inventory_operation`，`food_profile` 只维护食物档案及默认配置（`default_unit`、`unit_conversions`、`default_storage`、`default_low_stock_threshold`、`linked_ingredient_id`），不能通过食物资料直接改写库存批次或把食物库存伪装成食材库存批次。
 

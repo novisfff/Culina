@@ -7,7 +7,7 @@ from typing import Any, Callable
 from sqlalchemy.orm import Session
 
 from app.ai.runtime.family_transport import closing_provider_stream
-from app.ai.runtime.prompt_cache import prompt_cache_api_params, prompt_cache_request_options
+from app.ai.runtime.prompt_cache import prompt_cache_request_options
 from app.ai.runtime.single_turn import (
     ModelCapabilities,
     ModelStreamEvent,
@@ -17,7 +17,7 @@ from app.ai.runtime.single_turn import (
     SingleTurnResult,
 )
 from app.ai.runtime.tool_loop import run_single_turn_tool_loop
-from app.ai.runtime.tooling import model_tool_name, responses_tool_definition_to_model_tool
+from app.ai.runtime.tooling import responses_tool_definition_to_model_tool
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.ai.runtime.types import (
     AssistantMessageHandler,
@@ -111,9 +111,6 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
             model_tools=model_tools,
         )
 
-    def _prompt_cache_api_params(self, request_options: dict[str, Any]) -> dict[str, Any]:
-        return prompt_cache_api_params(request_options)
-
     def _tool_definition_to_model_tool(
         self,
         definition: ToolDefinition,
@@ -121,9 +118,6 @@ class OpenAIResponsesChatProvider(BaseChatProvider):
         strict: bool = False,
     ) -> dict[str, Any]:
         return responses_tool_definition_to_model_tool(definition, strict=strict)
-
-    def _model_tool_name(self, name: str) -> str:
-        return model_tool_name(name)
 
     def generate(
         self,

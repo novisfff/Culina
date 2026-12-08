@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.runtime.dashscope_chat import DashScopeChatProvider
 from app.ai.runtime.execution_guard import GuardedChatProvider
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider

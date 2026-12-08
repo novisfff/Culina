@@ -363,3 +363,66 @@ class TraceBufferingAndPruningTestCase(AIAgentInfraTestCase):
                 self.assertEqual(durable_lease_locks, [])
             finally:
                 fence.remove()
+
+    def test_prune_cli_rejects_non_positive_batch_size_and_handles_disabled_retention(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from app.core.utils import create_id
+        from scripts import prune_ai_trace_records
+
+        for bad_size in ("0", "-1"):
+            with self.assertRaises(SystemExit) as ctx:
+                prune_ai_trace_records.parse_args(["--batch-size", bad_size])
+            self.assertNotEqual(ctx.exception.code, 0)
+
+        old_ts = utcnow() - timedelta(days=30)
+        with self.SessionLocal() as db:
+            conv, run = self._seed_run(db, run_id="run-cli-prune", status="completed")
+            for idx in range(3):
+                db.add(
+                    AIRunTraceSpan(
+                        id=create_id("ai_span"),
+                        family_id=self.family.id,
+                        run_id=run.id,
+                        conversation_id=conv.id,
+                        trace_id="trace-cli-prune",
+                        span_id=f"span-cli-{idx}",
+                        span_type="tool_call",
+                        name="inventory.read",
+                        status="completed",
+                        started_at=old_ts,
+                        ended_at=old_ts,
+                    )
+                )
+            db.commit()
+
+        # Disabled retention (<= 0) must report 0 even on --dry-run
+        disabled_out = io.StringIO()
+        with (
+            patch.object(prune_ai_trace_records, "SessionLocal", self.SessionLocal),
+            patch.object(
+                prune_ai_trace_records,
+                "get_settings",
+                return_value=SimpleNamespace(ai_trace_retention_days=0),
+            ),
+            redirect_stdout(disabled_out),
+        ):
+            prune_ai_trace_records.main(["--dry-run"])
+        self.assertIn("retention_days=0 trace_spans=0 llm_exchanges=0 dry_run=true", disabled_out.getvalue())
+
+        # Positive batch-size=2 deletes all 3 expired spans across 2 iterations and terminates
+        live_out = io.StringIO()
+        with (
+            patch.object(prune_ai_trace_records, "SessionLocal", self.SessionLocal),
+            patch.object(
+                prune_ai_trace_records,
+                "get_settings",
+                return_value=SimpleNamespace(ai_trace_retention_days=7),
+            ),
+            redirect_stdout(live_out),
+        ):
+            prune_ai_trace_records.main(["--batch-size", "2"])
+        self.assertIn("retention_days=7 trace_spans=3 llm_exchanges=0 dry_run=false", live_out.getvalue())

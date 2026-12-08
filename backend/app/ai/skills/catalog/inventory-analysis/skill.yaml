@@ -21,7 +21,6 @@ allowed_tools:
 - changeset.update_item
 - changeset.remove_item
 - changeset.submit
-script_files: []
 output_types:
 - inventory_summary
 draft_types:

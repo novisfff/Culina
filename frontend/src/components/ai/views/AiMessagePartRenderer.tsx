@@ -15,7 +15,6 @@ const LazyMarkdownMessage = lazy(loadAiMarkdown);
 
 export function AiMessagePartRenderer(props: {
   part: NormalizedAiMessagePart;
-  onAction?: (action: string, part: NormalizedAiMessagePart) => void;
 }): ReactNode {
   const { part } = props;
   if (part.type === 'text') return <div className="ai-message-text-block">{part.text ?? ''}</div>;

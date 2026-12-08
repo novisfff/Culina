@@ -440,7 +440,7 @@ def test_patch_conversation_thinking_tier_persists_and_enforces_visibility(
 
 def test_cancelled_or_failed_run_closes_reasoning_part_in_engine_and_timeline() -> None:
     import pytest
-    from app.ai.errors import AIExecutionCancelled
+    from app.services.ai_contracts.errors import AIExecutionCancelled
     from app.services.ai_contracts.timeline import reduce_message_snapshot
 
     db, factory, family, user = _make_memory_db()

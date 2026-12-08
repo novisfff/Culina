@@ -4,7 +4,7 @@ from typing import Any
 
 from app.ai.skills.base import SkillResult
 from app.services.ai_operations.registry import draft_operation_registry
-from app.services.ai_operations.status import normalize_operation_status
+from app.services.ai_contracts.status import normalize_operation_status
 
 MAX_PREVIEW_ITEMS = 5
 MAX_TEXT_LENGTH = 180

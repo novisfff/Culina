@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Header, Response
 
-from app.ai.draft_contracts import (
+from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
     DraftContractCapabilities,
     parse_draft_contract_capabilities,

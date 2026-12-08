@@ -10,7 +10,7 @@ from sqlalchemy import event, select, update
 
 from ._support import AIAgentInfraTestCase
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import (
     FamilyModelSearchProfileStatus,
     FoodType,

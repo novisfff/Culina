@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi.encoders import jsonable_encoder
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workflows.runner_support.approval_resume import (
     ContinuationResumeError,
     approval_failed_state_patch,
@@ -28,17 +28,17 @@ from app.ai.workflows.runner_support.run_summary import (
     record_continuation_rejected,
 )
 from app.ai.harness.tape import append_tape_entry
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIRunEvent
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,
     finalize_run_cancellation,
     lock_run_for_transition,
 )
-from app.services.ai_operations.status import is_operation_completed
+from app.services.ai_contracts.status import is_operation_completed
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 logger = logging.getLogger(__name__)
 
@@ -108,13 +108,13 @@ def build_approval_outcome_tape_content(
 
 
 class ApprovalResumeHandler:
-    def __init__(self, runner: WorkspaceGraphRunner) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner) -> None:
         self.runner = runner
 
     def resume(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         resume: Any,
         run_artifacts: list[dict[str, Any]],
@@ -206,7 +206,7 @@ class ApprovalResumeHandler:
     def _prepare_resume_claim(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         resume: Any,
     ) -> None:
@@ -244,7 +244,7 @@ class ApprovalResumeHandler:
     def _append_approval_outcome_tape(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         run: AIAgentRun | None,
         serialized: dict[str, Any],
     ) -> None:
@@ -262,7 +262,7 @@ class ApprovalResumeHandler:
     def resume_recorded_decision(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
         resume: Any = None,
@@ -408,7 +408,7 @@ class ApprovalResumeHandler:
     def _cancelled_state_patch(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
         approval_artifacts: list[dict[str, Any]],
@@ -451,7 +451,7 @@ class ApprovalResumeHandler:
     @staticmethod
     def _validated_payload(
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         resume: Any,
     ) -> dict[str, Any]:
@@ -490,7 +490,7 @@ class ApprovalResumeHandler:
     def _handle_waiting_approval(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         next_approval: dict[str, Any],
         serialized: dict[str, Any],
@@ -522,7 +522,7 @@ class ApprovalResumeHandler:
     def _handle_rejected(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
@@ -582,7 +582,7 @@ class ApprovalResumeHandler:
     def _handle_operation_failed(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: AIApprovalRequest,
         operation: Any,
         serialized: dict[str, Any],
@@ -613,7 +613,7 @@ class ApprovalResumeHandler:
     def _handle_approved(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         serialized: dict[str, Any],
         run_artifacts: list[dict[str, Any]],
         approval_artifacts: list[dict[str, Any]],
@@ -725,7 +725,7 @@ class ApprovalResumeHandler:
     def _publish_resumed_skill_start(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         artifact: dict[str, Any],
         injected_skill_keys: list[str],
     ) -> None:
@@ -753,7 +753,7 @@ class ApprovalResumeHandler:
     def _consume_resume_artifact(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         serialized: dict[str, Any],
     ) -> dict[str, Any] | None:
         # Shopping completion no longer auto-builds shopping_to_stock continuations.
@@ -763,7 +763,7 @@ class ApprovalResumeHandler:
     @staticmethod
     def _resolve_typed_continuation(
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         artifact: dict[str, Any],
     ) -> tuple[dict[str, Any], list[str], list[dict[str, Any]], bool]:
         try:

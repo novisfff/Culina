@@ -10,7 +10,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
 from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer
 from app.ai.workflows.runner_support.human_input_resume_claim import (

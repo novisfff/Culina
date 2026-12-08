@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.evals.loader import load_eval_cases
 from app.ai.evals.scoring import score_case, score_report
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry

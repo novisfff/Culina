@@ -18,23 +18,6 @@ ShoppingActionLiteral = Literal["create", "update", "set_done", "delete"]
 MealPlanActionLiteral = Literal["create", "update", "set_status", "delete"]
 
 
-class ShoppingItemDraftModel(DraftContractModel):
-    title: str = Field(min_length=1, max_length=80)
-    ingredient_id: str | None = Field(default=None, min_length=1, max_length=64)
-    ingredientId: str | None = Field(default=None, min_length=1, max_length=64)
-    food_id: str | None = Field(default=None, min_length=1, max_length=64)
-    foodId: str | None = Field(default=None, min_length=1, max_length=64)
-    quantity: float = Field(default=..., gt=0)
-    unit: str = Field(default=..., min_length=1, max_length=20)
-    quantity_mode: QuantityTrackingModeLiteral = Field(default=...)
-    quantityMode: QuantityTrackingModeLiteral = Field(default=...)
-    display_label: str | None = Field(default=None, max_length=80)
-    displayLabel: str | None = Field(default=None, max_length=80)
-    reason: str = Field(default=..., max_length=255)
-    sourceMeals: list[str] = Field(default=..., max_length=20)
-    alreadyPending: bool = Field(default=...)
-
-
 # Create-mode shopping item where only `title` is required at schema level.
 class ShoppingCreateItemDraftModel(DraftContractModel):
     title: str = Field(min_length=1, max_length=80)

@@ -40,7 +40,7 @@ from app.services.ai_operations.result_projection import (
     project_ai_operation_result,
     upsert_message_operation_result,
 )
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_NO_CHANGE,
     DRAFT_PENDING_CONFIRMATION,
     is_draft_terminal,

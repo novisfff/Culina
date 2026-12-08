@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.workflows.conversation_summary import validated_conversation_summary
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_PENDING_CONFIRMATION,
     DRAFT_PENDING_RETRY,
     draft_status_values,
@@ -38,7 +38,7 @@ def _message_attachment_summaries(message: AIMessage) -> list[dict[str, Any]]:
     return attachments
 
 
-def build_planner_conversation(
+def build_orchestrator_conversation(
     db: Session,
     *,
     family_id: str,

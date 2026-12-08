@@ -1,6 +1,6 @@
 from ._support import *
 
-from app.ai.errors import ApprovalRequired
+from app.services.ai_contracts.errors import ApprovalRequired
 from app.models.domain import AIConversationEvent
 from app.services.ai_timeline import AITimelineService
 
@@ -25,7 +25,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                 self.assertEqual(run.conversation_id, data["conversation_id"])
 
         def test_workspace_graph_persists_all_drafts_from_single_skill_result(self) -> None:
-            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
             with self.SessionLocal() as db:
                 service = AIApplicationService(db, provider=FakeChatProvider())
@@ -99,7 +99,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                     ],
                     "sourceDraftId": None,
                 }
-                runner = WorkspaceGraphRunner(service)
+                runner = WorkspaceHarnessRunner(service)
                 message = runner.assistant_result_persister.persist(
                     {
                         "family_id": self.family.id,
@@ -392,7 +392,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
                     stored_message.message_metadata["recommendationSelections"][0]["name"],
                     "番茄小炒",
                 )
-                timeline = build_planner_conversation(
+                timeline = build_orchestrator_conversation(
                     db,
                     family_id=self.family.id,
                     conversation_id=data["conversation_id"],
@@ -745,7 +745,7 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
             self.assertEqual(response.status_code, 422, response.text)
 
         def test_generation_entrypoint_chat_propagates_capability(self) -> None:
-            from app.ai.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
+            from app.services.ai_contracts.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
             from app.ai.tools.base import ToolContext
 
             captured: list[frozenset[str]] = []

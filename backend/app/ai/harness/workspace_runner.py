@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.ai.errors import AIConflictError, AIExecutionCancelled
+from app.services.ai_contracts.errors import AIConflictError, AIExecutionCancelled
 from app.ai.harness.tape import (
     append_tape_entry,
     find_unmatched_assistant_tool_calls,
@@ -59,8 +59,8 @@ from app.ai.workflows.runner_support.approval_resume_preparer import ApprovalRes
 from app.ai.workflows.runner_support.assistant_result_persister import AssistantResultPersister
 from app.ai.workflows.runner_support.attachments import normalize_chat_attachments
 from app.ai.workflows.runner_support.delta_coalescer import TextDeltaCoalescer
-from app.ai.workflows.runner_support.graph_run_initializer import GraphRunInitializer
-from app.ai.workflows.runner_support.graph_state_builder import GraphStateBuilder
+from app.ai.workflows.runner_support.run_initializer import RunInitializer
+from app.ai.workflows.runner_support.run_state_builder import RunStateBuilder
 from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
 from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer
 from app.ai.workflows.runner_support.message_preparation import message_summary
@@ -71,7 +71,7 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     clear_stream_resume_claim,
     current_stream_resume_claim,
 )
-from app.ai.workflows.runner_support.run_status import (
+from app.services.ai_contracts.run_status import (
     CANCELLED,
     CANCELLING,
     COMPLETED,
@@ -110,7 +110,7 @@ from app.services.ai_operations.run_cancellation import (
     lock_run_for_transition,
 )
 from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
-from app.services.ai_operations.status import is_operation_completed
+from app.services.ai_contracts.status import is_operation_completed
 from app.services.ai_revert.registry import ai_revert_adapter_registry
 from app.services.ai_timeline import AITimelineService, TimelineMutation
 from app.services.family_model_settings.errors import FamilyModelSettingsError
@@ -146,7 +146,7 @@ class WorkspaceHarnessRunner:
         self.timeline_service = AITimelineService(self.db)
         self.skill_registry = build_workspace_skill_registry()
         validate_orchestrator_profile_registry(ORCHESTRATOR_PROFILE_REGISTRY, self.skill_registry)
-        self.graph_state_builder = GraphStateBuilder()
+        self.run_state_builder = RunStateBuilder()
         self.runtime_context = RunnerRuntimeContext(
             db=self.db,
             provider=self.provider,
@@ -159,7 +159,7 @@ class WorkspaceHarnessRunner:
             persistent_progress_writer=self._persistent_progress_writer,
             tracer_for_state=self._tracer_for_state,
         )
-        self.graph_run_initializer = GraphRunInitializer(db=self.db)
+        self.run_initializer = RunInitializer(db=self.db)
         self.user_message_preparer = UserMessagePreparer(
             db=self.db,
             provider_factory=self.service.provider_factory,
@@ -172,11 +172,11 @@ class WorkspaceHarnessRunner:
         )
         self.approval_resume_preparer = ApprovalResumePreparer(
             db=self.db,
-            build_resume_payload=self.graph_state_builder.build_approval_resume_payload,
+            build_resume_payload=self.run_state_builder.build_approval_resume_payload,
         )
         self.human_input_resume_preparer = HumanInputResumePreparer(
             db=self.db,
-            build_resume_payload=self.graph_state_builder.build_human_input_resume_payload,
+            build_resume_payload=self.run_state_builder.build_human_input_resume_payload,
         )
         self._active_delta_coalescers: list[TextDeltaCoalescer] = []
         self._cancel_check_timestamps: dict[str, float] = {}
@@ -613,7 +613,7 @@ class WorkspaceHarnessRunner:
                 quick_task=quick_task,
                 subject=prepared["subject"],
             )
-            initial_state = self.graph_state_builder.build_initial_state(
+            initial_state = self.run_state_builder.build_initial_state(
                 family_id=family_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
@@ -765,7 +765,7 @@ class WorkspaceHarnessRunner:
                 yield ("timeline", runner.timeline_service._event_value(event).to_dict())
 
         def graph_stream(runner: WorkspaceHarnessRunner) -> Iterator[Any]:
-            initial_state = runner.graph_state_builder.build_initial_state(
+            initial_state = runner.run_state_builder.build_initial_state(
                 family_id=family_id,
                 user_id=user_id,
                 conversation_id=conversation_id,
@@ -870,7 +870,7 @@ class WorkspaceHarnessRunner:
                 runner.db.commit()
             return handled
 
-        yield from self._stream_graph_events(
+        yield from self._stream_harness_events(
             graph_stream,
             handle_update=handle_update,
             seen_event_ids=seen_event_ids,
@@ -1074,11 +1074,6 @@ class WorkspaceHarnessRunner:
                     except ValueError:
                         pass
 
-    def discard_pending_stream_deltas(self) -> None:
-        for coalescer in list(self._active_delta_coalescers):
-            coalescer.discard()
-        self._active_delta_coalescers.clear()
-
     def _cancel_requested_throttled(
         self,
         run_id: str,
@@ -1125,67 +1120,6 @@ class WorkspaceHarnessRunner:
         if not run_id:
             return
         logger.info("AI harness stream subscriber disconnected; keeping run active run_id=%s", run_id)
-
-    def resume_approval(
-        self,
-        *,
-        family_id: str,
-        user_id: str,
-        conversation_id: str,
-        approval_id: str,
-        decision: str,
-        draft_version: int,
-        values: dict[str, Any],
-        comment: str | None = None,
-        generation_contracts: frozenset[str] | set[str] | list[str] | None = None,
-    ) -> dict[str, Any]:
-        prepared = self.approval_resume_preparer.prepare(
-            family_id=family_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            approval_id=approval_id,
-            decision=decision,
-            draft_version=draft_version,
-            values=values,
-            comment=comment,
-            stream=False,
-        )
-        contracts = sorted(frozenset(generation_contracts or ()))
-        with self._execution_scope(
-            family_id=family_id,
-            run_id=prepared.run_id,
-            resume_token=prepared.resume_payload.get("_resumeClaimToken"),
-        ):
-            self._bind_provider_for_run(family_id=family_id, run_id=prepared.run_id)
-            snapshot = load_suspended_run_state(
-                self.db,
-                family_id=family_id,
-                conversation_id=conversation_id,
-                run_id=prepared.run_id,
-            )
-            if not snapshot.values or not snapshot.next:
-                raise AIConflictError("确认请求缺少可恢复的运行状态，请重新生成草稿")
-            resumed_state = WorkspaceHarnessRunner._merge_resumed_state(
-                snapshot.values,
-                generation_contracts=contracts,
-            )
-            output = self._run_state_machine_sync(
-                initial_state=resumed_state,
-                start_node=snapshot.next[0],
-                resume_payload=prepared.resume_payload,
-            )
-            result = output.get("last_decision")
-            if not isinstance(result, dict):
-                latest = load_suspended_run_state(
-                    self.db,
-                    family_id=family_id,
-                    conversation_id=conversation_id,
-                    run_id=prepared.run_id,
-                )
-                result = latest.values.get("last_decision")
-            if not isinstance(result, dict):
-                raise RuntimeError("AI harness 恢复后没有生成确认结果")
-            return result
 
     def apply_approval_decision_fast(
         self,
@@ -1600,7 +1534,7 @@ class WorkspaceHarnessRunner:
         return events
 
     def _initialize(self, state: WorkspaceRunState) -> dict[str, Any]:
-        return self.graph_run_initializer.initialize(state)
+        return self.run_initializer.initialize(state)
 
     def _orchestrator_step(self, state: WorkspaceRunState) -> dict[str, Any]:
         return self.orchestrator_node.run(state)
@@ -1796,7 +1730,7 @@ class WorkspaceHarnessRunner:
     def _json_record(value: Any) -> Any:
         return jsonable_encoder(value)
 
-    def _stream_graph_events(
+    def _stream_harness_events(
         self,
         graph_stream: Callable[["WorkspaceHarnessRunner"], Iterator[Any]],
         *,

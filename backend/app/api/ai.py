@@ -67,13 +67,13 @@ from app.schemas.ai import (
     GenerateRecipeDraftRequest,
     GenerateRecipeDraftResponse,
 )
-from app.ai.draft_contracts import (
+from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
     ClientContractUpgradeRequired,
     DraftContractCapabilities,
     recipe_cook_contracts_probe,
 )
-from app.ai.errors import AIConflictError, ChangesetCommitConflictError
+from app.services.ai_contracts.errors import AIConflictError, ChangesetCommitConflictError
 from app.api.ai_auto_execution import permanent_revert_conflict_exception
 from app.services.ai_revert.coordinator import AIRevertCoordinator
 from app.services.ai_revert.errors import AIRevertError
@@ -84,7 +84,7 @@ from app.api.ai_contracts import (
     get_ai_draft_contract_capabilities,
     set_ai_client_aware_headers,
 )
-from app.ai.workflows.conversation_access import (
+from app.services.ai_contracts.access import (
     accessible_ai_conversation_clause,
     require_ai_conversation_access,
     require_ai_run_access,
@@ -210,10 +210,6 @@ def get_ai_registry(auth: tuple = Depends(get_current_auth)) -> dict:
                 "examples": manifest.examples,
                 "context_policy": manifest.context_policy,
                 "tools": manifest.tools,
-                "scripts": [
-                    function.tool_name
-                    for function in skill_registry.get(manifest.key).script_catalog.functions()
-                ],
                 "output_types": manifest.output_types,
                 "draft_types": manifest.draft_types,
                 "draft_contract": manifest.draft_contract,
@@ -1057,60 +1053,6 @@ def list_ai_run_events(
         db,
         family_id=membership.family_id,
         payload=[project_ai_run_event(serialize_ai_run_event(item), capabilities) for item in events],
-    )
-
-
-@router.get("/api/ai/runs/{run_id}/events/stream")
-def stream_ai_run_events(
-    run_id: str,
-    auth: tuple = Depends(get_current_auth),
-    db: Session = Depends(get_db),
-    capabilities: DraftContractCapabilities = Depends(get_ai_draft_contract_capabilities),
-) -> StreamingResponse:
-    user, membership = auth
-
-    def encode(event: str, data: dict) -> str:
-        return f"event: {event}\ndata: {json.dumps(jsonable_encoder(data), ensure_ascii=False)}\n\n"
-
-    def generate():
-        try:
-            require_ai_run_access(
-                db,
-                family_id=membership.family_id,
-                user_id=user.id,
-                run_id=run_id,
-                capability="view",
-            )
-        except LookupError as exc:
-            yield encode("error", {"detail": str(exc), "status": 404})
-            return
-        events = list(
-            db.scalars(
-                select(AIRunEvent)
-                .where(AIRunEvent.run_id == run_id, AIRunEvent.family_id == membership.family_id)
-                .order_by(AIRunEvent.created_at.asc())
-            )
-        )
-        for item in events:
-            projected_event, projected_data = project_ai_sse_event(
-                "progress",
-                serialize_ai_run_event(item),
-                viewer_capabilities=capabilities,
-            )
-            yield encode(
-                projected_event,
-                rehydrate_media_access(db, family_id=membership.family_id, payload=projected_data),
-            )
-
-    return StreamingResponse(
-        generate(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-            "Vary": AI_DRAFT_CONTRACTS_HEADER,
-        },
     )
 
 

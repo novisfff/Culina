@@ -15,7 +15,7 @@ from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.runtime.family_transport import DeferredBindingTransport
 from app.ai.runtime.factory import FamilyChatProviderSelection
 from app.ai.runtime.openai_chat import OpenAICompatibleChatProvider
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.ai.workspace_service import AIApplicationService
 from app.ai.workflows.runner_support.stream_bridge import make_stream_worker_runner
 from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
@@ -258,7 +258,7 @@ def test_run_snapshot_keeps_its_revision_for_worker_reconstruction(
     factory.models[("family-a", new_revision)] = "family-new-model"
 
     with family_model_api.session_factory() as db:
-        runner = WorkspaceGraphRunner(AIApplicationService(db, provider_factory=factory))
+        runner = WorkspaceHarnessRunner(AIApplicationService(db, provider_factory=factory))
         runner._bind_provider_for_run(family_id="family-a", run_id=run_id)
         assert runner.provider.model_name == "family-old-model"
 

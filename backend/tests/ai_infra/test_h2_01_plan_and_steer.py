@@ -292,17 +292,17 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         )
         self.assertEqual(
             verifiable_tool_progress_message(
-                tool_name="shopping.read_pending",
-                display_name="待采购清单",
+                tool_name="shopping.read",
+                display_name="购物清单",
                 side_effect="read",
                 status="completed",
                 output={"items": [{"id": "s1"}, {"id": "s2"}], "count": 2, "hasMore": False},
             ),
-            "已读取当前待买清单 2 项",
+            "已读取购物清单 2 项",
         )
         self.assertEqual(
             verifiable_tool_progress_message(
-                tool_name="ingredient.batch_resolve",
+                tool_name="catalog.resolve",
                 display_name="批量解析食材",
                 side_effect="read",
                 status="completed",
@@ -509,11 +509,11 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         )
         self.assertEqual(r_chat_hijack.status_code, 409)
 
-        # 2d. build_planner_conversation(..., exclude_steer_run_id=...) excludes current run's steer messages!
-        from app.ai.workflows.timeline import build_planner_conversation
+        # 2d. build_orchestrator_conversation(..., exclude_steer_run_id=...) excludes current run's steer messages!
+        from app.ai.workflows.timeline import build_orchestrator_conversation
 
         with self.SessionLocal() as db:
-            filtered = build_planner_conversation(
+            filtered = build_orchestrator_conversation(
                 db,
                 family_id=self.family.id,
                 conversation_id="conv-steer-api",
@@ -702,8 +702,6 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
         from app.ai.workflows.orchestrator.profiles import COOKING_ASSISTANT_PROFILE, MAIN_WORKSPACE_PROFILE
         from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
 
-        from ._support import prompt_contract_metadata
-
         registry = build_workspace_tool_registry()
         plan_tool = registry.get("plan.update")
         submit_tool = registry.get("changeset.submit")
@@ -741,7 +739,8 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 orchestrator_profile=MAIN_WORKSPACE_PROFILE.to_state(),
             )
             main_prompt = assembler.system_prompt(main_context, [])
-            main_metadata = prompt_contract_metadata(main_prompt)
+            main_metadata = assembler.prompt_contract_metadata(main_context, [])
+            self.assertNotIn("Prompt contract metadata:", main_prompt)
             self.assertTrue(main_metadata["includePlanProgressContract"])
             self.assertIn("调用 changeset.submit", main_prompt)
             self.assertIn("绝不将未获用户批准的正式写入标为 completed", main_prompt)
@@ -759,7 +758,8 @@ class PRH201PlanAndSteerTestCase(AIAgentInfraTestCase):
                 orchestrator_profile=COOKING_ASSISTANT_PROFILE.to_state(),
             )
             cook_prompt = assembler.system_prompt(cook_context, ["cooking_assistant"])
-            cook_metadata = prompt_contract_metadata(cook_prompt)
+            cook_metadata = assembler.prompt_contract_metadata(cook_context, ["cooking_assistant"])
+            self.assertNotIn("Prompt contract metadata:", cook_prompt)
             self.assertFalse(cook_metadata["includePlanProgressContract"])
             self.assertNotIn("绝不将未获用户批准的正式写入标为 completed", cook_prompt)
 

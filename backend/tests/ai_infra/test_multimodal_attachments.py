@@ -18,7 +18,7 @@ from app.ai.workflows.runner_support.attachments import (
     provider_images_for_attachments,
     validate_current_attachment_ids,
 )
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.core.enums import AIConversationVisibility, AiMode, Difficulty, MealType, MediaSource
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft, Food, Ingredient, MealLog, MediaAsset, Recipe, RecipeIngredient, RecipeStep
 from app.services.ai_operations.approval_requests import _initial_draft_payload_hash
@@ -479,7 +479,7 @@ class AIWorkspaceMultimodalAttachmentTestCase(AIAgentInfraTestCase):
             db.add(asset)
             db.commit()
 
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=VisionFakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=VisionFakeChatProvider()))
             prepared = runner._prepare_user_message(
                 family_id=self.family.id,
                 user_id=self.user.id,

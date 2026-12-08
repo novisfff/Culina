@@ -147,7 +147,6 @@ class LLMExchangeRecorder:
         trace_id: str,
         user_id: str | None = None,
         span_id: str | None = None,
-        durable_writes: bool = False,
         binding: Any | None = None,
     ) -> None:
         settings = get_settings()
@@ -168,8 +167,6 @@ class LLMExchangeRecorder:
         self.user_id = user_id
         self.span_id = span_id
         self.binding = binding
-        del durable_writes
-        self.durable_writes = True
         self._otel_exporter: Any | None = None
         self._otel_enabled_at_init = bool(getattr(settings, "ai_otel_enabled", False))
 

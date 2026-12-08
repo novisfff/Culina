@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tooling import tool_error_message
 from app.ai.tools.catalog.meal_plan import TODAY_RECOMMENDATION_INPUT

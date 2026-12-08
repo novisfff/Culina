@@ -10,7 +10,7 @@ from app.models.domain import Food
 from app.repos.media import get_food_media_map
 from app.schemas.foods import CreateFoodRequest, UpdateFoodRequest
 from app.services.ai_auto_execution.policy_types import ConcurrencyStrategy, DraftExecutionReceipt
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     assert_row_version_matches,
     extract_supplied_row_version,
     parse_expected_row_version,

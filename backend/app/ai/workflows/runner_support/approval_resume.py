@@ -11,7 +11,7 @@ from app.ai.workflows.orchestrator.profiles import (
     OrchestratorCapabilityPolicy,
     profile_state_value,
 )
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.core.utils import utcnow
 
 
@@ -81,7 +81,7 @@ def continuation_artifact(
 
 def continuation_resume_state(
     *,
-    state: WorkspaceGraphState,
+    state: WorkspaceRunState,
     artifact: dict[str, Any],
 ) -> tuple[list[str], list[dict[str, Any]]]:
     payload = artifact.get("payload") if isinstance(artifact.get("payload"), dict) else {}
@@ -189,7 +189,7 @@ def approval_failed_state_patch(
 
 def approval_resolved_state_patch(
     *,
-    state: WorkspaceGraphState,
+    state: WorkspaceRunState,
     serialized: dict[str, Any],
     status: str,
     run_artifacts: list[dict[str, Any]],

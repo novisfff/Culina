@@ -43,7 +43,7 @@ from app.services.ai_operations.result_projection import (
     serialize_ai_operation_result_projection,
     upsert_message_operation_result,
 )
-from app.services.ai_operations.status import DRAFT_REVERTED, is_operation_completed
+from app.services.ai_contracts.status import DRAFT_REVERTED, is_operation_completed
 from app.services.ai_revert.adapters.family_memory import private_memory_subject_ids
 from app.services.ai_revert.errors import AIRevertError, ai_revert_error
 from app.services.ai_revert.registry import (

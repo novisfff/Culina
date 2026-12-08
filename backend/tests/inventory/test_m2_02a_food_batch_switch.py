@@ -23,7 +23,7 @@ from app.ai.tools.catalog.inventory import (
     inventory_read_low_stock_items,
     inventory_read_summary,
 )
-from app.ai.tools.draft_validation import normalize_meal_log_draft
+from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
 from app.ai.tools.validation import validate_json_value
 from app.core.deps import get_current_auth
 from app.core.enums import (

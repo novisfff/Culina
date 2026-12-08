@@ -4,7 +4,7 @@ from threading import Event
 
 from sqlalchemy import select
 
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.ai.workspace_service import AIApplicationService
 from app.core.utils import utcnow
 from app.models.domain import AIAgentRun, AIMessage, AIRunExecutionLease
@@ -16,7 +16,7 @@ from ._support import AIAgentInfraTestCase, BaseChatProvider, ChatProviderResult
 class RunRecoveryIntegrationTestCase(AIAgentInfraTestCase):
     def prepare_orphan(self):
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             prepared = runner._prepare_user_message(
                 family_id=self.family.id, user_id=self.user.id, conversation_id=None,
                 prompt='你好', message_summary='你好', client_message_id=None,

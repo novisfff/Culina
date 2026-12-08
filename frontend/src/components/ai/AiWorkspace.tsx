@@ -88,8 +88,6 @@ type AiWorkspaceProps = {
   createFoodPlanItem?: (payload: CreateFoodPlanItemPayload) => Promise<FoodPlanItem>;
   isCreatingFoodPlanItem?: boolean;
   onNavigate?: (target: AppNavigationTarget) => void;
-  /** Legacy prop retained for callers while the removed settings view settles to conversation. */
-  view?: 'conversation' | 'autoExecution';
 };
 const AI_PHONE_VIEWPORT_QUERY = '(max-width: 767px)';
 
@@ -1280,7 +1278,6 @@ export function AiWorkspace({
     submittingApprovalIds,
   ]);
   const isSubmittingActiveApproval = Boolean(submittingApprovalId);
-  const isLocalAssistantBusy = isCurrentConversationBusy;
   const effectiveRunningConversationKeys = useMemo(() => {
     if (!handedOffLiveTail?.conversationId) return runningConversationKeys;
     const keys = new Set(runningConversationKeys);
@@ -1311,7 +1308,6 @@ export function AiWorkspace({
     isSubmittingActiveHumanInput,
     waitingConversationKeys,
   ]);
-  const effectiveComposerPaused = isComposerPaused;
   const activeCancellableRunId = activeStreamRunId ?? activeApprovalRunId ?? activeHumanInputRunId ?? (isActiveConversationServerRunning ? serverActiveRunId : null);
   const cancellationTargetState = cancellationTargetRunId
     ? runCancellation.getCancellationState(cancellationTargetRunId)
@@ -1328,7 +1324,7 @@ export function AiWorkspace({
   const isAssistantBusy = isCurrentConversationBusy || isCancellationInFlight;
   const activeSteerableRunId = isAssistantBusy
     && !isCancellationInFlight
-    && !effectiveComposerPaused
+    && !isComposerPaused
     && !isSubmittingActiveApproval
     && !isSubmittingActiveHumanInput
     ? activeVisibleRunId
@@ -1371,7 +1367,7 @@ export function AiWorkspace({
   }
 
   function addAttachmentFiles(files: File[]) {
-    if (effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy) return;
+    if (isComposerPaused || isAssistantBusy) return;
     attachmentState.uploadFiles(imageFilesFromList(files));
   }
 
@@ -1429,7 +1425,7 @@ export function AiWorkspace({
       onImmediateSendFailure?: () => void;
     },
   ) {
-    if (effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy) return;
+    if (isComposerPaused || isAssistantBusy) return;
     const text = (textOverride ?? draft).trim();
     const includeAttachments = options?.includeAttachments !== false;
     const sendableAttachments = includeAttachments ? readyAttachments.filter((item) => item.asset) : [];
@@ -1535,9 +1531,8 @@ export function AiWorkspace({
     if (
       !runId
       || !activeConversationKey
-      || effectiveComposerPaused
+      || isComposerPaused
       || isAssistantBusy
-      || isLocalAssistantBusy
       || retryingRunIds.has(runId)
     ) {
       return;
@@ -1625,7 +1620,7 @@ export function AiWorkspace({
     }
   }
   async function dispatchQueuedMessageNow(item: AiQueuedMessage) {
-    if (effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy) return;
+    if (isComposerPaused || isAssistantBusy) return;
     const originScope = composerScopeKey;
     removeQueuedMessage(item.id, originScope);
     clearRemovedQueueUndo();
@@ -1640,7 +1635,7 @@ export function AiWorkspace({
   }
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isAssistantBusy && !effectiveComposerPaused) {
+    if (isAssistantBusy && !isComposerPaused) {
       const text = draft.trim();
       if (!text) return;
       enqueueQueuedMessage(text, composerScopeKey);
@@ -1779,7 +1774,7 @@ export function AiWorkspace({
   const submitComposerMessageRef = useRef(submitComposerMessage);
   submitComposerMessageRef.current = submitComposerMessage;
   useEffect(() => {
-    const isBusyNow = isAssistantBusy || isLocalAssistantBusy;
+    const isBusyNow = isAssistantBusy;
     const wasBusy = Boolean(prevBusyByScopeRef.current[composerScopeKey]);
     prevBusyByScopeRef.current[composerScopeKey] = isBusyNow;
     if (!wasBusy || isBusyNow) return;
@@ -1792,7 +1787,7 @@ export function AiWorkspace({
     if (
       queuedMessages.length === 0
       || isEditingQueuedMessage
-      || effectiveComposerPaused
+      || isComposerPaused
       || hasPendingApproval
       || hasPendingHumanInput
       || isAiUnavailable
@@ -1822,14 +1817,13 @@ export function AiWorkspace({
     });
   }, [
     composerScopeKey,
-    effectiveComposerPaused,
     hasPendingApproval,
     hasPendingHumanInput,
     isAiStatusUnknown,
     isAiUnavailable,
     isAssistantBusy,
+    isComposerPaused,
     isEditingQueuedMessage,
-    isLocalAssistantBusy,
     latestAssistantMessage?.status,
     prependQueuedMessage,
     queuedMessages.length,
@@ -1840,15 +1834,14 @@ export function AiWorkspace({
   const hasDesktopAttachments = attachmentState.attachments.length > 0;
   const hasDesktopComposerShelf = hasDesktopAttachments || hasDesktopQueueTray;
   const hasDesktopDraftText = Boolean(draft.trim());
-  const isDesktopEnqueueSubmitMode = isAssistantBusy && !effectiveComposerPaused && hasDesktopDraftText;
+  const isDesktopEnqueueSubmitMode = isAssistantBusy && !isComposerPaused && hasDesktopDraftText;
   const isDesktopStopButtonMode = isAssistantBusy && !isDesktopEnqueueSubmitMode;
 
   const handlePickWelcomeSuggestion = useCallback((value: string, mode?: AiWelcomeSuggestionAction) => {
     const canSendDirectly =
       mode === 'send'
-      && !effectiveComposerPaused
+      && !isComposerPaused
       && !isAssistantBusy
-      && !isLocalAssistantBusy
       && !attachmentState.hasUploadingAttachment
       && !attachmentState.hasFailedAttachment;
     if (canSendDirectly) {
@@ -1866,9 +1859,8 @@ export function AiWorkspace({
   }, [
     attachmentState.hasFailedAttachment,
     attachmentState.hasUploadingAttachment,
-    effectiveComposerPaused,
     isAssistantBusy,
-    isLocalAssistantBusy,
+    isComposerPaused,
     setDraft,
   ]);
   const desktopHeaderTitle = displayedMessages.length > 0
@@ -2010,7 +2002,7 @@ export function AiWorkspace({
           hasUploadingAttachment={attachmentState.hasUploadingAttachment}
           hasFailedAttachment={attachmentState.hasFailedAttachment || isVisionUnavailableForAttachments}
           isSending={isAssistantBusy}
-          isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
+          isPromptActionPending={isAssistantBusy}
           canSteerActiveRun={canSteerActiveRun}
           isSteering={isSteering}
           steerFeedback={steerFeedback}
@@ -2032,9 +2024,9 @@ export function AiWorkspace({
           voiceInputStatus={voiceInputStatus}
           availableThinkingTiers={availableThinkingTiers}
           thinkingTier={activeThinkingTier}
-          thinkingTierDisabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy || thinkingTierMutation.isPending}
+          thinkingTierDisabled={isComposerPaused || isAssistantBusy || thinkingTierMutation.isPending}
           onThinkingTierChange={handleChangeThinkingTier}
-          isComposerPaused={effectiveComposerPaused}
+          isComposerPaused={isComposerPaused}
           composerPauseMessage={effectiveComposerPauseMessage}
           messagesLoading={isMessageHistoryLoading}
           messagesError={
@@ -2075,7 +2067,7 @@ export function AiWorkspace({
           onCancelSending={cancelStreamingChat}
           onRetryRun={stableOnRetryRun}
           retryingRunIds={retryingRunIds}
-          isRetryDisabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
+          isRetryDisabled={isComposerPaused || isAssistantBusy}
           onOpenRunDebug={setDebugRunId}
           onNavigate={onNavigate}
           recentRevertibleBar={
@@ -2193,10 +2185,10 @@ export function AiWorkspace({
                         isInventoryActionPending={inventoryDraftAction.isPending}
                         onPromptAction={stableOnPromptAction}
                         onProductLoopPrompt={stableOnProductLoopPrompt}
-                        isPromptActionPending={isAssistantBusy || isLocalAssistantBusy}
+                        isPromptActionPending={isAssistantBusy}
                         onRetryRun={stableOnRetryRun}
                         isRetryingRun={Boolean(message.run_id && retryingRunIds.has(message.run_id))}
-                        isRetryDisabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
+                        isRetryDisabled={isComposerPaused || isAssistantBusy}
                         onOpenRunDebug={setDebugRunId}
                         onNavigate={onNavigate}
                         onResultCard={stableReplaceOperationResultCard}
@@ -2257,7 +2249,7 @@ export function AiWorkspace({
               <div className={`ai-composer-shell${hasDesktopQueueTray ? ' has-queue' : ''}${hasDesktopComposerShelf ? ' has-shelf' : ''}`}>
                 <AiComposerAttachments
                   attachments={attachmentState.attachments}
-                  disabled={effectiveComposerPaused || isAssistantBusy}
+                  disabled={isComposerPaused || isAssistantBusy}
                   onRemove={attachmentState.removeAttachment}
                   onRetry={attachmentState.retryAttachment}
                 />
@@ -2295,13 +2287,13 @@ export function AiWorkspace({
                     rows={1}
                     value={draft}
                     placeholder={
-                      effectiveComposerPaused
+                      isComposerPaused
                         ? effectiveComposerPauseMessage ?? '等待你确认草稿…'
                         : isAssistantBusy
                           ? (queuedMessages.length > 0 ? '继续输入下一条待发送消息…' : 'AI 正在回复，输入内容可加入排队…')
                           : '输入你的问题，或让 AI 帮你安排一餐…'
                     }
-                    disabled={effectiveComposerPaused}
+                    disabled={isComposerPaused}
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={handleKeyDown}
                     onPaste={handleComposerPaste}
@@ -2313,7 +2305,7 @@ export function AiWorkspace({
                         className="ai-attachment-button"
                         title="添加图片"
                         aria-label="添加图片"
-                        disabled={effectiveComposerPaused || isAssistantBusy || !attachmentState.canAddMore || isVisionUnavailableForAttachments}
+                        disabled={isComposerPaused || isAssistantBusy || !attachmentState.canAddMore || isVisionUnavailableForAttachments}
                         onClick={() => fileInputRef.current?.click()}
                       >
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
@@ -2322,7 +2314,7 @@ export function AiWorkspace({
                         <AiThinkingTierSelector
                           tiers={availableThinkingTiers}
                           value={activeThinkingTier}
-                          disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy || thinkingTierMutation.isPending}
+                          disabled={isComposerPaused || isAssistantBusy || thinkingTierMutation.isPending}
                           onChange={handleChangeThinkingTier}
                         />
                       ) : null}
@@ -2346,7 +2338,7 @@ export function AiWorkspace({
                         <AiVoiceInputButton
                           surface="main_ai"
                           className="ai-composer-voice-button"
-                          disabled={effectiveComposerPaused || isAssistantBusy || isLocalAssistantBusy}
+                          disabled={isComposerPaused || isAssistantBusy}
                           buttonRef={desktopVoiceButtonRef}
                           enableHoldToSend
                           onStateChange={(state) => setVoiceInputStatusByComposer((current) => (
@@ -2363,7 +2355,7 @@ export function AiWorkspace({
                             ? isCancellationInFlight
                             : isDesktopEnqueueSubmitMode
                               ? false
-                              : (isAiUnavailable || (voiceInputStatus !== 'recording' && voiceInputStatus !== 'recognizing' && !canSubmitMessage) || isAttachmentSendBlocked || effectiveComposerPaused || isLocalAssistantBusy)
+                              : (isAiUnavailable || (voiceInputStatus !== 'recording' && voiceInputStatus !== 'recognizing' && !canSubmitMessage) || isAttachmentSendBlocked || isComposerPaused || isCurrentConversationBusy)
                         }
                         aria-label={
                           isDesktopStopButtonMode

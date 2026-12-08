@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.core.utils import create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -26,7 +26,7 @@ from app.services.ai_operations.run_blocking import (
 )
 from app.services.ai_operations.run_cancellation import cancellation_wins, lock_run_for_transition
 from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_EXECUTION_FAILED,
     DRAFT_EXECUTED,
     DRAFT_NO_CHANGE,

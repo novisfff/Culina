@@ -130,16 +130,6 @@ KITCHEN_PLANNING_SNAPSHOT_OUTPUT = {
 }
 
 
-def _resolve_audience_scope(context: ToolContext) -> str:
-    """Resolve safe audience scope for this conversation (fail-closed to 'family')."""
-    return resolve_conversation_audience(
-        context.db,
-        family_id=context.family_id,
-        conversation_id=context.conversation_id,
-        user_id=context.user_id,
-    ).scope
-
-
 def _compact_inventory_item(
     record: dict[str, Any],
     *,

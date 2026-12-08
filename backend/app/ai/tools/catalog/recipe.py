@@ -6,16 +6,16 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.ai.draft_contracts import (
+from app.services.ai_contracts.draft_contracts import (
     DraftContractCapabilities,
     generated_recipe_cook_version,
     select_recipe_cook_generation_version,
 )
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.skills.registry import build_workspace_skill_registry
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import entity_media_map, first_entity_media, register_tool, row_version_int
-from app.ai.tools.draft_validation import normalize_recipe_cook_draft, normalize_recipe_draft_for_tools
+from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft, normalize_recipe_draft_for_tools
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
     READ_BY_ID_INPUT,

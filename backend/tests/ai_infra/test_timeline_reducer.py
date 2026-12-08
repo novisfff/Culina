@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from app.ai.workflows.runner_support.timeline_reducer import (
+from app.services.ai_contracts.timeline import (
     TimelineIntegrityError,
     reduce_message_snapshot,
 )
-from app.ai.workflows.runner_support.timeline_types import TimelineEvent
+from app.services.ai_contracts.timeline import TimelineEvent
 
 
 def event(

@@ -932,7 +932,7 @@ class HarnessParityGateTestCase(AIAgentInfraTestCase):
             engine.dispose()
 
     def test_parity_round2_hardening_guards(self) -> None:
-        from app.ai.errors import AIConflictError
+        from app.services.ai_contracts.errors import AIConflictError
         from app.ai.harness.tape import TapeEntrySnapshot, project_tape_to_messages
         from app.ai.tools.registry import build_workspace_tool_registry
         from app.ai.workflows.runner_support.human_input_resume_claim import (

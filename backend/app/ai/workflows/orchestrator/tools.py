@@ -4,7 +4,7 @@ import hashlib
 import logging
 from typing import Any
 
-from app.ai.errors import ApprovalRequired, ToolBudgetHardStop, ToolExecutionError
+from app.services.ai_contracts.errors import ApprovalRequired, ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tooling import build_model_tool_parameters
 from app.ai.skills.base import SkillContext
@@ -107,14 +107,13 @@ class OrchestratorToolGateway:
         scoped_executor.context.tracer = self.context.tracer
         scoped_executor.context.trace_parent_span_id = self.context.trace_parent_span_id
         scoped_executor.context.trace_round_index = self.state.trace_round_index
-        tools, script_executors = self.injection_manager.tool_definitions(
+        tools = self.injection_manager.tool_definitions(
             self.state.active_skill_keys,
             self.context,
             self.state.capability_policy,
         )
         tools = visible_tools(tools, injection_manager=self.injection_manager, state=self.state)
         self.state.current_scoped_executor = scoped_executor
-        self.state.current_script_executors = script_executors
         self.state.current_tool_names = {definition.name for definition in tools}
         self.state.current_tool_definitions = {definition.name: definition for definition in tools}
         return tools
@@ -189,15 +188,6 @@ class OrchestratorToolGateway:
         if name not in self.state.current_tool_names:
             output = self._unavailable_tool_error(name)
             self._capture_tool_contract_metadata(name, "control", output)
-            return output
-        if name in self.state.current_script_executors:
-            definition = self.state.current_tool_definitions[name]
-            self._advance_text_segment()
-            output = self.state.current_script_executors[name].call(name, payload, progress_event_id=progress_event_id)
-            output = self._attach_intent_evidence_source(
-                name, definition.side_effect, output, tool_call_id=tool_call_id
-            )
-            self._capture_tool_contract_metadata(name, definition.side_effect, output, definition=definition)
             return output
         if self.state.current_scoped_executor is None:
             raise RuntimeError("orchestrator tool gateway has not been initialized")

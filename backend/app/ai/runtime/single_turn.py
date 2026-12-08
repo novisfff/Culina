@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.runtime.execution_guard import check_dispatch_guard
 from app.ai.runtime.family_transport import (
     DeferredBindingTransport,

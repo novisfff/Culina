@@ -45,8 +45,6 @@ export function targetForAiEntity(entity: AiNavigableEntity): AppNavigationTarge
   }
 }
 
-export const AI_RESULT_PLACEHOLDER = '/assets/ai-food-ingredient-placeholder.png';
-
 export function inventoryItems(card: AiResultCard): AiInventoryResultItem[] {
   return Array.isArray(card.data.items)
     ? card.data.items.filter((item): item is AiInventoryResultItem => 'id' in item && 'sourceType' in item)

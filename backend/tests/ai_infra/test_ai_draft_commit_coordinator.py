@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ._support import AIAgentInfraTestCase, FakeChatProvider
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workspace_service import AIApplicationService
 from app.core.enums import AiMode, FoodType, MembershipStatus, UserRole
 from app.core.utils import utcnow

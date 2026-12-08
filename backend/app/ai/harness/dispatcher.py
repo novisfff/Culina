@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from app.ai.errors import (
+from app.services.ai_contracts.errors import (
     AIExecutionCancelled,
     ApprovalRequired,
     AutoExecutionBlockRequired,

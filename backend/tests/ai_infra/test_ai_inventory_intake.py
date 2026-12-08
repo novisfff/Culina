@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
-from app.ai.errors import ApprovalRequired
+from app.services.ai_contracts.errors import ApprovalRequired
 from app.ai.runtime.provider import BaseChatProvider, ChatProviderResult
 from app.ai.skills.registry import build_workspace_skill_registry
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry

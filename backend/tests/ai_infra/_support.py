@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 from sqlalchemy.pool import StaticPool
 from sqlalchemy import create_engine
 
-from app.ai.kitchen.recipe_drafts import _extract_json, build_recipe_image_render_payload
+from app.ai.kitchen.recipe_drafts import build_recipe_image_render_payload
 from app.ai.runtime.provider import BaseChatProvider, ChatProviderResult, DisabledChatProvider, FixedChatProviderFactory, OpenAICompatibleChatProvider, ProviderUserInput
 from app.ai.skills import (
     BaseSkill,
@@ -30,13 +30,11 @@ from app.ai.skills import (
     SkillManifest,
     SkillRegistry,
     SkillResult,
-    SkillScriptCatalog,
-    SkillScriptExecutor,
     build_workspace_skill_registry,
 )
 from app.ai.skills.shared import json_object
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
-from app.ai.tools.draft_validation import normalize_inventory_operation_draft
+from app.services.ai_contracts.draft_validation import normalize_inventory_operation_draft
 from app.ai.workspace_service import AIApplicationService
 from app.ai.harness import WorkspaceHarnessRunner, load_suspended_run_state
 from app.ai.workflows.orchestrator import ContextAssembler, SkillInjectionManager, WorkspaceOrchestratorAgent
@@ -44,7 +42,7 @@ from app.ai.workflows.orchestrator.context_assembler import (
     extract_current_user_text,
     parse_runtime_context,
 )
-from app.ai.workflows.timeline import build_planner_conversation
+from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.deps import get_current_auth
 from app.core.enums import AiMode, AIConversationVisibility, Difficulty, FamilyModelConfigRevisionStatus, FamilyModelProviderStatus, FoodType, ImageGenerationMode, IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryStatus, MealType, MediaEntityType, MediaSource, MembershipStatus, ModelUsageCapability, UserRole
 from app.core.utils import utcnow
@@ -238,17 +236,6 @@ def decode_provider_user_payload(user: Any) -> dict[str, Any]:
     if isinstance(user, ProviderUserInput) and user.messages and "conversation" not in payload:
         payload["conversation"] = [dict(message) for message in user.messages[:-1]]
     return payload
-
-
-def prompt_contract_metadata(system_prompt: str) -> dict[str, Any]:
-    marker = "Prompt contract metadata:\n"
-    if marker not in system_prompt:
-        raise AssertionError("system prompt missing contract metadata")
-    raw = system_prompt.split(marker, 1)[1].split("\n\n", 1)[0]
-    value = json.loads(raw)
-    if not isinstance(value, dict):
-        raise AssertionError("system prompt contract metadata must be an object")
-    return value
 
 
 class FakeChatProvider(BaseChatProvider):
@@ -484,7 +471,7 @@ class FakeChatProvider(BaseChatProvider):
         del max_rounds
         available_tool_names = {tool.name for tool in (tools())}
         if not is_orchestrator and "家庭菜谱生成智能体" in system and "recipe.create_draft" in available_tool_names:
-            draft = _extract_json(self.text)
+            draft = json_object(self.text)
             if not isinstance(draft, dict):
                 return ChatProviderResult(text=self.text, status="completed", model=self.model_name)
             output = tool_handler("recipe.create_draft", {"draft": draft})

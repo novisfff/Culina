@@ -37,7 +37,7 @@ from app.ai.workflows.conversation_summary import (
 )
 from app.ai.workflows.orchestrator.context_assembler import ContextAssembler
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
-from app.ai.workflows.timeline import build_planner_conversation
+from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.enums import AiMode, AIConversationVisibility
 from app.models.domain import (
     AIAgentRun,
@@ -426,7 +426,7 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
                 created_msgs.extend([u.message, a.message])
 
             # Attach a pending draft to message #7 (index 6) to verify compaction stops before pending drafts
-            # AND build_planner_conversation always keeps pending draft messages!
+            # AND build_orchestrator_conversation always keeps pending draft messages!
             pending_msg = created_msgs[6]
             pending_draft = AITaskDraft(
                 id="draft-keep-pending",
@@ -475,8 +475,8 @@ class PRH201OffloadingAndSummaryTestCase(AIAgentInfraTestCase):
             self.assertEqual(summary["compactedMessageCount"], 6)
             self.assertEqual(summary["lastCompactedTimelinePosition"], created_msgs[5].timeline_position)
 
-            # build_planner_conversation returns all 12 uncompacted messages (including pending_msg!) without limit=12 loss.
-            planner_timeline = build_planner_conversation(
+            # build_orchestrator_conversation returns all 12 uncompacted messages (including pending_msg!) without limit=12 loss.
+            planner_timeline = build_orchestrator_conversation(
                 db,
                 family_id=self.family.id,
                 conversation_id=conv.id,

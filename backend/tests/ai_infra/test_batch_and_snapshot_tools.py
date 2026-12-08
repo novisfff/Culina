@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.executor import ToolExecutor
 from app.ai.tools.registry import build_workspace_tool_registry

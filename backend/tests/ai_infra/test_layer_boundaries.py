@@ -389,42 +389,28 @@ importlib.import_module(name="app.models.domain")
 
 
 def test_ai_contracts_reexports_preserve_class_and_lock_identity() -> None:
-    from app.ai import draft_contracts as ai_draft_contracts
-    from app.ai import errors as ai_errors
     from app.ai.images import generation as ai_image_generation
-    from app.ai.workflows import conversation_access as ai_conversation_access
     from app.ai.workflows.runner_support import human_input_resume_claim as ai_resume_claim
-    from app.ai.workflows.runner_support import timeline_reducer as ai_timeline_reducer
-    from app.ai.workflows.runner_support import timeline_types as ai_timeline_types
-    from app.services.ai_contracts import access as contract_access
-    from app.services.ai_contracts import draft_contracts as contract_draft_contracts
-    from app.services.ai_contracts import errors as contract_errors
     from app.services.ai_contracts import image_requests as contract_image_requests
     from app.services.ai_contracts import locks as contract_locks
     from app.services.ai_contracts import resume_claims as contract_resume_claims
-    from app.services.ai_contracts import timeline as contract_timeline
 
-    for error_name in (
-        "AIConflictError",
-        "AIExecutionCancelled",
-        "AIRuntimeFailurePersistenceError",
-        "ApprovalRequired",
-        "AutoExecutionBlockRequired",
-        "HumanInputRequired",
-        "ToolBudgetHardStop",
-        "ToolExecutionError",
-    ):
-        assert getattr(ai_errors, error_name) is getattr(contract_errors, error_name), error_name
+    retired_shims = (
+        APP_DIR / "ai" / "draft_contracts.py",
+        APP_DIR / "ai" / "errors.py",
+        APP_DIR / "ai" / "tools" / "draft_validation.py",
+        APP_DIR / "ai" / "workflows" / "conversation_access.py",
+        APP_DIR / "ai" / "workflows" / "runner_support" / "run_status.py",
+        APP_DIR / "ai" / "workflows" / "runner_support" / "timeline_reducer.py",
+        APP_DIR / "ai" / "workflows" / "runner_support" / "timeline_types.py",
+        APP_DIR / "services" / "ai_operations" / "common.py",
+        APP_DIR / "services" / "ai_operations" / "status.py",
+    )
+    for shim_path in retired_shims:
+        assert not shim_path.exists(), f"Retired pure re-export shim must stay deleted: {shim_path}"
 
-    assert ai_draft_contracts.ClientContractUpgradeRequired is contract_draft_contracts.ClientContractUpgradeRequired
-    assert ai_draft_contracts.DraftContractCapabilities is contract_draft_contracts.DraftContractCapabilities
-    assert ai_timeline_types.TimelineEvent is contract_timeline.TimelineEvent
-    assert ai_timeline_types.ConversationSnapshot is contract_timeline.ConversationSnapshot
-    assert ai_timeline_reducer.TimelineIntegrityError is contract_timeline.TimelineIntegrityError
-    assert ai_timeline_reducer.reduce_message_snapshot is contract_timeline.reduce_message_snapshot
     assert ai_image_generation.ImageGenerationRequest is contract_image_requests.ImageGenerationRequest
     assert ai_resume_claim.StreamResumeClaim is contract_resume_claims.StreamResumeClaim
-    assert ai_conversation_access.require_ai_run_access is contract_access.require_ai_run_access
     from app.services.ai_operations import execution_lease
 
     sqlite_engine = create_engine(
@@ -434,6 +420,24 @@ def test_ai_contracts_reexports_preserve_class_and_lock_identity() -> None:
     )
     with Session(sqlite_engine) as db:
         assert execution_lease.shared_sqlite_lock(db) is contract_locks.SHARED_SQLITE_WRITE_LOCK
+
+
+def test_skill_script_sandbox_is_completely_removed() -> None:
+    ai_dir = APP_DIR / "ai"
+    assert not (ai_dir / "skills" / "scripts.py").exists()
+    assert not (ai_dir / "skills" / "script_worker.py").exists()
+
+    for skill_yaml in sorted((ai_dir / "skills" / "catalog").glob("*/skill.yaml")):
+        raw = skill_yaml.read_text(encoding="utf-8")
+        assert "script_files" not in raw, f"Retired script_files found in {skill_yaml}"
+
+    for py_path in _python_files(ai_dir):
+        if py_path == ai_dir / "skills" / "loader.py":
+            continue
+        source = py_path.read_text(encoding="utf-8")
+        assert "SkillScriptExecutor" not in source, f"SkillScriptExecutor leaked in {py_path}"
+        assert "SkillScriptCatalog" not in source, f"SkillScriptCatalog leaked in {py_path}"
+        assert "script_files" not in source, f"script_files leaked in {py_path}"
 
 
 def test_ai_contracts_has_no_reverse_imports_into_ai_or_ai_operations() -> None:
@@ -616,7 +620,7 @@ def test_meal_log_skill_exposes_meal_plan_read_tools_and_followup_contract() -> 
     # must not prematurely push the model to emit a meal_log draft before meal_plan settles.
     manager = SkillInjectionManager(registry)
     fake_context = SimpleNamespace(tool_executor=SimpleNamespace(registry=build_workspace_tool_registry()))
-    tool_defs, _ = manager.tool_definitions(
+    tool_defs = manager.tool_definitions(
         ["meal_plan", "meal_log"],
         fake_context,  # type: ignore[arg-type]
         MAIN_WORKSPACE_PROFILE.capability_policy,

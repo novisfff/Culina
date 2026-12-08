@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workspace_service import AIApplicationService
 from app.core.utils import create_id
 from app.services.ai_audio.dashscope_audio import RealtimeAudioProvider

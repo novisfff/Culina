@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai.skills.scripts import SkillScriptExecutor
 from app.ai.tools.base import ToolDefinition
 from app.ai.workflows.orchestrator.profiles import OrchestratorBudgetConfig, OrchestratorCapabilityPolicy
 from app.services.ai_auto_execution.policy_types import TrustedResolutionSource
@@ -44,7 +43,6 @@ class OrchestratorRunState:
     draft_routed_this_call: bool = False
     human_input_requested_this_call: bool = False
     current_scoped_executor: Any | None = None
-    current_script_executors: dict[str, SkillScriptExecutor] = field(default_factory=dict)
     current_tool_names: set[str] = field(default_factory=set)
     current_tool_definitions: dict[str, ToolDefinition] = field(default_factory=dict)
     preview_event_ids_by_key: dict[str, str] = field(default_factory=dict)

@@ -194,7 +194,6 @@ export const queryKeys = {
   aiConversationRevertibleOperationsRoot: ['ai-conversation-revertible-operations'] as const,
   aiConversationRevertibleOperations: (conversationId: string | null) =>
     ['ai-conversation-revertible-operations', conversationId] as const,
-  aiRunTrace: (runId: string | null) => ['ai-run-trace', runId] as const,
   aiRunTraceTree: (runId: string | null) => ['ai-run-trace-tree', runId] as const,
   aiRunLlmExchanges: (runId: string | null, includePayload = true) => ['ai-run-llm-exchanges', runId, includePayload] as const,
   aiRunLlmExchange: (runId: string | null, exchangeId: string | null) => ['ai-run-llm-exchange', runId, exchangeId] as const,

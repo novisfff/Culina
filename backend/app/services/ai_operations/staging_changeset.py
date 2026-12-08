@@ -58,7 +58,7 @@ from app.services.ai_operations.changeset_dag import (
     validate_temp_ref_key,
 )
 from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     extract_supplied_row_version,
     is_database_lock_conflict,
 )
@@ -68,7 +68,7 @@ from app.services.ai_operations.drafts import (
 )
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.run_cancellation import lock_run_for_transition
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_CANCELLED,
     DRAFT_PENDING_CONFIRMATION,
     normalize_draft_status,

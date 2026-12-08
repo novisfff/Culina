@@ -15,7 +15,6 @@ allowed_tools:
 - changeset.update_item
 - changeset.remove_item
 - changeset.submit
-script_files: []
 output_types: []
 draft_types:
 - ingredient_profile

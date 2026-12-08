@@ -24,7 +24,7 @@ from app.services.ai_operations.commit_coordinator import (
     derive_draft_payload_hash,
 )
 from app.services.ai_operations.routing import DraftRouteRequest, route_draft
-from app.services.ai_operations.status import DRAFT_PENDING_RETRY
+from app.services.ai_contracts.status import DRAFT_PENDING_RETRY
 from app.services.ai_revert.registry import build_ai_revert_adapter_registry
 
 from ._support import AIAgentInfraTestCase

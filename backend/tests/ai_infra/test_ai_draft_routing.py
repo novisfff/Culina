@@ -11,15 +11,15 @@ from sqlalchemy.exc import OperationalError
 
 from ._support import AIAgentInfraTestCase, FakeChatProvider
 
-from app.ai.errors import AIConflictError, AIExecutionCancelled
+from app.services.ai_contracts.errors import AIConflictError, AIExecutionCancelled
 from app.ai.runtime.provider import BaseChatProvider, ChatProviderResult
 from app.ai.skills import SkillResult
-from app.ai.tools.draft_validation import (
+from app.services.ai_contracts.draft_validation import (
     normalize_meal_log_draft,
     normalize_meal_plan_draft,
     normalize_shopping_list_draft,
 )
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.ai.workflows.runner_support.progressive_draft_publisher import ProgressiveDraftPublisher
 from app.ai.workspace_service import AIApplicationService
 from app.core.utils import utcnow
@@ -137,7 +137,7 @@ class PolicyFavoriteProvider(BaseChatProvider):
 class AIDraftRoutingTestCase(AIAgentInfraTestCase):
     def test_workspace_runner_wires_the_production_revert_registry(self) -> None:
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
 
             self.assertEqual(
                 runner.progressive_draft_publisher.registered_revert_adapters,
@@ -1185,7 +1185,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
     def test_malformed_draft_without_route_or_approval_keeps_guard(self) -> None:
         request, _run_id = self._seed_route(suffix="malformed")
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             result = SkillResult(
                 text="",
                 drafts=[
@@ -1218,7 +1218,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
         request, _run_id = self._seed_route(suffix="persister")
         outcome = self._route(request)
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             persisted = runner.assistant_result_persister.persist(
                 {
                     "family_id": request.family_id,
@@ -1266,7 +1266,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             db.commit()
         outcome = self._route(request)
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             runner.assistant_result_persister.persist(
                 {
                     "family_id": request.family_id,
@@ -1328,7 +1328,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
         outcome = self._route(request)
 
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             persisted = runner.assistant_result_persister.persist(
                 {
                     "family_id": request.family_id,
@@ -1366,7 +1366,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             food = db.get(Food, "food-tomato")
             assert food is not None
             provider = PolicyFavoriteProvider()
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
 
             response = runner.invoke_user_message(
@@ -1583,7 +1583,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             assert food is not None
             expected_row_version = int(food.row_version)
             provider = PolicyFavoriteProvider(expected_row_version=expected_row_version)
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
             terminal_error = OperationalError(
                 "UPDATE foods",
@@ -1686,7 +1686,7 @@ class AIDraftRoutingTestCase(AIAgentInfraTestCase):
             assert food is not None
             expected_row_version = int(food.row_version)
             provider = PolicyFavoriteProvider(expected_row_version=expected_row_version)
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=provider))
             runner.skill_registry.get("food_profile").manifest.approval_policy = "draft_then_policy"
             terminal_error = OperationalError(
                 "UPDATE foods",

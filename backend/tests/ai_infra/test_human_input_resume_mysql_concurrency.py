@@ -11,7 +11,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workflows.runner_support.approval_resume_preparer import ApprovalResumePreparer
 from app.ai.workflows.runner_support.human_input_resume_handler import HumanInputResumeHandler
 from app.ai.workflows.runner_support.human_input_resume_preparer import HumanInputResumePreparer

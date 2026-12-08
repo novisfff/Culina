@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workflows.runner_support.human_input_resume import (
     completed_human_input_request_parts,
     human_input_answer_summary,
@@ -22,9 +22,9 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     current_stream_resume_claim,
     stream_resume_claim_token,
 )
-from app.ai.workflows.runner_support.run_status import WAITING_INPUT
+from app.services.ai_contracts.run_status import WAITING_INPUT
 from app.ai.harness.tape import append_tape_entry
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.core.utils import utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage
 from app.services.ai_operations.run_cancellation import (
@@ -34,17 +34,17 @@ from app.services.ai_operations.run_cancellation import (
 )
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 
 class HumanInputResumeHandler:
-    def __init__(self, runner: WorkspaceGraphRunner) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner) -> None:
         self.runner = runner
 
     def resume(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: dict[str, Any],
         resume: Any,
         run_artifacts: list[dict[str, Any]],
@@ -138,7 +138,7 @@ class HumanInputResumeHandler:
     @staticmethod
     def _validate(
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         pending: dict[str, Any],
         resume: Any,
     ) -> None:
@@ -153,7 +153,7 @@ class HumanInputResumeHandler:
 
     def _update_message(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         pending: dict[str, Any],
         response_payload: dict[str, Any],
@@ -230,7 +230,7 @@ class HumanInputResumeHandler:
 
     def _update_run_and_conversation(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         run: AIAgentRun,
         result_artifact: dict[str, Any],

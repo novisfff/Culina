@@ -72,17 +72,6 @@ def conversation_artifacts(context: SkillContext, artifact_type: str | None = No
     return artifacts
 
 
-def artifact_by_id(context: SkillContext, artifact_id: str, artifact_type: str) -> dict[str, Any] | None:
-    return next(
-        (
-            artifact
-            for artifact in conversation_artifacts(context, artifact_type)
-            if str(artifact.get("id") or "") == artifact_id
-        ),
-        None,
-    )
-
-
 def json_object(text: str) -> dict[str, Any] | None:
     try:
         return json.loads(text)
@@ -98,16 +87,6 @@ def json_object(text: str) -> dict[str, Any] | None:
 
 def meal_type_label(value: str) -> str:
     return {"breakfast": "早餐", "lunch": "午餐", "dinner": "晚餐", "snack": "加餐"}.get(value, value)
-
-
-def normalize_meal_types(values: list[str] | None) -> list[str]:
-    valid = {"breakfast", "lunch", "dinner", "snack"}
-    meal_types = [item for item in (values or []) if item in valid]
-    return meal_types or ["dinner"]
-
-
-def norm_name(value: Any) -> str:
-    return str(value or "").strip()
 
 
 def model_name(context: SkillContext) -> str:

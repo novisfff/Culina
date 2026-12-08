@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from app.ai.workflows.runner_support.run_status import RUNNING
+from app.services.ai_contracts.run_status import RUNNING
 
 if TYPE_CHECKING:
     from app.ai.workflows.orchestrator.profiles import OrchestratorProfile
 
 
-class GraphStateBuilder:
+class RunStateBuilder:
     def build_initial_state(
         self,
         *,

@@ -234,22 +234,6 @@ def load_run_tape_snapshots(
     ]
 
 
-def load_tape_entry_by_seq(
-    db: Session,
-    *,
-    family_id: str,
-    run_id: str,
-    seq: int,
-) -> AIRunTapeEntry | None:
-    return db.scalar(
-        select(AIRunTapeEntry).where(
-            AIRunTapeEntry.family_id == family_id,
-            AIRunTapeEntry.run_id == run_id,
-            AIRunTapeEntry.seq == int(seq),
-        )
-    )
-
-
 def find_existing_tool_result(
     db: Session,
     *,

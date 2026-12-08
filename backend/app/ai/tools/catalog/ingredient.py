@@ -4,10 +4,10 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import decimal_text, register_tool, row_version_int
-from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
+from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
 from app.ai.tools.schemas import (

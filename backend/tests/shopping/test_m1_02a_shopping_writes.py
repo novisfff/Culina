@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from app.ai.tools.draft_validation import normalize_shopping_list_draft
+from app.services.ai_contracts.draft_validation import normalize_shopping_list_draft
 from app.core.enums import (
     ActivityAction,
     FoodType,

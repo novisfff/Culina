@@ -1502,7 +1502,7 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             assert receipt is not None
             self.assertTrue(receipt.get("staged"))
             self.assertEqual(receipt.get("recoveredFrom"), "ai_task_draft")
-            from app.services.ai_operations.status import is_draft_pending
+            from app.services.ai_contracts.status import is_draft_pending
             should_trigger_approval = (
                 receipt.get("recoveredFrom") == "ai_task_draft"
                 and is_draft_pending(receipt.get("status"))

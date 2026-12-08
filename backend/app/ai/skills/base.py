@@ -42,7 +42,6 @@ class SkillManifest:
     examples: list[str] = field(default_factory=list)
     context_policy: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
-    script_files: list[str] = field(default_factory=list)
     output_types: list[str] = field(default_factory=list)
     draft_types: list[str] = field(default_factory=list)
     route_hints: list[str] = field(default_factory=list)
@@ -69,7 +68,6 @@ class SkillManifest:
             "key": self.key,
             "displayName": self.name,
             "description": self.description,
-            "examples": self.examples,
             "contextPolicy": self.context_policy,
             "routing": self.routing.to_record(),
             "outputs": self.output_types,
@@ -80,14 +78,17 @@ class SkillManifest:
 
     def to_execution_record(self) -> dict[str, Any]:
         return {
-            **self.to_routing_record(),
+            "key": self.key,
+            "displayName": self.name,
             "contractVersion": self.contract_version,
+            "outputs": self.output_types,
+            "draftTypes": self.draft_types,
+            "requiresApproval": self.requires_approval,
+            "approvalPolicy": self.approval_policy,
             "allowedTools": self.tools,
-            "scriptFiles": self.script_files,
             "toolBudget": self.tool_budget,
             "completionPolicy": self.completion_policy.to_record(),
             "draftContract": self.draft_contract,
-            "approvalPolicy": self.approval_policy,
             "handoffs": self.handoffs_record(),
             "attachmentPolicy": self.attachment_policy.to_record(),
         }
@@ -127,7 +128,7 @@ class SkillContext:
 
     def ensure_active(self) -> None:
         if self.cancel_check is not None and self.cancel_check():
-            from app.ai.errors import AIExecutionCancelled
+            from app.services.ai_contracts.errors import AIExecutionCancelled
 
             raise AIExecutionCancelled("AI run was cancelled")
 
@@ -198,12 +199,6 @@ class CatalogSkill(BaseSkill):
     def __init__(self, manifest: SkillManifest, skill_dir: Path | None = None, *, instructions: str = "") -> None:
         super().__init__(manifest, skill_dir)
         self.instructions = instructions
-        if skill_dir is None:
-            self.script_catalog = None
-        else:
-            from app.ai.skills.scripts import SkillScriptCatalog
-
-            self.script_catalog = SkillScriptCatalog(skill_dir, manifest.script_files)
 
     def run(self, context: SkillContext) -> SkillResult:  # pragma: no cover - catalog-only skill
         del context

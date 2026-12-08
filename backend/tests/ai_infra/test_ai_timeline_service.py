@@ -8,8 +8,8 @@ from datetime import timedelta
 
 from app.core.enums import AiMode
 from app.core.utils import utcnow
-from app.ai.workflows.runner_support.timeline_reducer import TimelineIntegrityError
-from app.ai.workflows.timeline import build_planner_conversation
+from app.services.ai_contracts.timeline import TimelineIntegrityError
+from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.db.base import Base
 from app.models.domain import AIAgentRun, AIConversation, AIConversationEvent, AIMessage, Family
 from app.services.ai_timeline import AITimelineService
@@ -141,7 +141,7 @@ def test_planner_does_not_fallback_to_created_at_for_message_order() -> None:
         ])
         db.commit()
 
-        timeline = build_planner_conversation(
+        timeline = build_orchestrator_conversation(
             db,
             family_id="family-service",
             conversation_id="conversation-service",

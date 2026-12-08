@@ -625,7 +625,7 @@ def test_initial_recovery_handles_cancellation_breakpoint1_and_completed_final_t
 
 
 def test_mid_batch_human_input_interrupt_preserves_prefix_and_resumes_cleanly() -> None:
-    from app.ai.errors import HumanInputRequired
+    from app.services.ai_contracts.errors import HumanInputRequired
 
     engine_db, sf = _memory_session_factory()
     try:
@@ -836,7 +836,7 @@ def test_side_effect_receipt_recovers_linked_operation_via_draft_source_tool_cal
 
 def test_dispatcher_reraises_tool_budget_hard_stop_in_parallel_and_worker_pool_saturation(tmp_path: Path) -> None:
     from threading import Event
-    from app.ai.errors import ToolBudgetHardStop
+    from app.services.ai_contracts.errors import ToolBudgetHardStop
 
     file_engine = create_engine(f"sqlite:///{tmp_path / 'disp_hard_stop.db'}")
     try:

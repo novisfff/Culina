@@ -686,7 +686,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ),
             )
             prompt = builder.system_prompt(context, ["cooking_assistant"])
-            metadata = prompt_contract_metadata(prompt)
+            metadata = builder.prompt_contract_metadata(context, ["cooking_assistant"])
+            self.assertNotIn("Prompt contract metadata:", prompt)
             self.assertEqual(metadata["profileKey"], "external_cooking_profile")
             self.assertEqual(metadata["responseStyle"], "short_spoken")
             self.assertEqual(metadata["capabilityPolicy"]["skillInjection"], "fixed")
@@ -766,7 +767,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             )
 
             prompt = builder.system_prompt(context, [])
-            metadata = prompt_contract_metadata(prompt)
+            metadata = builder.prompt_contract_metadata(context, [])
+            self.assertNotIn("Prompt contract metadata:", prompt)
 
             self.assertEqual(metadata["profileKey"], "restricted_workspace")
             self.assertEqual(metadata["catalogRecordKeys"], ["meal_plan"])
@@ -838,10 +840,11 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ),
             )
 
-            result = WorkspaceOrchestratorAgent(
+            agent = WorkspaceOrchestratorAgent(
                 provider=provider,
                 skill_registry=build_workspace_skill_registry(),
-            ).run(context, injected_skill_keys=["meal_plan", "cooking_assistant"])
+            )
+            result = agent.run(context, injected_skill_keys=["meal_plan", "cooking_assistant"])
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.context_summary["orchestrator"]["injectedSkills"], [])
@@ -855,7 +858,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             self.assertEqual(provider.tool_names, ["human.request_input"])
             self.assertNotIn("skill.inject", provider.tool_names)
             self.assertNotIn("meal_plan.create_draft", provider.tool_names)
-            metadata = prompt_contract_metadata(provider.system)
+            metadata = agent.context_assembler.prompt_contract_metadata(context, [])
+            self.assertNotIn("Prompt contract metadata:", provider.system)
             self.assertEqual(metadata["profileKey"], "plain_explainer")
             self.assertEqual(metadata["capabilityPolicy"]["skillInjection"], "disabled")
             self.assertFalse(metadata["includeCatalogRecords"])
@@ -950,10 +954,11 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ),
             )
 
-            result = WorkspaceOrchestratorAgent(
+            agent = WorkspaceOrchestratorAgent(
                 provider=provider,
                 skill_registry=build_workspace_skill_registry(),
-            ).run(context, injected_skill_keys=profile.initial_skill_keys)
+            )
+            result = agent.run(context, injected_skill_keys=profile.initial_skill_keys)
 
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.context_summary["orchestrator"]["profileKey"], "recipe_cook_page")
@@ -967,7 +972,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             self.assertIn("recipe.read_by_id", provider.tool_names)
             self.assertNotIn("human.request_input", provider.tool_names)
             self.assertNotIn("skill.inject", provider.tool_names)
-            metadata = prompt_contract_metadata(provider.system)
+            metadata = agent.context_assembler.prompt_contract_metadata(context, ["cooking_assistant"])
+            self.assertNotIn("Prompt contract metadata:", provider.system)
             self.assertEqual(metadata["profileKey"], "recipe_cook_page")
             self.assertEqual(metadata["responseStyle"], "short_spoken")
             self.assertEqual(metadata["injectedSkillKeys"], ["cooking_assistant"])
@@ -1061,10 +1067,11 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
                 ],
             )
 
-            result = WorkspaceOrchestratorAgent(
+            agent = WorkspaceOrchestratorAgent(
                 provider=provider,
                 skill_registry=build_workspace_skill_registry(),
-            ).run(context, injected_skill_keys=["meal_plan", "cooking_assistant", "recipe_draft"])
+            )
+            result = agent.run(context, injected_skill_keys=["meal_plan", "cooking_assistant", "recipe_draft"])
 
             self.assertEqual(result.status, "completed")
             orchestrator = result.context_summary["orchestrator"]
@@ -1076,7 +1083,8 @@ class OrchestratorProfileTestCase(AIAgentInfraTestCase):
             self.assertNotIn("skill.inject", provider.tool_names)
             self.assertNotIn("meal_plan.create_draft", provider.tool_names)
             self.assertNotIn("recipe.create_draft", provider.tool_names)
-            metadata = prompt_contract_metadata(provider.system)
+            metadata = agent.context_assembler.prompt_contract_metadata(context, ["cooking_assistant"])
+            self.assertNotIn("Prompt contract metadata:", provider.system)
             self.assertEqual(metadata["injectedSkillKeys"], ["cooking_assistant"])
             self.assertEqual(metadata["catalogRecordKeys"], [])
             self.assertFalse(metadata["includeDynamicInjectionContract"])

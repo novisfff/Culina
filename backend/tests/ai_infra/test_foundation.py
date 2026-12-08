@@ -2,11 +2,11 @@ from ._support import *
 
 from typing import Any
 
-from app.ai.errors import AutoExecutionBlockRequired, ApprovalRequired, HumanInputRequired, ToolExecutionError
+from app.services.ai_contracts.errors import AutoExecutionBlockRequired, ApprovalRequired, HumanInputRequired, ToolExecutionError
 from app.ai.runtime.provider import OpenAIResponsesChatProvider, ProviderImageInput
 from app.ai.tools import ToolRegistry
 from app.ai.tools.base import ToolDefinition
-from app.ai.workflows.runner_support.graph_state_builder import GraphStateBuilder
+from app.ai.workflows.runner_support.run_state_builder import RunStateBuilder
 from app.ai.workflows.runner_support.approval_resume import (
     approval_failed_state_patch,
     approval_resolved_state_patch,
@@ -238,7 +238,7 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 def to_state(self) -> dict[str, Any]:
                     return {"key": "main", "toolBudget": {"total": 3}}
 
-            builder = GraphStateBuilder()
+            builder = RunStateBuilder()
             state = builder.build_initial_state(
                 family_id="family-1",
                 user_id="user-1",
@@ -3465,7 +3465,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             self.assertNotIn("script.lint_recipe_draft", injected_completion_policy["followupRequiredTools"])
             self.assertIn("catalog.resolve", injected_completion_policy["followupRequiredTools"])
             self.assertIn("ingredient.search", injected_completion_policy["followupRequiredTools"])
-            initial_metadata = prompt_contract_metadata(provider.systems[0])
+            initial_metadata = agent.context_assembler.prompt_contract_metadata(context, [])
+            self.assertNotIn("Prompt contract metadata:", provider.systems[0])
             self.assertEqual(initial_metadata["profileKey"], "main_workspace")
             self.assertTrue(initial_metadata["includeCatalogRecords"])
             self.assertTrue(initial_metadata["includeDynamicInjectionContract"])
@@ -3478,8 +3479,9 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             active_payload = agent.context_assembler.runtime_context(context, ["recipe_draft"], [])
             active_prompt = agent.context_assembler.system_prompt(context, ["recipe_draft"])
+            self.assertNotIn("Prompt contract metadata:", active_prompt)
             self.assertEqual(active_payload["allowedDraftTypes"], ["recipe"])
-            active_metadata = prompt_contract_metadata(active_prompt)
+            active_metadata = agent.context_assembler.prompt_contract_metadata(context, ["recipe_draft"])
             self.assertTrue(active_metadata["includeDraftContract"])
             self.assertTrue(active_metadata["includeAllowedDraftTypes"])
             self.assertEqual(active_metadata["artifactContextPolicy"], "all")
@@ -4229,127 +4231,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                         "hint": "skill.yaml 要求基于读取结果继续输出。",
                     }
                 ],
-            )
-
-        def test_skill_completion_policy_applies_to_script_tools(self) -> None:
-            class ScriptPolicyProvider(BaseChatProvider):
-                model_name = "skill-script-policy-model"
-
-                def __init__(self) -> None:
-                    self.script_definition: ToolDefinition | None = None
-
-                def generate(self, *, system: str, user: str) -> ChatProviderResult:
-                    raise AssertionError("orchestrator should use generate_with_tools")
-
-                def generate_with_tools(
-                    self,
-                    *,
-                    system: str,
-                    user: str,
-                    tools,
-                    tool_handler,
-                    message_handler=None,
-                    max_rounds: int = 8,
-                ) -> ChatProviderResult:
-                    del system, user, max_rounds
-                    tool_handler("skill.inject", {"skills": ["recipe_draft"], "reason": "需要整理菜谱草稿"})
-                    current_tools = {definition.name: definition for definition in tools()}
-                    self.script_definition = current_tools["script.fixture_lint"]
-                    text = "已准备好检查菜谱草稿。"
-                    if message_handler is not None:
-                        message_handler(text)
-                    return ChatProviderResult(text=text, status="completed", model=self.model_name)
-
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                skill_dir = Path(tmp_dir) / "recipe-draft"
-                (skill_dir / "scripts").mkdir(parents=True)
-                (skill_dir / "SKILL.md").write_text(
-                    "---\n"
-                    "name: recipe-draft\n"
-                    "description: Fixture recipe draft skill for completion policy test.\n"
-                    "---\n"
-                    "# Fixture Recipe Draft\n",
-                    encoding="utf-8",
-                )
-                (skill_dir / "scripts" / "fixture_lint.py").write_text(
-                    '"""Fixture script for completion policy test."""\n'
-                    "def fixture_lint(title: str) -> dict[str, bool]:\n"
-                    '    """Check fixture recipe draft title."""\n'
-                    "    return {'ok': bool(title)}\n",
-                    encoding="utf-8",
-                )
-                (skill_dir / "skill.yaml").write_text(
-                    "version: 3\n"
-                    "key: recipe_draft\n"
-                    "display_name: 菜谱整理\n"
-                    "intent: recipe_draft\n"
-                    "agent_key: recipe_draft_agent\n"
-                    "approval_policy: draft_then_confirm\n"
-                    "routing:\n"
-                    "  modes: [query, create]\n"
-                    "  include_examples: []\n"
-                    "  exclude_examples: []\n"
-                    "attachment_policy:\n"
-                    "  accepted_kinds: []\n"
-                    "  usages: []\n"
-                    "  bindable_fields: []\n"
-                    "allowed_tools:\n"
-                    "- recipe.create_draft\n"
-                    "script_files:\n"
-                    "- scripts/fixture_lint.py\n"
-                    "draft_types:\n"
-                    "- recipe\n"
-                    "draft_contract:\n"
-                    "  recipe:\n"
-                    "    schema_version: recipe.v1\n"
-                    "    approval_config_key: recipe\n"
-                    "    commit_handler_key: recipe\n"
-                    "completion_policy:\n"
-                    "  followup_required_tools:\n"
-                    "    script.fixture_lint: 菜谱草稿 lint 后必须继续修正草稿、请求补充信息，或调用 recipe.create_draft。\n",
-                    encoding="utf-8",
-                )
-                fixture_registry = SkillRegistry()
-                for skill in SkillDirectoryLoader(
-                    Path(tmp_dir),
-                    tool_registry=build_workspace_tool_registry(),
-                ).load():
-                    fixture_registry.register(skill)
-
-                provider = ScriptPolicyProvider()
-                result = WorkspaceOrchestratorAgent(
-                    provider=provider,
-                    skill_registry=fixture_registry,
-                ).run(
-                    SkillContext(
-                        db=MagicMock(),
-                        family_id=self.family.id,
-                        user_id=self.user.id,
-                        conversation_id="conversation-script-policy",
-                        run_id="run-script-policy",
-                        conversation=[{"id": "message-1", "role": "user", "content": "整理菜谱草稿", "artifacts": []}],
-                        current_message="整理菜谱草稿",
-                        tool_executor=ToolExecutor(
-                            build_workspace_tool_registry(),
-                            ToolContext(
-                                db=MagicMock(),
-                                family_id=self.family.id,
-                                user_id=self.user.id,
-                                conversation_id="conversation-script-policy",
-                                run_id="run-script-policy",
-                            ),
-                        ),
-                    ),
-                )
-
-            self.assertEqual(result.status, "completed")
-            self.assertIsNotNone(provider.script_definition)
-            assert provider.script_definition is not None
-            self.assertTrue(provider.script_definition.requires_followup)
-            self.assertFalse(provider.script_definition.terminal_output)
-            self.assertEqual(
-                provider.script_definition.followup_hint,
-                "菜谱草稿 lint 后必须继续修正草稿、请求补充信息，或调用 recipe.create_draft。",
             )
 
         def test_catalog_completion_policy_applies_to_real_tool_definitions(self) -> None:

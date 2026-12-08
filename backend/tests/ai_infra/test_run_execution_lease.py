@@ -245,7 +245,7 @@ def test_resume_claim_requires_exact_token_and_increments_generation(db):
 
 
 def test_live_execution_cannot_leave_a_new_resume_claim(db):
-    from app.ai.errors import AIConflictError
+    from app.services.ai_contracts.errors import AIConflictError
     from app.ai.workflows.runner_support.human_input_resume_claim import claim_stream_resume
     lease = claim(db)
     run = db.get(AIAgentRun, lease.run_id)

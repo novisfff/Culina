@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import copy
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, cast
 
 from fastapi.encoders import jsonable_encoder
@@ -357,25 +357,6 @@ def _part_draft_id(part: dict[str, Any]) -> str:
     card = part["card"]
     data = card.get("data") if isinstance(card.get("data"), dict) else {}
     return str(data.get("draft_id") or data.get("draftId") or "")
-
-
-def _matching_approval_index(
-    parts: list[dict[str, Any]],
-    *,
-    approval_id: str | None,
-) -> int | None:
-    if not approval_id:
-        return None
-    return next(
-        (
-            index
-            for index, part in enumerate(parts)
-            if part.get("type") == "approval_request"
-            and isinstance(part.get("approval"), dict)
-            and str(part["approval"].get("id") or "") == approval_id
-        ),
-        None,
-    )
 
 
 def _upsert_message_artifacts(

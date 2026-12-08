@@ -4,16 +4,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.observability.tracer import AIRunTracer
-from app.ai.workflows.runner_support.run_status import CANCELLED, RUNNING
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.services.ai_contracts.run_status import CANCELLED, RUNNING
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.models.domain import AIAgentRun, AIMessage, AIRunTraceSpan
 
 
-class GraphRunInitializer:
+class RunInitializer:
     def __init__(self, *, db: Session) -> None:
         self.db = db
 
-    def initialize(self, state: WorkspaceGraphState) -> dict[str, str]:
+    def initialize(self, state: WorkspaceRunState) -> dict[str, str]:
         run_id = state.get("run_id")
         user_message_id = state.get("user_message_id")
         assistant_message_id = state.get("assistant_message_id")
@@ -40,7 +40,7 @@ class GraphRunInitializer:
             "status": CANCELLED if run.status == CANCELLED else RUNNING,
         }
 
-    def _record_initialize_event_if_needed(self, state: WorkspaceGraphState, run: AIAgentRun) -> None:
+    def _record_initialize_event_if_needed(self, state: WorkspaceRunState, run: AIAgentRun) -> None:
         existing_trace_id = self.db.scalar(
             select(AIRunTraceSpan.trace_id)
             .where(AIRunTraceSpan.run_id == run.id, AIRunTraceSpan.family_id == state["family_id"])

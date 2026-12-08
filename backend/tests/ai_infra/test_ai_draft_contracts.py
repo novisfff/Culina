@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from ._support import *
 
-from app.ai.draft_contracts import (
+from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
     ClientContractUpgradeRequired,
     DraftContractCapabilities,
@@ -26,9 +26,9 @@ from app.ai.tools.catalog.meal_log import meal_log_create_draft
 from app.ai.tools.catalog.meal_plan import meal_plan_create_draft
 from app.ai.tools.catalog.shopping import shopping_list_create_draft
 from app.ai.tools.catalog.recipe import recipe_create_cook_draft
-from app.ai.errors import AIConflictError
-from app.ai.errors import ApprovalRequired
-from app.ai.tools.draft_validation import normalize_recipe_cook_draft
+from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_contracts.errors import ApprovalRequired
+from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft
 from app.ai.workflows.orchestrator.draft_capture import capture_draft_output
 from app.core.enums import Difficulty, FoodType, MealType
 from app.models.domain import (
@@ -555,7 +555,7 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
 
     def test_ai_plan_cook_execute_requires_expected_plan_item_row_version(self) -> None:
         """Plan-source AI execute must hard-require OCC version, matching REST final contract."""
-        from app.ai.errors import AIConflictError
+        from app.services.ai_contracts.errors import AIConflictError
         from app.services.ai_operations.recipe_cook import recipe_cook_command_from_ai_payload
 
         with self.assertRaises(AIConflictError) as raised:

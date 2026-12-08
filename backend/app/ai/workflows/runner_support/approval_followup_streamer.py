@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.services.ai_operations.execution_lease import ExecutionLeaseLost
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.observability.tracer import AIRunTracer
@@ -23,9 +23,9 @@ from app.ai.workflows.runner_support.message_parts import (
     result_cards_from_parts,
     text_message_part,
 )
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.ai.workflows.conversation_summary import validated_conversation_summary
-from app.ai.workflows.timeline import build_planner_conversation
+from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.utils import utcnow
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.models.domain import AIConversation, AIMessage
@@ -52,9 +52,9 @@ class ApprovalFollowupStreamer:
         provider: Any,
         json_record: Callable[[Any], Any],
         cancel_requested: Callable[[str], bool],
-        tracer_for_state: Callable[[WorkspaceGraphState], AIRunTracer],
+        tracer_for_state: Callable[[WorkspaceRunState], AIRunTracer],
         optional_stream_writer: Callable[[], Any],
-        persistent_progress_writer: Callable[[Any, WorkspaceGraphState], Any],
+        persistent_progress_writer: Callable[[Any, WorkspaceRunState], Any],
         cancel_requested_throttled: Callable[[str], bool] | None = None,
     ) -> None:
         self.db = db
@@ -69,7 +69,7 @@ class ApprovalFollowupStreamer:
 
     def stream_followup(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         decision_result: dict[str, Any],
         *,
         terminal_status: str,
@@ -241,7 +241,7 @@ class ApprovalFollowupStreamer:
             for part in (message.parts or [])
         )
 
-    def _find_assistant_message(self, state: WorkspaceGraphState, approval: dict[str, Any]) -> AIMessage | None:
+    def _find_assistant_message(self, state: WorkspaceRunState, approval: dict[str, Any]) -> AIMessage | None:
         message_id = str(state.get("assistant_message_id") or "").strip()
         approval_message_id = str(approval.get("message_id") or "").strip()
         if not message_id:
@@ -260,7 +260,7 @@ class ApprovalFollowupStreamer:
 
     def _provider_kwargs(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         decision_result: dict[str, Any],
         terminal_status: str,
         tracer: AIRunTracer,
@@ -280,7 +280,7 @@ class ApprovalFollowupStreamer:
                 "name": "approval.decision",
                 "result": decision_result,
             },
-            "conversation": build_planner_conversation(
+            "conversation": build_orchestrator_conversation(
                 self.db,
                 family_id=state["family_id"],
                 conversation_id=state["conversation_id"],
@@ -348,7 +348,7 @@ class ApprovalFollowupStreamer:
     @staticmethod
     def _emit_message_delta(
         writer: Any,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         message_id: str,
         part_id: str,
@@ -371,7 +371,7 @@ class ApprovalFollowupStreamer:
 
     def _append_fallback(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         message: AIMessage,
         *,
         part_id: str,
@@ -412,7 +412,7 @@ class ApprovalFollowupStreamer:
 
     def append_text_to_assistant_message(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         message: AIMessage,
         *,
         part_id: str,
