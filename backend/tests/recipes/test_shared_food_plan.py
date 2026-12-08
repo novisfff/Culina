@@ -164,10 +164,17 @@ class SharedFoodPlanTestCase(RecipeApiTestCase):
         actor_id = self.switch_member()
         with self.SessionLocal() as db:
             draft = normalize_meal_log_draft(db, family_id=self.family.id, user_id=actor_id, payload={
-                "date": plan["plan_date"], "mealType": "dinner", "planItemId": plan["id"],
-                "foods": [{"foodId": plan["food_id"], "servings": 1}],
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": plan["plan_date"],
+                    "mealType": "dinner",
+                    "planItemId": plan["id"],
+                    "foods": [{"foodId": plan["food_id"], "servings": 1}],
+                },
             })
-            self.assertEqual(draft["planItemId"], plan["id"])
+            self.assertEqual(draft["payload"]["planItemId"], plan["id"])
         response = self.client.post("/api/meal-logs/record", json={
             "client_request_id": "shared-record", "date": plan["plan_date"], "meal_type": "dinner",
             "target": {"kind": "new"}, "entries": [{"food_id": plan["food_id"], "servings": 1}],

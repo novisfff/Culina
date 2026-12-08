@@ -845,22 +845,27 @@ def test_recommendations_search_signals_deletion_guards_and_ai_tools_for_food_ba
                 family_id=ids["family_id"],
                 user_id=ids["user_id"],
                 payload={
-                    "date": "2026-12-02",
-                    "mealType": "breakfast",
-                    "foods": [
-                        {
-                            "foodId": food_mixed["id"],
-                            "servings": 1,
-                            "deductStock": True,
-                            "stockQuantity": "2",
-                            "stockUnit": "盒",
-                        }
-                    ],
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": "2026-12-02",
+                        "mealType": "breakfast",
+                        "foods": [
+                            {
+                                "foodId": food_mixed["id"],
+                                "servings": 1,
+                                "deductStock": True,
+                                "stockQuantity": "2",
+                                "stockUnit": "盒",
+                            }
+                        ],
+                    },
                 },
                 phase="proposal",
             )
-            assert draft["foods"][0]["stockCurrentQuantity"] == "2"
-            assert draft["foods"][0]["stockAfterQuantity"] == "0"
+            assert draft["payload"]["foods"][0]["stockCurrentQuantity"] == "2"
+            assert draft["payload"]["foods"][0]["stockAfterQuantity"] == "0"
             db.rollback()
 
 
@@ -1831,17 +1836,22 @@ def test_ai_food_low_stock_aggregation_and_meal_log_inventory_cache_scope(
                     family_id=ids["family_id"],
                     user_id=ids["user_id"],
                     payload={
-                        "date": TODAY.isoformat(),
-                        "mealType": "breakfast",
-                        "foods": [
-                            {
-                                "foodId": plenty["id"],
-                                "servings": 1,
-                                "deductStock": True,
-                                "stockQuantity": "1",
-                                "stockUnit": "盒",
-                            }
-                        ],
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": TODAY.isoformat(),
+                            "mealType": "breakfast",
+                            "foods": [
+                                {
+                                    "foodId": plenty["id"],
+                                    "servings": 1,
+                                    "deductStock": True,
+                                    "stockQuantity": "1",
+                                    "stockUnit": "盒",
+                                }
+                            ],
+                        },
                     },
                     operation_idempotency_key="draft-meal-deduct",
                     conversation_id="conv-meal-deduct",

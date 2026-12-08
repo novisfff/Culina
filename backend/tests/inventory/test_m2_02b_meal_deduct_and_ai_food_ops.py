@@ -572,27 +572,32 @@ def test_ai_meal_log_deduct_stock_uses_unified_batches_and_simple_policy_denies(
             family_id="family-02b",
             user_id="user-02b",
             payload={
-                "date": today.isoformat(),
-                "mealType": "breakfast",
-                "participantUserIds": ["user-02b"],
-                "foods": [
-                    {
-                        "foodId": "food-milk",
-                        "servings": 1,
-                        "deductStock": True,
-                        "stockQuantity": 1,
-                        "stockUnit": "箱",  # 1 箱 = 2 盒 via Food.unit_conversions
-                    }
-                ],
-                "notes": "喝奶",
-                "mood": "",
-                "mediaIds": [],
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": today.isoformat(),
+                    "mealType": "breakfast",
+                    "participantUserIds": ["user-02b"],
+                    "foods": [
+                        {
+                            "foodId": "food-milk",
+                            "servings": 1,
+                            "deductStock": True,
+                            "stockQuantity": 1,
+                            "stockUnit": "箱",  # 1 箱 = 2 盒 via Food.unit_conversions
+                        }
+                    ],
+                    "notes": "喝奶",
+                    "mood": "",
+                    "mediaIds": [],
+                },
             },
             phase="proposal",
         )
-        assert normalized["foods"][0]["stockUnit"] == "箱"
-        assert normalized["foods"][0]["stockCurrentQuantity"] == "2.5"
-        assert normalized["foods"][0]["stockAfterQuantity"] == "1.5"
+        assert normalized["payload"]["foods"][0]["stockUnit"] == "箱"
+        assert normalized["payload"]["foods"][0]["stockCurrentQuantity"] == "2.5"
+        assert normalized["payload"]["foods"][0]["stockAfterQuantity"] == "1.5"
 
         # SimpleMealPolicy must deny auto-execution whenever deductStock is True.
         policy = SimpleMealPolicy()
@@ -986,26 +991,31 @@ def test_round1_audit_regressions_subprecision_plan_replay_legacy_food_and_card_
             family_id="family-02b",
             user_id="user-02b",
             payload={
-                "date": today.isoformat(),
-                "mealType": "breakfast",
-                "participantUserIds": ["user-02b"],
-                "foods": [
-                    {
-                        "foodId": "food-kg",
-                        "servings": 1,
-                        "deductStock": True,
-                        "stockQuantity": 1.25,
-                        "stockUnit": "kg",
-                    }
-                ],
-                "notes": "",
-                "mood": "",
-                "mediaIds": [],
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": today.isoformat(),
+                    "mealType": "breakfast",
+                    "participantUserIds": ["user-02b"],
+                    "foods": [
+                        {
+                            "foodId": "food-kg",
+                            "servings": 1,
+                            "deductStock": True,
+                            "stockQuantity": 1.25,
+                            "stockUnit": "kg",
+                        }
+                    ],
+                    "notes": "",
+                    "mood": "",
+                    "mediaIds": [],
+                },
             },
             phase="proposal",
         )
-        assert full_clear_draft["foods"][0]["stockCurrentQuantity"] == "1.25"
-        assert full_clear_draft["foods"][0]["stockAfterQuantity"] == "0"
+        assert full_clear_draft["payload"]["foods"][0]["stockCurrentQuantity"] == "1.25"
+        assert full_clear_draft["payload"]["foods"][0]["stockAfterQuantity"] == "0"
 
     # 3. Zero-batch food rejects AI consume draft after legacy column retirement.
     with SessionLocal() as db:
@@ -1321,25 +1331,30 @@ def test_round2_audit_regressions_single_deduct_replay_conversion_drift_dispose_
             family_id="family-02b",
             user_id="user-02b",
             payload={
-                "date": today.isoformat(),
-                "mealType": "breakfast",
-                "participantUserIds": ["user-02b"],
-                "foods": [
-                    {
-                        "foodId": "food-milk",
-                        "servings": 1,
-                        "deductStock": True,
-                        "stockQuantity": 1,
-                        "stockUnit": "箱",
-                    }
-                ],
-                "notes": "",
-                "mood": "",
-                "mediaIds": [],
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": today.isoformat(),
+                    "mealType": "breakfast",
+                    "participantUserIds": ["user-02b"],
+                    "foods": [
+                        {
+                            "foodId": "food-milk",
+                            "servings": 1,
+                            "deductStock": True,
+                            "stockQuantity": 1,
+                            "stockUnit": "箱",
+                        }
+                    ],
+                    "notes": "",
+                    "mood": "",
+                    "mediaIds": [],
+                },
             },
             phase="proposal",
         )
-        assert proposal["foods"][0]["stockConversionRatio"] == "2"
+        assert proposal["payload"]["foods"][0]["stockConversionRatio"] == "2"
         milk = db.get(Food, "food-milk")
         assert milk is not None
         milk.unit_conversions = [{"unit": "箱", "ratio_to_default": 4}]

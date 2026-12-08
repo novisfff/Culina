@@ -599,15 +599,20 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                 family_id=self.family.id,
                 user_id=self.user.id,
                 payload={
-                    "date": "2026-06-05",
-                    "mealType": MealType.DINNER.value,
-                    "foods": [
-                        {"foodId": self.takeout_food.id, "name": self.takeout_food.name, "servings": 1, "rating": 4.25},
-                        {"foodId": self.snack_food.id, "name": self.snack_food.name, "servings": 1},
-                    ],
-                    "participantUserIds": [self.user.id],
-                    "planItemId": plan.id,
-                    "expectedPlanItemRowVersion": plan.row_version,
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": "2026-06-05",
+                        "mealType": MealType.DINNER.value,
+                        "foods": [
+                            {"foodId": self.takeout_food.id, "name": self.takeout_food.name, "servings": 1, "rating": 4.25},
+                            {"foodId": self.snack_food.id, "name": self.snack_food.name, "servings": 1},
+                        ],
+                        "participantUserIds": [self.user.id],
+                        "planItemId": plan.id,
+                        "expectedPlanItemRowVersion": plan.row_version,
+                    },
                 },
             )
             db.commit()
@@ -638,15 +643,20 @@ class M104AMealLogWritesTestCase(unittest.TestCase):
                     family_id=self.family.id,
                     user_id=self.user.id,
                     payload={
-                        "date": "2026-06-05",
-                        "mealType": MealType.DINNER.value,
-                        "foods": [
-                            {"foodId": self.takeout_food.id, "name": self.takeout_food.name, "servings": 1},
-                            {"foodId": self.snack_food.id, "name": self.snack_food.name, "servings": 1},
-                        ],
-                        "participantUserIds": [self.user.id],
-                        "planItemId": other_plan.id,
-                        "expectedPlanItemRowVersion": other_plan.row_version,
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "create",
+                        "payload": {
+                            "date": "2026-06-05",
+                            "mealType": MealType.DINNER.value,
+                            "foods": [
+                                {"foodId": self.takeout_food.id, "name": self.takeout_food.name, "servings": 1},
+                                {"foodId": self.snack_food.id, "name": self.snack_food.name, "servings": 1},
+                            ],
+                            "participantUserIds": [self.user.id],
+                            "planItemId": other_plan.id,
+                            "expectedPlanItemRowVersion": other_plan.row_version,
+                        },
                     },
                 )
             db.rollback()
