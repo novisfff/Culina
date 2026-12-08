@@ -451,10 +451,12 @@ def test_worker_pool_bounded_and_runner_has_no_raw_daemon_thread() -> None:
     with pytest.raises(RuntimeError, match="ai_run_worker_pool_stopped"):
         pool.submit(lambda: 1)
 
-    # Verify workspace_runner.py no longer spawns raw `Thread(`
-    runner_src = (Path(__file__).resolve().parents[2] / "app/ai/harness/workspace_runner.py").read_text(encoding="utf-8")
-    assert "from threading import Thread" not in runner_src
-    assert "Thread(" not in runner_src
+    # Verify workspace runner modules no longer spawn raw `Thread(`
+    harness_dir = Path(__file__).resolve().parents[2] / "app/ai/harness"
+    for runner_file in sorted(harness_dir.glob("workspace_*.py")):
+        runner_src = runner_file.read_text(encoding="utf-8")
+        assert "from threading import Thread" not in runner_src, runner_file.name
+        assert "Thread(" not in runner_src, runner_file.name
 
     # Verify read tools default to parallel_safe and draft/control tools default to serial_stateful
     reg = build_workspace_tool_registry()
