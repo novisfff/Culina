@@ -83,8 +83,9 @@ class AIRecipeDraftsAndImagesTestCase(AIAgentInfraTestCase):
                 assert run is not None
                 self.assertEqual(run.feature_key, "aiRecipeDraft")
                 self.assertEqual(run.status, "failed")
-                self.assertEqual(run.input["context"]["inventoryItemCount"], 0)
-                self.assertEqual(run.input["context"]["mealLogCount"], 0)
+                self.assertEqual(run.input["context"]["ingredientIds"], ["ingredient-tomato"])
+                self.assertNotIn("inventoryItemCount", run.input["context"])
+                self.assertNotIn("mealLogCount", run.input["context"])
 
         def test_recipe_draft_api_requires_minimum_input(self) -> None:
             response = self.client.post("/api/ai/recipes/draft", json={})

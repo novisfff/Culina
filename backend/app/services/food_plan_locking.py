@@ -80,14 +80,15 @@ def _unique_sorted_ids(ids: Sequence[str | None]) -> list[str]:
 
 
 def _parse_expected_row_version(value: object) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    from app.services.ai_contracts.occ import parse_optional_expected_row_version
+
+    try:
+        return parse_optional_expected_row_version(value, field_name="expectedRowVersion")
+    except ValueError as exc:
         raise FoodPlanConflict(
             "food_plan_expected_row_version_invalid",
             "expectedRowVersion 必须是大于等于 1 的整数",
-        )
-    return int(value)
+        ) from exc
 
 
 def _operation_action(operation: Mapping[str, Any]) -> FoodPlanAction:

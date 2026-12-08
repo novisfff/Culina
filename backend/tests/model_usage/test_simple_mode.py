@@ -556,14 +556,17 @@ def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
         resolve_dispatch_credential=_no_auth_cred,
         usage_session_factory=session_factory,
     )
-    chat_result = chat_provider.generate_with_tools(
-        system="sys",
-        user="hi",
-        tools=lambda: [tool_def],
-        tool_handler=lambda name, args: {"ok": True},
-        usage_attribution=attribution,
+    from app.ai.runtime.single_turn import SingleTurnRequest, canonical_messages_from_prompt
+
+    chat_result = chat_provider.complete_turn(
+        SingleTurnRequest(
+            messages=canonical_messages_from_prompt("sys", "hi", supports_vision=False),
+            tools=[tool_def],
+            stream=True,
+            usage_attribution=attribution,
+        )
     )
-    assert chat_result.status == "completed"
+    assert len(chat_result.tool_calls) == 1
 
     chat_event = model_usage_db.scalar(
         select(ModelUsageEvent).where(ModelUsageEvent.provider_request_id == "chatcmpl-1")
@@ -614,14 +617,15 @@ def test_estimate_llm_output_tokens_counts_pure_tool_call_arguments(
         resolve_dispatch_credential=_no_auth_cred,
         usage_session_factory=session_factory,
     )
-    resp_result = responses_provider.generate_with_tools(
-        system="sys",
-        user="hi",
-        tools=lambda: [tool_def],
-        tool_handler=lambda name, args: {"ok": True},
-        usage_attribution=attribution,
+    resp_result = responses_provider.complete_turn(
+        SingleTurnRequest(
+            messages=canonical_messages_from_prompt("sys", "hi", supports_vision=False),
+            tools=[tool_def],
+            stream=True,
+            usage_attribution=attribution,
+        )
     )
-    assert resp_result.status == "completed"
+    assert len(resp_result.tool_calls) == 1
 
     resp_event = model_usage_db.scalar(
         select(ModelUsageEvent).where(ModelUsageEvent.provider_request_id == "resp-1")

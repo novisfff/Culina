@@ -56,6 +56,23 @@ def parse_optional_expected_row_version(
     return parse_expected_row_version(value, field_name=field_name)
 
 
+def extract_positive_int_row_version(value: Any) -> int | None:
+    """Best-effort extraction of a positive integer row_version from a value or snapshot dict."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 1:
+        return int(value)
+    if isinstance(value, Mapping):
+        for key in ("row_version", "rowVersion"):
+            raw = value.get(key)
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+                return int(raw)
+        nested = value.get("payload")
+        if isinstance(nested, Mapping):
+            return extract_positive_int_row_version(nested)
+    return None
+
+
 def assert_row_version_matches(
     *,
     actual: int | None,

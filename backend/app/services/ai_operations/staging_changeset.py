@@ -61,10 +61,16 @@ from app.services.ai_operations.commit_coordinator import derive_draft_payload_h
 from app.services.ai_contracts.occ import (
     extract_supplied_row_version,
     is_database_lock_conflict,
+    parse_optional_expected_row_version,
 )
 from app.services.ai_operations.drafts import (
     draft_preview_summary,
     normalize_ai_draft_payload,
+)
+from app.services.ai_operations.recovery_loaders import (
+    build_ingredient_profile_current_value,
+    build_meal_plan_current_value,
+    build_shopping_list_current_value,
 )
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.run_cancellation import lock_run_for_transition
@@ -73,23 +79,10 @@ from app.services.ai_contracts.status import (
     DRAFT_PENDING_CONFIRMATION,
     normalize_draft_status,
 )
-from app.repos.media import build_media_map, get_media_assets_for_entities
 from app.services.ai_timeline import AITimelineService
-from app.services.serializers import (
-    serialize_ai_approval_request,
-    serialize_food_plan_item,
-    serialize_ingredient,
-    serialize_shopping_item,
-)
+from app.services.serializers import serialize_ai_approval_request
 
 _UNSET: Any = object()
-
-_MEAL_TYPE_LABELS = {
-    "breakfast": "早餐",
-    "lunch": "午餐",
-    "dinner": "晚餐",
-    "snack": "加餐",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,34 +125,11 @@ def _diagnostic(
 
 
 def _meal_plan_current_value(plan_item: FoodPlanItem) -> dict[str, Any]:
-    serialized = serialize_food_plan_item(plan_item)
-    meal_label = _MEAL_TYPE_LABELS.get(str(serialized.get("meal_type") or ""), str(serialized.get("meal_type") or ""))
-    status_label = {
-        "planned": "计划中",
-        "cooked": "已完成",
-        "skipped": "已跳过",
-    }.get(str(serialized.get("status") or ""), str(serialized.get("status") or ""))
-    return {
-        "id": plan_item.id,
-        "label": str(serialized.get("food_name") or "当前计划"),
-        "summary": " · ".join(
-            [part for part in (str(serialized.get("plan_date") or ""), meal_label, status_label) if part]
-        ),
-        "row_version": int(plan_item.row_version),
-        "payload": serialized,
-    }
+    return build_meal_plan_current_value(plan_item, localize_labels=True)
 
 
 def _shopping_item_current_value(item_row: ShoppingListItem) -> dict[str, Any]:
-    serialized = serialize_shopping_item(item_row)
-    status_label = "已完成" if serialized.get("done") else "待购买"
-    return {
-        "id": item_row.id,
-        "label": str(serialized.get("title") or "当前购物项"),
-        "summary": f"{serialized.get('quantity')} {serialized.get('unit')} · {status_label}",
-        "row_version": int(item_row.row_version),
-        "payload": serialized,
-    }
+    return build_shopping_list_current_value(item_row)
 
 
 def _ingredient_profile_current_value(
@@ -168,24 +138,7 @@ def _ingredient_profile_current_value(
     family_id: str,
     ingredient_row: Ingredient,
 ) -> dict[str, Any]:
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            db,
-            family_id=family_id,
-            entity_type="ingredient",
-            entity_ids=[ingredient_row.id],
-        )
-    )
-    serialized = serialize_ingredient(ingredient_row, media_map)
-    return {
-        "id": ingredient_row.id,
-        "label": str(serialized.get("name") or "当前食材"),
-        "summary": " · ".join(
-            [part for part in (str(serialized.get("category") or ""), str(serialized.get("default_unit") or "")) if part]
-        ),
-        "row_version": int(ingredient_row.row_version),
-        "payload": serialized,
-    }
+    return build_ingredient_profile_current_value(db, family_id=family_id, item=ingredient_row)
 
 
 def _dry_run_ingredient_profile(
@@ -309,11 +262,10 @@ def _parse_optional_row_version(mapping: dict[str, Any]) -> tuple[int | None, st
         raw = extract_supplied_row_version(mapping, "expectedRowVersion", "expected_row_version")
     except ValueError as exc:
         return None, str(exc)
-    if raw is None:
-        return None, None
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+    try:
+        return parse_optional_expected_row_version(raw, field_name="expectedRowVersion"), None
+    except ValueError:
         return None, "目标版本号格式无效，请刷新后重试。"
-    return int(raw), None
 
 
 def _dry_run_meal_plan(

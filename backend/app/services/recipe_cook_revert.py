@@ -15,6 +15,7 @@ from app.core.enums import (
     RecipeCookLogStatus,
     UserRole,
 )
+from app.core.utils import as_utc_optional as _as_utc
 from app.models.domain import (
     Food,
     FoodPlanItem,
@@ -71,14 +72,6 @@ class RecipeCookRevertNotFoundError(RecipeCookRevertError):
 class RecipeCookRevertPermissionError(RecipeCookRevertError):
     def __init__(self, message: str = "只有操作者或家庭管理员可以撤销") -> None:
         super().__init__(RECIPE_COOK_FORBIDDEN_CODE, message, status_code=403)
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def _unique_sorted(values: list[str | None]) -> list[str]:

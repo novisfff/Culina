@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.utils import create_id
-from app.models.domain import AIApprovalRequest, AITaskDraft
+from app.models.domain import AIApprovalRequest, AITaskDraft, AIUserApproval
 from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_contracts.draft_contracts import default_draft_schema_version
@@ -159,3 +160,40 @@ def create_retry_ai_approval(
     db.add(approval)
     db.flush()
     return approval
+
+
+def record_user_approval_once(
+    db: Session,
+    *,
+    family_id: str,
+    approval: AIApprovalRequest,
+    draft: AITaskDraft,
+    user_id: str,
+    approved_at: Any,
+    decision: str,
+    submitted_values: dict[str, Any],
+    operation_summary: dict[str, Any],
+) -> None:
+    existing = db.scalar(
+        select(AIUserApproval.id).where(
+            AIUserApproval.family_id == family_id,
+            AIUserApproval.approval_request_id == approval.id,
+            AIUserApproval.draft_id == draft.id,
+        )
+    )
+    if existing is not None:
+        return
+    db.add(
+        AIUserApproval(
+            id=create_id("ai_user_approval"),
+            family_id=family_id,
+            approval_request_id=approval.id,
+            draft_id=draft.id,
+            approved_by=user_id,
+            approved_at=approved_at,
+            decision=decision,
+            approval_payload=jsonable_encoder(submitted_values),
+            operation_summary=jsonable_encoder(operation_summary),
+            comment=approval.comment,
+        )
+    )

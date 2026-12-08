@@ -25,7 +25,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
@@ -34,7 +34,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.enums import MembershipStatus, UserRole
-from app.core.utils import create_id, utcnow
+from app.core.utils import as_utc as _as_utc, create_id, utcnow
 from app.models.domain import (
     AIAgentRun,
     AIApprovalRequest,
@@ -42,7 +42,6 @@ from app.models.domain import (
     AIOperation,
     AIRunChangeset,
     AITaskDraft,
-    AIUserApproval,
     Food,
     FoodPlanItem,
     Ingredient,
@@ -80,7 +79,14 @@ from app.services.ai_operations.commit_coordinator import (
     DraftCommitCoordinator,
     derive_draft_payload_hash,
 )
-from app.services.ai_contracts.occ import is_database_lock_conflict
+from app.services.ai_contracts.occ import (
+    extract_positive_int_row_version,
+    is_database_lock_conflict,
+)
+from app.services.ai_operations.approval_requests import (
+    record_user_approval_once as _record_user_approval_once,
+)
+from app.services.ai_operations.messages import upsert_message_approval_part
 from app.services.ai_operations.recovery import (
     extract_failed_operation_id,
     load_operation_current_value,
@@ -181,12 +187,6 @@ def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
             return True
         seen_targets |= op_targets
     return False
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _canonical_hash(value: Any) -> str:
@@ -656,79 +656,13 @@ def _prelock_revert_domain_rows_m1_order(
     )
 
 
-def _record_user_approval_once(
-    db: Session,
-    *,
-    family_id: str,
-    approval: AIApprovalRequest,
-    draft: AITaskDraft,
-    user_id: str,
-    approved_at: datetime,
-    decision: str,
-    submitted_values: dict[str, Any],
-    operation_summary: dict[str, Any],
-) -> None:
-    existing = db.scalar(
-        select(AIUserApproval.id).where(
-            AIUserApproval.family_id == family_id,
-            AIUserApproval.approval_request_id == approval.id,
-            AIUserApproval.draft_id == draft.id,
-        )
-    )
-    if existing is not None:
-        return
-    db.add(
-        AIUserApproval(
-            id=create_id("ai_user_approval"),
-            family_id=family_id,
-            approval_request_id=approval.id,
-            draft_id=draft.id,
-            approved_by=user_id,
-            approved_at=approved_at,
-            decision=decision,
-            approval_payload=jsonable_encoder(submitted_values),
-            operation_summary=jsonable_encoder(operation_summary),
-            comment=approval.comment,
-        )
-    )
-
-
 def _sync_changeset_approval_part(
     db: Session,
     *,
     approval: AIApprovalRequest,
     user_id: str,
 ) -> None:
-    if not approval.message_id:
-        return
-    message = db.get(AIMessage, approval.message_id)
-    if message is None:
-        return
-    approval_record = jsonable_encoder(serialize_ai_approval_request(approval))
-    part_id = next(
-        (
-            str(part.get("id") or "")
-            for part in (message.parts or [])
-            if isinstance(part, dict)
-            and part.get("type") == "approval_request"
-            and isinstance(part.get("approval"), dict)
-            and str(part["approval"].get("id") or "") == approval.id
-        ),
-        f"approval-part-{approval.id}",
-    )
-    AITimelineService(db).upsert_part(
-        family_id=message.family_id,
-        conversation_id=message.conversation_id,
-        message_id=message.id,
-        run_id=message.run_id,
-        part={
-            "id": part_id,
-            "type": "approval_request",
-            "approval": approval_record,
-        },
-        created_by=user_id,
-        allow_after_terminal=True,
-    )
+    upsert_message_approval_part(db, approval=approval, created_by=user_id)
 
 
 def _build_combined_result_projection_and_card(
@@ -1657,17 +1591,6 @@ def _build_runtime_conflict_entry(
         if isinstance(error_message, str)
         else None
     )
-    def _extract_current_row_version(value: Any) -> int | None:
-        if not isinstance(value, dict):
-            return None
-        raw_val = value.get("row_version")
-        if not isinstance(raw_val, int) or isinstance(raw_val, bool):
-            nested_payload = value.get("payload")
-            if isinstance(nested_payload, dict):
-                raw_val = nested_payload.get("row_version")
-        if isinstance(raw_val, int) and not isinstance(raw_val, bool):
-            return raw_val
-        return None
 
     matched_action = str(payload.get("action") or "").strip()
     preloaded_current_value: dict[str, Any] | None = None
@@ -1708,7 +1631,7 @@ def _build_runtime_conflict_entry(
                 cand_expected_rv = (
                     cand_raw_rv if isinstance(cand_raw_rv, int) and not isinstance(cand_raw_rv, bool) else None
                 )
-                cand_curr_rv = _extract_current_row_version(cand_current)
+                cand_curr_rv = extract_positive_int_row_version(cand_current)
                 is_missing = cand_current is None or cand_payload is None
                 is_archived = isinstance(cand_payload, dict) and cand_payload.get("archived_at") is not None
                 is_stale = (
@@ -1782,11 +1705,9 @@ def _build_runtime_conflict_entry(
     if current_value is not None and can_sync_in_place:
         encoded_current = jsonable_encoder(current_value)
         entry["currentValue"] = encoded_current
-        raw_curr_rv = encoded_current.get("row_version") if isinstance(encoded_current, dict) else None
-        if not isinstance(raw_curr_rv, int) and isinstance(encoded_current, dict) and isinstance(encoded_current.get("payload"), dict):
-            raw_curr_rv = encoded_current["payload"].get("row_version")
-        if isinstance(raw_curr_rv, int) and not isinstance(raw_curr_rv, bool):
-            entry["currentRowVersion"] = raw_curr_rv
+        curr_rv = extract_positive_int_row_version(encoded_current)
+        if curr_rv is not None:
+            entry["currentRowVersion"] = curr_rv
     return entry
 
 

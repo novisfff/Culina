@@ -18,7 +18,6 @@ from app.ai.runtime.single_turn import (
     SingleTurnRequest,
     SingleTurnResult,
 )
-from app.ai.runtime.tool_loop import run_single_turn_tool_loop
 from app.ai.runtime.tooling import chat_tool_definition_to_model_tool
 from app.ai.runtime.types import (
     AssistantMessageHandler,
@@ -191,25 +190,10 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         trace_recorder: Any | None = None,
         usage_attribution: UsageAttribution | None = None,
     ) -> ChatProviderResult:
-        events = run_single_turn_tool_loop(
-            self.single_turn,
-            system=system,
-            user=user,
-            tools=tools,
-            tool_handler=tool_handler,
-            message_handler=message_handler,
-            tool_preview_handler=tool_preview_handler,
-            max_rounds=max_rounds,
-            trace_recorder=trace_recorder,
-            usage_attribution=usage_attribution,
-            temperature=0.0,
+        del system, user, tools, tool_handler, message_handler, tool_preview_handler, max_rounds, trace_recorder, usage_attribution
+        raise NotImplementedError(
+            "OpenAICompatibleChatProvider multi-turn tool calls must run via AgentLoopEngine or SingleTurnModelProvider"
         )
-        with closing_provider_stream(events):
-            while True:
-                try:
-                    next(events)
-                except StopIteration as completed:
-                    return completed.value
 
     def stream_generate(
         self,

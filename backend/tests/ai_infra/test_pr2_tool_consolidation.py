@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
-from app.ai.runtime.tool_loop import _IMAGE_PRESERVING_PREREAD_TOOLS
+from app.ai.harness.engine import _IMAGE_PRESERVING_PREREAD_TOOLS
 from app.ai.skills import build_workspace_skill_registry
 from app.ai.skills.state_schemas import InventoryOperationMissingIngredientState
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry

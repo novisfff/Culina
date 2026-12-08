@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, MembershipStatus, UserRole
+from app.core.utils import as_utc as _as_utc
 from app.models.domain import (
     AIAgentRun,
     AIConversation,
@@ -65,12 +66,6 @@ PERMANENT_REVERT_CODES = frozenset(
         "revert_adapter_version_unsupported",
     }
 )
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 _normalize_cache_scopes = normalize_ai_cache_scopes

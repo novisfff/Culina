@@ -32,6 +32,7 @@ def AIMessage(*, content: Any = "", tool_calls: list[dict[str, Any]] | None = No
 
 from app.ai.observability.llm_exchange import LLMExchangeRecorder
 from app.ai.observability.tracer import AIRunTracer
+from app.ai.runtime.single_turn import SingleTurnRequest, canonical_messages_from_prompt
 from app.ai.runtime.provider import (
     BaseChatProvider,
     ChatProviderResult,
@@ -168,12 +169,14 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                 user_id=self.user.id,
                 span_id="ai_span-stream-usage",
             )
-            result = provider.generate_with_tools(
-                system="系统",
-                user="用户",
-                tools=lambda: [],
-                tool_handler=lambda _name, _payload, _event_id=None: {},
-                trace_recorder=recorder,
+            result = provider.complete_turn(
+                SingleTurnRequest(
+                    messages=canonical_messages_from_prompt("系统", "用户", supports_vision=provider.supports_vision),
+                    tools=[],
+                    stream=True,
+                    prompt_cache_options=provider._chat_completions_cache_request_options("系统", "用户", []),
+                    trace_recorder=recorder,
+                )
             )
             db.commit()
 
@@ -234,12 +237,14 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                 user_id=self.user.id,
                 span_id="ai_span-openai-sdk-stream-usage",
             )
-            result = provider.generate_with_tools(
-                system="系统",
-                user="用户",
-                tools=lambda: [],
-                tool_handler=lambda _name, _payload, _event_id=None: {},
-                trace_recorder=recorder,
+            result = provider.complete_turn(
+                SingleTurnRequest(
+                    messages=canonical_messages_from_prompt("系统", "用户", supports_vision=provider.supports_vision),
+                    tools=[],
+                    stream=True,
+                    prompt_cache_options=provider._chat_completions_cache_request_options("系统", "用户", []),
+                    trace_recorder=recorder,
+                )
             )
             db.commit()
 
@@ -293,12 +298,15 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
                 user_id=self.user.id,
                 span_id="ai_span-responses-usage",
             )
-            result = provider.generate_with_tools(
-                system="系统",
-                user=ProviderUserInput(text="用户", prefix_messages=["稳定上下文"]),
-                tools=lambda: [],
-                tool_handler=lambda _name, _payload, _event_id=None: {},
-                trace_recorder=recorder,
+            user_input = ProviderUserInput(text="用户", prefix_messages=["稳定上下文"])
+            result = provider.complete_turn(
+                SingleTurnRequest(
+                    messages=canonical_messages_from_prompt("系统", user_input, supports_vision=provider.supports_vision),
+                    tools=[],
+                    stream=True,
+                    prompt_cache_options=provider._responses_cache_request_options("系统", user_input, []),
+                    trace_recorder=recorder,
+                )
             )
             db.commit()
 

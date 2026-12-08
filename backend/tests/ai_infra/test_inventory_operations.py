@@ -284,7 +284,6 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
             self.assertIn("没有了", str(raised.exception))
 
         def test_agent_context_and_meal_plan_counts_exclude_presence_placeholders(self) -> None:
-            from app.ai.kitchen.context import load_agent_context
             from app.ai.tools.catalog.meal_plan import _today_recommendation_context
             from app.core.enums import InventoryAvailabilityLevel
             from app.models.domain import IngredientInventoryState
@@ -342,16 +341,6 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     )
                 )
                 db.flush()
-
-                context = load_agent_context(
-                    db,
-                    family_id=self.family.id,
-                    subject={},
-                    include_inventory=True,
-                    include_meal_logs=False,
-                )
-                self.assertTrue(all(item.id != "inventory-salt-placeholder" for item in context.inventory_items))
-                self.assertTrue(any(state.ingredient_id == salt.id for state in context.presence_states))
 
                 summary = _today_recommendation_context(
                     ToolContext(

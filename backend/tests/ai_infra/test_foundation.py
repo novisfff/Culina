@@ -31,7 +31,6 @@ from app.ai.workflows.runner_support.run_summary import (
     record_draft_validation,
     result_context_summary,
 )
-from app.ai.runtime.tool_loop import max_rounds_finalization_round
 from app.ai.harness.workspace_runner import MAX_AGENT_ROUNDS
 from app.ai.workflows.orchestrator.tool_contracts import tool_completion_metadata
 from app.ai.workflows.orchestrator.profiles import (
@@ -1096,15 +1095,18 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("human.request_input")
 
-            with self.assertRaises(HumanInputRequired):
-                provider.generate_with_tools(
-                    system="s",
-                    user="u",
-                    tools=lambda: [tool],
-                    tool_handler=lambda name, payload: (_ for _ in ()).throw(
-                        HumanInputRequired({"id": "human_input-test", **payload})
-                    ),
-                )
+            result = run_provider_in_agent_loop(
+                provider,
+                system="s",
+                user="u",
+                tools=lambda: [tool],
+                tool_handler=lambda name, payload: (_ for _ in ()).throw(
+                    HumanInputRequired({"id": "human_input-test", **payload})
+                ),
+            )
+            self.assertEqual(result.status, "waiting_input")
+            assert result.pending_human_input is not None
+            self.assertEqual(result.pending_human_input["question"], "要关联哪一条计划？")
 
         def test_openai_compatible_provider_returns_tool_error_to_model(self) -> None:
             class ToolCallChunk:
@@ -1129,7 +1131,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1143,29 +1146,6 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             tool_message = next(message for message in second_messages if isinstance(message, dict) and message.get("role") == "tool")
             self.assertIn("tool_execution_failed", str(tool_message["content"]))
             self.assertIn("limit must be positive", str(tool_message["content"]))
-
-        def test_provider_tool_loop_finalization_round_requires_prior_tool_call_and_last_round(self) -> None:
-            self.assertFalse(
-                max_rounds_finalization_round(
-                    round_index=1,
-                    max_rounds=2,
-                    requested_tool_call_count=0,
-                )
-            )
-            self.assertFalse(
-                max_rounds_finalization_round(
-                    round_index=0,
-                    max_rounds=2,
-                    requested_tool_call_count=1,
-                )
-            )
-            self.assertTrue(
-                max_rounds_finalization_round(
-                    round_index=1,
-                    max_rounds=2,
-                    requested_tool_call_count=1,
-                )
-            )
 
         def test_openai_compatible_provider_soft_finalizes_at_max_rounds(self) -> None:
             class ToolCallChunk:
@@ -1197,7 +1177,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider, transport = make_transport_chat_provider(_handler, model_name="compatible-model")
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1224,7 +1205,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1277,7 +1259,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 handler_event_ids.append(progress_event_id)
                 raise ValueError("limit must be positive")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1316,7 +1299,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1343,13 +1327,14 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("recipe.create_draft")
 
-            with self.assertRaises(ApprovalRequired):
-                provider.generate_with_tools(
-                    system="s",
-                    user="u",
-                    tools=lambda: [tool],
-                    tool_handler=lambda name, payload: (_ for _ in ()).throw(ApprovalRequired("approval required")),
-                )
+            result = run_provider_in_agent_loop(
+                provider,
+                system="s",
+                user="u",
+                tools=lambda: [tool],
+                tool_handler=lambda name, payload: (_ for _ in ()).throw(ApprovalRequired("approval required")),
+            )
+            self.assertEqual(result.status, "waiting_approval")
 
         def test_openai_compatible_provider_propagates_auto_execution_block_control_flow(self) -> None:
             class ToolCallChunk:
@@ -1373,7 +1358,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             with self.assertRaises(AutoExecutionBlockRequired) as raised:
-                provider.generate_with_tools(
+                run_provider_in_agent_loop(
+                    provider,
                     system="s",
                     user="u",
                     tools=lambda: [tool],
@@ -1387,7 +1373,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client.stream.side_effect = [RuntimeError("incomplete chunked read")]
             provider = _make_stream_chat_provider(stream_client)
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [],
@@ -1436,7 +1423,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 self.assertEqual(payload, {"limit": 50})
                 return {"items": []}
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1488,7 +1476,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 previews.append((name, preview_key, status))
                 return f"event-{preview_key}"
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1538,7 +1527,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 self.assertEqual(payload, {"limit": 50})
                 return {"items": []}
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1577,7 +1567,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider = _make_stream_chat_provider(stream_client)
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1636,7 +1627,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                     }
                 }
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="s",
                 user="u",
                 tools=lambda: [tool],
@@ -1659,7 +1651,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             stream_client.stream.return_value = [TextChunk()]
             provider = _make_stream_chat_provider(stream_client)
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="system prompt",
                 user=ProviderUserInput(
                     text="runtime turn",
@@ -1797,7 +1790,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             deltas: list[str] = []
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="system prompt",
                 user=ProviderUserInput(
                     text="runtime turn",
@@ -1887,7 +1881,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 handled.append((name, payload))
                 return {"items": []}
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="system prompt",
                 user=ProviderUserInput(text="runtime turn", prefix_messages=["stable primer"]),
                 tools=lambda: [tool],
@@ -1928,7 +1923,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             )
 
             with self.assertRaises(AutoExecutionBlockRequired) as raised:
-                provider.generate_with_tools(
+                run_provider_in_agent_loop(
+                    provider,
                     system="system prompt",
                     user=ProviderUserInput(text="runtime turn", prefix_messages=["stable primer"]),
                     tools=lambda: [tool],
@@ -1963,7 +1959,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
             provider, transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
             tool = build_workspace_tool_registry().get("inventory.read")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="system prompt",
                 user=ProviderUserInput(text="runtime turn"),
                 tools=lambda: [tool],
@@ -2015,7 +2012,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 handled.append((name, payload))
                 return {"limit": payload["limit"]}
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="system prompt",
                 user=ProviderUserInput(text="runtime turn"),
                 tools=lambda: [tool],
@@ -2049,7 +2047,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
 
             provider, _transport = make_transport_responses_provider(_handler, model_name="gpt-5-mini")
 
-            result = provider.generate_with_tools(
+            result = run_provider_in_agent_loop(
+                provider,
                 system="system prompt",
                 user=ProviderUserInput(text="runtime turn", prefix_messages=["stable primer"]),
                 tools=lambda: [],

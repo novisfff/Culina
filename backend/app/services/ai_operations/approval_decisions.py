@@ -12,7 +12,10 @@ from app.services.ai_contracts.errors import AIConflictError
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIApprovalRequest, AIConversation, AIOperation, AITaskDraft, AIUserApproval
 from app.services.ai_auto_execution.policy_types import DraftCommitRequest
-from app.services.ai_operations.approval_requests import create_retry_ai_approval
+from app.services.ai_operations.approval_requests import (
+    create_retry_ai_approval,
+    record_user_approval_once as _record_user_approval_once,
+)
 from app.services.ai_operations.approval_values import validate_approval_values, validate_rejection_values
 from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator
 from app.services.ai_contracts.status import (
@@ -101,43 +104,6 @@ def _lock_approval_and_draft(
             raise AIConflictError("确认请求正在处理，请稍后刷新或重试") from exc
         raise
     return approval, draft, run
-
-
-def _record_user_approval_once(
-    db: Session,
-    *,
-    family_id: str,
-    approval: AIApprovalRequest,
-    draft: AITaskDraft,
-    user_id: str,
-    approved_at: Any,
-    decision: str,
-    submitted_values: dict[str, Any],
-    operation_summary: dict[str, Any],
-) -> None:
-    existing = db.scalar(
-        select(AIUserApproval.id).where(
-            AIUserApproval.family_id == family_id,
-            AIUserApproval.approval_request_id == approval.id,
-            AIUserApproval.draft_id == draft.id,
-        )
-    )
-    if existing is not None:
-        return
-    db.add(
-        AIUserApproval(
-            id=create_id("ai_user_approval"),
-            family_id=family_id,
-            approval_request_id=approval.id,
-            draft_id=draft.id,
-            approved_by=user_id,
-            approved_at=approved_at,
-            decision=decision,
-            approval_payload=submitted_values,
-            operation_summary=operation_summary,
-            comment=approval.comment,
-        )
-    )
 
 
 def apply_ai_approval_decision(

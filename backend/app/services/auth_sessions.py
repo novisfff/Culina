@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 import hashlib
 import hmac
 
@@ -10,7 +10,7 @@ from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.utils import utcnow
+from app.core.utils import as_utc as _as_utc, utcnow
 from app.models.auth import AuthSession
 
 REFRESH_TOKEN_VERSION = "v1"
@@ -96,12 +96,6 @@ def decode_refresh_token(token: str) -> RefreshTokenClaims:
     if not session_id or generation < 1:
         raise RefreshSessionInvalid("Refresh token claims are invalid")
     return RefreshTokenClaims(session_id=session_id, generation=generation)
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def create_auth_session(

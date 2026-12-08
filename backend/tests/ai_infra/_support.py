@@ -3409,3 +3409,103 @@ def make_transport_responses_provider(
         resolve_dispatch_credential=_test_no_auth_credential,
     )
     return provider, transport
+
+
+def run_provider_in_agent_loop(
+    provider: Any,
+    *,
+    system: str,
+    user: Any,
+    tools: Any,
+    tool_handler: Any,
+    message_handler: Any = None,
+    tool_preview_handler: Any = None,
+    max_rounds: int = 8,
+    strict_tools: bool | None = None,
+    trace_recorder: Any = None,
+    trace_request_options: dict[str, Any] | None = None,
+    usage_attribution: Any = None,
+):
+    """Run a real `SingleTurnModelProvider` (or chat facade) through `AgentLoopEngine`."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.ai.harness import AgentLoopEngine
+    from app.core.enums import AIConversationVisibility
+    from app.db.base import Base
+    from app.models.domain import AIAgentRun, AIConversation, Family, User
+    from app.services.ai_operations.execution_lease import claim_execution
+
+    engine_db = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine_db)
+    session_factory = sessionmaker(
+        bind=engine_db,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+        future=True,
+    )
+    try:
+        with session_factory() as db:
+            family = Family(id="fam-loop", name="测试家")
+            user_row = User(id="user-loop", username="loop_user", display_name="小厨")
+            conv = AIConversation(
+                id="conv-loop",
+                family_id=family.id,
+                owner_user_id=user_row.id,
+                prompt="test",
+                response="",
+                title="test",
+                visibility=AIConversationVisibility.FAMILY,
+                created_by=user_row.id,
+            )
+            run = AIAgentRun(
+                id="run-loop",
+                family_id=family.id,
+                conversation_id=conv.id,
+                agent_key="orchestrator",
+                feature_key="ai_workspace_chat",
+                status="running",
+                created_by=user_row.id,
+            )
+            db.add_all([family, user_row, conv, run])
+            db.commit()
+            lease = claim_execution(db, family_id=family.id, run_id=run.id)
+            db.commit()
+
+        single_turn = getattr(provider, "single_turn", provider)
+        if strict_tools is None:
+            binding = getattr(provider, "binding", None)
+            binding_opts = getattr(binding, "options", None) if binding is not None else None
+            effective_strict = bool(binding_opts.get("strict_tools")) if isinstance(binding_opts, dict) else False
+        else:
+            effective_strict = bool(strict_tools)
+
+        engine = AgentLoopEngine(
+            session_factory=session_factory,
+            provider=single_turn,
+            lease=lease,
+            family_id="fam-loop",
+            run_id="run-loop",
+            conversation_id="conv-loop",
+            system_prompt_builder=lambda _state: system,
+            user_input_builder=lambda _state: user,
+            tools_provider=lambda _state: list(tools()) if callable(tools) else list(tools),
+            tool_handler=tool_handler,
+            message_handler=message_handler,
+            tool_preview_handler=tool_preview_handler,
+            soft_step_limit=max_rounds,
+            hard_step_limit=max_rounds,
+            strict_tools=effective_strict,
+            trace_recorder=trace_recorder,
+            trace_request_options=trace_request_options,
+            usage_attribution=usage_attribution,
+        )
+        return engine.run()
+    finally:
+        engine_db.dispose()
