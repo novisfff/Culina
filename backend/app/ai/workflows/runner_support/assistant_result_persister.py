@@ -27,7 +27,7 @@ from app.ai.workflows.runner_support.message_metadata import (
     run_output_payload,
 )
 from app.ai.workflows.runner_support.run_summary import result_context_summary
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
 from app.services.ai_operations.run_cancellation import (
@@ -36,10 +36,10 @@ from app.services.ai_operations.run_cancellation import (
     lock_run_for_transition,
 )
 from app.services.serializers import serialize_ai_approval_request, serialize_ai_task_draft
-from app.ai.workflows.runner_support.run_status import COMPLETED, WAITING_INPUT
+from app.services.ai_contracts.run_status import COMPLETED, WAITING_INPUT
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 
 @dataclass
@@ -55,12 +55,12 @@ class PersistedAssistantResult:
 
 
 class AssistantResultPersister:
-    def __init__(self, runner: WorkspaceGraphRunner) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner) -> None:
         self.runner = runner
 
     def persist(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         result: SkillResult,
         *,
         skill_key: str | None,
@@ -354,7 +354,7 @@ class AssistantResultPersister:
 
     def _snapshot_result(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         run: Any,
         message: AIMessage,
@@ -396,7 +396,7 @@ class AssistantResultPersister:
     def _preserve_committed_operation_after_provider_failure(
         self,
         *,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         result: SkillResult,
         run: Any,
         message: AIMessage | None,
@@ -505,7 +505,7 @@ class AssistantResultPersister:
         )
 
     @staticmethod
-    def _operation_result_identity_from_state(state: WorkspaceGraphState) -> dict[str, str]:
+    def _operation_result_identity_from_state(state: WorkspaceRunState) -> dict[str, str]:
         decision = state.get("last_decision")
         if isinstance(decision, dict):
             identity = operation_result_decision_identity(decision)
@@ -544,7 +544,7 @@ class AssistantResultPersister:
 
     def _persisted_route_status(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         draft_payload: dict[str, Any],
     ) -> str:
         claimed_status = str(draft_payload.get("route_status") or "")

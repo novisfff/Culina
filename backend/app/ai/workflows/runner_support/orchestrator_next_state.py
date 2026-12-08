@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.ai.skills import SkillResult
 from app.ai.skills.shared import result_artifacts
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.ai.workflows.runner_support.message_parts import (
     ROUTED_WITHOUT_APPROVAL_STATUSES,
     draft_route_status,
@@ -15,16 +15,16 @@ from app.models.domain import AIAgentRun, AIApprovalRequest, AIConversation, AIM
 from app.services.ai_timeline import AITimelineService
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 
 class OrchestratorNextStateResolver:
-    def __init__(self, runner: WorkspaceGraphRunner) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner) -> None:
         self.runner = runner
 
     def resolve(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         result: SkillResult,
         finish_graph_span: Any,
@@ -104,7 +104,7 @@ class OrchestratorNextStateResolver:
 
     def _has_persisted_routed_drafts(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         result: SkillResult,
     ) -> bool:
@@ -173,7 +173,7 @@ class OrchestratorNextStateResolver:
 
     def _draft_without_persisted_approval_patch(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         result: SkillResult,
         run_artifacts: list[dict[str, Any]],
@@ -234,7 +234,7 @@ class OrchestratorNextStateResolver:
         )
         raise RuntimeError("草稿已生成，但没有创建确认请求")
 
-    def _mark_resolved_replay_completed(self, state: WorkspaceGraphState) -> None:
+    def _mark_resolved_replay_completed(self, state: WorkspaceRunState) -> None:
         run = self.runner.db.get(AIAgentRun, state["run_id"])
         if run is not None:
             run.status = "completed"

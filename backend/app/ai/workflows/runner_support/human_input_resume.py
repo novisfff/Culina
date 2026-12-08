@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.services.ai_contracts.human_input import (
     cancelled_human_input_request_parts,
     completed_human_input_request_parts,
@@ -18,7 +18,7 @@ from app.services.ai_contracts.human_input import (
 
 def human_input_resume_state_patch(
     *,
-    state: WorkspaceGraphState,
+    state: WorkspaceRunState,
     run_artifacts: list[dict[str, Any]],
     result_artifact: dict[str, Any],
 ) -> dict[str, Any]:

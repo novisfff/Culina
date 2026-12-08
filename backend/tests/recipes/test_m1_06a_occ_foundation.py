@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.pool import StaticPool
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.ai.tools.base import ToolContext
 from app.ai.tools.executor import ToolExecutor

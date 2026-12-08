@@ -10,7 +10,6 @@ allowed_tools:
 - family_memory.create_draft
 - human.request_input
 - workspace.read_artifact
-script_files: []
 output_types: []
 draft_types:
 - family_memory

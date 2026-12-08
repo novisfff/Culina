@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 
-from app.ai.errors import AIConflictError, ToolExecutionError
+from app.services.ai_contracts.errors import AIConflictError, ToolExecutionError
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.meal_plan import meal_plan_create_draft, meal_plan_read_by_id, meal_plan_read_existing
 from app.ai.tools.catalog.recipe import recipe_preview_cook
-from app.ai.tools.draft_validation import normalize_meal_log_draft, normalize_recipe_cook_draft
+from app.services.ai_contracts.draft_validation import normalize_meal_log_draft, normalize_recipe_cook_draft
 from app.core.deps import get_current_auth
 from app.core.enums import FoodType, MembershipStatus, UserRole
 from app.main import app

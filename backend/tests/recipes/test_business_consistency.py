@@ -1,7 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
-from app.ai.tools.draft_validation import normalize_meal_plan_draft
+from app.services.ai_contracts.draft_validation import normalize_meal_plan_draft
 from app.core.enums import InventoryStatus, InventoryTargetType
 from app.models.domain import Food, FoodPlanItem, InventoryItem, MealLog, MealLogFood, Recipe, RecipeCookLog
 from app.services.ai_operations.meal_plans import execute_meal_plan_draft

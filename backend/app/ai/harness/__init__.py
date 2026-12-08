@@ -18,7 +18,6 @@ from app.ai.harness.tape import (
     find_unmatched_assistant_tool_calls,
     load_run_tape,
     load_run_tape_snapshots,
-    load_tape_entry_by_seq,
     project_tape_to_messages,
     snapshot_tape_entry,
 )
@@ -61,7 +60,6 @@ __all__ = [
     "load_run_tape",
     "load_run_tape_snapshots",
     "load_suspended_run_state",
-    "load_tape_entry_by_seq",
     "persist_suspended_run_state",
     "project_tape_to_messages",
     "shutdown_ai_run_worker_pool",

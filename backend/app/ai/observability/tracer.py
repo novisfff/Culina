@@ -131,7 +131,6 @@ class AIRunTracer:
         conversation_id: str | None,
         user_id: str | None = None,
         trace_id: str | None = None,
-        durable_writes: bool = False,
         batch_size: int | None = None,
         buffered: bool | None = None,
         otel_exporter: Any | None = None,
@@ -144,8 +143,6 @@ class AIRunTracer:
         self.conversation_id = conversation_id
         self.user_id = user_id
         self.trace_id = trace_id or create_id("ai_trace")
-        del durable_writes
-        self.durable_writes = True
         self.payload_mode = str(getattr(settings, "ai_trace_payload_mode", "redacted") or "redacted")
         self.capture_image_bytes = bool(getattr(settings, "ai_trace_capture_image_bytes", False))
         self.max_request_bytes = int(getattr(settings, "ai_trace_max_request_bytes", 1024 * 1024) or 1024 * 1024)
@@ -345,7 +342,6 @@ class AIRunTracer:
             conversation_id=conversation_id if conversation_id is not None else self.conversation_id,
             user_id=self.user_id,
             trace_id=self.trace_id,
-            durable_writes=self.durable_writes,
             batch_size=self.batch_size,
             buffered=self._explicit_buffered,
             otel_exporter=self._otel_exporter,

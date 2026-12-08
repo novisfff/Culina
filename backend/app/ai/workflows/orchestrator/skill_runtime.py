@@ -123,7 +123,7 @@ def execute_skill_injection(
         },
     )
     _publish_injected_skills(context, state, added)
-    next_tools, _ = injection_manager.tool_definitions(
+    next_tools = injection_manager.tool_definitions(
         state.active_skill_keys,
         context,
         state.capability_policy,

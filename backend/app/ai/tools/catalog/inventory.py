@@ -7,11 +7,11 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import selectinload
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext, ToolDefinition
 from app.ai.tools.catalog.common import decimal_text, entity_media_map, first_entity_media, register_tool, row_version_int
-from app.ai.tools.draft_validation import normalize_inventory_operation_draft
+from app.services.ai_contracts.draft_validation import normalize_inventory_operation_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.tools.schemas import (
     DAYS_INPUT,

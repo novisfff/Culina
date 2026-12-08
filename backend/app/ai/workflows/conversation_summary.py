@@ -27,7 +27,7 @@ from app.ai.runtime.single_turn import SingleTurnModelProvider, SingleTurnReques
 from app.core.enums import ModelUsageAttributionKind, ModelUsageOperationSource
 from app.core.utils import utcnow
 from app.models.domain import AIApprovalRequest, AIConversation, AIMessage, AITaskDraft
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_PENDING_CONFIRMATION,
     DRAFT_PENDING_RETRY,
     draft_status_values,

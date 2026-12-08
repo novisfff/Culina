@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.ai_operations.status import is_operation_completed
+from app.services.ai_contracts.status import is_operation_completed
 
 
 def approval_followup_fallback_text(

@@ -26,7 +26,7 @@ from app.ai.runtime.provider import (
 )
 from app.ai.skills import build_workspace_skill_registry
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
-from app.ai.workflows.conversation_access import (
+from app.services.ai_contracts.access import (
     ConversationCapability,
     require_ai_message_access,
     require_ai_run_access,
@@ -35,7 +35,6 @@ from app.ai.workflows.conversations import (
     find_active_conversation_run,
     find_idempotent_run,
     get_or_create_conversation,
-    normalize_workspace_subject,
     require_conversation,
     resolve_conversation_user_id,
 )
@@ -59,7 +58,7 @@ from app.services.ai_operations.execution_scope import RunExecutionScope
 from app.services.ai_operations.approval_requests import create_ai_draft_approval
 from app.services.ai_operations.drafts import draft_preview_summary, normalize_ai_draft_payload
 from app.services.ai_operations.experience import create_inventory_quick_draft_from_card, record_recommendation_selection_for_card
-from app.services.ai_operations.messages import append_message_result_card, approval_decision_artifacts_for_decision
+from app.services.ai_operations.messages import approval_decision_artifacts_for_decision
 from app.services.ai_operations.recovery import load_operation_current_value
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.run_cancellation import (
@@ -70,7 +69,7 @@ from app.services.ai_operations.run_cancellation import (
 )
 from app.services.ai_operations.run_steer import enqueue_run_steer as enqueue_run_steer_message
 from app.services.ai_operations.changeset_commit import revert_changeset as revert_changeset_service
-from app.ai.draft_contracts import DraftContractCapabilities
+from app.services.ai_contracts.draft_contracts import DraftContractCapabilities
 from app.services.ai_client_projection import (
     approval_contract_schema,
     project_ai_approval,
@@ -172,9 +171,6 @@ class AIApplicationService:
             discard_history_on_terminal=discard_history_on_terminal,
             emit_timeline_prelude=emit_timeline_prelude,
         )
-
-    def normalize_subject(self, *, family_id: str, subject: dict[str, Any] | None) -> dict[str, Any]:
-        return normalize_workspace_subject(self.db, family_id=family_id, subject=subject)
 
     def find_idempotent_run(
         self,
@@ -976,9 +972,6 @@ class AIApplicationService:
 
     def _draft_preview_summary(self, draft_type: str, payload: dict[str, Any]) -> str:
         return draft_preview_summary(draft_type, payload)
-
-    def _append_message_result_card(self, decision_result: dict[str, Any]) -> None:
-        append_message_result_card(self.db, decision_result=decision_result)
 
     def _approval_decision_artifacts(self, decision_result: dict[str, Any]) -> list[dict[str, Any]]:
         return approval_decision_artifacts_for_decision(decision_result)

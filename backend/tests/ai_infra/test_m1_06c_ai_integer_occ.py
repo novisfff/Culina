@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from sqlalchemy import update
 
-from app.ai.errors import AIConflictError
-from app.ai.tools.draft_validation import (
+from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_contracts.draft_validation import (
     normalize_food_profile_draft_for_tools,
     normalize_ingredient_profile_draft,
     normalize_meal_log_draft,
@@ -41,7 +41,7 @@ from app.services.ai_operations.commit_coordinator import (
     derive_draft_operation_idempotency_key,
     derive_draft_payload_hash,
 )
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     assert_row_version_matches,
     parse_expected_row_version,
 )

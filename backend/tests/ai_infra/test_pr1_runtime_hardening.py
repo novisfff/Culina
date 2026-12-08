@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import BaseModel, Field
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tool_argument_guard import (
     ToolArgumentCircuitBreaker,
@@ -347,7 +347,7 @@ def test_monotonic_conditional_tool_gating_in_visible_tools() -> None:
     manager = SkillInjectionManager(build_workspace_skill_registry())
     ctx = _make_skill_context()
     state = _make_state(active_skill_keys=["meal_plan"])
-    raw_tools, _ = manager.tool_definitions(state.active_skill_keys, ctx, state.capability_policy)
+    raw_tools = manager.tool_definitions(state.active_skill_keys, ctx, state.capability_policy)
 
     initial_names = {t.name for t in visible_tools(raw_tools, injection_manager=manager, state=state)}
     assert "workspace.read_tape_entry" not in initial_names
@@ -432,7 +432,7 @@ def test_historical_tool_signatures_and_budget_separate_read_epoch_from_total_co
 
 
 def test_context_has_readable_artifacts_recognizes_timeline_drafts_and_metadata_ids() -> None:
-    # Real `build_planner_conversation` persisted draft shape: `type` is draft_type (e.g. "meal_plan")
+    # Real `build_orchestrator_conversation` persisted draft shape: `type` is draft_type (e.g. "meal_plan")
     ctx_timeline = _make_skill_context()
     ctx_timeline.conversation = [
         {
@@ -642,7 +642,7 @@ from app.core.utils import create_id
 from app.models.domain import AIAgentRun, AIConversation, AIMessage, AITaskDraft
 from app.services.ai_operations.routing import route_draft
 from app.services.ai_operations.staging_changeset import StagingChangesetService
-from app.services.ai_operations.status import DRAFT_REJECTED
+from app.services.ai_contracts.status import DRAFT_REJECTED
 
 from ._support import AIAgentInfraTestCase
 

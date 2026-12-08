@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.orm import Session
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +22,8 @@ def make_stream_worker_runner(
     *,
     db_bind: Any,
     provider_factory: Any,
-    runner_factory: Callable[[], "WorkspaceGraphRunner"] | None,
-) -> tuple["WorkspaceGraphRunner", Callable[[], None]]:
+    runner_factory: Callable[[], "WorkspaceHarnessRunner"] | None,
+) -> tuple["WorkspaceHarnessRunner", Callable[[], None]]:
     if runner_factory is not None:
         return runner_factory(), lambda: None
 
@@ -51,13 +51,13 @@ def enqueue_stream_event(
 
 
 def drain_stream_graph(
-    worker_runner: "WorkspaceGraphRunner",
+    worker_runner: "WorkspaceHarnessRunner",
     *,
-    graph_stream: Callable[["WorkspaceGraphRunner"], Iterator[Any]],
-    handle_update: Callable[["WorkspaceGraphRunner", Any], Iterator[tuple[str, dict[str, Any]]]],
+    graph_stream: Callable[["WorkspaceHarnessRunner"], Iterator[Any]],
+    handle_update: Callable[["WorkspaceHarnessRunner", Any], Iterator[tuple[str, dict[str, Any]]]],
     enqueue: Callable[[str, dict[str, Any]], None],
-    before_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
-    after_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
+    before_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
+    after_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
     perf_context: dict[str, Any] | None,
 ) -> None:
     total_started_at = perf_counter()
@@ -125,12 +125,12 @@ def drain_stream_graph(
 
 
 def handle_stream_worker_exception(
-    worker_runner: "WorkspaceGraphRunner",
+    worker_runner: "WorkspaceHarnessRunner",
     exc: BaseException,
     *,
     event_queue: Queue[Any],
     is_disconnected: Callable[[], bool],
-    on_worker_exception: Callable[["WorkspaceGraphRunner", BaseException], bool | None] | None,
+    on_worker_exception: Callable[["WorkspaceHarnessRunner", BaseException], bool | None] | None,
     perf_context: dict[str, Any] | None = None,
     enqueue: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> None:
@@ -175,21 +175,21 @@ def consume_stream_graph_worker(
     db_bind: Any,
     provider_factory: Any,
     event_queue: Queue[Any],
-    graph_stream: Callable[["WorkspaceGraphRunner"], Iterator[Any]],
-    handle_update: Callable[["WorkspaceGraphRunner", Any], Iterator[tuple[str, dict[str, Any]]]],
+    graph_stream: Callable[["WorkspaceHarnessRunner"], Iterator[Any]],
+    handle_update: Callable[["WorkspaceHarnessRunner", Any], Iterator[tuple[str, dict[str, Any]]]],
     enqueue: Callable[[str, dict[str, Any]], None],
     is_disconnected: Callable[[], bool],
-    before_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
-    after_graph: Callable[["WorkspaceGraphRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
-    on_worker_exception: Callable[["WorkspaceGraphRunner", BaseException], bool | None] | None,
-    runner_factory: Callable[[], "WorkspaceGraphRunner"] | None,
+    before_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
+    after_graph: Callable[["WorkspaceHarnessRunner"], Iterator[tuple[str, dict[str, Any]]]] | None,
+    on_worker_exception: Callable[["WorkspaceHarnessRunner", BaseException], bool | None] | None,
+    runner_factory: Callable[[], "WorkspaceHarnessRunner"] | None,
     perf_context: dict[str, Any] | None,
     stream_done_marker: object,
 ) -> None:
     context = perf_context or {}
     family_id = context.get("family_id")
     run_id = context.get("run_id")
-    worker_runner: WorkspaceGraphRunner | None = None
+    worker_runner: WorkspaceHarnessRunner | None = None
     close_worker_runner: Callable[[], None] = lambda: None
     previous_sink: Any = None
     sink_bound = False

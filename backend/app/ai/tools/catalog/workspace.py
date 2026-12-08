@@ -5,13 +5,13 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
 from app.ai.tools.registry import ToolRegistry
 from app.models.domain import AIApprovalRequest, AIRunTapeEntry, AITaskDraft
-from app.services.ai_operations.status import normalize_draft_status
+from app.services.ai_contracts.status import normalize_draft_status
 
 
 WORKSPACE_READ_ARTIFACT_INPUT = {

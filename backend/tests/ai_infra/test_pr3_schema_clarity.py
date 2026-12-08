@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tooling import (
     build_model_tool_parameters,
@@ -16,7 +16,7 @@ from app.ai.runtime.tooling import (
 )
 from app.ai.skills import build_workspace_skill_registry
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
-from app.ai.tools.draft_validation import (
+from app.services.ai_contracts.draft_validation import (
     normalize_food_profile_draft_for_tools,
     normalize_ingredient_profile_draft,
     normalize_inventory_operation_draft,

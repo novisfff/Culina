@@ -4,7 +4,7 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.harness import AgentLoopEngine, load_run_tape
 from app.ai.observability import error_codes
 from app.ai.runtime.single_turn import SingleTurnResult, SingleTurnToolCall
@@ -308,7 +308,7 @@ def test_engine_steer_resets_consecutive_counter() -> None:
 
 
 def test_engine_skips_trailing_synthetic_bad_args_after_interrupt() -> None:
-    from app.ai.errors import ApprovalRequired
+    from app.services.ai_contracts.errors import ApprovalRequired
 
     engine_db, sf = _memory_session_factory()
     try:

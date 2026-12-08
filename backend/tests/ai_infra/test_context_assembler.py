@@ -551,7 +551,7 @@ def test_visible_tools_keeps_skill_inject_schema_immutable_and_canonical_sorted(
             part_id="part-1",
             historical_tool_signatures=[],
         )
-        raw_tools, _ = manager.tool_definitions(state.active_skill_keys, context, policy)
+        raw_tools = manager.tool_definitions(state.active_skill_keys, context, policy)
         resolved = visible_tools(raw_tools, injection_manager=manager, state=state)
         names = [tool.name for tool in resolved]
         assert names == sorted(names)
@@ -613,8 +613,8 @@ def test_prompt_cache_key_stable_across_turns_and_tool_prefix_strategy_compariso
     assert comparison["baseOnly"]["schemaChars"] < comparison["allStatic"]["schemaChars"]
     assert comparison["coldStartSavingsPct"] > 80.0
     assert comparison["singleSkillAvgSavingsPct"] > 40.0
-    # Verify perSkill tool counts match runtime provider-visible tools (including script tools)
-    meal_plan_defs, _ = manager.tool_definitions(["meal_plan"], ctx_a, MAIN_WORKSPACE_PROFILE.capability_policy)
+    # Verify perSkill tool counts match runtime provider-visible tools
+    meal_plan_defs = manager.tool_definitions(["meal_plan"], ctx_a, MAIN_WORKSPACE_PROFILE.capability_policy)
     assert comparison["perSkill"]["meal_plan"]["toolCount"] == len(meal_plan_defs)
 
 

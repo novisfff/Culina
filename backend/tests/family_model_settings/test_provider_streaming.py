@@ -230,7 +230,7 @@ def test_idle_body_read_times_out_and_closes_connection(monkeypatch, proxy):
 @pytest.mark.parametrize("proxy", [False, True])
 def test_idle_stream_can_be_cancelled_on_caller_thread(monkeypatch, proxy):
     from threading import get_ident
-    from app.ai.errors import AIExecutionCancelled
+    from app.services.ai_contracts.errors import AIExecutionCancelled
 
     cancel = Event()
     consumed = Event()

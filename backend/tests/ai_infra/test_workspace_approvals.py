@@ -3,7 +3,7 @@ from typing import Any
 from ._support import *
 from app.core.enums import ActivityHighlightKind
 from app.services.ai_operations.approval_requests import create_ai_draft_approval
-from app.services.ai_operations.messages import approval_result_card
+from app.services.ai_operations.artifacts import build_operation_result_entities
 from app.ai.workflows.runner_support.run_summary import record_approval_outcome_summary
 from sqlalchemy import event
 
@@ -180,7 +180,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
         def test_approval_decision_lock_timeout_returns_conflict(self) -> None:
             from sqlalchemy.exc import OperationalError
 
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
             from app.services.ai_operations.approval_decisions import apply_ai_approval_decision
 
             db = MagicMock()
@@ -207,7 +207,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 )
 
         def test_approval_decision_api_returns_conflict_for_locked_approval(self) -> None:
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
 
             with patch(
                 "app.ai.workspace_service.AIApplicationService.decide_approval",
@@ -2590,7 +2590,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(int(meal_log.row_version), base_version + 1)
 
         def test_meal_log_composition_draft_normalizes_real_entries_and_inventory_policy(self) -> None:
-            from app.ai.tools.draft_validation import normalize_meal_log_draft
+            from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
 
             with self.SessionLocal() as db:
                 tomato = db.scalar(select(Food).where(Food.id == "food-tomato"))
@@ -2676,7 +2676,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(normalized["payload"]["foods"][0]["entryId"], entry.id)
 
         def test_meal_log_composition_approval_preserves_frozen_boundary_after_concurrent_change(self) -> None:
-            from app.ai.tools.draft_validation import normalize_meal_log_draft
+            from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
             from app.services.ai_operations.drafts import normalize_ai_draft_payload
             from app.services.ai_operations.meal_logs import execute_meal_log_draft
             from app.services.meal_log_versions import MealLogConflictError, bump_meal_log_collection
@@ -2784,7 +2784,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     )
 
         def test_meal_log_composition_executor_updates_entries_without_changing_food_stock(self) -> None:
-            from app.ai.tools.draft_validation import normalize_meal_log_draft
+            from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
             from app.services.ai_operations.meal_logs import execute_meal_log_draft
 
             with self.SessionLocal() as db:
@@ -3348,7 +3348,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(ingredient.unit_conversions[0]["unit"], "杯")
 
         def test_ingredient_profile_update_preserves_presence_tracking_mode_when_omitted(self) -> None:
-            from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
+            from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
 
             with self.SessionLocal() as db:
                 ingredient = Ingredient(
@@ -3395,7 +3395,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 )
 
         def test_ingredient_tracking_transition_draft_stamps_current_inventory_boundaries(self) -> None:
-            from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
+            from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
 
             with self.SessionLocal() as db:
                 ingredient = Ingredient(
@@ -3474,7 +3474,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 )
 
         def test_ingredient_tracking_transition_approval_preserves_frozen_batches_after_concurrent_change(self) -> None:
-            from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
+            from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
             from app.services.ai_operations.drafts import normalize_ai_draft_payload
             from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
             from app.services.inventory_versions import InventoryConflictError
@@ -3580,7 +3580,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     )
 
         def test_ingredient_tracking_transition_executor_reuses_atomic_transition_service(self) -> None:
-            from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
+            from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
             from app.services.ai_operations.ingredients import execute_ingredient_profile_draft
 
             with self.SessionLocal() as db:
@@ -3658,7 +3658,7 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(batch.quantity - batch.consumed_quantity, Decimal("10"))
 
         def test_ingredient_profile_draft_rejects_explicit_tracking_mode_change(self) -> None:
-            from app.ai.tools.draft_validation import normalize_ingredient_profile_draft
+            from app.services.ai_contracts.draft_validation import normalize_ingredient_profile_draft
 
             with self.SessionLocal() as db:
                 ingredient = Ingredient(
@@ -3821,17 +3821,19 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     },
                 }
                 artifacts = service._approval_decision_artifacts(decision_result)
-                card = approval_result_card(decision_result)
+                business_artifacts = [artifact for artifact in artifacts if artifact.get("kind") == "business_entity"]
+                entities = build_operation_result_entities(
+                    draft_type="recipe",
+                    approval_type="recipe.create",
+                    draft_payload=decision_result["draft"]["payload"],
+                    business_artifacts=business_artifacts,
+                )
 
-            business_artifacts = [artifact for artifact in artifacts if artifact.get("kind") == "business_entity"]
             self.assertEqual(len(business_artifacts), 1)
             self.assertEqual(business_artifacts[0]["entityId"], "recipe-1")
             self.assertEqual(business_artifacts[0]["summary"], "炒蛋和番茄")
-            self.assertIsNotNone(card)
-            assert card is not None
-            self.assertEqual(card["title"], "已创建菜谱")
-            self.assertEqual(card["data"]["entityCountLabel"], "1 个菜谱")
-            self.assertEqual(card["data"]["entities"][0]["label"], "炒蛋和番茄")
+            self.assertEqual(len(entities), 1)
+            self.assertEqual(entities[0]["label"], "炒蛋和番茄")
 
         def test_workspace_runner_uses_inventory_ingredient_name_for_result_label(self) -> None:
             with self.SessionLocal() as db:
@@ -3869,16 +3871,19 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     },
                 }
                 artifacts = service._approval_decision_artifacts(decision_result)
-                card = approval_result_card(decision_result)
+                business_artifacts = [artifact for artifact in artifacts if artifact.get("kind") == "business_entity"]
+                entities = build_operation_result_entities(
+                    draft_type="inventory_operation",
+                    approval_type="inventory.operation",
+                    draft_payload=decision_result["draft"]["payload"],
+                    business_artifacts=business_artifacts,
+                )
 
-            business_artifacts = [artifact for artifact in artifacts if artifact.get("kind") == "business_entity"]
             self.assertEqual(len(business_artifacts), 1)
             self.assertEqual(business_artifacts[0]["summary"], "鸡蛋")
-            self.assertIsNotNone(card)
-            assert card is not None
-            self.assertEqual(card["data"]["entityCountLabel"], "1 项库存变更")
-            self.assertEqual(card["data"]["entities"][0]["label"], "鸡蛋")
-            self.assertEqual(card["data"]["entities"][0]["operationLabel"], "销毁")
+            self.assertEqual(len(entities), 1)
+            self.assertEqual(entities[0]["label"], "鸡蛋")
+            self.assertEqual(entities[0]["operationLabel"], "销毁")
 
         def test_workspace_service_loads_current_value_for_failed_meal_plan_operation(self) -> None:
             with self.SessionLocal() as db:
@@ -3918,107 +3923,6 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
             self.assertEqual(current["label"], "番茄炒蛋")
             self.assertIn("2026-06-15", current["summary"])
             self.assertEqual(current["payload"]["status"], "planned")
-
-        def test_workspace_service_appends_operation_result_card_for_successful_approval(self) -> None:
-            with self.SessionLocal() as db:
-                conversation = AIConversation(
-                    id="conversation-operation-result",
-                    family_id=self.family.id,
-                    owner_user_id=self.user.id,
-                    visibility=AIConversationVisibility.PRIVATE,
-                    mode=AiMode.RECIPE_DRAFT,
-                    prompt="调整计划",
-                    response="",
-                    created_by=self.user.id,
-                )
-                message = AIMessage(
-                    id="message-operation-result",
-                    family_id=self.family.id,
-                    conversation_id=conversation.id,
-                    role="assistant",
-                    content="请确认计划调整。",
-                    parts=[
-                        {"id": "part-text-before", "type": "text", "text": "请确认计划调整。"},
-                        {"id": "part-draft", "type": "draft", "draft": {"id": "draft-1"}},
-                        {
-                            "id": "part-approval",
-                            "type": "approval_request",
-                            "approval": {"id": "approval-1", "status": "pending"},
-                        },
-                        {"id": "part-text-after", "type": "text", "text": "我继续处理下一步。"},
-                    ],
-                    created_by=self.user.id,
-                )
-                db.add(conversation)
-                db.add(message)
-                db.flush()
-
-                service = AIApplicationService(db, provider=FakeChatProvider())
-                service._append_message_result_card(
-                    {
-                        "approval": {
-                            "id": "approval-1",
-                            "status": "approved",
-                            "approval_type": "meal_plan.apply",
-                            "message_id": message.id,
-                        },
-                        "draft": {
-                            "id": "draft-1",
-                            "draft_type": "meal_plan",
-                            "payload": {
-                                "draftType": "meal_plan",
-                                "schemaVersion": "meal_plan_operation.v1",
-                                "operations": [
-                                    {
-                                        "operationId": "op-item-1",
-                                        "action": "set_status",
-                                        "targetId": "plan-1",
-                                        "payload": {"status": "cooked"},
-                                    }
-                                ],
-                            },
-                        },
-                        "operation": {
-                            "id": "operation-1",
-                            "status": "completed",
-                            "business_entity_type": "FoodPlanItem",
-                        },
-                        "business_entity": {
-                            "operations": [
-                                {
-                                    "operationId": "op-item-1",
-                                    "action": "set_status",
-                                    "item": {
-                                        "id": "plan-1",
-                                        "title": "番茄炒蛋",
-                                        "updated_at": "2026-06-15T09:00:00Z",
-                                    },
-                                }
-                            ]
-                        },
-                    }
-                )
-                db.flush()
-                db.refresh(message)
-
-                result_cards = [
-                    part["card"]
-                    for part in message.parts
-                    if isinstance(part, dict) and part.get("type") == "result_card" and isinstance(part.get("card"), dict)
-                ]
-                self.assertEqual(len(result_cards), 1)
-                self.assertEqual(result_cards[0]["type"], "operation_result")
-                self.assertEqual(result_cards[0]["title"], "已修改餐食计划")
-                self.assertEqual(result_cards[0]["data"]["entityCountLabel"], "1 条计划")
-                self.assertEqual(result_cards[0]["data"]["workspaceHint"], "可前往菜单计划查看")
-                self.assertEqual(result_cards[0]["data"]["entities"][0]["label"], "番茄炒蛋")
-                self.assertEqual(result_cards[0]["data"]["entities"][0]["operationLabel"], "状态变更")
-                part_types = [part["type"] for part in message.parts]
-                self.assertEqual(
-                    part_types,
-                    ["text", "draft", "approval_request", "text", "result_card"],
-                )
-                self.assertEqual(message.parts[4]["card"]["id"], result_cards[0]["id"])
 
         def test_approved_meal_plan_writes_one_transaction_level_highlight(self) -> None:
             with self.SessionLocal() as db:

@@ -15,13 +15,13 @@ from app.services.ai_auto_execution.policy_types import DraftCommitRequest
 from app.services.ai_operations.approval_requests import create_retry_ai_approval
 from app.services.ai_operations.approval_values import validate_approval_values, validate_rejection_values
 from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_PENDING_RETRY,
     DRAFT_REJECTED,
     is_draft_pending,
     is_operation_completed,
 )
-from app.services.ai_operations.common import is_database_lock_conflict
+from app.services.ai_contracts.occ import is_database_lock_conflict
 from app.services.ai_operations.messages import (
     append_message_approval_part,
     sync_message_approval_parts,

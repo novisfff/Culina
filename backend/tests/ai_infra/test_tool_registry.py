@@ -1,6 +1,6 @@
 from ._support import *
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.evals.benchmark_loader import collect_tool_catalog_audit
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.registry import ToolRegistry

@@ -6,18 +6,16 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import selectinload
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext
 from app.ai.tools.catalog.common import register_tool
-from app.ai.tools.draft_validation import normalize_meal_log_draft
+from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
 from app.ai.tools.registry import ToolRegistry
 from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
 from app.ai.tools.schemas import (
     MEAL_LOG_DRAFT_INPUT_SCHEMA,
     MEAL_LOG_DRAFT_SCHEMA,
-    READ_BY_ID_INPUT,
-    SEARCH_INPUT,
     draft_input_schema,
     draft_output_schema,
 )
@@ -54,12 +52,6 @@ MEAL_LOG_LIST_OUTPUT = {
         "missingIds": {"type": "array", "items": {"type": "string"}},
         "items": {"type": "array", "items": MEAL_LOG_ITEM_OUTPUT},
     },
-}
-
-MEAL_LOG_READ_OUTPUT = {
-    "type": "object",
-    "required": ["item"],
-    "properties": {"item": MEAL_LOG_ITEM_OUTPUT},
 }
 
 
@@ -198,25 +190,6 @@ def meal_log_read_recent(context: ToolContext, payload: dict[str, Any]) -> dict[
     if ids:
         result["missingIds"] = [item_id for item_id in ids if item_id not in existing_ids]
     return result
-
-
-def meal_log_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:
-    meal_log = context.db.scalar(
-        select(MealLog)
-        .options(selectinload(MealLog.food_entries).selectinload(MealLogFood.food))
-        .where(MealLog.family_id == context.family_id, MealLog.id == str(payload["id"]))
-    )
-    if meal_log is None:
-        raise ToolExecutionError("餐食记录不存在或不属于当前家庭", code="unknown_entity_id")
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            context.db,
-            family_id=context.family_id,
-            entity_type="meal_log",
-            entity_ids=[meal_log.id],
-        )
-    )
-    return {"item": _serialize_meal_log_tool_item(meal_log, media_map)}
 
 
 def meal_log_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[str, Any]:

@@ -10,7 +10,7 @@ from app.core.enums import UserRole
 from app.models.domain import AIOperation, AIRunChangeset, AITaskDraft
 from app.services.ai_auto_execution.policy_types import AICacheScope, normalize_ai_cache_scopes
 from app.services.ai_operations.changeset_commit import _has_overlapping_revert_targets
-from app.services.ai_operations.status import DRAFT_CANCELLED, normalize_draft_status
+from app.services.ai_contracts.status import DRAFT_CANCELLED, normalize_draft_status
 from app.services.ai_revert.adapters.family_memory import private_memory_subject_ids
 from app.services.ai_revert.coordinator import AIRevertCoordinator
 

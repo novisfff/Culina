@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from app.ai.errors import ApprovalRequired, HumanInputRequired, ToolBudgetHardStop
+from app.services.ai_contracts.errors import ApprovalRequired, HumanInputRequired, ToolBudgetHardStop
 from app.ai.runtime.provider import BaseChatProvider, ChatProviderResult, ProviderUserContent
 
 

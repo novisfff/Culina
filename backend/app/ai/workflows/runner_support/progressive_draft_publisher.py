@@ -7,15 +7,15 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.workflows.runner_support.message_parts import (
     append_progressive_draft_metadata,
     approval_request_message_part,
     draft_message_part,
 )
-from app.ai.workflows.runner_support.run_status import WAITING_APPROVAL
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.services.ai_contracts.run_status import WAITING_APPROVAL
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.core.utils import utcnow
 from app.models.domain import (
     AIAgentRun,
@@ -45,7 +45,7 @@ class ProgressiveDraftPublisher:
         cancel_requested: Callable[[str], bool],
         commit_stream_checkpoint: Callable[..., bool],
         optional_stream_writer: Callable[[], Any],
-        persistent_progress_writer: Callable[[Any, WorkspaceGraphState], Any],
+        persistent_progress_writer: Callable[[Any, WorkspaceRunState], Any],
         registered_revert_adapters: frozenset[str] = frozenset(),
         flush_stream_deltas: Callable[[], None] | None = None,
     ) -> None:
@@ -61,7 +61,7 @@ class ProgressiveDraftPublisher:
 
     def create_publisher(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         tracer: AIRunTracer | None = None,
         parent_span_id: str | None = None,
@@ -256,7 +256,7 @@ class ProgressiveDraftPublisher:
             },
         )
 
-    def _ensure_assistant_message(self, state: WorkspaceGraphState) -> AIMessage:
+    def _ensure_assistant_message(self, state: WorkspaceRunState) -> AIMessage:
         message_id = str(state.get("assistant_message_id") or "").strip()
         if not message_id:
             raise RuntimeError("草稿发布缺少 canonical assistant_message_id")
@@ -274,7 +274,7 @@ class ProgressiveDraftPublisher:
             return message
         raise RuntimeError("预创建的 canonical 助手消息不存在")
 
-    def mark_waiting_approval_state(self, state: WorkspaceGraphState) -> None:
+    def mark_waiting_approval_state(self, state: WorkspaceRunState) -> None:
         run = lock_run_for_transition(
             self.db,
             family_id=state["family_id"],
@@ -301,7 +301,7 @@ class ProgressiveDraftPublisher:
 
     def _emit_parts(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         message_id: str,
         parts: tuple[dict[str, Any], ...],

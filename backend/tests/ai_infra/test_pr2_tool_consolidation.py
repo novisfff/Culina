@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 from pydantic import ValidationError
 
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tool_loop import _IMAGE_PRESERVING_PREREAD_TOOLS
 from app.ai.skills import build_workspace_skill_registry
@@ -31,7 +31,7 @@ from app.models.domain import (
     RecipeIngredient,
     ShoppingListItem,
 )
-from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
+from app.services.ai_contracts.draft_validation import normalize_food_profile_draft_for_tools
 from app.services.ai_auto_execution.intent_evidence import trusted_sources_from_tool_output
 from app.services.ai_auto_execution.policy_registry import auto_execution_policy_registry
 from app.services.ai_auto_execution.policy_types import EffectiveAuthorization
@@ -81,7 +81,7 @@ class PR2ToolConsolidationTestCase(AIAgentInfraTestCase):
 
         skill_registry = build_workspace_skill_registry()
         for skill in skill_registry.list():
-            self.assertEqual(skill.manifest.script_files, [])
+            self.assertFalse(hasattr(skill.manifest, "script_files"))
             for allowed in skill.manifest.tools:
                 self.assertIn(allowed, names, f"{skill.manifest.key} references unknown tool {allowed}")
 

@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIExecutionCancelled, ApprovalRequired, HumanInputRequired, ToolExecutionError
+from app.services.ai_contracts.errors import AIExecutionCancelled, ApprovalRequired, HumanInputRequired, ToolExecutionError
 from app.ai.observability import error_codes
 
 

@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.ai.errors import ApprovalRequired, ToolExecutionError
+from app.services.ai_contracts.errors import ApprovalRequired, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.validation import suggest_property_name

@@ -5,25 +5,25 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.skills import SkillContext, SkillResult
 from app.ai.workflows.orchestrator import WorkspaceOrchestratorAgent
 from app.ai.workflows.runner_support.orchestrator_context import OrchestratorContextBuilder
 from app.ai.workflows.runner_support.orchestrator_next_state import OrchestratorNextStateResolver
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.models.domain import AIApprovalRequest, AIConversation
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 
 class OrchestratorNode:
-    def __init__(self, runner: WorkspaceGraphRunner) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner) -> None:
         self.runner = runner
         self.context_builder = OrchestratorContextBuilder(runner)
         self.next_state_resolver = OrchestratorNextStateResolver(runner)
 
-    def run(self, state: WorkspaceGraphState) -> dict[str, Any]:
+    def run(self, state: WorkspaceRunState) -> dict[str, Any]:
         runner = self.runner
         if runner._cancel_requested(state["run_id"]):
             return {"status": "cancelled"}
@@ -134,7 +134,7 @@ class OrchestratorNode:
 
     def _waiting_patch(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         finish_graph_span: Any,
     ) -> dict[str, Any] | None:
         runner = self.runner

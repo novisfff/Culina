@@ -841,9 +841,9 @@ def test_check_stream_cancelled_aborts_before_flushing_overdue_deltas(tmp_path) 
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from app.ai.errors import AIExecutionCancelled
+    from app.services.ai_contracts.errors import AIExecutionCancelled
     from app.ai.runtime.factory import FixedChatProviderFactory
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
     from app.core.enums import MembershipStatus, UserRole
     from app.db.base import Base
     from app.models.domain import AIAgentRun, Family, Membership, User
@@ -896,7 +896,7 @@ def test_check_stream_cancelled_aborts_before_flushing_overdue_deltas(tmp_path) 
                 db,
                 provider_factory=FixedChatProviderFactory(_RapidTokenStreamingProvider(["x"])),
             )
-            runner = WorkspaceGraphRunner(service)
+            runner = WorkspaceHarnessRunner(service)
             runner._active_delta_coalescers = [coalescer]
             runner._cancel_requested_throttled = lambda _run_id: True  # type: ignore[method-assign]
             with runner._execution_scope(family_id="fam-co", run_id="run-cancel-order"):

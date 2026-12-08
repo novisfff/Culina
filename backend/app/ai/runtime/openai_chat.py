@@ -6,10 +6,10 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIExecutionCancelled
+from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.runtime.family_transport import closing_provider_stream
-from app.ai.runtime.messages import openai_chat_content, openai_chat_messages
-from app.ai.runtime.prompt_cache import prompt_cache_api_params, prompt_cache_request_options
+from app.ai.runtime.messages import openai_chat_messages
+from app.ai.runtime.prompt_cache import prompt_cache_request_options
 from app.ai.runtime.single_turn import (
     ModelCapabilities,
     ModelStreamEvent,
@@ -19,7 +19,7 @@ from app.ai.runtime.single_turn import (
     SingleTurnResult,
 )
 from app.ai.runtime.tool_loop import run_single_turn_tool_loop
-from app.ai.runtime.tooling import chat_tool_definition_to_model_tool, model_tool_name
+from app.ai.runtime.tooling import chat_tool_definition_to_model_tool
 from app.ai.runtime.types import (
     AssistantMessageHandler,
     BaseChatProvider,
@@ -101,9 +101,6 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
     def complete_turn(self, request: SingleTurnRequest) -> SingleTurnResult:
         return self.single_turn.complete_turn(request)
 
-    def _human_content(self, user: ProviderUserContent) -> str | list[dict[str, Any]]:
-        return openai_chat_content(user, supports_vision=self.supports_vision)
-
     def _request_openai_messages(self, system: str, user: ProviderUserContent) -> list[dict[str, Any]]:
         return openai_chat_messages(system, user, supports_vision=self.supports_vision)
 
@@ -122,9 +119,6 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
             model_tools=model_tools,
         )
 
-    def _prompt_cache_api_params(self, request_options: dict[str, Any]) -> dict[str, Any]:
-        return prompt_cache_api_params(request_options)
-
     def _tool_definition_to_model_tool(
         self,
         definition: ToolDefinition,
@@ -132,9 +126,6 @@ class OpenAICompatibleChatProvider(BaseChatProvider):
         strict: bool = False,
     ) -> dict[str, Any]:
         return chat_tool_definition_to_model_tool(definition, strict=strict)
-
-    def _model_tool_name(self, name: str) -> str:
-        return model_tool_name(name)
 
     def generate(
         self,

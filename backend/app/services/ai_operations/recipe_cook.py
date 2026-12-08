@@ -14,7 +14,7 @@ from app.services.ai_contracts.errors import AIConflictError
 from app.core.enums import MealType
 from app.core.utils import utcnow
 from app.models.domain import Recipe, RecipeCookLog
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     assert_row_version_matches,
     extract_supplied_row_version,
     parse_expected_row_version,

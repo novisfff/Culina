@@ -30,7 +30,7 @@ from app.models.domain import (
     AIRunEvent,
     AITaskDraft,
 )
-from app.services.ai_operations.status import DRAFT_CANCELLED, is_draft_pending
+from app.services.ai_contracts.status import DRAFT_CANCELLED, is_draft_pending
 from app.services.ai_timeline import AITimelineService
 from app.services.serializers import serialize_ai_run, serialize_ai_run_cancel_request, serialize_ai_run_event
 

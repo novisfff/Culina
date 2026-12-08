@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ai.errors import ApprovalRequired
+from app.services.ai_contracts.errors import ApprovalRequired
 from app.ai.workflows.orchestrator.draft_capture import (
     capture_draft_output,
     enforce_single_draft_per_call,

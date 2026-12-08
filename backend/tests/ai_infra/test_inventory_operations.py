@@ -1621,7 +1621,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                     )
 
         def test_dispose_inventory_approval_rejects_batch_changed_after_draft(self) -> None:
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
             from app.services.ai_operations.inventory import execute_inventory_operation_draft
 
             with self.SessionLocal() as db:
@@ -1665,7 +1665,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(item.notes, "家人刚更新了这一批次")
 
         def test_aggregate_consume_approval_rejects_inventory_scope_changed_after_draft(self) -> None:
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
             from app.services.ai_operations.inventory import execute_inventory_operation_draft
 
             with self.SessionLocal() as db:
@@ -1717,7 +1717,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(original.consumed_quantity, Decimal("0"))
 
         def test_inventory_approval_phase_normalization_preserves_proposal_versions(self) -> None:
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
             from app.services.ai_operations.drafts import normalize_ai_draft_payload
             from app.services.ai_operations.inventory import execute_inventory_operation_draft
 
@@ -2324,7 +2324,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
         def test_ai_inventory_stale_data_error_maps_to_ai_conflict(self) -> None:
             from unittest.mock import patch
 
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
             from app.services.ai_operations.inventory import execute_inventory_operation_draft
             from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
             from sqlalchemy.orm.exc import StaleDataError
@@ -2368,8 +2368,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 self.assertEqual(item.row_version, 1)
 
         def test_recipe_cook_draft_captures_inventory_boundaries_and_rejects_stale_batch(self) -> None:
-            from app.ai.errors import AIConflictError
-            from app.ai.tools.draft_validation import normalize_recipe_cook_draft
+            from app.services.ai_contracts.errors import AIConflictError
+            from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft
             from app.services.ai_operations.recipe_cook import execute_recipe_cook_draft
 
             with self.SessionLocal() as db:
@@ -2446,8 +2446,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 )
 
         def test_recipe_cook_draft_captures_and_checks_presence_state_boundary(self) -> None:
-            from app.ai.errors import AIConflictError
-            from app.ai.tools.draft_validation import normalize_recipe_cook_draft
+            from app.services.ai_contracts.errors import AIConflictError
+            from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft
             from app.core.enums import InventoryAvailabilityLevel
             from app.models.domain import IngredientInventoryState
             from app.services.ai_operations.recipe_cook import execute_recipe_cook_draft
@@ -2543,7 +2543,7 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 db.rollback()
 
         def test_recipe_cook_approval_protects_target_servings_plan_and_inventory_preview(self) -> None:
-            from app.ai.tools.draft_validation import normalize_recipe_cook_draft
+            from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft
 
             with self.SessionLocal() as db:
                 recipe = Recipe(
@@ -2614,8 +2614,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 draft_operation_registry.validate_approval_value("recipe_cook", original, tampered_preview)
 
         def test_recipe_cook_approval_phase_normalization_preserves_proposal_versions(self) -> None:
-            from app.ai.errors import AIConflictError
-            from app.ai.tools.draft_validation import normalize_recipe_cook_draft
+            from app.services.ai_contracts.errors import AIConflictError
+            from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft
             from app.services.ai_operations.drafts import normalize_ai_draft_payload
             from app.services.ai_operations.recipe_cook import execute_recipe_cook_draft
 
@@ -2694,8 +2694,8 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
         def test_ai_recipe_cook_stale_data_error_maps_to_ai_conflict(self) -> None:
             from unittest.mock import patch
 
-            from app.ai.errors import AIConflictError
-            from app.ai.tools.draft_validation import normalize_recipe_cook_draft
+            from app.services.ai_contracts.errors import AIConflictError
+            from app.services.ai_contracts.draft_validation import normalize_recipe_cook_draft
             from app.services.ai_operations.recipe_cook import execute_recipe_cook_draft
             from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
             from sqlalchemy.orm.exc import StaleDataError

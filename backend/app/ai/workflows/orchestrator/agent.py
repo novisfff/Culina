@@ -8,7 +8,7 @@ from time import perf_counter
 from sqlalchemy import event as sa_event, select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import (
+from app.services.ai_contracts.errors import (
     AIExecutionCancelled,
     ApprovalRequired,
     AutoExecutionBlockRequired,
@@ -130,7 +130,7 @@ def _artifact_is_readable_draft_or_approval(artifact: Any) -> bool:
         for key in ("draftId", "sourceDraftId", "approvalId", "sourceApprovalId")
     ):
         return True
-    # `build_planner_conversation` serializes persisted `AITaskDraft` rows as
+    # `build_orchestrator_conversation` serializes persisted `AITaskDraft` rows as
     # `{"id": draft.id, "type": draft.draft_type, "version": ..., "status": ..., "payload": ...}`.
     artifact_id = str(artifact.get("id") or "").strip()
     if artifact_id and not artifact_id.startswith("in_run:") and is_draft_context_artifact(artifact):

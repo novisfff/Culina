@@ -371,27 +371,6 @@ class AIUiActionsCardDataDTO(BaseModel):
     requiresConfirmation: bool = False
 
 
-class AIInventoryIntakeCandidateDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    ingredientId: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=120)
-    quantityMode: Literal["track_quantity", "not_track_quantity"]
-    quantity: str | None = Field(default=None, pattern=r"^[0-9]+(?:\.[0-9]+)?$")
-    unit: str | None = Field(default=None, max_length=32)
-    selected: bool
-    warnings: list[str] = Field(default_factory=list, max_length=20)
-    confidence: float | None = Field(default=None, ge=0, le=1)
-    sourceLabel: str | None = Field(default=None, max_length=120)
-
-
-class AIInventoryIntakeCandidatesCardDataDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    items: list[AIInventoryIntakeCandidateDTO] = Field(min_length=1, max_length=30)
-    unresolvedLabels: list[str] = Field(default_factory=list, max_length=30)
-
-
 class AIMealIdeaIngredientDTO(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1040,7 +1019,6 @@ class AISkillRegistryItemDTO(BaseModel):
     examples: list[str] = Field(default_factory=list)
     context_policy: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
-    scripts: list[str] = Field(default_factory=list)
     output_types: list[str] = Field(default_factory=list)
     draft_types: list[str] = Field(default_factory=list)
     draft_contract: dict = Field(default_factory=dict)

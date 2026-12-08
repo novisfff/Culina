@@ -9,7 +9,7 @@ from app.core.utils import create_id
 from app.models.domain import AIApprovalRequest, AITaskDraft
 from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
 from app.services.ai_operations.registry import draft_operation_registry
-from app.services.ai_operations.status import DRAFT_PENDING_CONFIRMATION
+from app.services.ai_contracts.status import DRAFT_PENDING_CONFIRMATION
 
 
 def create_ai_draft_approval(

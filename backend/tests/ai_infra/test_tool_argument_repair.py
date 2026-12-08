@@ -526,7 +526,7 @@ def test_gateway_prepare_parallel_read_repairs_before_returning_payload() -> Non
 def test_gateway_call_tool_still_rejects_intent_evidence_nested_inside_json_string_draft() -> None:
     import json
 
-    from app.ai.errors import ToolExecutionError
+    from app.services.ai_contracts.errors import ToolExecutionError
     from app.ai.observability import error_codes
 
     gateway = _real_gateway(["food_profile"], message="收藏这道菜")

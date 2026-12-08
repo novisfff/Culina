@@ -53,17 +53,6 @@ export const AI_CLARIFICATION_LABELS: Record<string, string> = {
   missing_ingredient: '缺少食材',
 };
 
-export const AI_STATUS_LABELS: Record<string, string> = {
-  completed: '完成',
-  failed: '失败',
-  pending: '等待中',
-  running: '处理中',
-  waiting_approval: '待确认',
-  cancelled: '已取消',
-  approved: '已确认',
-  rejected: '已拒绝',
-};
-
 export function formatAiMetricLabel(value: string, labels: Record<string, string> = {}) {
   return labels[value] ?? value.replace(/_/g, ' ');
 }
@@ -71,13 +60,6 @@ export function formatAiMetricLabel(value: string, labels: Record<string, string
 export function topAiMetricEntry(values?: Record<string, number>) {
   const [key, count] = Object.entries(values ?? {}).sort((a, b) => b[1] - a[1])[0] ?? [];
   return key ? { key, count } : null;
-}
-
-export function sortedAiMetricEntries(values?: Record<string, number>, limit = 6) {
-  return Object.entries(values ?? {})
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([key, count]) => ({ key, count }));
 }
 
 export function sumAiNestedStatus(values: AiQualityMetrics['approval_by_draft_type'] | undefined, status: string) {

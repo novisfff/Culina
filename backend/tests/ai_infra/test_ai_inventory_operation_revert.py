@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from app.ai.errors import AIConflictError
-from app.ai.tools.draft_validation import normalize_inventory_operation_draft
+from app.services.ai_contracts.errors import AIConflictError
+from app.services.ai_contracts.draft_validation import normalize_inventory_operation_draft
 from app.core.enums import (
     ActivityAction,
     FoodType,

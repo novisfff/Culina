@@ -5,7 +5,6 @@ from typing import Any
 
 from app.ai.skills.base import SkillContext
 from app.ai.skills.registry import SkillRegistry
-from app.ai.skills.scripts import SkillScriptExecutor
 from app.ai.tools.base import ToolDefinition
 from app.ai.workflows.orchestrator.profiles import OrchestratorBudgetConfig, OrchestratorCapabilityPolicy
 
@@ -169,9 +168,8 @@ class SkillInjectionManager:
         skill_keys: list[str],
         context: SkillContext,
         capability_policy: OrchestratorCapabilityPolicy,
-    ) -> tuple[list[ToolDefinition], dict[str, SkillScriptExecutor]]:
+    ) -> list[ToolDefinition]:
         definitions: list[ToolDefinition] = []
-        script_executors: dict[str, SkillScriptExecutor] = {}
         base_tool_names = set(capability_policy.base_tools)
         for name in sorted(self.allowed_tool_names(skill_keys, capability_policy)):
             definition = context.tool_executor.registry.get(name)
@@ -194,21 +192,8 @@ class SkillInjectionManager:
             ]
             definitions.append(self._with_skill_completion_policy(definition, owner_keys, capability_policy))
 
-        for key in skill_keys:
-            if not capability_policy.allows_skill(key):
-                continue
-            skill = self.skill_registry.get(key)
-            script_catalog = getattr(skill, "script_catalog", None)
-            if script_catalog is None:
-                continue
-            executor = SkillScriptExecutor(script_catalog, context)
-            for definition in executor.tool_definitions():
-                if definition.name in script_executors:
-                    raise ValueError(f"Duplicate injected script tool: {definition.name}")
-                script_executors[definition.name] = executor
-                definitions.append(self._with_skill_completion_policy(definition, [key], capability_policy))
         definitions.sort(key=lambda item: item.name)
-        return definitions, script_executors
+        return definitions
 
     def _with_skill_completion_policy(
         self,

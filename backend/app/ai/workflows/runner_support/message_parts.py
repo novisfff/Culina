@@ -136,19 +136,6 @@ def result_card_part_id(card: dict[str, Any]) -> str:
     return f"result-card-part:{hashlib.sha256(encoded.encode('utf-8')).hexdigest()[:32]}"
 
 
-def operation_result_message_part(
-    *,
-    draft_id: str,
-    card: dict[str, Any],
-    part_id: str | None = None,
-) -> dict[str, Any]:
-    return {
-        "id": part_id or f"operation-result-part:{draft_id}",
-        "type": "result_card",
-        "card": card,
-    }
-
-
 def human_input_request_message_part(*, part_id: str, request: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": part_id,
@@ -186,27 +173,6 @@ def append_progressive_draft_metadata(
             approval_id,
         ],
     }
-
-
-def missing_draft_approval_message_parts(
-    existing_parts: list[dict[str, Any]],
-    *,
-    draft: AITaskDraft,
-    approval: AIApprovalRequest,
-) -> list[dict[str, Any]]:
-    existing_part_ids = {
-        str(part.get("id") or "")
-        for part in existing_parts
-        if isinstance(part, dict)
-    }
-    parts: list[dict[str, Any]] = []
-    draft_part = draft_message_part(draft)
-    if draft_part["id"] not in existing_part_ids:
-        parts.append(draft_part)
-    approval_part = approval_request_message_part(approval)
-    if approval_part["id"] not in existing_part_ids:
-        parts.append(approval_part)
-    return parts
 
 
 def aggregate_text_from_parts(parts: list[dict[str, Any]]) -> str:

@@ -11,13 +11,7 @@ from app.services.ai_quality import canonicalize_approval_value
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.registry import ToolRegistry
 from app.models.domain import AIRunLLMExchange, AIRunTraceSpan
-from app.services.ai_operations.artifacts import (
-    approval_result_count_label,
-    approval_result_default_action,
-    approval_result_operation_label,
-    approval_result_workspace_label,
-    fallback_type_label,
-)
+from app.services.ai_operations.artifacts import fallback_type_label
 from app.services.ai_operations.highlights import reduce_activity_highlights
 from app.services.ai_operations.registry import draft_operation_registry
 from app.services.ai_operations.registry_types import (
@@ -469,20 +463,7 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
                 )
             )
 
-            self.assertEqual(approval_result_workspace_label("meal_plan"), "菜单计划")
-            self.assertEqual(approval_result_count_label("meal_plan", 1), "1 条计划")
             self.assertEqual(fallback_type_label("meal_plan"), "菜单计划")
-            self.assertEqual(
-                approval_result_default_action(
-                    approval_type="inventory.operation",
-                    draft_payload={},
-                    draft_type="inventory_operation",
-                ),
-                "inventory_operation",
-            )
-            self.assertEqual(approval_result_operation_label("consume"), "消耗")
-            self.assertEqual(approval_result_workspace_label("unknown_draft"), "对应页面")
-            self.assertEqual(approval_result_count_label("unknown_draft", 3), "3 个实体")
             self.assertEqual(fallback_type_label("unknown_draft"), "unknown_draft")
 
         def test_draft_operation_registry_extracts_business_entity_records_for_artifacts(self) -> None:
@@ -816,9 +797,9 @@ class AIRegistryAndMetricsTestCase(AIAgentInfraTestCase):
             self.assertIn("recipe.preview_cook", skills["recipe_cook"]["tools"])
             self.assertNotIn("recipe.batch_preview_cook", skills["recipe_cook"]["tools"])
             self.assertIn("recipe.create_cook_draft", skills["recipe_cook"]["tools"])
-            self.assertEqual(skills["meal_plan"]["scripts"], [])
-            self.assertEqual(skills["shopping_list"]["scripts"], [])
-            self.assertEqual(skills["recipe_draft"]["scripts"], [])
+            self.assertNotIn("scripts", skills["meal_plan"])
+            self.assertNotIn("scripts", skills["shopping_list"])
+            self.assertNotIn("scripts", skills["recipe_draft"])
             self.assertIn("ingredient.search", skills["recipe_draft"]["tools"])
             self.assertEqual(tools["ingredient.search"]["display_name"], "食材资料")
             self.assertEqual(tools["ingredient.search"]["side_effect"], "read")

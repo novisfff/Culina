@@ -10,7 +10,6 @@ allowed_tools:
 - recipe.read_by_id
 - inventory.read
 - ui.propose_actions
-script_files: []
 output_types:
 - ui_actions
 draft_types: []

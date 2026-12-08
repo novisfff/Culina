@@ -117,23 +117,22 @@ class SkillDirectoryLoader:
         approval_policy = self._text(runtime.get("approval_policy")) or (
             "draft_then_confirm" if self._runtime_list(runtime, "draft_types") else "none"
         )
+        if "script_files" in runtime:
+            raise ValueError(f"Skill {skill_dir.name} skill.yaml must not declare retired field: script_files")
         manifest = SkillManifest(
             key=key,
             slug=slug,
-            name=self._text(runtime.get("display_name")) or self._text(runtime.get("displayName")) or key,
+            name=self._text(runtime.get("display_name")) or key,
             description=description,
             examples=self._runtime_list(runtime, "examples"),
-            context_policy=self._runtime_list(runtime, "context_policy", "contextPolicy"),
+            context_policy=self._runtime_list(runtime, "context_policy"),
             tools=self._runtime_list(runtime, "allowed_tools", "tools"),
-            script_files=self._runtime_list(runtime, "script_files"),
             output_types=self._runtime_list(runtime, "output_types"),
             draft_types=self._runtime_list(runtime, "draft_types"),
-            route_hints=self._runtime_list(runtime, "route_hints", "routeHints"),
-            tool_budget=self._tool_budget(self._first_present(runtime, "tool_budget", "toolBudget")),
-            completion_policy=self._completion_policy(
-                self._first_present(runtime, "completion_policy", "completionPolicy")
-            ),
-            draft_contract=self._draft_contract(self._first_present(runtime, "draft_contract", "draftContract")),
+            route_hints=self._runtime_list(runtime, "route_hints"),
+            tool_budget=self._tool_budget(runtime.get("tool_budget")),
+            completion_policy=self._completion_policy(runtime.get("completion_policy")),
+            draft_contract=self._draft_contract(runtime.get("draft_contract")),
             approval_policy=approval_policy,
             intent=self._text(runtime.get("intent")) or key,
             agent_key=self._text(runtime.get("agent_key")) or f"{key}_agent",
@@ -381,9 +380,6 @@ class SkillDirectoryLoader:
         if not policy_tool_names:
             return
         declared_tool_names = set(manifest.tools)
-        script_catalog = getattr(skill, "script_catalog", None)
-        if script_catalog is not None:
-            declared_tool_names.update(function.tool_name for function in script_catalog.functions())
         unknown = sorted(policy_tool_names - declared_tool_names)
         if unknown:
             raise ValueError(
@@ -404,11 +400,6 @@ class SkillDirectoryLoader:
                 continue
             if tool_name not in declared_policy_tools:
                 missing.append(tool_name)
-        script_catalog = getattr(skill, "script_catalog", None)
-        if script_catalog is not None:
-            for function in script_catalog.functions():
-                if function.tool_name not in declared_policy_tools:
-                    missing.append(function.tool_name)
         if missing:
             raise ValueError(
                 f"Skill {manifest.key} completion_policy must cover non-draft tools: "
@@ -471,13 +462,11 @@ class SkillDirectoryLoader:
         max_tool_calls = self._required_non_negative_int(
             value,
             "max_tool_calls",
-            "maxToolCalls",
             field_name="tool_budget.max_tool_calls",
         )
         max_same_read_calls = self._required_non_negative_int(
             value,
             "max_same_read_calls",
-            "maxSameReadCalls",
             field_name="tool_budget.max_same_read_calls",
         )
         if max_tool_calls is not None:
@@ -493,21 +482,21 @@ class SkillDirectoryLoader:
             raise ValueError("skill.yaml completion_policy must be a mapping")
         return SkillCompletionPolicy(
             requires_terminal_output=self._required_bool(
-                self._first_present(value, "requires_terminal_output", "requiresTerminalOutput"),
+                value.get("requires_terminal_output"),
                 fallback=False,
                 field_name="completion_policy.requires_terminal_output",
             ),
             terminal_text_allowed=self._required_bool(
-                self._first_present(value, "terminal_text_allowed", "terminalTextAllowed"),
+                value.get("terminal_text_allowed"),
                 fallback=True,
                 field_name="completion_policy.terminal_text_allowed",
             ),
             terminal_tools=self._tool_hint_map(
-                self._first_present(value, "terminal_tools", "terminalTools"),
+                value.get("terminal_tools"),
                 field_name="completion_policy.terminal_tools",
             ),
             followup_required_tools=self._tool_hint_map(
-                self._first_present(value, "followup_required_tools", "followupRequiredTools"),
+                value.get("followup_required_tools"),
                 field_name="completion_policy.followup_required_tools",
             ),
         )
@@ -527,11 +516,8 @@ class SkillDirectoryLoader:
             contract: dict[str, str] = {}
             for source_key, target_key in (
                 ("schema_version", "schemaVersion"),
-                ("schemaVersion", "schemaVersion"),
                 ("approval_config_key", "approvalConfigKey"),
-                ("approvalConfigKey", "approvalConfigKey"),
                 ("commit_handler_key", "commitHandlerKey"),
-                ("commitHandlerKey", "commitHandlerKey"),
             ):
                 if source_key not in raw_contract:
                     continue
@@ -559,15 +545,6 @@ class SkillDirectoryLoader:
                 raise ValueError(f"skill.yaml {field_name}.{tool_name} must include a hint")
             hints[tool_name] = hint
         return hints
-
-    def _non_negative_int(self, value: Any) -> int | None:
-        if value is None or isinstance(value, bool):
-            return None
-        try:
-            parsed = int(value)
-        except (TypeError, ValueError):
-            return None
-        return parsed if parsed >= 0 else None
 
     def _required_non_negative_int(self, data: dict[str, Any], *keys: str, field_name: str) -> int | None:
         value = self._first_present(data, *keys)

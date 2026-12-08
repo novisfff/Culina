@@ -17,7 +17,6 @@ allowed_tools:
 - workspace.read_artifact
 - meal_log.read_recent
 - meal_log.create_draft
-script_files: []
 output_types: []
 draft_types:
 - meal_log

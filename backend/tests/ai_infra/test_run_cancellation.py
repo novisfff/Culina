@@ -3,7 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from app.ai.workflows import conversations
-from app.ai.workflows.runner_support import run_status
+from app.services.ai_contracts import run_status
 from app.models import domain
 from app.models.domain import AIRunCancelRequest
 
@@ -249,7 +249,7 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
         self.assertIsNone(request)
 
     def test_finalizer_turns_cancelling_run_message_and_conversation_cancelled(self) -> None:
-        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+        from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
         with self.SessionLocal() as db:
             conversation = AIConversation(
@@ -310,7 +310,7 @@ class AIRunCancellationTestCase(AIAgentInfraTestCase):
             db.add_all([conversation, run, message, active_event])
             db.flush()
 
-            WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))._finalize(
+            WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))._finalize(
                 {
                     "family_id": self.family.id,
                     "user_id": self.user.id,

@@ -5,10 +5,10 @@ from queue import Queue
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.ai.workflows.runner_support.runtime_failure_persister import RuntimeFailurePersister
 from app.ai.workflows.runner_support.stream_bridge import handle_stream_worker_exception
-from app.ai.errors import AIConflictError, AutoExecutionBlockRequired
+from app.services.ai_contracts.errors import AIConflictError, AutoExecutionBlockRequired
 from app.ai.runtime.provider import ChatProviderResult
 from app.services.ai_operations.run_blocking import mark_run_auto_execution_blocked
 from app.models.domain import AIAgentRun, AIConversation, AIConversationEvent, AIMessage, AIRunEvent
@@ -258,7 +258,7 @@ class RuntimeFailurePersisterTestCase(AIAgentInfraTestCase):
             operation_status="completed",
         )
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             emitted: list[tuple[str, dict]] = []
             handle_stream_worker_exception(
                 runner,
@@ -383,7 +383,7 @@ class RuntimeFailurePersisterTestCase(AIAgentInfraTestCase):
             operation_status="completed",
         )
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             persisted = runner.assistant_result_persister.persist(
                 {
                     "family_id": self.family.id,
@@ -425,7 +425,7 @@ class RuntimeFailurePersisterTestCase(AIAgentInfraTestCase):
             operation_status="completed",
         )
         with self.SessionLocal() as db:
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))
             persisted = runner.assistant_result_persister.persist(
                 {
                     "family_id": self.family.id,

@@ -19,7 +19,7 @@ from app.schemas.meal_recording import RecordMealRequest
 from app.services.activity import log_activity
 from app.services.ai_auto_execution.catalog import AUTO_EXECUTION_CATALOG
 from app.services.ai_auto_execution.policy_types import AICacheScope, ConcurrencyStrategy, DraftExecutionReceipt
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     assert_row_version_matches,
     extract_supplied_row_version,
     parse_expected_row_version,

@@ -18,7 +18,11 @@ from app.ai.workflows.orchestrator.profiles import (
     OrchestratorCapabilityPolicy,
     profile_state_value,
 )
-from app.ai.workflows.orchestrator.prompts import DEFAULT_ORCHESTRATOR_PROMPT, build_orchestrator_system_prompt
+from app.ai.workflows.orchestrator.prompts import (
+    DEFAULT_ORCHESTRATOR_PROMPT,
+    build_orchestrator_system_prompt,
+    build_prompt_contract_metadata,
+)
 from app.ai.workflows.orchestrator.skill_injection import SkillInjectionManager
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.services.clock import DEFAULT_FAMILY_TIMEZONE, now_for_family
@@ -310,7 +314,11 @@ class ContextAssembler:
             capability_policy
         )
 
-    def system_prompt(self, context: SkillContext, active_skill_keys: list[str]) -> str:
+    def _system_prompt_inputs(
+        self,
+        context: SkillContext,
+        active_skill_keys: list[str],
+    ) -> dict[str, Any]:
         canonical_skill_keys = sorted(dict.fromkeys(active_skill_keys))
         bundles = self.injection_manager.bundles_for(canonical_skill_keys)
         allowed_draft_types = sorted(self.injection_manager.allowed_draft_types(canonical_skill_keys))
@@ -327,25 +335,51 @@ class ContextAssembler:
             if capability_policy.exposes_catalog_records()
             else []
         )
-        return build_orchestrator_system_prompt(
-            config=DEFAULT_ORCHESTRATOR_PROMPT,
-            context=context,
-            catalog_records=catalog_records,
-            injected_skill_records=[bundle.manifest_record for bundle in bundles],
-            injected_skill_instruction_sections=[
+        return {
+            "context": context,
+            "catalog_records": catalog_records,
+            "injected_skill_records": [bundle.manifest_record for bundle in bundles],
+            "injected_skill_instruction_sections": [
                 f"# {bundle.display_name} ({bundle.key})\n\n{bundle.instructions}"
                 for bundle in bundles
                 if bundle.instructions
             ],
-            allowed_draft_types=allowed_draft_types,
-            profile_state=profile_state,
-            include_catalog_records=capability_policy.exposes_catalog_records(),
-            include_dynamic_injection_contract=capability_policy.exposes_dynamic_injection_contract(),
-            include_plan_progress_contract="plan.update" in capability_policy.base_tools,
-            include_draft_contract=include_draft_contract,
-            include_allowed_draft_types=include_draft_contract,
-            include_injected_skill_records=capability_policy.exposes_dynamic_injection_contract(),
-            artifact_context_policy=capability_policy.artifact_context,
+            "allowed_draft_types": allowed_draft_types,
+            "profile_state": profile_state,
+            "include_catalog_records": capability_policy.exposes_catalog_records(),
+            "include_dynamic_injection_contract": capability_policy.exposes_dynamic_injection_contract(),
+            "include_plan_progress_contract": "plan.update" in capability_policy.base_tools,
+            "include_draft_contract": include_draft_contract,
+            "include_allowed_draft_types": include_draft_contract,
+            "include_injected_skill_records": capability_policy.exposes_dynamic_injection_contract(),
+            "artifact_context_policy": capability_policy.artifact_context,
+        }
+
+    def prompt_contract_metadata(
+        self,
+        context: SkillContext,
+        active_skill_keys: list[str],
+    ) -> dict[str, Any]:
+        inputs = self._system_prompt_inputs(context, active_skill_keys)
+        return build_prompt_contract_metadata(
+            context=inputs["context"],
+            catalog_records=inputs["catalog_records"],
+            injected_skill_records=inputs["injected_skill_records"],
+            allowed_draft_types=inputs["allowed_draft_types"],
+            profile_state=inputs["profile_state"],
+            include_catalog_records=inputs["include_catalog_records"],
+            include_dynamic_injection_contract=inputs["include_dynamic_injection_contract"],
+            include_plan_progress_contract=inputs["include_plan_progress_contract"],
+            include_draft_contract=inputs["include_draft_contract"],
+            include_allowed_draft_types=inputs["include_allowed_draft_types"],
+            artifact_context_policy=inputs["artifact_context_policy"],
+        )
+
+    def system_prompt(self, context: SkillContext, active_skill_keys: list[str]) -> str:
+        inputs = self._system_prompt_inputs(context, active_skill_keys)
+        return build_orchestrator_system_prompt(
+            config=DEFAULT_ORCHESTRATOR_PROMPT,
+            **inputs,
         )
 
     def runtime_context(

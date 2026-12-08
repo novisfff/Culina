@@ -18,7 +18,6 @@ allowed_tools:
 - recipe.create_cook_draft
 - inventory.read
 - meal_plan.read_existing
-script_files: []
 output_types:
 - recipe_shortage
 draft_types:

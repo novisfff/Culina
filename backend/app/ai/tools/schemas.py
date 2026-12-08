@@ -32,12 +32,6 @@ from app.services.ai_contracts.drafts import (
 )
 
 EMPTY_INPUT: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {}}
-MEAL_TYPE_VALUES = ["breakfast", "lunch", "dinner", "snack"]
-FOOD_TYPE_VALUES = ["selfMade", "takeout", "diningOut", "readyMade", "instant", "packaged"]
-INVENTORY_STATUS_VALUES = ["fresh", "opened", "frozen", "expiring"]
-OPERATION_ACTION_VALUES = ["create", "update", "delete"]
-MEAL_PLAN_OPERATION_ACTION_VALUES = ["create", "update", "set_status", "delete"]
-SHOPPING_OPERATION_ACTION_VALUES = ["create", "update", "set_done", "delete"]
 
 INTENT_CLARITY_MODEL_DESCRIPTION = (
     "可选免确认证据（放顶层 arguments.intentEvidence，无则省略）。"

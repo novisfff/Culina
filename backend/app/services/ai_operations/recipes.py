@@ -9,7 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.services.ai_contracts.errors import AIConflictError
 from app.models.domain import Recipe
 from app.schemas.recipes import CreateRecipeRequest
-from app.services.ai_operations.common import (
+from app.services.ai_contracts.occ import (
     extract_supplied_row_version,
     parse_expected_row_version,
 )

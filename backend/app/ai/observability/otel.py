@@ -518,22 +518,6 @@ def serialize_otel_genai_exchange(
     }
 
 
-def serialize_otel_genai_spans(
-    spans: Iterable[Any],
-    *,
-    service_name: str | None = None,
-    capture_content: bool = False,
-) -> list[dict[str, Any]]:
-    return [
-        serialize_otel_genai_span(
-            span,
-            service_name=service_name,
-            capture_content=capture_content,
-        )
-        for span in spans
-    ]
-
-
 def serialize_otel_genai_trace(
     spans: Iterable[Any],
     *,

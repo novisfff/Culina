@@ -86,6 +86,44 @@ DEFAULT_ORCHESTRATOR_PROMPT = OrchestratorPromptConfig(
 )
 
 
+def build_prompt_contract_metadata(
+    *,
+    context: SkillContext,
+    catalog_records: list[dict[str, Any]],
+    injected_skill_records: list[dict[str, Any]],
+    allowed_draft_types: list[str],
+    profile_state: dict[str, Any] | None = None,
+    include_catalog_records: bool = True,
+    include_dynamic_injection_contract: bool = True,
+    include_plan_progress_contract: bool = True,
+    include_draft_contract: bool = True,
+    include_allowed_draft_types: bool = True,
+    artifact_context_policy: str = "all",
+) -> dict[str, Any]:
+    profile = profile_state if profile_state is not None else context.orchestrator_profile or {}
+    capability_policy = profile_state_value(profile, "capabilityPolicy", "capability_policy")
+    capability_policy_state = (
+        OrchestratorCapabilityPolicy.from_state(capability_policy).to_state()
+        if isinstance(capability_policy, dict)
+        else {}
+    )
+    return {
+        "profileKey": str(profile_state_value(profile, "key") or ""),
+        "responseStyle": str(profile_state_value(profile, "responseStyle", "response_style") or ""),
+        "capabilityPolicy": capability_policy_state,
+        "includeCatalogRecords": include_catalog_records,
+        "includeDynamicInjectionContract": include_dynamic_injection_contract,
+        "includePlanProgressContract": include_plan_progress_contract,
+        "includeDraftContract": include_draft_contract,
+        "includeAllowedDraftTypes": include_allowed_draft_types,
+        "artifactContextPolicy": artifact_context_policy,
+        "includeArtifactContextContract": artifact_context_policy != "hidden",
+        "catalogRecordKeys": [str(record.get("key") or "") for record in catalog_records if isinstance(record, dict)],
+        "injectedSkillKeys": [str(record.get("key") or "") for record in injected_skill_records if isinstance(record, dict)],
+        "allowedDraftTypes": allowed_draft_types,
+    }
+
+
 def build_orchestrator_system_prompt(
     *,
     config: OrchestratorPromptConfig,
@@ -111,21 +149,6 @@ def build_orchestrator_system_prompt(
         if isinstance(capability_policy, dict)
         else {}
     )
-    prompt_metadata = {
-        "profileKey": str(profile_state_value(profile, "key") or ""),
-        "responseStyle": str(profile_state_value(profile, "responseStyle", "response_style") or ""),
-        "capabilityPolicy": capability_policy_state,
-        "includeCatalogRecords": include_catalog_records,
-        "includeDynamicInjectionContract": include_dynamic_injection_contract,
-        "includePlanProgressContract": include_plan_progress_contract,
-        "includeDraftContract": include_draft_contract,
-        "includeAllowedDraftTypes": include_allowed_draft_types,
-        "artifactContextPolicy": artifact_context_policy,
-        "includeArtifactContextContract": artifact_context_policy != "hidden",
-        "catalogRecordKeys": [str(record.get("key") or "") for record in catalog_records if isinstance(record, dict)],
-        "injectedSkillKeys": [str(record.get("key") or "") for record in injected_skill_records if isinstance(record, dict)],
-        "allowedDraftTypes": allowed_draft_types,
-    }
     contract_lines = [
         config.identity,
         *config.response_style,
@@ -153,15 +176,14 @@ def build_orchestrator_system_prompt(
             f"这些是当前已注入 Skill 允许的 draft_types：{json.dumps(allowed_draft_types, ensure_ascii=False)}。"
         )
     contract_lines.extend(config.output_contract)
-    sections = [
-        _join_prompt_lines(contract_lines),
-        "Prompt contract metadata:\n" + json.dumps(prompt_metadata, ensure_ascii=False, default=str),
-        "Injected skill instructions:\n" + "\n\n---\n\n".join(injected_skill_instruction_sections),
-    ]
-    if include_injected_skill_records:
-        sections.insert(2, "Injected skills:\n" + json.dumps(injected_skill_records, ensure_ascii=False, default=str))
+    sections = [_join_prompt_lines(contract_lines)]
     if include_catalog_records:
-        sections.insert(1, "Catalog records:\n" + json.dumps(catalog_records, ensure_ascii=False, default=str))
+        sections.append("Catalog records:\n" + json.dumps(catalog_records, ensure_ascii=False, default=str))
+    if include_injected_skill_records:
+        sections.append("Injected skills:\n" + json.dumps(injected_skill_records, ensure_ascii=False, default=str))
+    sections.append(
+        "Injected skill instructions:\n" + "\n\n---\n\n".join(injected_skill_instruction_sections)
+    )
     if profile_addon:
         sections.append("Surface profile instructions:\n" + profile_addon)
     return "\n\n".join(sections)

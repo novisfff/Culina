@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.workflows.conversations import (
     ACTIVE_CONVERSATION_RUN_STATUSES,
     find_active_conversation_run,
@@ -24,8 +24,8 @@ from app.ai.workflows.runner_support.attachments import (
     build_user_message_parts,
 )
 from app.ai.workflows.runner_support.message_parts import text_message_part
-from app.ai.workflows.runner_support.run_status import CANCELLED
-from app.ai.workflows.timeline import build_planner_conversation
+from app.services.ai_contracts.run_status import CANCELLED
+from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage, MediaAsset
 from app.services.ai_timeline import AITimelineService
@@ -424,7 +424,7 @@ class UserMessagePreparer:
         model: str,
         thinking_tier: str = "standard",
     ) -> AIAgentRun:
-        timeline = build_planner_conversation(
+        timeline = build_orchestrator_conversation(
             self.db,
             family_id=family_id,
             conversation_id=conversation_id,

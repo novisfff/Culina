@@ -13,7 +13,7 @@ from app.ai.skills.base import SkillContext
 from app.ai.skills.registry import SkillRegistry
 from app.ai.skills.registry import build_workspace_skill_registry
 from app.ai.skills.state_schemas import validate_continuation_state
-from app.ai.errors import ToolExecutionError
+from app.services.ai_contracts.errors import ToolExecutionError
 from app.ai.tools import ToolContext, ToolExecutor
 from app.ai.tools.base import ToolDefinition
 from app.ai.tools.registry import ToolRegistry, build_workspace_tool_registry
@@ -406,6 +406,7 @@ def test_routing_record_excludes_execution_only_contracts() -> None:
 
     assert record["key"] == "shopping_list"
     assert "routing" in record
+    assert "examples" not in record
     assert "toolBudget" not in record
     assert "completionPolicy" not in record
     assert "draftContract" not in record
@@ -417,9 +418,15 @@ def test_execution_record_contains_machine_contracts() -> None:
 
     record = manifest.to_execution_record()
 
+    assert record["key"] == "shopping_list"
     assert record["allowedTools"] == manifest.tools
     assert record["draftContract"] == manifest.draft_contract
     assert record["handoffs"] == manifest.handoffs_record()
+    assert "scriptFiles" not in record
+    assert "description" not in record
+    assert "examples" not in record
+    assert "routing" not in record
+    assert "routeHints" not in record
 
 
 def test_prompt_uses_routing_records_before_injection_and_execution_records_after() -> None:
@@ -979,7 +986,7 @@ def test_draft_model_tool_schema_exposes_continuation_not_after_approval() -> No
 
 
 def test_new_draft_payload_does_not_capture_legacy_after_approval() -> None:
-    from app.ai.errors import ToolExecutionError
+    from app.services.ai_contracts.errors import ToolExecutionError
     from app.ai.observability import error_codes
 
     definition = build_workspace_tool_registry().get("recipe.create_draft")

@@ -16,7 +16,7 @@ from app.services.ai_operations.execution_lease import as_utc, database_now, is_
 from app.services.ai_operations.run_cancellation import _canonical_assistant_message, _finalize_waiting_run_cancellation, cancellation_wins, finalize_run_cancellation
 from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 from app.services.ai_timeline import AITimelineService
-from app.services.ai_operations.status import normalize_operation_statuses
+from app.services.ai_contracts.status import normalize_operation_statuses
 
 logger = logging.getLogger(__name__)
 WAITING = {"waiting_approval", "waiting_input"}

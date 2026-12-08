@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from app.ai.workflows.runner_support.message_parts import terminal_message_text, text_message_part
-from app.ai.workflows.runner_support.run_status import (
+from app.services.ai_contracts.run_status import (
     CANCELLED,
     COMPLETED,
     FAILED,
@@ -15,7 +15,7 @@ from app.ai.workflows.runner_support.run_status import (
     TERMINAL_RUN_STATUSES,
     WAITING_APPROVAL,
 )
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIMessage
 from app.services.ai_operations.messages import persist_message_artifacts
@@ -27,7 +27,7 @@ from app.services.ai_operations.run_cancellation import (
 from app.services.ai_operations.run_steer import drop_unconsumed_steers_for_run
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 logger = logging.getLogger("app.ai.harness.workspace_runner")
 
@@ -37,11 +37,11 @@ def _elapsed_ms(started_at: float) -> int:
 
 
 class RunFinalizer:
-    def __init__(self, runner: WorkspaceGraphRunner, *, max_agent_rounds: int) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner, *, max_agent_rounds: int) -> None:
         self.runner = runner
         self.max_agent_rounds = max_agent_rounds
 
-    def finalize(self, state: WorkspaceGraphState) -> dict[str, Any]:
+    def finalize(self, state: WorkspaceRunState) -> dict[str, Any]:
         runner = self.runner
         finalize_started_at = perf_counter()
         run = lock_run_for_transition(
@@ -152,7 +152,7 @@ class RunFinalizer:
         )
         return {"status": status}
 
-    def _final_status(self, state: WorkspaceGraphState, *, run: AIAgentRun) -> str:
+    def _final_status(self, state: WorkspaceRunState, *, run: AIAgentRun) -> str:
         status = str(state.get("status") or COMPLETED)
         if cancellation_wins(self.runner.db, run=run):
             return CANCELLED
@@ -163,7 +163,7 @@ class RunFinalizer:
             return COMPLETED
         return status
 
-    def _finalize_message(self, state: WorkspaceGraphState, message: AIMessage, *, status: str) -> str:
+    def _finalize_message(self, state: WorkspaceRunState, message: AIMessage, *, status: str) -> str:
         message_parts = [part for part in (message.parts or []) if isinstance(part, dict)]
         terminal_text = terminal_message_text(content=message.content, parts=message_parts, status=status)
         if not self._is_terminal_run_status(status):

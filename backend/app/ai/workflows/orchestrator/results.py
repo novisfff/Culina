@@ -221,17 +221,6 @@ class OrchestratorResultAssembler:
                 summary["expiringItemCount"] = output.get("count", summary.get("expiringItemCount", 0))
             elif focus == "low_stock" and "count" in output:
                 summary["lowStockItemCount"] = output.get("count", summary.get("lowStockItemCount", 0))
-        inventory_summary = self.latest_tool_output(read_outputs, "inventory.read_summary")
-        if inventory_summary:
-            summary.setdefault("inventoryItemCount", inventory_summary.get("availableCount", 0))
-            summary.setdefault("expiringItemCount", inventory_summary.get("expiringCount", 0))
-            summary.setdefault("lowStockItemCount", inventory_summary.get("lowStockCount", 0))
-        available = self.latest_tool_output(read_outputs, "inventory.read_available_items")
-        if available and "count" in available:
-            summary.setdefault("inventoryItemCount", available.get("count", 0))
-        expiring = self.latest_tool_output(read_outputs, "inventory.read_expiring_items")
-        if expiring and "count" in expiring:
-            summary.setdefault("expiringItemCount", expiring.get("count", summary.get("expiringItemCount", 0)))
         return summary
 
     def validated_drafts(self, drafts: list[dict[str, Any]], active_skill_keys: list[str]) -> list[dict[str, Any]]:
@@ -291,10 +280,3 @@ class OrchestratorResultAssembler:
             if allowed and card_type not in allowed:
                 raise ValueError(f"Orchestrator returned undeclared card type: {card_type}")
         return validate_result_cards(cards)
-
-    def latest_tool_output(self, read_outputs: dict[str, list[dict[str, Any]]], tool_name: str) -> dict[str, Any]:
-        outputs = read_outputs.get(tool_name, [])
-        if not outputs:
-            return {}
-        latest = outputs[-1]
-        return latest if isinstance(latest, dict) else {}

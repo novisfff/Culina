@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from app.ai.errors import AIExecutionCancelled, ToolExecutionError
+from app.services.ai_contracts.errors import AIExecutionCancelled, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.tools.base import ToolContext, ToolDefinition, ToolResult, ToolSideEffect, timed_call
 from app.ai.tools.progress_facts import verifiable_tool_progress_message

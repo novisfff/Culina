@@ -45,7 +45,7 @@ from app.core.enums import AIConversationVisibility
 from app.core.utils import create_id, utcnow
 from app.models.domain import AIRunLLMExchange, AIRunTraceSpan
 from app.ai.workspace_service import AIApplicationService
-from app.services.ai_operations.trace_retention import prune_ai_trace_records
+from app.services.ai_operations.observability_retention import prune_expired_ai_observability
 
 from ._support import (
     AIAgentInfraTestCase,
@@ -1214,10 +1214,9 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
             db.commit()
 
         with self.SessionLocal() as db:
-            result = prune_ai_trace_records(db, retention_days=7)
-            db.commit()
-            self.assertGreaterEqual(result["traceSpansDeleted"], 1)
-            self.assertEqual(result["llmExchangesDeleted"], 1)
+            result = prune_expired_ai_observability(db, trace_retention_days=7, tape_retention_days=0)
+            self.assertGreaterEqual(result["trace_spans"], 1)
+            self.assertEqual(result["llm_exchanges"], 1)
             remaining_current_spans = [
                 span
                 for span in db.query(AIRunTraceSpan).filter(AIRunTraceSpan.run_id == run_id).all()

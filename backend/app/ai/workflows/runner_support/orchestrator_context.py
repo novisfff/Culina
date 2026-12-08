@@ -5,12 +5,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from app.ai.harness.workspace_state import WorkspaceRunState as WorkspaceGraphState
+from app.ai.harness.workspace_state import WorkspaceRunState
 from app.ai.observability.tracer import AIRunTracer
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
 from app.ai.workflows.conversation_summary import validated_conversation_summary
 from app.ai.workflows.runner_support.attachments import provider_images_for_attachments
-from app.ai.workflows.timeline import build_planner_conversation
+from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.utils import create_id
 from app.models.domain import AIAgentRun, AIConversation, AIRunTraceSpan
 from app.services.ai_operations.staging_changeset import StagingChangesetService
@@ -22,7 +22,7 @@ from app.services.family_memories import (
 from app.services.media import read_media_object_for_ai
 
 if TYPE_CHECKING:
-    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 
 @dataclass
@@ -52,10 +52,10 @@ class OrchestratorExecutionContext:
 
 
 class OrchestratorContextBuilder:
-    def __init__(self, runner: WorkspaceGraphRunner) -> None:
+    def __init__(self, runner: WorkspaceHarnessRunner) -> None:
         self.runner = runner
 
-    def start_trace_context(self, state: WorkspaceGraphState) -> OrchestratorTraceContext:
+    def start_trace_context(self, state: WorkspaceRunState) -> OrchestratorTraceContext:
         runner = self.runner
         tracer = self._tracer(state)
         round_index = int(state.get("agent_rounds") or 0) + 1
@@ -78,7 +78,7 @@ class OrchestratorContextBuilder:
 
     def build(
         self,
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         trace_context: OrchestratorTraceContext,
     ) -> OrchestratorExecutionContext:
@@ -133,7 +133,7 @@ class OrchestratorContextBuilder:
                 trace_round_index=trace_context.round_index,
             ),
         )
-        timeline = build_planner_conversation(
+        timeline = build_orchestrator_conversation(
             runner.db,
             family_id=state["family_id"],
             conversation_id=state["conversation_id"],
@@ -177,7 +177,7 @@ class OrchestratorContextBuilder:
             last_human_input_result=last_human_input_result,
         )
 
-    def _tracer(self, state: WorkspaceGraphState) -> AIRunTracer:
+    def _tracer(self, state: WorkspaceRunState) -> AIRunTracer:
         runner = self.runner
         trace_id = runner.db.scalar(
             select(AIRunTraceSpan.trace_id)
@@ -196,7 +196,7 @@ class OrchestratorContextBuilder:
 
     @staticmethod
     def _last_human_input_result(
-        state: WorkspaceGraphState,
+        state: WorkspaceRunState,
         *,
         current_run_artifacts: list[dict[str, Any]],
         task_state: dict[str, Any],

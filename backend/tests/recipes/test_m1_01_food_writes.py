@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from ._support import RecipeApiTestCase
 
-from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
+from app.services.ai_contracts.draft_validation import normalize_food_profile_draft_for_tools
 from app.ai.workspace_service import AIApplicationService
 from app.core.enums import ActivityAction, FoodType, MediaSource, UserRole
 from app.core.utils import utcnow

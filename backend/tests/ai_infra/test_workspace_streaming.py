@@ -4,9 +4,9 @@ from queue import Queue
 from types import SimpleNamespace
 from typing import Any
 
-from app.ai.errors import ApprovalRequired
+from app.services.ai_contracts.errors import ApprovalRequired
 from app.services.ai_contracts.locks import SHARED_SQLITE_WRITE_LOCK as _SQLITE_CHECKPOINT_LOCK
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.ai.workflows.runner_support.stream_bridge import consume_stream_graph_worker
 from app.models.domain import AIConversationEvent
 from app.services.ai_timeline import AITimelineService
@@ -1251,7 +1251,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertEqual([part["id"] for part in assistant_message["parts"]], ["text-completed"])
 
         def test_graph_stream_worker_receives_bind_not_main_session(self) -> None:
-            runner = WorkspaceGraphRunner.__new__(WorkspaceGraphRunner)
+            runner = WorkspaceHarnessRunner.__new__(WorkspaceHarnessRunner)
             runner._direct_stream_sink = None
             runner.provider = object()
             main_thread_id = threading.get_ident()
@@ -1273,7 +1273,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 kwargs["event_queue"].put(kwargs["stream_done_marker"])
 
             with patch("app.ai.harness.workspace_runner.consume_stream_graph_worker", side_effect=fake_worker):
-                stream = runner._stream_graph_events(
+                stream = runner._stream_harness_events(
                     lambda _runner: iter(()),
                     handle_update=lambda _runner, _update: iter(()),
                     seen_event_ids=set(),
@@ -1286,7 +1286,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertNotIn("db", captured)
 
         def test_graph_stream_disconnect_continues_worker_without_blocking_close(self) -> None:
-            runner = WorkspaceGraphRunner.__new__(WorkspaceGraphRunner)
+            runner = WorkspaceHarnessRunner.__new__(WorkspaceHarnessRunner)
             runner._direct_stream_sink = None
             runner.db = SimpleNamespace(commit=lambda: None, rollback=lambda: None)
             continue_stream = threading.Event()
@@ -1308,7 +1308,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                     "status": "running",
                 }
 
-            stream = runner._stream_graph_events(
+            stream = runner._stream_harness_events(
                 lambda _runner: graph_stream(),
                 handle_update=lambda _runner, update: handle_update(update),
                 seen_event_ids=set(),
@@ -1791,9 +1791,9 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             )
             captured: dict[str, str | int] = {}
             errors: list[BaseException] = []
-            original_commit = WorkspaceGraphRunner._commit_stream_checkpoint
+            original_commit = WorkspaceHarnessRunner._commit_stream_checkpoint
 
-            def spy_commit(runner: WorkspaceGraphRunner, state: dict, *, run_status: str) -> bool:
+            def spy_commit(runner: WorkspaceHarnessRunner, state: dict, *, run_status: str) -> bool:
                 persisted = original_commit(runner, state, run_status=run_status)
                 if persisted and state.get("run_id") == response_event["run"]["id"] and run_status == "running":
                     approval_commit_persisted.set()
@@ -1829,7 +1829,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             def consume_decision_stream() -> None:
                 try:
                     with patch_ai_workspace_provider(provider):
-                        with patch.object(WorkspaceGraphRunner, "_commit_stream_checkpoint", spy_commit):
+                        with patch.object(WorkspaceHarnessRunner, "_commit_stream_checkpoint", spy_commit):
                             with self.client.stream(
                                 "POST",
                                 f"/api/ai/conversations/{response_event['conversation_id']}/approvals/{approval['id']}/decision/stream",
@@ -2230,7 +2230,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 db.commit()
 
                 provider = EmptyApprovalFollowupProvider()
-                runner = WorkspaceGraphRunner(AIApplicationService(db, provider=provider))
+                runner = WorkspaceHarnessRunner(AIApplicationService(db, provider=provider))
                 state = {
                     "family_id": self.family.id,
                     "user_id": self.user.id,
@@ -2293,7 +2293,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 self.assertNotIn("activeRunId", conversation.context or {})
 
         def test_finalize_terminal_run_persists_fallback_text_and_terminal_event(self) -> None:
-            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
             with self.SessionLocal() as db:
                 conversation = AIConversation(
@@ -2349,7 +2349,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 db.add_all([conversation, run, message])
                 db.flush()
 
-                WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))._finalize(
+                WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))._finalize(
                     {
                         "family_id": self.family.id,
                         "user_id": self.user.id,
@@ -2380,7 +2380,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 self.assertEqual(message.snapshot_sequence, events[-1].sequence)
 
         def test_ai_workspace_finalize_does_not_overwrite_cancelled_run(self) -> None:
-            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+            from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
             with self.SessionLocal() as db:
                 conversation = AIConversation(
@@ -2429,7 +2429,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
                 ).message
                 assert message is not None
 
-                WorkspaceGraphRunner(AIApplicationService(db, provider=FakeChatProvider()))._finalize(
+                WorkspaceHarnessRunner(AIApplicationService(db, provider=FakeChatProvider()))._finalize(
                     {
                         "family_id": self.family.id,
                         "user_id": self.user.id,
@@ -2462,7 +2462,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertNotEqual(retry_data["run"]["id"], data["run"]["id"])
 
         def test_generation_entrypoint_retry_propagates_capability(self) -> None:
-            from app.ai.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
+            from app.services.ai_contracts.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
             from app.ai.tools.base import ToolContext
 
             failed_response = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
@@ -2499,7 +2499,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             )
 
         def test_generation_entrypoint_chat_stream_propagates_capability(self) -> None:
-            from app.ai.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
+            from app.services.ai_contracts.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
             from app.ai.tools.base import ToolContext
 
             captured: list[frozenset[str]] = []
@@ -2543,7 +2543,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertEqual(regenerated["run"]["agent_key"], data["run"]["agent_key"])
 
         def test_generation_entrypoint_regenerate_propagates_capability(self) -> None:
-            from app.ai.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
+            from app.services.ai_contracts.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
             from app.ai.tools.base import ToolContext
 
             response = self.client.post(
@@ -2573,7 +2573,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             )
 
         def test_stream_retry_failed_and_cancelled_runs_emits_timeline_and_response(self) -> None:
-            from app.ai.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
+            from app.services.ai_contracts.draft_contracts import AI_DRAFT_CONTRACTS_HEADER
             from app.ai.tools.base import ToolContext
 
             initial = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
@@ -2672,7 +2672,7 @@ class AIWorkspaceStreamingTestCase(AIAgentInfraTestCase):
             self.assertIn(data["run"]["id"], body)
 
         def test_stream_retry_surfaces_409_error_frame_when_conversation_has_active_run(self) -> None:
-            from app.ai.errors import AIConflictError
+            from app.services.ai_contracts.errors import AIConflictError
 
             initial = self.client.post("/api/ai/chat", json={"message": "随便聊聊"})
             self.assertEqual(initial.status_code, 200, initial.text)

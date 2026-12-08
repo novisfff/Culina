@@ -80,7 +80,7 @@ from app.services.ai_operations.commit_coordinator import (
     DraftCommitCoordinator,
     derive_draft_payload_hash,
 )
-from app.services.ai_operations.common import is_database_lock_conflict
+from app.services.ai_contracts.occ import is_database_lock_conflict
 from app.services.ai_operations.recovery import (
     extract_failed_operation_id,
     load_operation_current_value,
@@ -101,7 +101,7 @@ from app.services.ai_operations.staging_changeset import (
     StagingChangesetService,
     run_draft_dry_run,
 )
-from app.services.ai_operations.status import (
+from app.services.ai_contracts.status import (
     DRAFT_CANCELLED,
     DRAFT_EXECUTED,
     DRAFT_REJECTED,

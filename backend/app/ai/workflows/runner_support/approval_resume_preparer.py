@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIConflictError
+from app.services.ai_contracts.errors import AIConflictError
 from app.ai.harness.workspace_state import (
     find_suspended_run_id_for_conversation,
     snapshot_from_run,
@@ -21,7 +21,7 @@ from app.ai.workflows.runner_support.human_input_resume_claim import (
     claim_stream_resume,
     current_stream_resume_claim,
 )
-from app.ai.workflows.runner_support.run_status import WAITING_APPROVAL
+from app.services.ai_contracts.run_status import WAITING_APPROVAL
 from app.models.domain import AIApprovalRequest, AIConversation
 from app.services.ai_operations.run_cancellation import (
     cancellation_wins,

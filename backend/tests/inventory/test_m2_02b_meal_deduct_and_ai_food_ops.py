@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.ai.tools.draft_validation import (
+from app.services.ai_contracts.draft_validation import (
     normalize_inventory_operation_draft,
     normalize_meal_log_draft,
 )

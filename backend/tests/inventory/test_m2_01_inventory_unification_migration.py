@@ -33,7 +33,7 @@ from app.ai.tools.catalog.inventory import (
     inventory_read_summary,
     read_inventory,
 )
-from app.ai.tools.draft_validation import normalize_food_profile_draft_for_tools
+from app.services.ai_contracts.draft_validation import normalize_food_profile_draft_for_tools
 from app.ai.tools.schemas import FOOD_PROFILE_DRAFT_SCHEMA
 from app.ai.tools.validation import validate_json_value
 from app.core.deps import get_current_auth

@@ -109,28 +109,3 @@ def conversation_context_with_state_patch(
             task_state[key] = value
     next_context["taskState"] = task_state
     return next_context
-
-
-def append_artifacts(metadata: dict[str, Any] | None, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
-    """Return metadata with artifacts upserted by stable artifact id."""
-
-    next_metadata = dict(metadata or {})
-    existing = [item for item in next_metadata.get("artifacts") or [] if isinstance(item, dict)]
-    positions = {
-        str(item.get("id") or ""): index
-        for index, item in enumerate(existing)
-        if str(item.get("id") or "")
-    }
-    for artifact in artifacts:
-        if not isinstance(artifact, dict):
-            continue
-        artifact_id = str(artifact.get("id") or "")
-        if not artifact_id:
-            continue
-        if artifact_id in positions:
-            existing[positions[artifact_id]] = dict(artifact)
-        else:
-            positions[artifact_id] = len(existing)
-            existing.append(dict(artifact))
-    next_metadata["artifacts"] = existing
-    return next_metadata

@@ -9,12 +9,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.errors import AIRuntimeFailurePersistenceError, AutoExecutionBlockRequired
+from app.services.ai_contracts.errors import AIRuntimeFailurePersistenceError, AutoExecutionBlockRequired
 from app.ai.workflows.runner_support.human_input_resume_claim import (
     clear_stream_resume_claim,
     current_stream_resume_claim,
 )
-from app.ai.workflows.runner_support.run_status import (
+from app.services.ai_contracts.run_status import (
     COMPLETED,
     FAILED,
     TERMINAL_RUN_STATUSES,

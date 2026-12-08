@@ -99,14 +99,6 @@ class CriticalEvidenceRequirement:
 
 
 @dataclass(frozen=True, slots=True)
-class AuthorizationSnapshot:
-    source: AuthorizationSource
-    action_key: str
-    catalog_version: str
-    policy_version: str
-
-
-@dataclass(frozen=True, slots=True)
 class AutoExecutionDecision:
     route: PolicyRoute
     policy_key: str | None

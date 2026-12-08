@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.ai.errors import HumanInputRequired
+from app.services.ai_contracts.errors import HumanInputRequired
 from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.core.utils import create_id
 

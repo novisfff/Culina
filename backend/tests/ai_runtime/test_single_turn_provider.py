@@ -33,7 +33,7 @@ from app.ai.runtime.single_turn import (
 )
 from app.ai.runtime.types import BaseChatProvider, ChatProviderResult
 from app.ai.tools.base import ToolDefinition
-from app.ai.harness.workspace_runner import WorkspaceHarnessRunner as WorkspaceGraphRunner
+from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
 from app.ai.workspace_service import AIApplicationService
 from app.core.enums import (
@@ -832,7 +832,7 @@ def test_llm_fast_resolver_fallback_factory_and_recipe_cook_page_routing() -> No
             assert normal_run is not None
             assert normal_run.model == "gpt-5"
 
-            runner = WorkspaceGraphRunner(AIApplicationService(db, provider_factory=factory))
+            runner = WorkspaceHarnessRunner(AIApplicationService(db, provider_factory=factory))
             runner._bind_provider_for_run(family_id="fam-tier", run_id=cook_run.id)
             assert runner.provider.model_name == "gpt-4o-mini"
 

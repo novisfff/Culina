@@ -3,29 +3,23 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.utils import create_id
+from app.services.ai_contracts.status import is_operation_completed
 from app.services.ai_operations.registry import draft_operation_registry
-from app.services.ai_operations.status import is_operation_completed
 
 
-def build_approval_result_card(
+def build_operation_result_entities(
     *,
-    approval: dict[str, Any],
-    draft: dict[str, Any],
-    operation: dict[str, Any],
-    draft_config: dict[str, str],
+    draft_type: str,
+    approval_type: str,
+    draft_payload: dict[str, Any],
     business_artifacts: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    if approval.get("status") != "approved" or not is_operation_completed(operation.get("status")):
-        return None
-    draft_type = str(draft.get("draft_type") or "")
-    draft_payload = draft.get("payload") if isinstance(draft.get("payload"), dict) else {}
-    title = approval_result_title(draft_config.get("title"), fallback=draft_type)
+) -> list[dict[str, Any]]:
     default_action = draft_operation_registry.result_default_action(
         draft_type,
-        approval_type=str(approval.get("approval_type") or ""),
+        approval_type=approval_type,
         draft_payload=draft_payload,
     )
-    entities = []
+    entities: list[dict[str, Any]] = []
     for artifact in business_artifacts:
         payload = artifact.get("payload") if isinstance(artifact.get("payload"), dict) else {}
         action = str(payload.get("_operation") or default_action or "")
@@ -42,31 +36,7 @@ def build_approval_result_card(
                 "updatedAt": artifact.get("updatedAt"),
             }
         )
-    count = len(entities)
-    workspace_label = approval_result_workspace_label(draft_type)
-    count_label = approval_result_count_label(draft_type, count)
-    stable_result_id = (
-        draft.get("id")
-        or approval.get("id")
-        or operation.get("id")
-        or create_id("approval_result")
-    )
-    return {
-        "id": f"operation-result:{stable_result_id}",
-        "type": "operation_result",
-        "title": title,
-        "data": {
-            "actionSummary": title,
-            "entityCount": count,
-            "entityCountLabel": count_label,
-            "workspaceLabel": workspace_label,
-            "workspaceHint": f"可前往{workspace_label}查看",
-            "entities": entities,
-            "approvalId": approval.get("id"),
-            "operationId": operation.get("id"),
-            "draftId": draft.get("id"),
-        },
-    }
+    return entities
 
 
 def operation_result_entity_type(*, draft_type: str, business_entity_type: str) -> str:
@@ -171,26 +141,6 @@ def approval_result_title(title: str | None, *, fallback: str) -> str:
     if isinstance(title, str) and title.strip():
         return title
     return fallback or "已完成写入"
-
-
-def approval_result_default_action(*, approval_type: str, draft_payload: dict[str, Any], draft_type: str) -> str:
-    return draft_operation_registry.result_default_action(
-        draft_type,
-        approval_type=approval_type,
-        draft_payload=draft_payload,
-    )
-
-
-def approval_result_operation_label(action: str) -> str:
-    return draft_operation_registry.operation_label("", action)
-
-
-def approval_result_workspace_label(draft_type: str) -> str:
-    return draft_operation_registry.workspace_label(draft_type)
-
-
-def approval_result_count_label(draft_type: str, count: int) -> str:
-    return draft_operation_registry.count_label(draft_type, count)
 
 
 def artifact_updated_at(record: dict[str, Any]) -> str | None:

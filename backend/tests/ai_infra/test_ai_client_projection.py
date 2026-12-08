@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from ._support import *
 
-from app.ai.draft_contracts import (
+from app.services.ai_contracts.draft_contracts import (
     AI_DRAFT_CONTRACTS_HEADER,
     RECIPE_COOK_V1,
     RECIPE_COOK_V2,

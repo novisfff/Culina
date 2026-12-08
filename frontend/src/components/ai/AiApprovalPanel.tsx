@@ -16,7 +16,7 @@ import {
 } from '../foods/FoodWorkspaceModel';
 import type { AiResourceKind, AiResourceOption, AiResourceOptionLoader } from './AiApprovalFields';
 import { inventoryOperationDraftFromRecord, validateInventoryOperationDraftForSubmit } from './aiInventoryOperationDraftModel';
-import { asDraftArray, asNumber, asText, draftNumberFromInput, draftNumberInputValue, nullableDraftNumberFromInput } from './aiDraftValueUtils';
+import { asDraftArray, asNumber, asText, draftNumberInputValue } from './aiDraftValueUtils';
 import { validateInventoryIntakeDraftForSubmit } from './AiInventoryIntakeApproval';
 import { validateIngredientTrackingTransitionForSubmit, validateMealCompositionCorrectionForSubmit } from './AiSpecializedApprovalEditors';
 import { approvalStatusText } from './aiApprovalLabels';
@@ -25,7 +25,6 @@ import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
 import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from './draft-ui/AiDraftVisualBadge';
 import { validateFamilyMemoryDraftForSubmit } from './draft-ui/views/AiFamilyMemoryDraftView';
-import { normalizeAiDraftTagValues } from './draft-ui/AiDraftTagInput';
 import { RECIPE_DIFFICULTY_OPTIONS as DIFFICULTY_OPTIONS, recipeDraftFromRecord } from './draft-ui/views/aiRecipeDraftViewModel';
 import {
   applyLatestConflictState,
@@ -63,10 +62,6 @@ const INVENTORY_ACTION_OPTIONS = [
 const SHOPPING_QUANTITY_MODE_OPTIONS = [
   { value: 'track_quantity', label: '记录数量' },
   { value: 'not_track_quantity', label: '只记录是否有库存' },
-];
-const SHOPPING_DONE_OPTIONS = [
-  { value: 'false', label: '待买' },
-  { value: 'true', label: '已买到' },
 ];
 const FOOD_CATEGORY_PRESETS = ['主食', '饮品', '早餐', '便当', '零食', '甜品', '汤粥', '小吃', '外卖', '速食'];
 const AI_RESOURCE_IMAGE_FALLBACK = '/assets/ai-food-ingredient-placeholder.png';
@@ -146,10 +141,6 @@ function draftContainsDestructiveAction(value: unknown): boolean {
   if (['delete', 'dispose'].includes(asText(draft.action))) return true;
 
   return ['operations', 'items', 'stepPreviews', 'steps'].some((key) => asDraftArray(draft[key]).some((item) => draftContainsDestructiveAction(item)));
-}
-
-function joinTextList(value: unknown) {
-  return Array.isArray(value) ? value.map(String).join('、') : '';
 }
 
 function normalizeSearchText(value: string) {
@@ -330,34 +321,6 @@ function buildRecipeCookSubmitDraft(draft: Record<string, unknown>) {
   delete nextDraft.create_meal_log;
   nextDraft.schemaVersion = 'recipe_cook_operation.v2';
   return nextDraft;
-}
-
-function mealPlanActionLabel(action: string) {
-  switch (action) {
-    case 'create':
-      return '新增';
-    case 'update':
-      return '修改';
-    case 'set_status':
-      return '更新状态';
-    case 'delete':
-      return '删除';
-    default:
-      return action || '计划';
-  }
-}
-
-function mealPlanStatusLabel(value: unknown) {
-  switch (asText(value, 'planned')) {
-    case 'planned':
-      return '计划中';
-    case 'cooked':
-      return '已完成';
-    case 'skipped':
-      return '已跳过';
-    default:
-      return asText(value) || '计划中';
-  }
 }
 
 function mealPlanItemRecord(value: Record<string, unknown>) {

@@ -189,13 +189,6 @@ async function advanceTimers(ms: number) {
 }
 
 describe('AiWorkspace pending approval restore', () => {
-  it('renders the conversation when legacy auto-execution view is requested', async () => {
-    const rendered = await renderWithQuery(<AiWorkspace conversations={[]} isLoading={false} view="autoExecution" />);
-    await flushAsync();
-    expect(rendered.container.querySelector('.ai-auto-execution-desktop-panel')).toBeNull();
-    expect(rendered.container.textContent).toContain('AI 厨房助手');
-    rendered.unmount();
-  });
   it('defaults to collapsed history on iPad width even when desktop preference is expanded', async () => {
     setViewportWidth(1180);
     window.localStorage.setItem('ai_sidebar_collapsed', 'false');
