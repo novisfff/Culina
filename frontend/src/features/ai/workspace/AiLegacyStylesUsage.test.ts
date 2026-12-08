@@ -378,4 +378,18 @@ describe('AI legacy style cleanup', () => {
       '.ai-draft-disclosure-row.ai-shopping-list-item-card + .ai-draft-disclosure-row.ai-shopping-list-item-card',
     );
   });
+
+  it('keeps AI stylesheets free of raw hex/rgb color literals and !important declarations', () => {
+    const stylesheets = [
+      { label: '09-ai-workspace.css', css: readFileSync(resolve(repoRoot, 'src/styles/09-ai-workspace.css'), 'utf8') },
+      { label: '09-ai-draft-ui.css', css: readFileSync(resolve(repoRoot, 'src/styles/09-ai-draft-ui.css'), 'utf8') },
+    ];
+
+    for (const { label, css } of stylesheets) {
+      const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      expect(withoutComments.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [], `${label} raw hex colors`).toEqual([]);
+      expect(withoutComments.match(/\brgba?\s*\(/gi) ?? [], `${label} raw rgb/rgba colors`).toEqual([]);
+      expect(withoutComments.match(/!important\b/gi) ?? [], `${label} !important declarations`).toEqual([]);
+    }
+  });
 });

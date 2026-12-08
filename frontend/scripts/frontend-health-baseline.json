@@ -44,8 +44,8 @@
         "src/styles/06-food-workspace.css": 35,
         "src/styles/07-mobile.css": 145,
         "src/styles/08-meal-log.css": 8,
-        "src/styles/09-ai-draft-ui.css": 11,
-        "src/styles/09-ai-workspace.css": 152,
+        "src/styles/09-ai-draft-ui.css": 0,
+        "src/styles/09-ai-workspace.css": 0,
         "src/styles/11-inventory-maintenance.css": 9,
         "src/styles/15-family-model-settings.css": 2
       },
@@ -55,7 +55,7 @@
         "src/styles/04-ingredients-workspace.css": 5,
         "src/styles/05-workspace-overlays.css": 1,
         "src/styles/08-meal-log.css": 1,
-        "src/styles/09-ai-workspace.css": 3,
+        "src/styles/09-ai-workspace.css": 0,
         "src/styles/14-model-usage.css": 3,
         "src/styles/15-family-model-settings.css": 1
       }

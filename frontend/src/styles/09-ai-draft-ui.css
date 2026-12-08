@@ -67,10 +67,6 @@
   border-color: var(--line-soft);
 }
 
-.ai-draft-item-card {
-  border-color: var(--line-soft);
-}
-
 .ai-draft-impact-note {
   gap: var(--space-1);
   padding: var(--space-2) var(--space-3);
@@ -462,12 +458,12 @@
 
 .ai-draft-visual-badge.is-placeholder.cat-meat {
   background: var(--danger-soft);
-  color: #C95545;
+  color: var(--danger);
 }
 
 .ai-draft-visual-badge.is-placeholder.cat-seafood {
-  background: #E6F3F6;
-  color: #2E8394;
+  background: var(--info-soft);
+  color: var(--info);
 }
 
 .ai-draft-visual-badge.is-placeholder.cat-fruit,
@@ -477,18 +473,18 @@
 }
 
 .ai-draft-visual-badge.is-placeholder.cat-seasoning {
-  background: #F9EEE2;
-  color: #B5692B;
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  color: var(--accent-strong);
 }
 
 .ai-draft-visual-badge.is-placeholder.cat-soup {
   background: var(--warning-soft);
-  color: #C97222;
+  color: color-mix(in srgb, var(--warning) 75%, var(--text));
 }
 
 .ai-draft-visual-badge.is-placeholder.cat-pantry {
   background: var(--surface-strong);
-  color: #8C6543;
+  color: var(--text-soft);
 }
 
 .ai-draft-visual-badge.is-asset {
@@ -2034,11 +2030,6 @@ fieldset.ai-inventory-intake-conversion {
     gap: var(--space-3);
   }
 
-  .ai-draft-summary-items {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2);
-  }
-
   .ai-ingredient-profile-conversion-fields {
     grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   }
@@ -2116,7 +2107,7 @@ fieldset.ai-inventory-intake-conversion {
     flex-direction: column;
     align-items: stretch;
     padding: 10px 12px;
-    background: var(--surface, #ffffff);
+    background: var(--surface);
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-sm);
     grid-template-columns: minmax(0, 1fr);
@@ -2236,7 +2227,7 @@ fieldset.ai-inventory-intake-conversion {
   padding: var(--space-4);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
-  background: var(--surface-warm);
+  background: var(--surface);
 }
 
 .ai-meal-composition-compare-label {
@@ -3113,10 +3104,6 @@ fieldset.ai-inventory-intake-conversion {
 .ai-inventory-progressive-section .ai-draft-field,
 .ai-inventory-progressive-section .ai-resource-field {
   flex: 1 0 100%;
-}
-
-.ai-meal-composition-compare-col {
-  background: var(--surface);
 }
 
 @media (pointer: coarse) {
