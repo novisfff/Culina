@@ -312,30 +312,17 @@ class AITimelineService:
         if modes != 1:
             raise ValueError("provide exactly one metadata, patch, or updater")
 
-        conversation = self._lock_conversation(
+        prepared = self._prepare_message_mutation(
             family_id=family_id,
             conversation_id=conversation_id,
+            message_id=message_id,
             run_id=run_id,
-            message_id=message_id,
-        )
-        existing = self._existing_event(
             event_id=event_id,
-            family_id=family_id,
-            conversation_id=conversation_id,
-        )
-        if existing is not None:
-            return self._mutation_from_row(existing)
-        message = self._lock_message(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            message_id=message_id,
-        )
-        self._ensure_run_scope(run_id=run_id, family_id=family_id, conversation_id=conversation_id)
-        self._ensure_not_terminal(
-            conversation_id=conversation_id,
-            message=message,
             allow_after_terminal=allow_after_terminal,
         )
+        if isinstance(prepared, TimelineMutation):
+            return prepared
+        conversation, message = prepared
         current = deepcopy(message.message_metadata or {})
         if updater is not None:
             next_metadata = dict(updater(current))
@@ -437,76 +424,26 @@ class AITimelineService:
     ) -> TimelineMutation:
         """Atomically read-modify-write one message part under canonical locks."""
 
-        conversation = self._lock_conversation(
+        def _resolve_updated_part(message: AIMessage) -> tuple[str, str, dict[str, Any]]:
+            current_part: dict[str, Any] | None = None
+            for part in message.parts or []:
+                if isinstance(part, dict) and str(part.get("id") or "") == part_id:
+                    current_part = deepcopy(part)
+                    break
+            next_part = deepcopy(updater(current_part))
+            return "part.replaced", "replace", {"part": next_part}
+
+        return self._apply_part_mutation(
             family_id=family_id,
             conversation_id=conversation_id,
+            message_id=message_id,
             run_id=run_id,
-            message_id=message_id,
-        )
-        existing = self._existing_event(
             event_id=event_id,
-            family_id=family_id,
-            conversation_id=conversation_id,
-        )
-        if existing is not None:
-            return self._mutation_from_row(existing)
-        message = self._lock_message(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            message_id=message_id,
-        )
-        self._ensure_run_scope(run_id=run_id, family_id=family_id, conversation_id=conversation_id)
-        self._ensure_not_terminal(
-            conversation_id=conversation_id,
-            message=message,
-            allow_after_terminal=allow_after_terminal,
-        )
-        current_part: dict[str, Any] | None = None
-        for part in message.parts or []:
-            if isinstance(part, dict) and str(part.get("id") or "") == part_id:
-                current_part = deepcopy(part)
-                break
-        next_part = deepcopy(updater(current_part))
-        payload: dict[str, Any] = {"part": next_part}
-        sequence = self._next_sequence(conversation)
-        try:
-            next_parts = reduce_message_snapshot(
-                message.parts,
-                TimelineEvent(
-                    event_id=event_id or "pending",
-                    conversation_id=conversation_id,
-                    run_id=run_id,
-                    message_id=message_id,
-                    sequence=sequence,
-                    event_type="part.replaced",
-                    operation="replace",
-                    part_id=part_id,
-                    payload=payload,
-                ),
-            )
-        except TimelineIntegrityError:
-            conversation.timeline_version = sequence - 1
-            raise
-        message.parts = self._json(next_parts)
-        message.content_type = "parts"
-        message.content = _aggregate_text_from_parts(next_parts)
-        message.snapshot_sequence = sequence
-        self.db.flush()
-        event = self._add_event(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            run_id=run_id or message.run_id,
-            message_id=message.id,
-            sequence=sequence,
-            event_id=event_id,
-            event_type="part.replaced",
-            operation="replace",
             part_id=part_id,
-            payload=payload,
-            is_terminal=False,
             created_by=created_by,
+            allow_after_terminal=allow_after_terminal,
+            resolve_event=_resolve_updated_part,
         )
-        return TimelineMutation(event=self._event_value(event), message=message)
 
     def replace_part(
         self,
@@ -552,22 +489,16 @@ class AITimelineService:
         created_by: str | None = None,
         event_id: str | None = None,
     ) -> TimelineMutation:
-        conversation = self._lock_conversation(
+        prepared = self._prepare_message_mutation(
             family_id=family_id,
             conversation_id=conversation_id,
+            message_id=message_id,
             run_id=run_id,
-            message_id=message_id,
+            event_id=event_id,
         )
-        existing = self._existing_event(event_id=event_id, family_id=family_id, conversation_id=conversation_id)
-        if existing is not None:
-            return self._mutation_from_row(existing)
-        message = self._lock_message(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            message_id=message_id,
-        )
-        self._ensure_run_scope(run_id=run_id, family_id=family_id, conversation_id=conversation_id)
-        self._ensure_not_terminal(conversation_id=conversation_id, message=message)
+        if isinstance(prepared, TimelineMutation):
+            return prepared
+        conversation, message = prepared
         sequence = self._next_sequence(conversation)
         message.status = status
         message.snapshot_sequence = sequence
@@ -770,20 +701,16 @@ class AITimelineService:
     # ------------------------------------------------------------------
     # Internal transaction helpers
     # ------------------------------------------------------------------
-    def _mutate_text_delta(
+    def _prepare_message_mutation(
         self,
         *,
         family_id: str,
         conversation_id: str,
         message_id: str,
-        part_id: str,
-        delta: str,
         run_id: str | None,
-        created_by: str | None,
         event_id: str | None,
-        allow_after_terminal: bool,
-        part_type: str = "text",
-    ) -> TimelineMutation:
+        allow_after_terminal: bool = False,
+    ) -> tuple[AIConversation, AIMessage] | TimelineMutation:
         conversation = self._lock_conversation(
             family_id=family_id,
             conversation_id=conversation_id,
@@ -808,21 +735,33 @@ class AITimelineService:
             message=message,
             allow_after_terminal=allow_after_terminal,
         )
-        part_exists = any(
-            isinstance(part, dict) and str(part.get("id") or "") == part_id
-            for part in (message.parts or [])
+        return conversation, message
+
+    def _apply_part_mutation(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        message_id: str,
+        run_id: str | None,
+        event_id: str | None,
+        part_id: str | None,
+        created_by: str | None,
+        allow_after_terminal: bool,
+        resolve_event: Callable[[AIMessage], tuple[str, str, dict[str, Any]]],
+    ) -> TimelineMutation:
+        prepared = self._prepare_message_mutation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            run_id=run_id,
+            event_id=event_id,
+            allow_after_terminal=allow_after_terminal,
         )
-        if part_exists:
-            event_type = "part.delta"
-            operation = "delta"
-            payload: dict[str, Any] = {"delta": delta}
-        else:
-            event_type = "part.appended"
-            operation = "append"
-            initial_part: dict[str, Any] = {"id": part_id, "type": part_type, "text": delta}
-            if part_type == "reasoning":
-                initial_part["status"] = "thinking"
-            payload = {"part": initial_part}
+        if isinstance(prepared, TimelineMutation):
+            return prepared
+        conversation, message = prepared
+        event_type, operation, payload = resolve_event(message)
         sequence = self._next_sequence(conversation)
         try:
             next_parts = reduce_message_snapshot(
@@ -839,87 +778,6 @@ class AITimelineService:
                     payload=payload,
                 ),
             )
-        except TimelineIntegrityError:
-            conversation.timeline_version = sequence - 1
-            raise
-        message.parts = self._json(next_parts)
-        message.content_type = "parts"
-        message.content = _aggregate_text_from_parts(next_parts)
-        message.snapshot_sequence = sequence
-        self.db.flush()
-        event = self._add_event(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            run_id=run_id or message.run_id,
-            message_id=message.id,
-            sequence=sequence,
-            event_id=event_id,
-            event_type=event_type,
-            operation=operation,
-            part_id=part_id,
-            payload=payload,
-            is_terminal=False,
-            created_by=created_by,
-        )
-        return TimelineMutation(event=self._event_value(event), message=message)
-
-    def _mutate_part(
-        self,
-        *,
-        family_id: str,
-        conversation_id: str,
-        message_id: str,
-        run_id: str | None,
-        event_id: str | None,
-        event_type: str,
-        operation: str,
-        part_id: str | None,
-        payload: dict[str, Any],
-        created_by: str | None,
-        upsert: bool = False,
-        allow_after_terminal: bool = False,
-    ) -> TimelineMutation:
-        conversation = self._lock_conversation(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            run_id=run_id,
-            message_id=message_id,
-        )
-        existing = self._existing_event(event_id=event_id, family_id=family_id, conversation_id=conversation_id)
-        if existing is not None:
-            return self._mutation_from_row(existing)
-        message = self._lock_message(
-            family_id=family_id,
-            conversation_id=conversation_id,
-            message_id=message_id,
-        )
-        self._ensure_run_scope(run_id=run_id, family_id=family_id, conversation_id=conversation_id)
-        self._ensure_not_terminal(
-            conversation_id=conversation_id,
-            message=message,
-            allow_after_terminal=allow_after_terminal,
-        )
-        if upsert:
-            part_exists = any(
-                isinstance(part, dict) and str(part.get("id") or "") == str(part_id or "")
-                for part in (message.parts or [])
-            )
-            if part_exists:
-                event_type = "part.replaced"
-                operation = "replace"
-        sequence = self._next_sequence(conversation)
-        try:
-            next_parts = reduce_message_snapshot(message.parts, TimelineEvent(
-                event_id=event_id or "pending",
-                conversation_id=conversation_id,
-                run_id=run_id,
-                message_id=message_id,
-                sequence=sequence,
-                event_type=event_type,
-                operation=operation,
-                part_id=part_id,
-                payload=payload,
-            ))
         except TimelineIntegrityError:
             # Do not leave a consumed sequence in the caller's transaction when
             # validation rejects an event.  The surrounding transaction may
@@ -947,6 +805,85 @@ class AITimelineService:
             created_by=created_by,
         )
         return TimelineMutation(event=self._event_value(event), message=message)
+
+    def _mutate_text_delta(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        message_id: str,
+        part_id: str,
+        delta: str,
+        run_id: str | None,
+        created_by: str | None,
+        event_id: str | None,
+        allow_after_terminal: bool,
+        part_type: str = "text",
+    ) -> TimelineMutation:
+        def _resolve_delta_event(message: AIMessage) -> tuple[str, str, dict[str, Any]]:
+            part_exists = any(
+                isinstance(part, dict) and str(part.get("id") or "") == part_id
+                for part in (message.parts or [])
+            )
+            if part_exists:
+                return "part.delta", "delta", {"delta": delta}
+            initial_part: dict[str, Any] = {"id": part_id, "type": part_type, "text": delta}
+            if part_type == "reasoning":
+                initial_part["status"] = "thinking"
+            return "part.appended", "append", {"part": initial_part}
+
+        return self._apply_part_mutation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            run_id=run_id,
+            event_id=event_id,
+            part_id=part_id,
+            created_by=created_by,
+            allow_after_terminal=allow_after_terminal,
+            resolve_event=_resolve_delta_event,
+        )
+
+    def _mutate_part(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        message_id: str,
+        run_id: str | None,
+        event_id: str | None,
+        event_type: str,
+        operation: str,
+        part_id: str | None,
+        payload: dict[str, Any],
+        created_by: str | None,
+        upsert: bool = False,
+        allow_after_terminal: bool = False,
+    ) -> TimelineMutation:
+        def _resolve_part_event(message: AIMessage) -> tuple[str, str, dict[str, Any]]:
+            resolved_type = event_type
+            resolved_op = operation
+            if upsert:
+                part_exists = any(
+                    isinstance(part, dict) and str(part.get("id") or "") == str(part_id or "")
+                    for part in (message.parts or [])
+                )
+                if part_exists:
+                    resolved_type = "part.replaced"
+                    resolved_op = "replace"
+            return resolved_type, resolved_op, payload
+
+        return self._apply_part_mutation(
+            family_id=family_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            run_id=run_id,
+            event_id=event_id,
+            part_id=part_id,
+            created_by=created_by,
+            allow_after_terminal=allow_after_terminal,
+            resolve_event=_resolve_part_event,
+        )
 
     def _lock_conversation(
         self,

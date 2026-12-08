@@ -726,3 +726,104 @@ def test_takeout_dinner_planning_routes_to_meal_plan_without_food_profile_confli
 def test_legacy_second_tool_loop_module_is_deleted() -> None:
     """PR 7a invariant: AgentLoopEngine + SingleTurnModelProvider is the single tool-loop track."""
     assert not (APP_DIR / "ai" / "runtime" / "tool_loop.py").exists()
+
+
+def test_ai_router_composite_preserves_all_33_endpoints_and_single_ai_tag() -> None:
+    """PR 7c invariant: splitting api/ai.py into domain sub-routers preserves exact routes and tags."""
+    from fastapi import FastAPI
+    from app.api.ai import router as ai_router
+
+    app = FastAPI()
+    app.include_router(ai_router)
+    openapi = app.openapi()
+    actual = {
+        (method.upper(), path)
+        for path, methods in openapi["paths"].items()
+        for method in methods
+    }
+    expected = {
+        ("GET", "/api/ai/status"),
+        ("GET", "/api/ai/registry"),
+        ("GET", "/api/ai/quality-metrics"),
+        ("GET", "/api/ai/conversations"),
+        ("PATCH", "/api/ai/conversations/{conversation_id}/visibility"),
+        ("PATCH", "/api/ai/conversations/{conversation_id}/thinking-tier"),
+        ("DELETE", "/api/ai/conversations/{conversation_id}"),
+        ("GET", "/api/ai/conversations/{conversation_id}/messages"),
+        ("GET", "/api/ai/conversations/{conversation_id}/events"),
+        ("GET", "/api/ai/conversations/{conversation_id}/events/stream"),
+        ("POST", "/api/ai/messages/{message_id}/recommendation-selection"),
+        ("POST", "/api/ai/messages/{message_id}/inventory-operation-draft"),
+        ("POST", "/api/ai/chat"),
+        ("POST", "/api/ai/chat/stream"),
+        ("POST", "/api/ai/runs/{run_id}/cancel"),
+        ("POST", "/api/ai/runs/{run_id}/steer"),
+        ("GET", "/api/ai/runs/{run_id}/cancellation"),
+        ("POST", "/api/ai/runs/{run_id}/retry"),
+        ("POST", "/api/ai/runs/{run_id}/retry/stream"),
+        ("POST", "/api/ai/messages/{message_id}/parts/{part_id}/regenerate"),
+        ("POST", "/api/ai/recipes/draft"),
+        ("GET", "/api/ai/conversations/{conversation_id}/approvals/pending"),
+        ("POST", "/api/ai/conversations/{conversation_id}/approvals/{approval_id}/decision"),
+        ("POST", "/api/ai/conversations/{conversation_id}/human-input/{request_id}/response"),
+        ("POST", "/api/ai/conversations/{conversation_id}/human-input/{request_id}/response/stream"),
+        ("POST", "/api/ai/conversations/{conversation_id}/approvals/{approval_id}/decision/stream"),
+        ("POST", "/api/ai/changesets/{changeset_id}/revert"),
+        ("GET", "/api/ai/runs/{run_id}/events"),
+        ("GET", "/api/ai/runs/{run_id}/trace"),
+        ("GET", "/api/ai/runs/{run_id}/trace/tree"),
+        ("GET", "/api/ai/runs/{run_id}/trace/otel"),
+        ("GET", "/api/ai/runs/{run_id}/llm-exchanges"),
+        ("GET", "/api/ai/runs/{run_id}/llm-exchanges/{exchange_id}"),
+    }
+    assert actual == expected
+    for path, methods in openapi["paths"].items():
+        for method, spec in methods.items():
+            assert spec.get("tags") == ["ai"], f"{method.upper()} {path} has unexpected tags: {spec.get('tags')}"
+
+
+def test_pr7c_split_modules_resolve_type_hints_cleanly() -> None:
+    """PR 7c invariant: every split module resolves all runtime type hints without NameError."""
+    import importlib
+    import inspect
+    import typing
+
+    module_names = (
+        "app.api.ai_common",
+        "app.api.ai_conversations",
+        "app.api.ai_runs_stream",
+        "app.api.ai_approvals",
+        "app.api.ai_observability",
+        "app.api.ai",
+        "app.ai.harness.workspace_state_machine",
+        "app.ai.harness.workspace_streaming",
+        "app.ai.harness.workspace_resumes",
+        "app.ai.harness.workspace_runner",
+        "app.ai.runtime.single_turn_base",
+        "app.ai.runtime.single_turn_chat",
+        "app.ai.runtime.single_turn_responses",
+        "app.ai.runtime.single_turn",
+        "app.ai.workflows.orchestrator.loop_bridge",
+        "app.ai.workflows.orchestrator.agent",
+        "app.services.ai_timeline",
+    )
+    errors: list[str] = []
+    for mod_name in module_names:
+        mod = importlib.import_module(mod_name)
+        for name, obj in vars(mod).items():
+            if getattr(obj, "__module__", None) != mod_name:
+                continue
+            if inspect.isfunction(obj):
+                try:
+                    typing.get_type_hints(obj)
+                except Exception as exc:  # pragma: no cover - diagnostic path
+                    errors.append(f"{mod_name}.{name}: {type(exc).__name__}: {exc}")
+            elif inspect.isclass(obj):
+                for member_name, member in vars(obj).items():
+                    fn = member.__func__ if isinstance(member, (staticmethod, classmethod)) else member
+                    if inspect.isfunction(fn) and getattr(fn, "__module__", None) == mod_name:
+                        try:
+                            typing.get_type_hints(fn)
+                        except Exception as exc:  # pragma: no cover - diagnostic path
+                            errors.append(f"{mod_name}.{name}.{member_name}: {type(exc).__name__}: {exc}")
+    assert errors == [], "Unresolved type hints in PR 7c modules:\n" + "\n".join(errors)
