@@ -694,19 +694,22 @@ export const aiApi = {
       `/api/ai/runs/${encodeURIComponent(runId)}/steer`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
-  getAiQualityMetrics: () => aiRequest<AiQualityMetrics>('/api/ai/quality-metrics?limit=50'),
-  getAiAutoExecutionPreference: () =>
-    aiRequest<AiAutoExecutionPreference>('/api/ai/auto-execution/preference'),
+  getAiQualityMetrics: (options?: { signal?: AbortSignal }) =>
+    aiRequest<AiQualityMetrics>('/api/ai/quality-metrics?limit=50', options?.signal ? { signal: options.signal } : undefined),
+  getAiAutoExecutionPreference: (options?: { signal?: AbortSignal }) =>
+    aiRequest<AiAutoExecutionPreference>('/api/ai/auto-execution/preference', options?.signal ? { signal: options.signal } : undefined),
   updateAiAutoExecutionPreference: (payload: { enabled: boolean }) =>
     aiRequest<AiAutoExecutionPreference>('/api/ai/auto-execution/preference', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
-  getAiConversationRevertibleOperations: (conversationId: string) =>
+  getAiConversationRevertibleOperations: (conversationId: string, options?: { signal?: AbortSignal }) =>
     aiRequest<AiRevertibleOperationsResponse>(
       `/api/ai/conversations/${encodeURIComponent(conversationId)}/revertible-operations`,
+      options?.signal ? { signal: options.signal } : undefined,
     ),
-  getAiConversations: () => aiRequest<AiConversation[]>('/api/ai/conversations'),
+  getAiConversations: (options?: { signal?: AbortSignal }) =>
+    aiRequest<AiConversation[]>('/api/ai/conversations', options?.signal ? { signal: options.signal } : undefined),
   deleteAiConversation: (conversationId: string) =>
     aiRequest<void>(`/api/ai/conversations/${conversationId}`, {
       method: 'DELETE',
@@ -724,15 +727,22 @@ export const aiApi = {
   streamChatAi,
   streamCookingAssistantChatAi,
   streamCookingAssistantVoiceAi,
-  cancelAiRun: (runId: string) =>
+  cancelAiRun: (runId: string, options?: { signal?: AbortSignal }) =>
     aiRequest<AiRunCancellationResponse>(`/api/ai/runs/${runId}/cancel`, {
       method: 'POST',
+      ...(options?.signal ? { signal: options.signal } : {}),
     }),
-  getAiRunCancellation: (runId: string) =>
-    aiRequest<AiRunCancellationResponse>(`/api/ai/runs/${runId}/cancellation`),
+  getAiRunCancellation: (runId: string, options?: { signal?: AbortSignal }) =>
+    aiRequest<AiRunCancellationResponse>(
+      `/api/ai/runs/${runId}/cancellation`,
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
   streamRetryAiRun,
-  getAiMessages: (conversationId: string) =>
-    aiRequest<AiConversationSnapshot | AiMessage[]>(`/api/ai/conversations/${conversationId}/messages`),
+  getAiMessages: (conversationId: string, options?: { signal?: AbortSignal }) =>
+    aiRequest<AiConversationSnapshot | AiMessage[]>(
+      `/api/ai/conversations/${conversationId}/messages`,
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
   getAiConversationEvents: (conversationId: string, afterSequence = 0) =>
     aiRequest<AiConversationReplay>(
       `/api/ai/conversations/${conversationId}/events?after_sequence=${encodeURIComponent(String(Math.max(0, afterSequence)))}`,
@@ -756,15 +766,24 @@ export const aiApi = {
     }),
   getAiRunTrace: (runId: string) =>
     aiRequest<AiRunTraceResponse>(`/api/ai/runs/${runId}/trace`),
-  getAiRunTraceTree: (runId: string) =>
-    aiRequest<AiRunTraceTreeResponse>(`/api/ai/runs/${runId}/trace/tree`),
-  getAiRunLlmExchanges: (runId: string, options: { includePayload?: boolean } = {}) => {
+  getAiRunTraceTree: (runId: string, options?: { signal?: AbortSignal }) =>
+    aiRequest<AiRunTraceTreeResponse>(
+      `/api/ai/runs/${runId}/trace/tree`,
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
+  getAiRunLlmExchanges: (runId: string, options: { includePayload?: boolean; signal?: AbortSignal } = {}) => {
     const includePayload = options.includePayload ?? true;
     const query = includePayload ? '' : '?includePayload=false';
-    return aiRequest<AiRunLLMExchangeResponse>(`/api/ai/runs/${runId}/llm-exchanges${query}`);
+    return aiRequest<AiRunLLMExchangeResponse>(
+      `/api/ai/runs/${runId}/llm-exchanges${query}`,
+      options.signal ? { signal: options.signal } : undefined,
+    );
   },
-  getAiRunLlmExchange: (runId: string, exchangeId: string) =>
-    aiRequest<AiRunLLMExchange>(`/api/ai/runs/${runId}/llm-exchanges/${exchangeId}`),
+  getAiRunLlmExchange: (runId: string, exchangeId: string, options?: { signal?: AbortSignal }) =>
+    aiRequest<AiRunLLMExchange>(
+      `/api/ai/runs/${runId}/llm-exchanges/${exchangeId}`,
+      options?.signal ? { signal: options.signal } : undefined,
+    ),
   streamAiApprovalDecision: (
     conversationId: string,
     approvalId: string,

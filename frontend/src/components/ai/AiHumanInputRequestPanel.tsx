@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AiHumanInputRequest, AiHumanInputResponse, AiMessage } from '../../api/types';
 
 export type AiHumanInputResponseSubmit = (
@@ -17,7 +17,7 @@ function buildHumanInputAnswerSummary(request: AiHumanInputRequest, selectedIds:
     .map((id) => request.options.find((option) => option.id === id)?.label)
     .filter((label): label is string => Boolean(label));
   const trimmedText = text.trim();
-  return [...selectedLabels, trimmedText].join('；');
+  return [...selectedLabels, trimmedText].filter(Boolean).join('；');
 }
 
 function humanInputResponseSummary(request: AiHumanInputRequest, response?: AiHumanInputResponse | null) {
@@ -52,14 +52,18 @@ export function HumanInputRequestPanel({
   const [submittedAnswerSummary, setSubmittedAnswerSummary] = useState(persistedAnswerSummary);
   const [pendingOption, setPendingOption] = useState<PendingHumanInputOption | null>(null);
   const [error, setError] = useState('');
+  const bodyWrapperRef = useRef<HTMLDivElement | null>(null);
   const canChoose = request.inputMode === 'choice' || request.inputMode === 'choice_or_text';
   const canType = request.inputMode === 'text' || request.inputMode === 'choice_or_text';
   const hasOptions = canChoose && request.options.length > 0;
+  const allowMultiple = Boolean(request.allowMultiple) && hasOptions;
   const manualText = text.trim();
-  const hasManualAnswer = manualText.length > 0 || !request.required;
+  const hasManualAnswer = manualText.length > 0 || (allowMultiple && selectedIds.length > 0) || !request.required;
+  const hasMultipleChoiceAnswer = selectedIds.length > 0 || !request.required;
   const isResolved = isCancelled || isAnswered || !isPending;
   const isInteractive = isLatest && isPending && !isResolved && Boolean(onResponse);
   const isDisabled = !isInteractive || isSubmitting;
+  const isCollapsed = isResolved && !isExpanded;
   const answerSummary = isCancelled ? '' : submittedAnswerSummary || persistedAnswerSummary || (isResolved ? '已提交回答' : '');
   const resolvedHasCustomText = isResolved && !isCancelled && selectedIds.length === 0 && Boolean(answerSummary);
   const resolvedExpandLabel = hasOptions ? '查看选项' : '查看详情';
@@ -88,6 +92,16 @@ export function HumanInputRequestPanel({
     setText(response.text ?? '');
     setSubmittedAnswerSummary(persistedAnswerSummary);
   }, [persistedAnswerSummary, response]);
+
+  useEffect(() => {
+    const wrapper = bodyWrapperRef.current;
+    if (!wrapper) return;
+    if (isCollapsed) {
+      wrapper.setAttribute('inert', '');
+    } else {
+      wrapper.removeAttribute('inert');
+    }
+  }, [isCollapsed]);
 
   const submitResponse = async ({ selectedOptionIds, answerText, summary }: {
     selectedOptionIds: string[];
@@ -127,6 +141,15 @@ export function HumanInputRequestPanel({
 
   const handleChoiceClick = (option: PendingHumanInputOption) => {
     if (isDisabled) return;
+    if (allowMultiple) {
+      setError('');
+      setSelectedIds((current) => (
+        current.includes(option.id)
+          ? current.filter((id) => id !== option.id)
+          : [...current, option.id]
+      ));
+      return;
+    }
     if (isManualOpen && manualText.length > 0) {
       setPendingOption(option);
       return;
@@ -134,12 +157,23 @@ export function HumanInputRequestPanel({
     submitChoice(option);
   };
 
+  const submitMultipleChoices = () => {
+    if (!hasMultipleChoiceAnswer || isDisabled) return;
+    const answerText = isManualOpen ? manualText : '';
+    void submitResponse({
+      selectedOptionIds: selectedIds,
+      answerText: answerText || undefined,
+      summary: buildHumanInputAnswerSummary(request, selectedIds, answerText) || '已提交回答',
+    });
+  };
+
   const submitManual = () => {
     if (!hasManualAnswer || isDisabled) return;
+    const nextSelectedIds = allowMultiple ? selectedIds : [];
     void submitResponse({
-      selectedOptionIds: [],
-      answerText: manualText,
-      summary: buildHumanInputAnswerSummary(request, [], text) || '已提交回答',
+      selectedOptionIds: nextSelectedIds,
+      answerText: manualText || undefined,
+      summary: buildHumanInputAnswerSummary(request, nextSelectedIds, text) || '已提交回答',
     });
   };
 
@@ -221,7 +255,9 @@ export function HumanInputRequestPanel({
                 <span className="ai-human-input-eyebrow">{hasOptions ? '需要你选一下' : '需要你补充'}</span>
               </div>
               {hasOptions ? (
-                <span className="ai-human-input-meta">{request.options.length} 个候选</span>
+                <span className="ai-human-input-meta">
+                  {allowMultiple ? `可多选 · ${request.options.length} 个候选` : `${request.options.length} 个候选`}
+                </span>
               ) : !request.required ? (
                 <span className="ai-human-input-meta">选填</span>
               ) : null}
@@ -230,7 +266,7 @@ export function HumanInputRequestPanel({
             {request.reason ? <p className="ai-human-input-reason">{request.reason}</p> : null}
           </div>
         )}
-        <div className="ai-approval-body-wrapper" aria-hidden={isResolved && !isExpanded}>
+        <div ref={bodyWrapperRef} className="ai-approval-body-wrapper" aria-hidden={isCollapsed}>
           <div className="ai-approval-body-content">
             {hasOptions ? (
               <div className="ai-clarification-options ai-human-input-options">
@@ -248,6 +284,7 @@ export function HumanInputRequestPanel({
                       key={option.id}
                       type="button"
                       className={`ai-clarification-option is-interactive${optionStateClass}`}
+                      aria-pressed={allowMultiple ? isSelected : undefined}
                       onClick={() => handleChoiceClick({ id: option.id, label: option.label })}
                       disabled={isDisabled}
                     >
@@ -291,7 +328,7 @@ export function HumanInputRequestPanel({
                       setPendingOption(null);
                       setIsManualOpen((open) => {
                         const next = !open;
-                        if (next) setSelectedIds([]);
+                        if (next && !allowMultiple) setSelectedIds([]);
                         return next;
                       });
                     }}
@@ -306,6 +343,22 @@ export function HumanInputRequestPanel({
                     </span>
                     <span className="ai-clarification-manual-action">{isManualOpen ? '收起输入' : '展开输入'}</span>
                   </button>
+                ) : null}
+                {allowMultiple && !isResolved && !isManualOpen ? (
+                  <div className="ai-approval-actions ai-human-input-manual-actions">
+                    <button
+                      className="solid-button ai-human-input-submit"
+                      type="button"
+                      onClick={submitMultipleChoices}
+                      disabled={isDisabled || !hasMultipleChoiceAnswer}
+                    >
+                      {isSubmitting
+                        ? '正在提交…'
+                        : selectedIds.length > 0
+                          ? `提交已选（${selectedIds.length} 项）`
+                          : '提交回答'}
+                    </button>
+                  </div>
                 ) : null}
                 {resolvedHasCustomText ? (
                   <div className="ai-human-input-resolved-manual-note">

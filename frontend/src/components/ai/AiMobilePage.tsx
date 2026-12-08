@@ -310,14 +310,15 @@ export function AiMobilePage(props: Props) {
       <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
         {props.messagesLoading ? (
           <p className="subtle">正在加载消息…</p>
-        ) : props.messagesError ? (
-          <div className="ai-query-empty ai-message-load-error">
-            <strong>历史消息加载失败</strong>
-            <span>{props.messagesError}</span>
-            <button className="ghost-button" type="button" onClick={props.onRetryMessages}>重新加载</button>
-          </div>
         ) : props.messages.length > 0 ? (
           <>
+            {props.messagesError ? (
+              <p className="ai-composer-pause-note ai-message-refresh-error" role="alert">
+                <span>历史消息刷新失败：{props.messagesError}</span>
+                {' '}
+                <button className="ghost-button" type="button" onClick={props.onRetryMessages}>重新加载</button>
+              </p>
+            ) : null}
             {props.messages.map((message) => {
               const bubbleState = resolveMessageBubbleState({
                 message,
@@ -354,6 +355,12 @@ export function AiMobilePage(props: Props) {
               );
             })}
           </>
+        ) : props.messagesError ? (
+          <div className="ai-query-empty ai-message-load-error">
+            <strong>历史消息加载失败</strong>
+            <span>{props.messagesError}</span>
+            <button className="ghost-button" type="button" onClick={props.onRetryMessages}>重新加载</button>
+          </div>
         ) : (
           <AiWelcomePrompt onPickSuggestion={handlePickSuggestion} />
         )}

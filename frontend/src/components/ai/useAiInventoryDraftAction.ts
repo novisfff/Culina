@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Dispatch, SetStateAction } from 'react';
 import { api } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import type {
   AiConversationSnapshot,
   AiInventoryCardAction,
@@ -26,12 +27,15 @@ const ACTION_LABELS: Record<AiInventoryCardAction, string> = {
 };
 
 export function useAiInventoryDraftAction({
+  familyId,
   onMessageUpdated,
   setFeedback,
 }: {
+  familyId?: string | null;
   onMessageUpdated: (message: AiMessage) => void;
   setFeedback: Dispatch<SetStateAction<string>>;
 }) {
+  const familyScope = useFamilyIdScope(familyId?.trim() || undefined);
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationFn: (payload: InventoryDraftRequest) => api.createAiInventoryOperationDraft(payload.messageId, {
@@ -42,7 +46,7 @@ export function useAiInventoryDraftAction({
     }),
     onSuccess: async (updatedMessage, payload) => {
       queryClient.setQueryData<AiConversationSnapshot>(
-        queryKeys.aiMessages(updatedMessage.conversation_id),
+        scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(updatedMessage.conversation_id)),
         (snapshot) => updateAiConversationSnapshot(snapshot, (items) =>
           items.map((item) => (item.id === updatedMessage.id ? updatedMessage : item))),
       );

@@ -614,23 +614,6 @@ export function AiMealLogDraftView(props: {
                     })}
                   />
                 </div>
-                <label className="ai-resource-field ai-confirmation-copy-field">
-                  <span>评分备注</span>
-                  <textarea
-                    className="text-input"
-                    rows={2}
-                    value={asText(item.note)}
-                    disabled={props.readonly}
-                    placeholder="可选，记录这次评分原因"
-                    onChange={(event) => updatePayload({
-                      foodEntryRatings: foodRatings.map((ratingItem, ratingIndex) => (
-                        ratingIndex === index
-                          ? { ...ratingItem, note: event.target.value }
-                          : ratingItem
-                      )),
-                    })}
-                  />
-                </label>
               </AiDraftItemCard>
             );
           })}

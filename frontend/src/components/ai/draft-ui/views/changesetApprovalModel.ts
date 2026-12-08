@@ -7,6 +7,7 @@ import type {
   AiChangesetDiagnostic,
 } from '../../../../api/types';
 import { asText } from '../../aiDraftValueUtils';
+import { normalizeFoodProfileDraftForSubmit } from '../foodProfilePayloadNormalizer';
 import type { AiDraftTone } from '../types';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -192,6 +193,8 @@ export function draftTypeDisplayLabel(draftType: string): string {
       return '采购清单';
     case 'recipe':
       return '菜谱';
+    case 'recipe_cook':
+      return '按菜谱做菜';
     case 'meal_log':
       return '餐食记录';
     case 'inventory_intake':
@@ -202,6 +205,8 @@ export function draftTypeDisplayLabel(draftType: string): string {
       return '食物信息';
     case 'ingredient_profile':
       return '食材信息';
+    case 'family_memory':
+      return '家庭记忆';
     default:
       return '方案条目';
   }
@@ -498,7 +503,9 @@ export function buildChangesetSubmitValues(bundle: AiChangesetBundle): { changes
         ...(item.diagnostics ? { diagnostics: item.diagnostics } : {}),
         ...(item.tempRefKey ? { tempRefKey: item.tempRefKey } : {}),
         ...(item.dependsOnRefs && item.dependsOnRefs.length > 0 ? { dependsOnRefs: item.dependsOnRefs } : {}),
-        payload: item.payload,
+        payload: item.draftType === 'food_profile'
+          ? normalizeFoodProfileDraftForSubmit(item.payload)
+          : item.payload,
       })),
     },
   };

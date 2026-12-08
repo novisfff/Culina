@@ -2,7 +2,8 @@ import { lazy, useCallback, useEffect, useMemo, useRef, useState, type Clipboard
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { invalidateAfterAiApprovalSettled, invalidateAfterAiMessageSent, invalidateAfterAiOperationSettled } from '../../api/cacheInvalidation';
 import { api, isApiError } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import type {
   AiChatAttachment,
   AiChatResponse,
@@ -90,7 +91,6 @@ type AiWorkspaceProps = {
   /** Legacy prop retained for callers while the removed settings view settles to conversation. */
   view?: 'conversation' | 'autoExecution';
 };
-export { ApprovalPanel } from './AiConversationThread';
 const AI_PHONE_VIEWPORT_QUERY = '(max-width: 767px)';
 
 type AiPlanFeedbackState = {
@@ -178,6 +178,8 @@ export function AiWorkspace({
   isCreatingFoodPlanItem = false,
   onNavigate,
 }: AiWorkspaceProps) {
+  const familyScope = useFamilyIdScope(familyId?.trim() || undefined);
+  const resolvedFamilyId = familyScope ?? '';
   const effectiveIsPhoneViewport = usePhoneViewportFallback(isPhoneViewport);
   const queryClient = useQueryClient();
   const [activeConversationKey, setActiveConversationKey] = useState<string | null>(conversations[0]?.id ?? null);
@@ -349,6 +351,7 @@ export function AiWorkspace({
   }, [queryClient]);
   const timelineStore = useAiTimelineStore({
     queryClient,
+    familyId: familyScope,
     onTimelineEventSideEffect: handleTimelineEventSideEffect,
     onReplayFallbackRefetch: handleReplayFallbackRefetch,
   });
@@ -377,6 +380,7 @@ export function AiWorkspace({
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);
   const inventoryDraftAction = useAiInventoryDraftAction({
+    familyId: familyScope,
     onMessageUpdated: timelineStore.replaceMessage,
     setFeedback: setPlanFeedback,
   });
@@ -602,8 +606,8 @@ export function AiWorkspace({
     }
   }, [activeConversationKey, conversations, isStartingNewConversation]);
   const messagesQuery = useQuery({
-    queryKey: queryKeys.aiMessages(activeConversationId),
-    queryFn: () => api.getAiMessages(activeConversationId as string),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(activeConversationId)),
+    queryFn: ({ signal }) => api.getAiMessages(activeConversationId as string, signal ? { signal } : undefined),
     enabled: Boolean(activeConversationId),
     refetchInterval: useLiveTailFallbackPolling ? 5000 : false,
     refetchIntervalInBackground: false,
@@ -642,20 +646,20 @@ export function AiWorkspace({
     });
   }, [activeConversationId, hydrateTimelineSnapshot, messagesQuery.data, messagesQuery.isError, remoteSnapshotSequence]);
   const aiStatusQuery = useQuery({
-    queryKey: queryKeys.aiStatus(familyId),
+    queryKey: queryKeys.aiStatus(resolvedFamilyId),
     queryFn: api.getAiStatus,
   });
   const aiQualityMetricsQuery = useQuery({
-    queryKey: queryKeys.aiQualityMetrics,
-    queryFn: api.getAiQualityMetrics,
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiQualityMetrics),
+    queryFn: ({ signal }) => api.getAiQualityMetrics(signal ? { signal } : undefined),
     enabled: isQualityModalOpen,
     staleTime: 60_000,
   });
   const canQueryAutoExecutionPreference = typeof api.getAiAutoExecutionPreference === 'function';
   const autoExecutionPreferenceQuery = useQuery({
-    queryKey: queryKeys.aiAutoExecutionPreference(familyId),
-    queryFn: () => api.getAiAutoExecutionPreference(),
-    enabled: isQualityModalOpen && Boolean(familyId) && canQueryAutoExecutionPreference,
+    queryKey: queryKeys.aiAutoExecutionPreference(resolvedFamilyId),
+    queryFn: ({ signal }) => api.getAiAutoExecutionPreference(signal ? { signal } : undefined),
+    enabled: isQualityModalOpen && Boolean(resolvedFamilyId) && canQueryAutoExecutionPreference,
     staleTime: 60_000,
   });
   const [autoExecutionPrefError, setAutoExecutionPrefError] = useState('');
@@ -665,7 +669,7 @@ export function AiWorkspace({
       setAutoExecutionPrefError('');
     },
     onSuccess: (data) => {
-      queryClient.setQueryData(queryKeys.aiAutoExecutionPreference(familyId), data);
+      queryClient.setQueryData(queryKeys.aiAutoExecutionPreference(resolvedFamilyId), data);
     },
     onError: (error) => {
       setAutoExecutionPrefError(error instanceof Error ? error.message : '保存设置失败，请稍后重试');
@@ -673,8 +677,8 @@ export function AiWorkspace({
   });
   const canQueryRevertibleOps = typeof api.getAiConversationRevertibleOperations === 'function';
   const recentRevertibleQuery = useQuery({
-    queryKey: queryKeys.aiConversationRevertibleOperations(activeConversationId),
-    queryFn: () => api.getAiConversationRevertibleOperations(activeConversationId as string),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiConversationRevertibleOperations(activeConversationId)),
+    queryFn: ({ signal }) => api.getAiConversationRevertibleOperations(activeConversationId as string, signal ? { signal } : undefined),
     enabled: Boolean(activeConversationId) && canQueryRevertibleOps,
     staleTime: 15_000,
   });
@@ -1010,7 +1014,7 @@ export function AiWorkspace({
   function hasSuccessfulOperationResultForRun(runId: string | null | undefined) {
     if (!runId) return false;
     const cachedMessages = queryClient.getQueryCache()
-      .findAll({ queryKey: ['ai-messages'] })
+      .findAll({ queryKey: queryKeys.aiMessagesRoot })
       .flatMap((query) => {
         const data = query.state.data;
         if (Array.isArray(data)) return data as AiMessage[];
@@ -1136,7 +1140,7 @@ export function AiWorkspace({
     mutationFn: ({ conversationId, visibility }: { conversationId: string; visibility: AiConversationVisibility }) =>
       api.updateAiConversationVisibility(conversationId, visibility),
     onSuccess: (updated) => {
-      queryClient.setQueryData<AiConversation[]>(queryKeys.aiConversations, (items = []) =>
+      queryClient.setQueryData<AiConversation[]>(scopeFamilyQueryKey(familyScope, queryKeys.aiConversations), (items = []) =>
         items.map((item) => (item.id === updated.id ? updated : item)));
     },
     onError: (error) => {
@@ -1171,7 +1175,7 @@ export function AiWorkspace({
       await queryClient.cancelQueries({ queryKey: queryKeys.aiConversations });
     },
     onSuccess: (updated) => {
-      queryClient.setQueryData<AiConversation[]>(queryKeys.aiConversations, (items = []) => (
+      queryClient.setQueryData<AiConversation[]>(scopeFamilyQueryKey(familyScope, queryKeys.aiConversations), (items = []) => (
         items.some((item) => item.id === updated.id)
           ? items.map((item) => (item.id === updated.id ? updated : item))
           : [updated, ...items]
@@ -1702,7 +1706,7 @@ export function AiWorkspace({
       food_plan_item_id: planItem.id,
     });
     queryClient.setQueryData<AiConversationSnapshot>(
-      queryKeys.aiMessages(updatedMessage.conversation_id),
+      scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(updatedMessage.conversation_id)),
       (snapshot) => updateAiConversationSnapshot(snapshot, (items) =>
         items.map((item) => (item.id === updatedMessage.id ? updatedMessage : item))),
     );
@@ -1728,7 +1732,7 @@ export function AiWorkspace({
     const conversationId = activeConversationId;
     if (conversationId) {
       queryClient.setQueryData<AiConversationSnapshot>(
-        queryKeys.aiMessages(conversationId),
+        scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(conversationId)),
         (snapshot) => updateAiConversationSnapshot(snapshot, replaceInMessages),
       );
     }
@@ -2034,7 +2038,7 @@ export function AiWorkspace({
           composerPauseMessage={effectiveComposerPauseMessage}
           messagesLoading={isMessageHistoryLoading}
           messagesError={
-            messagesQuery.isError
+            messagesQuery.isError && activeConversationId
               ? messagesQuery.error instanceof Error
                 ? messagesQuery.error.message
                 : '请稍后重试。'
@@ -2152,16 +2156,17 @@ export function AiWorkspace({
             <div className="ai-thread-scroll" ref={threadAutoScroll.threadScrollRef}>
               {isMessageHistoryLoading ? (
                 <p className="subtle">正在加载消息…</p>
-              ) : messagesQuery.isError && activeConversationId ? (
-                <div className="ai-query-empty ai-message-load-error">
-                  <strong>历史消息加载失败</strong>
-                  <span>{messagesQuery.error instanceof Error ? messagesQuery.error.message : '请稍后重试。'}</span>
-                  <button className="ghost-button" type="button" onClick={() => void messagesQuery.refetch()}>
-                    重新加载
-                  </button>
-                </div>
               ) : displayedMessages.length > 0 ? (
                 <>
+                  {messagesQuery.isError && activeConversationId ? (
+                    <p className="ai-composer-pause-note ai-message-refresh-error" role="alert">
+                      <span>历史消息刷新失败：{messagesQuery.error instanceof Error ? messagesQuery.error.message : '请稍后重试。'}</span>
+                      {' '}
+                      <button className="ghost-button" type="button" onClick={() => void messagesQuery.refetch()}>
+                        重新加载
+                      </button>
+                    </p>
+                  ) : null}
                   {displayedMessages.map((message) => {
                     const bubbleState = resolveMessageBubbleState({
                       message,
@@ -2199,6 +2204,14 @@ export function AiWorkspace({
                     );
                   })}
                 </>
+              ) : messagesQuery.isError && activeConversationId ? (
+                <div className="ai-query-empty ai-message-load-error">
+                  <strong>历史消息加载失败</strong>
+                  <span>{messagesQuery.error instanceof Error ? messagesQuery.error.message : '请稍后重试。'}</span>
+                  <button className="ghost-button" type="button" onClick={() => void messagesQuery.refetch()}>
+                    重新加载
+                  </button>
+                </div>
               ) : (
                 <AiWelcomePrompt onPickSuggestion={handlePickWelcomeSuggestion} />
               )}
@@ -2398,7 +2411,7 @@ export function AiWorkspace({
           autoExecutionLoadError={autoExecutionPreferenceQuery.error instanceof Error ? autoExecutionPreferenceQuery.error.message : ''}
           autoExecutionUpdating={autoExecutionPreferenceMutation.isPending}
           autoExecutionError={autoExecutionPrefError}
-          onToggleAutoExecution={canQueryAutoExecutionPreference && Boolean(familyId) ? (nextEnabled) => {
+          onToggleAutoExecution={canQueryAutoExecutionPreference && Boolean(resolvedFamilyId) ? (nextEnabled) => {
             autoExecutionPreferenceMutation.mutate(nextEnabled);
           } : undefined}
           onRetryAutoExecution={() => void autoExecutionPreferenceQuery.refetch()}
@@ -2417,12 +2430,13 @@ export function AiWorkspace({
       )}
       <FamilyMemoriesModal
         open={isMemoriesModalOpen}
-        familyId={familyId}
+        familyId={resolvedFamilyId}
         onClose={() => setIsMemoriesModalOpen(false)}
       />
       <AiDebugHost open={Boolean(debugRunId)}>
         <LazyAiDebugEntry
           runId={debugRunId}
+          familyId={familyScope}
           open={Boolean(debugRunId)}
           reasoningEntries={debugReasoningEntries}
           onClose={() => setDebugRunId(null)}

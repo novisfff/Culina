@@ -98,7 +98,7 @@ export function useAppWorkspaceQueries(args: {
     familyId: args.familyId,
   });
   const family = useFamilyQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsActivityLogs, familyId: args.familyId });
-  const ai = useAiQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsAiConversations });
+  const ai = useAiQueries({ isAuthenticated: args.isAuthenticated, enabled: scope.needsAiConversations, familyId: args.familyId });
   const isShellBootLoading = shell.familyQuery.isLoading || shell.membersQuery.isLoading;
   const isHomePrimary = primary === 'home';
   const isEatDiscoverPrimary = primary === 'eat' && args.navigationState.eat.baseView === 'discover';

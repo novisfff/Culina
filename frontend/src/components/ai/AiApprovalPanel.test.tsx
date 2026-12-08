@@ -5,7 +5,7 @@ import type { AiApprovalRequest, AiResultCard, Food, Ingredient } from '../../ap
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery, waitForAsync } from '../../test/renderWithQuery';
 import { ResultCard } from './AiResultCards';
 import { MessageBubble } from './AiConversationThread';
-import { ApprovalPanel } from './AiWorkspace';
+import { ApprovalPanel } from './AiApprovalPanel';
 import { approval, mealPlanApproval, qualityMetrics, recipeDraft, shoppingApproval } from './aiWorkspaceTestFixtures';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -2194,15 +2194,13 @@ describe('ApprovalPanel', () => {
     expect(rendered.container.textContent).toContain('2026-06-10 · 晚餐');
     expect(rendered.container.textContent).not.toContain('2026-06-10 · dinner');
     expect(rendered.container.textContent).toContain('番茄炒蛋 · 当前评分 4');
-    expect(rendered.container.textContent).toContain('评分备注');
+    expect(rendered.container.textContent).not.toContain('评分备注');
     expect(rendered.container.querySelector('.ai-draft-item-card.ai-meal-log-rating-card')).not.toBeNull();
     expect(rendered.container.querySelector<HTMLInputElement>('.ai-rating-field input[type="number"]')).toBeNull();
     const ratingSlider = rendered.container.querySelector<HTMLDivElement>('.ai-rating-field .ui-star-rating-stars');
     expect(ratingSlider).not.toBeNull();
     expect(ratingSlider?.getAttribute('aria-valuenow')).toBe('4');
-    const noteInput = rendered.container.querySelector<HTMLTextAreaElement>('.ai-meal-log-rating-card textarea');
-    expect(noteInput?.value).toBe('口味稳定');
-    changeInput(noteInput as HTMLTextAreaElement, '孩子很喜欢');
+    expect(rendered.container.querySelector<HTMLTextAreaElement>('.ai-meal-log-rating-card textarea')).toBeNull();
 
     await act(async () => {
       ratingSlider?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
@@ -2220,7 +2218,7 @@ describe('ApprovalPanel', () => {
       {
         draft: expect.objectContaining({
           payload: {
-            foodEntryRatings: [{ id: 'entry-tomato-egg', rating: 4.5, note: '孩子很喜欢' }],
+            foodEntryRatings: [{ id: 'entry-tomato-egg', rating: 4.5, note: '口味稳定' }],
           },
         }),
       },
@@ -3435,6 +3433,174 @@ describe('ApprovalPanel', () => {
     });
     expect(head?.getAttribute('aria-expanded')).toBe('true');
     expect(wrapper?.hasAttribute('inert')).toBe(false);
+    rendered.unmount();
+  });
+
+  it('allows 0.5 half-star and cleared null ratings in meal_log rate_food approvals', async () => {
+    const baseRating = mealLogRatingApproval();
+    const baseDraft = baseRating.initial_values.draft as Record<string, unknown>;
+    const halfStarApproval = approval({
+      ...baseRating,
+      initial_values: {
+        draft: {
+          ...baseDraft,
+          payload: {
+            foodEntryRatings: [{ id: 'entry-tomato-egg', rating: 0.5 }],
+          },
+        },
+      },
+    });
+    const decideHalfStar = vi.fn().mockResolvedValue(undefined);
+    const halfRendered = await renderWithQuery(<ApprovalPanel approval={halfStarApproval} onDecision={decideHalfStar} />);
+    await act(async () => {
+      halfRendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideHalfStar).toHaveBeenCalledWith(
+      halfStarApproval,
+      'approved',
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          payload: { foodEntryRatings: [{ id: 'entry-tomato-egg', rating: 0.5 }] },
+        }),
+      }),
+      '',
+    );
+    halfRendered.unmount();
+
+    const clearedApproval = approval({
+      ...baseRating,
+      initial_values: {
+        draft: {
+          ...baseDraft,
+          payload: {
+            foodEntryRatings: [{ id: 'entry-tomato-egg', rating: null }],
+          },
+        },
+      },
+    });
+    const decideCleared = vi.fn().mockResolvedValue(undefined);
+    const clearedRendered = await renderWithQuery(<ApprovalPanel approval={clearedApproval} onDecision={decideCleared} />);
+    await act(async () => {
+      clearedRendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideCleared).toHaveBeenCalledWith(
+      clearedApproval,
+      'approved',
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          payload: { foodEntryRatings: [{ id: 'entry-tomato-egg', rating: null }] },
+        }),
+      }),
+      '',
+    );
+    clearedRendered.unmount();
+  });
+
+  it('displays persisted approval.comment on resolved readonly approvals', async () => {
+    const resolved = approval({
+      status: 'approved',
+      comment: '按晚饭人数确认执行',
+    });
+    const rendered = await renderWithQuery(<ApprovalPanel approval={resolved} isLatest={false} onDecision={() => undefined} />);
+    const head = rendered.container.querySelector<HTMLButtonElement>('button.ai-approval-head');
+    await act(async () => {
+      head?.click();
+    });
+    const commentInput = rendered.container.querySelector<HTMLInputElement>('.ai-approval-comment-field input');
+    expect(commentInput?.value).toBe('按晚饭人数确认执行');
+    expect(commentInput?.disabled).toBe(true);
+    rendered.unmount();
+  });
+
+  it('normalizes food_profile items in changeset submit values while keeping set_favorite intact and renders family_memory items', async () => {
+    const bundleApproval = approval({
+      id: 'approval-bundle-food-memory',
+      approval_type: 'changeset.commit',
+      changeset_id: 'cs-food-memory-1',
+      changeset_version: 1,
+      title: '确认多项更新',
+      field_schema: [{ name: 'changeset', label: '变更包', type: 'object', widget: 'changeset_bundle_editor', required: true }],
+      initial_values: {
+        changeset: {
+          schemaVersion: 'changeset_bundle.v1',
+          changesetId: 'cs-food-memory-1',
+          changesetVersion: 1,
+          bundleKind: 'mixed',
+          items: [
+            {
+              draftId: 'draft-food-update',
+              draftVersion: 1,
+              seq: 1,
+              draftType: 'food_profile',
+              selected: true,
+              payload: {
+                draftType: 'food_profile',
+                schemaVersion: 'food_profile_operation.v1',
+                action: 'update',
+                targetId: 'food-1',
+                expectedRowVersion: 1,
+                before: { name: '酸奶', type: 'readyMade', category: '饮品' },
+                payload: {
+                  name: '酸奶',
+                  type: 'readyMade',
+                  category: '饮品',
+                  stock_unit: '杯',
+                  stock_quantity: 2,
+                },
+              },
+            },
+            {
+              draftId: 'draft-food-fav',
+              draftVersion: 1,
+              seq: 2,
+              draftType: 'food_profile',
+              selected: true,
+              payload: {
+                draftType: 'food_profile',
+                schemaVersion: 'food_profile_operation.v1',
+                action: 'set_favorite',
+                targetId: 'food-2',
+                expectedRowVersion: 1,
+                before: { name: '番茄炒蛋', favorite: false },
+                payload: { favorite: true },
+              },
+            },
+            {
+              draftId: 'draft-memory-1',
+              draftVersion: 1,
+              seq: 3,
+              draftType: 'family_memory',
+              selected: true,
+              payload: {
+                draftType: 'family_memory',
+                schemaVersion: 'family_memory.v1',
+                action: 'create',
+                category: 'dietary_preference',
+                scope: 'family',
+                content: '家人晚饭偏好少油清淡',
+              },
+            },
+          ],
+        },
+      },
+    });
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const rendered = await renderWithQuery(<ApprovalPanel approval={bundleApproval} onDecision={decideSpy} />);
+    expect(rendered.container.textContent).toContain('家庭记忆');
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledTimes(1);
+    const submitted = decideSpy.mock.calls[0]?.[2] as { changeset: { items: Array<{ draftId: string; payload: Record<string, unknown> }> } };
+    const foodUpdate = submitted.changeset.items.find((item) => item.draftId === 'draft-food-update');
+    const foodFav = submitted.changeset.items.find((item) => item.draftId === 'draft-food-fav');
+    expect((foodUpdate?.payload.payload as Record<string, unknown>).default_unit).toBe('杯');
+    expect((foodUpdate?.payload.payload as Record<string, unknown>).stock_quantity).toBeUndefined();
+    expect(foodFav?.payload.payload).toEqual({ favorite: true });
     rendered.unmount();
   });
 });

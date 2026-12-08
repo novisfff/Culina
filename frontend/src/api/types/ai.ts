@@ -354,7 +354,7 @@ export interface AiRevertibleOperationsResponse {
   server_now: string;
 }
 
-export type AiChangesetDryRunStatus = 'pending' | 'valid' | 'warning' | 'error';
+export type AiChangesetDryRunStatus = 'valid' | 'warning' | 'error';
 
 export interface AiChangesetCurrentValue {
   id?: string;
@@ -432,9 +432,23 @@ export interface AiChangesetRevertResponse {
   replayed: boolean;
 }
 
+export interface AiRunSteer {
+  id: string;
+  run_id: string;
+  conversation_id: string;
+  user_id: string;
+  client_message_id: string;
+  content: string;
+  status: 'queued' | 'consumed' | 'dropped';
+  consumed_at_step?: number | null;
+  consumed_tape_seq?: number | null;
+  timeline_message_id?: string | null;
+  created_at: string;
+}
+
 export interface AiRunSteerResponse {
   outcome: 'queued' | 'already_queued' | 'already_consumed' | 'already_dropped';
-  steer: Record<string, unknown>;
+  steer: AiRunSteer;
   run: AiRun;
 }
 
@@ -508,6 +522,8 @@ export interface AiTaskDraft {
   run_id?: string | null;
   changeset_id?: string | null;
   changeset_seq?: number | null;
+  temp_ref_key?: string | null;
+  depends_on_refs?: string[];
   selected_for_commit?: boolean;
   dry_run_status?: AiChangesetDryRunStatus | string;
   dry_run_diagnostics?: AiChangesetDiagnostic[];
@@ -724,6 +740,7 @@ export interface AiRunCancellationResponse {
   request: {
     run_id: string;
     status: 'requested' | 'applied';
+    outcome_code?: string;
     requested_at: string;
     resolved_at?: string | null;
   };

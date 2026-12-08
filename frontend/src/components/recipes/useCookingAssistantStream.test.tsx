@@ -196,7 +196,7 @@ describe('useCookingAssistantStream', () => {
       stopPromise = latest?.stop();
       await Promise.resolve();
     });
-    expect(aiApi.cancelAiRun).toHaveBeenCalledWith(clientRunId);
+    expect(aiApi.cancelAiRun).toHaveBeenCalledWith(clientRunId, { signal: expect.any(AbortSignal) });
     expect(streamSignal?.aborted).toBe(true);
     expect(latest?.cancellationPhase).toBe('cancelling');
     expect(latest?.messages.at(-1)?.text).not.toContain('已取消这次回复');

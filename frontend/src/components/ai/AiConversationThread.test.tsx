@@ -531,7 +531,9 @@ describe('MessageBubble human input rendering', () => {
       />,
     );
 
-    expect(rendered.container.textContent).toContain('这次处理已取消，回答未提交');
+    await vi.waitFor(() => {
+      expect(rendered.container.textContent).toContain('这次处理已取消，回答未提交');
+    });
     expect(rendered.container.textContent).not.toContain('回答已提交');
     expect(rendered.container.querySelector('.ai-human-input-answer-summary')).toBeNull();
     expect(
@@ -883,6 +885,9 @@ describe('MessageBubble run activity rendering', () => {
     ]));
     await flushAsync();
     const messageBody = rendered.container.querySelector('.ai-message-body') as HTMLElement;
+    await vi.waitFor(() => {
+      expect(Array.from(messageBody.querySelectorAll('h3')).some((title) => title.textContent === '确认更新食材信息')).toBe(true);
+    });
     const textBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-message-text-block'));
     const processBlocks = Array.from(messageBody.querySelectorAll<HTMLElement>('.ai-process-block'));
     const approvalTitle = Array.from(messageBody.querySelectorAll('h3')).find((title) => title.textContent === '确认更新食材信息') as HTMLElement;

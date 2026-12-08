@@ -2,8 +2,8 @@ import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { aiApi } from '../../api/aiApi';
 import { api, ApiError } from '../../api/client';
-import { queryKeys } from '../../api/queryKeys';
-import type { AiChatResponse, AiMessage, AiResultCard, AiRunCancellationResponse, AiRunEvent, AiTimelineEvent } from '../../api/types';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
+import type { AiChatResponse, AiConversation, AiMessage, AiResultCard, AiRunCancellationResponse, AiRunEvent, AiTimelineEvent } from '../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery, waitForAsync } from '../../test/renderWithQuery';
 import { AiWorkspace } from './AiWorkspace';
 import { approval, conversation, qualityMetrics } from './aiWorkspaceTestFixtures';
@@ -359,7 +359,7 @@ describe('AiWorkspace pending approval restore', () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-send-button')?.click();
     });
     await flushAsync();
-    expect(cancelSpy).toHaveBeenCalledWith('run-1');
+    expect(cancelSpy).toHaveBeenCalledWith('run-1', { signal: expect.any(AbortSignal) });
     rendered.unmount();
   });
 
@@ -558,9 +558,9 @@ describe('AiWorkspace pending approval restore', () => {
       ],
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
-    await flushAsync();
-
-    expect(rendered.container.textContent).toContain('手动输入');
+    await vi.waitFor(() => {
+      expect(rendered.container.textContent).toContain('手动输入');
+    });
     const pauseMessage = '请先回答上面的问题，AI 会接着处理当前任务。';
     expect(rendered.container.textContent).not.toContain(pauseMessage);
     expect(
@@ -576,7 +576,7 @@ describe('AiWorkspace pending approval restore', () => {
     });
     await flushAsync();
 
-    expect(cancelSpy).toHaveBeenCalledWith('run-human-input');
+    expect(cancelSpy).toHaveBeenCalledWith('run-human-input', { signal: expect.any(AbortSignal) });
     rendered.unmount();
   });
 
@@ -2790,7 +2790,16 @@ describe('AiWorkspace pending approval restore', () => {
     });
     vi.spyOn(api, 'steerAiRun').mockResolvedValue({
       outcome: 'queued',
-      steer: { id: 'steer-1', content: '不要放香菜' },
+      steer: {
+        id: 'steer-1',
+        run_id: streamedRunId,
+        conversation_id: 'conv-1',
+        user_id: 'user-1',
+        client_message_id: 'client-steer-1',
+        content: '不要放香菜',
+        status: 'queued',
+        created_at: '2026-12-04T00:00:00Z',
+      },
       run: {
         id: streamedRunId,
         agent_key: 'meal_plan_agent',
@@ -2892,7 +2901,16 @@ describe('AiWorkspace pending approval restore', () => {
     });
     vi.spyOn(api, 'steerAiRun').mockResolvedValue({
       outcome: 'queued',
-      steer: { id: 'steer-new-1', content: '偏清淡' },
+      steer: {
+        id: 'steer-new-1',
+        run_id: streamedRunId,
+        conversation_id: 'conv-new-1',
+        user_id: 'user-1',
+        client_message_id: 'client-steer-new-1',
+        content: '偏清淡',
+        status: 'queued',
+        created_at: '2026-12-04T00:00:00Z',
+      },
       run: {
         id: streamedRunId,
         agent_key: 'meal_plan_agent',
@@ -3247,6 +3265,113 @@ describe('AiWorkspace pending approval restore', () => {
     await flushAsync();
 
     expect(rendered.container.querySelector('.ai-plan-feedback.tone-danger')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('keeps visible messages and renders a non-blocking refresh error banner when background refetch fails', async () => {
+    const conv = conversation({ id: 'conv-refetch', last_run_status: 'completed' });
+    let callCount = 0;
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return {
+          conversation_id: 'conv-refetch',
+          snapshot_sequence: 1,
+          messages: [
+            {
+              id: 'msg-visible-1',
+              conversation_id: 'conv-refetch',
+              role: 'assistant',
+              content: '今晚建议吃清炒时蔬。',
+              content_type: 'parts',
+              parts: [{ id: 'part-visible-1', type: 'text', text: '今晚建议吃清炒时蔬。' }],
+              status: 'completed',
+              metadata: {},
+              created_at: '2026-12-04T00:00:01Z',
+            },
+          ],
+        };
+      }
+      throw new Error('网络暂时抖动');
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace familyId="family-1" conversations={[conv]} isLoading={false} />);
+    await flushAsync();
+    expect(rendered.container.textContent).toContain('今晚建议吃清炒时蔬。');
+
+    await act(async () => {
+      await rendered.queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages('conv-refetch') });
+    });
+    await flushAsync();
+
+    expect(rendered.container.textContent).toContain('今晚建议吃清炒时蔬。');
+    expect(rendered.container.querySelector('.ai-message-refresh-error')?.textContent).toContain('历史消息刷新失败');
+    expect(rendered.container.querySelector('.ai-message-load-error')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('updates family-scoped query caches consistently with non-empty familyId on visibility and thinking-tier changes', async () => {
+    const conv = conversation({
+      id: 'conv-scoped-1',
+      family_id: 'fam-1',
+      visibility: 'private',
+      context: { thinking_tier: 'standard' },
+    });
+    vi.spyOn(api, 'getAiStatus').mockResolvedValue({
+      configured: true,
+      enabled: true,
+      supports_vision: true,
+      status: 'ready',
+      detail: 'AI 已就绪',
+      available_thinking_tiers: ['fast', 'standard', 'deep'],
+      default_thinking_tier: 'standard',
+      capabilities: {
+        llm: 'available',
+        embedding: 'available',
+        rerank: 'available',
+        image_generation: 'available',
+        stt: 'available',
+        tts: 'available',
+        realtime_audio: 'available',
+      },
+    });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+      conversation_id: 'conv-scoped-1',
+      snapshot_sequence: 3,
+      messages: [],
+    });
+    vi.spyOn(api, 'updateAiConversationThinkingTier').mockResolvedValue({
+      ...conv,
+      context: { thinking_tier: 'deep' },
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace familyId="fam-1" conversations={[conv]} isLoading={false} />);
+    rendered.queryClient.setQueryData(scopeFamilyQueryKey('fam-1', queryKeys.aiConversations), [conv]);
+    await flushAsync();
+
+    const scopedMessages = rendered.queryClient.getQueryData(
+      scopeFamilyQueryKey('fam-1', queryKeys.aiMessages('conv-scoped-1')),
+    );
+    expect(scopedMessages).toMatchObject({ conversation_id: 'conv-scoped-1', snapshot_sequence: 3 });
+
+    const trigger = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-thinking-tier-trigger');
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger?.click();
+    });
+    await flushAsync();
+    const deepOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-thinking-tier-option'))
+      .find((item) => item.textContent?.includes('深度'));
+    expect(deepOption).toBeTruthy();
+    await act(async () => {
+      deepOption?.click();
+    });
+    await flushAsync();
+
+    const updatedScopedList = rendered.queryClient.getQueryData<AiConversation[]>(
+      scopeFamilyQueryKey('fam-1', queryKeys.aiConversations),
+    );
+    expect(updatedScopedList?.[0]?.context?.thinking_tier).toBe('deep');
     rendered.unmount();
   });
 });

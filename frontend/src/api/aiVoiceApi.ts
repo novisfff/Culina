@@ -7,18 +7,14 @@ import {
 } from './request';
 
 export type AiVoiceSurface = 'main_ai' | 'recipe_cook_page';
-export type AiVoiceProvider = 'openai' | 'dashscope';
 
 export type AudioTranscriptionResponse = {
   text: string;
   language: string | null;
-  provider: string;
-  model: string;
   duration_seconds: number | null;
 };
 
 export type CookingRealtimeSessionRequest = {
-  provider?: AiVoiceProvider;
   recipe_id: string;
   cook_session_id: string;
   session_revision: number;
@@ -52,14 +48,12 @@ export async function transcribeAudio(args: {
   filename?: string;
   surface: AiVoiceSurface;
   languageHint?: string;
-  provider?: AiVoiceProvider;
   signal?: AbortSignal;
 }): Promise<AudioTranscriptionResponse> {
   const formData = new FormData();
   formData.set('file', args.file, args.filename ?? 'voice.webm');
   formData.set('surface', args.surface);
   if (args.languageHint) formData.set('language_hint', args.languageHint);
-  if (args.provider) formData.set('provider', args.provider);
   return request<AudioTranscriptionResponse>('/api/ai/audio/transcriptions', {
     method: 'POST',
     body: formData,
@@ -71,7 +65,6 @@ export async function synthesizeSpeech(args: {
   text: string;
   surface: AiVoiceSurface;
   voice?: string;
-  provider?: AiVoiceProvider;
   signal?: AbortSignal;
 }): Promise<Blob> {
   const headers = new Headers({ 'Content-Type': 'application/json' });
@@ -83,7 +76,6 @@ export async function synthesizeSpeech(args: {
       surface: args.surface,
       text: args.text,
       voice: args.voice,
-      provider: args.provider,
     }),
   });
   if (!response.ok) {

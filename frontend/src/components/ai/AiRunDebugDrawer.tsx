@@ -2,8 +2,9 @@ import { useMemo, useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { isApiError } from '../../api/request';
-import { queryKeys } from '../../api/queryKeys';
+import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
 import type { AiRunLLMExchange, AiRunTraceTreeNode } from '../../api/types';
+import { useFamilyIdScope } from '../../auth/AuthContext';
 import { WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
 
 function formatDebugReasoningDuration(durationMs?: number | null): string {
@@ -26,6 +27,7 @@ export type AiDebugReasoningEntry = {
 
 type AiRunDebugDrawerProps = {
   runId: string | null;
+  familyId?: string | null;
   open: boolean;
   onClose: () => void;
   reasoningEntries?: AiDebugReasoningEntry[];
@@ -198,11 +200,15 @@ const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
   },
   draftType: {
     recipe: '菜谱',
+    recipe_cook: '按菜谱做菜',
     meal_log: '餐食记录',
     meal_plan: '餐食计划',
     shopping_list: '采购清单',
-    ingredient: '食材信息',
-    food: '食物信息',
+    inventory_intake: '加入库存',
+    inventory_operation: '库存变更',
+    ingredient_profile: '食材信息',
+    food_profile: '食物信息',
+    family_memory: '家庭记忆',
   },
 };
 
@@ -248,13 +254,11 @@ const TOOL_NAME_LABELS: Record<string, string> = {
   'inventory.read_low_stock_items': '查询低库存食材',
   'inventory.create_intake_draft': '生成加入库存草稿',
   'inventory.create_operation_draft': '生成库存变更草稿',
-  list_inventory: '查询家庭库存',
   'meal_plan.read_existing': '读取餐食计划',
   'meal_plan.read_by_id': '读取餐食计划详情',
   'meal_plan.recommend_today': '推荐今日餐食',
   'meal_plan.propose_from_inventory': '按库存生成菜单方案',
   'meal_plan.create_draft': '生成餐食计划草稿',
-  recommend_meals: '推荐餐食方案',
   'shopping.read': '读取购物清单',
   'shopping.read_pending': '读取待买清单',
   'shopping.read_by_id': '读取待买清单详情',
@@ -624,12 +628,14 @@ function ModelTraceSummaryState({ loading, error }: { loading: boolean; error: u
 
 function TraceNode({
   runId,
+  familyScope,
   node,
   exchangesBySpanId,
   exchangeDisplayById,
   depth = 0,
 }: {
   runId: string;
+  familyScope: string | null;
   node: AiRunTraceTreeNode;
   exchangesBySpanId: Map<string, AiRunLLMExchange[]>;
   exchangeDisplayById: Map<string, ExchangeDisplayInfo>;
@@ -682,6 +688,7 @@ function TraceNode({
               </summary>
               <ExchangeCard
                 runId={runId}
+                familyScope={familyScope}
                 exchange={exchange}
                 display={exchangeDisplayById.get(exchange.id) ?? buildExchangeDisplayInfo(exchange, 0)}
               />
@@ -692,7 +699,7 @@ function TraceNode({
       {node.children.length > 0 ? (
         <ol className="ai-debug-tree">
           {node.children.map((child) => (
-            <TraceNode key={child.id} runId={runId} node={child} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} depth={depth + 1} />
+            <TraceNode key={child.id} runId={runId} familyScope={familyScope} node={child} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} depth={depth + 1} />
           ))}
         </ol>
       ) : null}
@@ -719,19 +726,21 @@ function ToolSummaryList({ title, names, count, emptyLabel }: { title: string; n
 
 function LazyExchangeJsonBlock({
   runId,
+  familyScope,
   exchangeId,
   title,
   selectValue,
 }: {
   runId: string;
+  familyScope: string | null;
   exchangeId: string;
   title: string;
   selectValue: (exchange: AiRunLLMExchange) => unknown;
 }) {
   const [open, setOpen] = useState(false);
   const detailQuery = useQuery({
-    queryKey: queryKeys.aiRunLlmExchange(runId, exchangeId),
-    queryFn: () => api.getAiRunLlmExchange(runId, exchangeId),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiRunLlmExchange(runId, exchangeId)),
+    queryFn: ({ signal }) => api.getAiRunLlmExchange(runId, exchangeId, signal ? { signal } : undefined),
     enabled: open,
     staleTime: 5 * 60 * 1000,
   });
@@ -753,7 +762,17 @@ function LazyExchangeJsonBlock({
   );
 }
 
-function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: AiRunLLMExchange; display: ExchangeDisplayInfo }) {
+function ExchangeCard({
+  runId,
+  familyScope,
+  exchange,
+  display,
+}: {
+  runId: string;
+  familyScope: string | null;
+  exchange: AiRunLLMExchange;
+  display: ExchangeDisplayInfo;
+}) {
   const tokenSummary = summarizeUsage([exchange]);
   const requestToolNames = exchange.requestToolNames.length > 0 ? exchange.requestToolNames : toolNamesFromItems(exchange.requestTools);
   const responseToolNames = exchange.responseToolCallNames.length > 0 ? exchange.responseToolCallNames : toolNamesFromItems(exchange.responseToolCalls);
@@ -794,9 +813,9 @@ function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: A
       <details className="ai-debug-raw-group">
         <summary className="ai-debug-raw-group-summary">原始调试数据（10 项）</summary>
         <div className="ai-debug-json-grid">
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="请求消息" selectValue={(detail) => detail.requestMessages} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="可用处理方式详情" selectValue={(detail) => detail.requestTools} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="请求设置详情" selectValue={(detail) => detail.requestOptions} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="请求消息" selectValue={(detail) => detail.requestMessages} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="可用处理方式详情" selectValue={(detail) => detail.requestTools} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="请求设置详情" selectValue={(detail) => detail.requestOptions} />
           <JsonBlock title="请求内容概览" value={{
             originalDigest: exchange.requestOriginalDigest,
             originalBytes: exchange.requestOriginalBytes,
@@ -804,10 +823,10 @@ function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: A
             storedBytes: exchange.requestBytes,
             truncated: exchange.requestTruncated,
           }} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="响应消息详情" selectValue={(detail) => detail.responseMessage} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="响应文本详情" selectValue={(detail) => detail.responseText} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="AI 生成的操作详情" selectValue={(detail) => detail.responseToolCalls} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="文本用量详情" selectValue={(detail) => detail.tokenUsage} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="响应消息详情" selectValue={(detail) => detail.responseMessage} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="响应文本详情" selectValue={(detail) => detail.responseText} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="AI 生成的操作详情" selectValue={(detail) => detail.responseToolCalls} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="文本用量详情" selectValue={(detail) => detail.tokenUsage} />
           <JsonBlock title="回复内容概览" value={{
             originalDigest: exchange.responseOriginalDigest,
             originalBytes: exchange.responseOriginalBytes,
@@ -815,24 +834,25 @@ function ExchangeCard({ runId, exchange, display }: { runId: string; exchange: A
             storedBytes: exchange.responseBytes,
             truncated: exchange.responseTruncated,
           }} />
-          <LazyExchangeJsonBlock runId={runId} exchangeId={exchange.id} title="分段响应详情" selectValue={(detail) => detail.streamChunks} />
+          <LazyExchangeJsonBlock runId={runId} familyScope={familyScope} exchangeId={exchange.id} title="分段响应详情" selectValue={(detail) => detail.streamChunks} />
         </div>
       </details>
     </article>
   );
 }
 
-export function AiRunDebugDrawer({ runId, open, onClose, reasoningEntries = [] }: AiRunDebugDrawerProps) {
+export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntries = [] }: AiRunDebugDrawerProps) {
+  const familyScope = useFamilyIdScope(familyId?.trim() || undefined);
   const [activeTab, setActiveTab] = useState<DebugTab>('timeline');
   const enabled = Boolean(open && runId);
   const traceQuery = useQuery({
-    queryKey: queryKeys.aiRunTraceTree(runId),
-    queryFn: () => api.getAiRunTraceTree(runId as string),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiRunTraceTree(runId)),
+    queryFn: ({ signal }) => api.getAiRunTraceTree(runId as string, signal ? { signal } : undefined),
     enabled,
   });
   const exchangesQuery = useQuery({
-    queryKey: queryKeys.aiRunLlmExchanges(runId, false),
-    queryFn: () => api.getAiRunLlmExchanges(runId as string, { includePayload: false }),
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiRunLlmExchanges(runId, false)),
+    queryFn: ({ signal }) => api.getAiRunLlmExchanges(runId as string, { includePayload: false, ...(signal ? { signal } : {}) }),
     enabled,
   });
   const spans = useMemo(() => flattenTraceTree(traceQuery.data?.tree ?? []), [traceQuery.data?.tree]);
@@ -988,7 +1008,7 @@ export function AiRunDebugDrawer({ runId, open, onClose, reasoningEntries = [] }
                   <ModelTraceSummaryState loading={exchangesQuery.isLoading} error={exchangeError} />
                   <ol className="ai-debug-tree">
                     {traceQuery.data.tree.map((node) => (
-                      <TraceNode key={node.id} runId={runId} node={node} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} />
+                      <TraceNode key={node.id} runId={runId} familyScope={familyScope} node={node} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} />
                     ))}
                   </ol>
                 </>

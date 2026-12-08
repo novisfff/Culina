@@ -19,6 +19,8 @@ import { inventoryOperationDraftFromRecord, validateInventoryOperationDraftForSu
 import { asDraftArray, asNumber, asText, draftNumberFromInput, draftNumberInputValue, nullableDraftNumberFromInput } from './aiDraftValueUtils';
 import { validateInventoryIntakeDraftForSubmit } from './AiInventoryIntakeApproval';
 import { validateIngredientTrackingTransitionForSubmit, validateMealCompositionCorrectionForSubmit } from './AiSpecializedApprovalEditors';
+import { approvalStatusText } from './aiApprovalLabels';
+import { foodProfileRecord, normalizeFoodProfileDraftForSubmit } from './draft-ui/foodProfilePayloadNormalizer';
 import { AiDraftImpactNote } from './draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from './draft-ui/AiDraftRenderer';
 import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from './draft-ui/AiDraftVisualBadge';
@@ -37,6 +39,7 @@ import {
 } from './draft-ui/views/changesetApprovalModel';
 
 export type { AiResourceOptionLoader } from './AiApprovalFields';
+export { approvalStatusText } from './aiApprovalLabels';
 
 const MEAL_TYPE_OPTIONS = [
   { value: 'breakfast', label: '早餐' },
@@ -489,70 +492,6 @@ function validateShoppingListDraftForSubmit(draft: Record<string, unknown>) {
   return '';
 }
 
-const LEGACY_FOOD_STOCK_DRAFT_KEYS = [
-  'stock_quantity',
-  'stockQuantity',
-  'stock_unit',
-  'stockUnit',
-  'expiry_date',
-  'expiryDate',
-  'storage_location',
-  'storageLocation',
-] as const;
-
-function hasOwn(value: Record<string, unknown>, key: string) {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function foodProfileRecord(value: Record<string, unknown>, fallback: Record<string, unknown> = {}) {
-  const type = asText(value.type) || asText(fallback.type) || 'readyMade';
-  const defaultUnit = hasOwn(value, 'default_unit') || hasOwn(value, 'defaultUnit')
-    ? asText(value.default_unit ?? value.defaultUnit).trim()
-    : hasOwn(value, 'stock_unit') || hasOwn(value, 'stockUnit')
-      ? asText(value.stock_unit ?? value.stockUnit).trim()
-      : hasOwn(fallback, 'default_unit') || hasOwn(fallback, 'defaultUnit')
-        ? asText(fallback.default_unit ?? fallback.defaultUnit).trim()
-        : (asText(fallback.stock_unit) || asText(fallback.stockUnit)).trim();
-  const defaultStorage = hasOwn(value, 'default_storage') || hasOwn(value, 'defaultStorage')
-    ? asText(value.default_storage ?? value.defaultStorage).trim()
-    : hasOwn(value, 'storage_location') || hasOwn(value, 'storageLocation')
-      ? asText(value.storage_location ?? value.storageLocation).trim()
-      : hasOwn(fallback, 'default_storage') || hasOwn(fallback, 'defaultStorage')
-        ? asText(fallback.default_storage ?? fallback.defaultStorage).trim()
-        : (asText(fallback.storage_location) || asText(fallback.storageLocation)).trim();
-  const defaultLowStockThreshold = hasOwn(value, 'default_low_stock_threshold') || hasOwn(value, 'defaultLowStockThreshold')
-    ? (value.default_low_stock_threshold ?? value.defaultLowStockThreshold ?? null)
-    : (fallback.default_low_stock_threshold ?? fallback.defaultLowStockThreshold ?? null);
-  const rawConversions = hasOwn(value, 'unit_conversions') || hasOwn(value, 'unitConversions')
-    ? (value.unit_conversions ?? value.unitConversions)
-    : (fallback.unit_conversions ?? fallback.unitConversions);
-  const unitConversions = Array.isArray(rawConversions)
-    ? rawConversions
-        .filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null && !Array.isArray(entry))
-        .map((entry) => ({
-          unit: asText(entry.unit).trim(),
-          ratio_to_default: Number(entry.ratio_to_default ?? entry.ratioToDefault),
-        }))
-        .filter((entry) => Boolean(entry.unit) && Number.isFinite(entry.ratio_to_default) && entry.ratio_to_default > 0)
-    : [];
-  return {
-    ...fallback,
-    ...value,
-    name: asText(value.name) || asText(fallback.name),
-    type,
-    category: asText(value.category) || asText(fallback.category),
-    suitableMealTypes: normalizeAiDraftTagValues(value.suitable_meal_types ?? value.suitableMealTypes ?? fallback.suitable_meal_types ?? fallback.suitableMealTypes),
-    flavorTags: normalizeAiDraftTagValues(value.flavor_tags ?? value.flavorTags ?? fallback.flavor_tags ?? fallback.flavorTags),
-    sourceName: asText(value.source_name) || asText(value.sourceName) || asText(fallback.source_name) || asText(fallback.sourceName),
-    notes: asText(value.notes) || asText(fallback.notes),
-    defaultUnit,
-    defaultStorage,
-    defaultLowStockThreshold,
-    unitConversions,
-    favorite: Boolean(value.favorite ?? fallback.favorite),
-  };
-}
-
 function validateFoodProfilePayloadForSubmit(
   payload: Record<string, unknown>,
   before: Record<string, unknown> = {},
@@ -571,40 +510,6 @@ function validateFoodProfilePayloadForSubmit(
   const unitError = validateFoodDefaultUnitAgainstConversions(record.defaultUnit, record.unitConversions);
   if (unitError) return unitError;
   return '';
-}
-
-function normalizeFoodProfilePayload(payload: Record<string, unknown>) {
-  const record = foodProfileRecord(payload);
-  const cleaned: Record<string, unknown> = { ...payload };
-  for (const legacyKey of LEGACY_FOOD_STOCK_DRAFT_KEYS) {
-    delete cleaned[legacyKey];
-  }
-  delete cleaned.defaultUnit;
-  delete cleaned.defaultStorage;
-  delete cleaned.defaultLowStockThreshold;
-
-  const hasUnitInput = hasOwn(payload, 'default_unit') || hasOwn(payload, 'defaultUnit') || Boolean(asText(payload.stock_unit) || asText(payload.stockUnit));
-  const hasStorageInput = hasOwn(payload, 'default_storage') || hasOwn(payload, 'defaultStorage') || Boolean(asText(payload.storage_location) || asText(payload.storageLocation));
-  const hasThresholdInput = hasOwn(payload, 'default_low_stock_threshold') || hasOwn(payload, 'defaultLowStockThreshold');
-  const normalizedThreshold = hasThresholdInput
-    ? (record.defaultLowStockThreshold == null || record.defaultLowStockThreshold === ''
-        ? null
-        : parseOptionalFoodThreshold(String(record.defaultLowStockThreshold)).value)
-    : undefined;
-
-  return {
-    ...cleaned,
-    name: record.name,
-    type: record.type,
-    category: record.category,
-    suitable_meal_types: record.suitableMealTypes,
-    flavor_tags: record.flavorTags,
-    source_name: record.sourceName,
-    notes: record.notes,
-    ...(hasUnitInput ? { default_unit: record.defaultUnit } : {}),
-    ...(hasStorageInput ? { default_storage: record.defaultStorage } : {}),
-    ...(hasThresholdInput ? { default_low_stock_threshold: normalizedThreshold } : {}),
-  };
 }
 
 function validateFoodProfileDraftForSubmit(draft: Record<string, unknown>) {
@@ -642,9 +547,10 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
     if (ratings.length === 0) return '餐食评分至少需要 1 项食物';
     const invalidRating = ratings.find((item) => {
       const rating = item.rating;
-      return typeof rating !== 'number' || !Number.isFinite(rating) || rating < 1 || rating > 5;
+      if (rating === null || rating === undefined) return false;
+      return typeof rating !== 'number' || !Number.isFinite(rating) || rating < 0.5 || rating > 5;
     });
-    return invalidRating ? '评分需要在 1 到 5 分之间' : '';
+    return invalidRating ? '评分需要在 0.5 到 5 分之间' : '';
   }
   if (action === 'update_details') return '';
   const record = action === 'create' ? (typeof draft.payload === 'object' && draft.payload !== null && !Array.isArray(draft.payload) ? (draft.payload as Record<string, unknown>) : {}) : draft;
@@ -674,24 +580,6 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
     }
   }
   return '';
-}
-
-export function approvalStatusText(value: unknown) {
-  switch (value) {
-    case 'pending':
-      return '待确认';
-    case 'approved':
-      return '已确认';
-    case 'rejected':
-      return '已拒绝';
-    case 'expired':
-      return '已过期';
-    case 'cancelled':
-    case 'canceled':
-      return '已取消';
-    default:
-      return '待确认';
-  }
 }
 
 interface AiApprovalFailureItem {
@@ -831,7 +719,7 @@ export function ApprovalPanel({
   ));
   const [commitConflict, setCommitConflict] = useState<AiChangesetCommitConflict | null>(null);
   const [draftJson, setDraftJson] = useState(() => JSON.stringify(getApprovalDraft(approval), null, 2));
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(() => approval.comment ?? '');
   const [isCommentOpen, setIsCommentOpen] = useState(Boolean(approval.comment?.trim() || approval.require_reject_comment));
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -870,6 +758,8 @@ export function ApprovalPanel({
   useEffect(() => {
     if (approval.status !== 'pending') {
       setCommitConflict(null);
+      setComment(approval.comment ?? '');
+      setIsCommentOpen(Boolean(approval.comment?.trim() || approval.require_reject_comment));
       if (isChangesetApproval(approval)) {
         setChangesetBundle(cloneChangesetBundle(getApprovalChangeset(approval)));
       } else if (isRecipeApproval(approval)) {
@@ -948,6 +838,13 @@ export function ApprovalPanel({
   );
   const validateChildDraftPayload = useCallback((childDraftType: string, payload: Record<string, unknown>) => {
     if (childDraftType === 'recipe') return validateRecipeOperationDraftForSubmit(payload);
+    if (childDraftType === 'recipe_cook') {
+      const schemaVersion = asText(payload.schemaVersion);
+      const resolvedVersion = schemaVersion === 'recipe_cook_operation.v1' || schemaVersion === 'recipe_cook_operation.v2'
+        ? schemaVersion
+        : 'unknown';
+      return validateRecipeCookDraftForSubmit(payload, resolvedVersion);
+    }
     if (childDraftType === 'inventory_operation') return validateInventoryOperationDraftForSubmit(inventoryOperationDraftFromRecord(payload));
     if (childDraftType === 'ingredient_profile') return validateIngredientProfileDraftForSubmit(payload);
     if (childDraftType === 'meal_log') return validateMealLogDraftForSubmit(payload);
@@ -1072,19 +969,7 @@ export function ApprovalPanel({
           setError(foodProfileError);
           return;
         }
-        const foodAction = asText(structuredDraft.action);
-        if (foodAction === 'set_favorite') {
-          values = { draft: structuredDraft };
-        } else if (foodAction && typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload)) {
-          values = {
-            draft: {
-              ...structuredDraft,
-              payload: normalizeFoodProfilePayload(structuredDraft.payload as Record<string, unknown>),
-            },
-          };
-        } else {
-          values = { draft: normalizeFoodProfilePayload(structuredDraft) };
-        }
+        values = { draft: normalizeFoodProfileDraftForSubmit(structuredDraft) };
       } else if (draftType === 'recipe_cook') {
         values = { draft: buildRecipeCookSubmitDraft(structuredDraft) };
       } else {
@@ -1238,6 +1123,14 @@ export function ApprovalPanel({
         const operations = inventoryOperationDraft.operations;
         const labels = operations.map((item) => INVENTORY_ACTION_OPTIONS.find((option) => option.value === item.action)?.label ?? '处理');
         return `${operations.length} 项库存变更 · ${Array.from(new Set(labels)).join('、')}`;
+      }
+      if (draftType === 'family_memory') {
+        const action = asText(structuredDraft.action);
+        const payload = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : {};
+        const before = typeof structuredDraft.before === 'object' && structuredDraft.before !== null && !Array.isArray(structuredDraft.before) ? (structuredDraft.before as Record<string, unknown>) : {};
+        const summaryText = asText(structuredDraft.content) || asText(payload.content) || asText(before.content);
+        const actionLabel = action === 'update' ? '更新' : action === 'delete' || action === 'archive' ? '停用' : '记住';
+        return [actionLabel, summaryText].filter(Boolean).join(' · ');
       }
     }
     return '';
