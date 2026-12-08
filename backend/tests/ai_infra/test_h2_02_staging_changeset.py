@@ -2088,3 +2088,77 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             self.assertEqual(diag["targetId"], existing.id)
             self.assertEqual(diag["currentRowVersion"], 2)
             self.assertEqual(diag["currentValue"]["row_version"], 2)
+
+    def test_dry_run_batch_preloads_without_n_plus_one_queries(self) -> None:
+        from sqlalchemy import event
+        from app.models.domain import Food, Ingredient
+        from app.services.ai_operations.changeset_dry_run import (
+            _dry_run_meal_plan,
+            _dry_run_shopping_list,
+        )
+
+        with self.SessionLocal() as db:
+            food = db.scalar(select(Food).where(Food.family_id == self.family.id))
+            ingredient = db.scalar(select(Ingredient).where(Ingredient.family_id == self.family.id))
+            assert food is not None and ingredient is not None
+
+            base_day = date.today() + timedelta(days=3)
+            meal_ops = [
+                {
+                    "operationId": f"op-mp-{i}",
+                    "action": "create",
+                    "payload": {
+                        "date": (base_day + timedelta(days=i)).isoformat(),
+                        "mealType": "dinner",
+                        "foodId": food.id,
+                        "title": food.name,
+                    },
+                }
+                for i in range(12)
+            ]
+            shop_ops = [
+                {
+                    "operationId": f"op-shop-{i}",
+                    "action": "create",
+                    "payload": {
+                        "ingredientId": ingredient.id,
+                        "title": ingredient.name,
+                        "quantity": 1 + i,
+                        "unit": "个",
+                    },
+                }
+                for i in range(12)
+            ]
+
+            bind = db.get_bind()
+            queries: list[str] = []
+
+            def _count_sql(_conn, _cursor, statement, *_args):
+                if statement.lstrip().upper().startswith("SELECT"):
+                    queries.append(statement)
+
+            event.listen(bind, "before_cursor_execute", _count_sql)
+            try:
+                mp_diags = _dry_run_meal_plan(
+                    db,
+                    family_id=self.family.id,
+                    payload={"operations": meal_ops},
+                    locked=False,
+                )
+                mp_query_count = len(queries)
+                queries.clear()
+                shop_diags = _dry_run_shopping_list(
+                    db,
+                    family_id=self.family.id,
+                    payload={"operations": shop_ops},
+                    locked=False,
+                )
+                shop_query_count = len(queries)
+            finally:
+                event.remove(bind, "before_cursor_execute", _count_sql)
+
+            self.assertEqual(mp_diags, [])
+            self.assertEqual(shop_diags, [])
+            # 12 operations must stay O(1) batched (<= 3 SELECTs each), never 24+ N+1 queries
+            self.assertLessEqual(mp_query_count, 3)
+            self.assertLessEqual(shop_query_count, 3)
