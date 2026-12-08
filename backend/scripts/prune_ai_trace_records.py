@@ -16,21 +16,26 @@ from app.models.domain import AIRunLLMExchange, AIRunTraceSpan
 from app.services.ai_operations.observability_retention import prune_expired_ai_observability
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Prune expired AI agent trace spans and LLM exchanges.")
     parser.add_argument("--retention-days", type=int, default=0, help="Override AI_TRACE_RETENTION_DAYS for this run.")
-    parser.add_argument("--batch-size", type=int, default=500, help="Maximum rows deleted per batch.")
+    parser.add_argument("--batch-size", type=int, default=500, help="Maximum rows deleted per batch (must be >= 1).")
     parser.add_argument("--dry-run", action="store_true", help="Only print the records that would be pruned.")
-    return parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.batch_size <= 0:
+        parser.error("--batch-size must be a positive integer")
+    return args
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     settings = get_settings()
     retention_days = args.retention_days if args.retention_days > 0 else settings.ai_trace_retention_days
 
     with SessionLocal() as db:
-        if args.dry_run:
+        if retention_days <= 0:
+            result = {"trace_spans": 0, "llm_exchanges": 0}
+        elif args.dry_run:
             cutoff = utcnow() - timedelta(days=retention_days)
             trace_spans = db.scalar(select(func.count()).select_from(AIRunTraceSpan).where(AIRunTraceSpan.started_at < cutoff)) or 0
             llm_exchanges = db.scalar(select(func.count()).select_from(AIRunLLMExchange).where(AIRunLLMExchange.started_at < cutoff)) or 0
