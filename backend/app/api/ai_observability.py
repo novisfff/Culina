@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import and_, case, select
 from sqlalchemy.orm import Session, defer
 
 from app.ai.observability.otel import OTEL_GENAI_SCHEMA_URL, serialize_otel_genai_trace
@@ -82,11 +82,21 @@ def _require_run_view(db: Session, *, family_id: str, user_id: str, run_id: str)
 
 
 def _load_run_trace_spans(db: Session, *, family_id: str, run_id: str) -> list[AIRunTraceSpan]:
+    # MySQL DATETIME stores second-level timestamps; keep the run initializer
+    # ahead of same-second orchestrator spans instead of ordering by random ID.
+    initialize_first = case(
+        (and_(AIRunTraceSpan.span_type == "run", AIRunTraceSpan.name == "initialize"), 0),
+        else_=1,
+    )
     return list(
         db.scalars(
             select(AIRunTraceSpan)
             .where(AIRunTraceSpan.run_id == run_id, AIRunTraceSpan.family_id == family_id)
-            .order_by(AIRunTraceSpan.started_at.asc(), AIRunTraceSpan.id.asc())
+            .order_by(
+                AIRunTraceSpan.started_at.asc(),
+                initialize_first.asc(),
+                AIRunTraceSpan.id.asc(),
+            )
         )
     )
 

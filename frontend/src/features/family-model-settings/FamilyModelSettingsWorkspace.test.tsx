@@ -75,6 +75,7 @@ describe('FamilyModelSettingsWorkspace', () => {
     vi.mocked(familyModelSettingsApi.getPrices).mockReset();
     vi.mocked(familyModelSettingsApi.getCurrentSearchReplacement).mockReset();
     vi.mocked(familyModelSettingsApi.saveDraft).mockReset();
+    vi.mocked(familyModelSettingsApi.createProviderProfile).mockReset();
     vi.mocked(familyModelSettingsApi.testCapability).mockReset();
     vi.mocked(familyModelSettingsApi.discoverProviderModels).mockReset();
     vi.mocked(familyModelSettingsApi.getSettings).mockResolvedValue(settings);
@@ -602,4 +603,104 @@ describe('FamilyModelSettingsWorkspace', () => {
     expect(within(fastCard).getByText('测试通过')).toBeVisible();
     expect(within(fastCard).queryByText('需重新测试')).not.toBeInTheDocument();
   });
+
+  it.each([false, true])(
+    'preserves existing capability provider bindings when adding a new provider profile (phone=%s)',
+    async (isPhoneViewport) => {
+      const local = createEmptyFamilyModelDraft();
+      const llmPrimary = local.bindings.find((item) => item.capability === 'llm' && item.variant_key === 'primary')!;
+      llmPrimary.enabled = true;
+      llmPrimary.provider_profile_id = 'profile-a';
+      llmPrimary.requested_model = 'gpt-5';
+      const imageText = local.bindings.find((item) => item.capability === 'image_generation' && item.variant_key === 'text')!;
+      imageText.enabled = true;
+      imageText.provider_profile_id = 'profile-a';
+      imageText.requested_model = 'gpt-image-2';
+      const imageRef = local.bindings.find((item) => item.capability === 'image_generation' && item.variant_key === 'reference')!;
+      imageRef.enabled = true;
+      imageRef.provider_profile_id = 'profile-a';
+      imageRef.requested_model = 'gpt-image-2';
+
+      const existingProfile = {
+        id: 'profile-a',
+        display_name: '家庭主服务',
+        adapter_kind: 'openai_compatible_http' as const,
+        auth_mode: 'api_key' as const,
+        api_base_url: 'https://provider.example/v1',
+        websocket_base_url: null,
+        options: {},
+        status: 'active' as const,
+        archived: false,
+        version_number: 1,
+        profile_version_number: 1,
+        credential: { configured: true, version_number: 1, updated_at: null },
+        created_at: '',
+        updated_at: '',
+      };
+      const newProfile = {
+        ...existingProfile,
+        id: 'profile-deepseek',
+        display_name: 'deepseek',
+        api_base_url: 'https://api.deepseek.com/v1',
+      };
+
+      const configuredDraft: FamilyModelConfigDraft = { ...draft, draft_version_number: 4, payload: local };
+      let currentProfiles = [existingProfile];
+      vi.mocked(familyModelSettingsApi.getDraft).mockResolvedValue(configuredDraft);
+      vi.mocked(familyModelSettingsApi.getSettings).mockImplementation(async () => ({
+        ...settings,
+        provider_profiles: currentProfiles,
+      }));
+      vi.mocked(familyModelSettingsApi.createProviderProfile).mockImplementation(async () => {
+        currentProfiles = [existingProfile, newProfile];
+        return newProfile;
+      });
+      vi.mocked(familyModelSettingsApi.discoverProviderModels).mockResolvedValue({
+        status: 'not_supported',
+        detail: null,
+        checked_at: '',
+        latency_ms: 1,
+        profile_version_number: 1,
+        models: [],
+      });
+
+      const user = userEvent.setup();
+      render(
+        <FamilyModelSettingsWorkspace familyId="family-a" role="Owner" isPhoneViewport={isPhoneViewport} onBack={() => undefined} />,
+        { wrapper: wrapper() },
+      );
+
+      if (isPhoneViewport) {
+        await user.click(await screen.findByRole('button', { name: '模型服务' }));
+      } else {
+        const nav = await screen.findByRole('navigation', { name: '家庭 AI 服务设置分区' });
+        await user.click(within(nav).getByRole('button', { name: '模型服务' }));
+      }
+      await user.click(await screen.findByRole('button', { name: '新增服务' }));
+      await user.type(screen.getByLabelText('服务名称'), 'deepseek');
+      await user.type(screen.getByLabelText('API 地址'), 'https://api.deepseek.com/v1');
+      await user.type(screen.getByLabelText('API 密钥'), 'deepseek-key');
+      await user.click(screen.getByRole('button', { name: '保存服务' }));
+
+      await waitFor(() => expect(familyModelSettingsApi.createProviderProfile).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByLabelText('显示名称')).toHaveValue('deepseek'));
+      expect(familyModelSettingsApi.saveDraft).not.toHaveBeenCalled();
+
+      if (isPhoneViewport) {
+        await user.click(screen.getByRole('button', { name: '返回服务概览' }));
+        await user.click(await screen.findByRole('button', { name: '功能设置' }));
+      } else {
+        await user.click(screen.getByRole('button', { name: /功能设置/ }));
+      }
+
+      const textCard = (await screen.findByRole('button', { name: '图片生成 · 文字生成' })).closest('article') as HTMLElement;
+      const refCard = screen.getByRole('button', { name: '图片生成 · 参考图' }).closest('article') as HTMLElement;
+      expect(within(textCard).getByText('家庭主服务')).toBeVisible();
+      expect(within(textCard).getByText('gpt-image-2')).toBeVisible();
+      expect(within(textCard).queryByText('deepseek')).not.toBeInTheDocument();
+      expect(within(refCard).getByText('家庭主服务')).toBeVisible();
+      expect(within(refCard).getByText('gpt-image-2')).toBeVisible();
+      expect(within(refCard).queryByText('deepseek')).not.toBeInTheDocument();
+    },
+  );
 });

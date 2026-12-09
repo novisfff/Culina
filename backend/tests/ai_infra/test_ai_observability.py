@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -1245,3 +1245,63 @@ class AIObservabilityTestCase(AIAgentInfraTestCase):
         )
         response = self.client.get(f"/api/ai/runs/{private_run.id}/trace")
         self.assertEqual(response.status_code, 404, response.text)
+
+    def test_same_second_initialize_span_stays_before_orchestrator_in_trace_tree(self) -> None:
+        run = self._seed_visibility_run(
+            "same-second-order",
+            owner_user_id=self.user.id,
+            visibility=AIConversationVisibility.FAMILY,
+        )
+        same_second = datetime(2026, 12, 9, 1, 40, 52, tzinfo=timezone.utc)
+        with self.SessionLocal() as db:
+            db.add_all(
+                [
+                    AIRunTraceSpan(
+                        id="ai_span-0001orchestrator",
+                        family_id=self.family.id,
+                        run_id=run.id,
+                        conversation_id=run.conversation_id,
+                        trace_id="ai_trace-same-second",
+                        span_id="ai_span-0001orchestrator",
+                        parent_span_id=None,
+                        span_type="graph_node",
+                        name="orchestrator",
+                        status="failed",
+                        round_index=1,
+                        started_at=same_second,
+                        ended_at=same_second,
+                        duration_ms=1044,
+                        input_summary={},
+                        output_summary={},
+                        payload={},
+                    ),
+                    AIRunTraceSpan(
+                        id="ai_span-ffffinitialize",
+                        family_id=self.family.id,
+                        run_id=run.id,
+                        conversation_id=run.conversation_id,
+                        trace_id="ai_trace-same-second",
+                        span_id="ai_span-ffffinitialize",
+                        parent_span_id=None,
+                        span_type="run",
+                        name="initialize",
+                        status="completed",
+                        round_index=None,
+                        started_at=same_second,
+                        ended_at=same_second,
+                        duration_ms=8,
+                        input_summary={},
+                        output_summary={},
+                        payload={},
+                    ),
+                ]
+            )
+            db.commit()
+
+        tree_response = self.client.get(f"/api/ai/runs/{run.id}/trace/tree")
+        self.assertEqual(tree_response.status_code, 200, tree_response.text)
+        roots = tree_response.json()["tree"]
+        self.assertEqual(
+            [(node["spanType"], node["name"]) for node in roots[:2]],
+            [("run", "initialize"), ("graph_node", "orchestrator")],
+        )

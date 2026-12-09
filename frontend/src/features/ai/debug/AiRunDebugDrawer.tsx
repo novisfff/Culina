@@ -144,7 +144,55 @@ const EXCHANGE_MODE_LABELS: Record<string, string> = {
   tools: '操作模式',
   chat: '对话模式',
   completion: '回复模式',
+  stream: '流式模式',
+  responses: 'Responses 模式',
+  responses_stream: 'Responses 流式',
 };
+
+const PROVIDER_ERROR_LABELS: Record<string, string> = {
+  family_model_provider_response_invalid: '模型服务返回内容格式异常',
+  family_model_provider_http_rejected: '模型服务拒绝了本次请求',
+  family_model_provider_stream_incomplete: '模型流式响应在结束前中断',
+  family_model_provider_stream_rejected: '模型服务在流式响应中返回了错误',
+  family_model_provider_encoding_unsupported: '模型服务返回了不支持的内容压缩格式',
+  family_model_provider_transport_failed: '连接模型服务失败或网络超时',
+};
+
+const INVALID_RESPONSE_REASON_LABELS: Record<string, string> = {
+  non_sse_empty_body: '上游返回了空响应体',
+  non_sse_invalid_json: '上游返回了非 JSON 响应',
+  non_sse_non_object: '上游 JSON 响应不是对象',
+  sse_utf8_invalid: '流式响应 UTF-8 解码失败',
+  sse_invalid_json: '流式事件数据不是合法 JSON',
+  sse_non_object: '流式事件数据不是 JSON 对象',
+};
+
+function formatDebugErrorMessage(message: string | null | undefined): string | null {
+  if (!message) return null;
+  const trimmed = message.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/^(family_model_provider_[a-z_]+)(?:\s*\(([^)]+)\))?$/);
+  if (!match) return trimmed;
+  const [, code, rawMeta] = match;
+  const baseLabel = PROVIDER_ERROR_LABELS[code];
+  if (!baseLabel) return trimmed;
+  if (!rawMeta) return `${baseLabel}（${code}）`;
+  const details: string[] = [];
+  for (const part of rawMeta.split(',')) {
+    const [key, value] = part.split('=').map((item) => item.trim());
+    if (!key || !value) continue;
+    if (key === 'reason') {
+      details.push(INVALID_RESPONSE_REASON_LABELS[value] ?? value);
+    } else if (key === 'http_status') {
+      details.push(`HTTP ${value}`);
+    } else if (key === 'content_type') {
+      details.push(`Content-Type: ${value}`);
+    } else if (key === 'events') {
+      details.push(`已收到 ${value} 条事件`);
+    }
+  }
+  return details.length > 0 ? `${baseLabel}（${details.join('，')}）` : `${baseLabel}（${code}）`;
+}
 
 const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
   sideEffect: { read: '只读取', write: '会保存', update: '会更新', delete: '会删除' },
@@ -400,7 +448,7 @@ function roundLabel(span: AiRunTraceTreeNode) {
 function traceStepTitle(span: AiRunTraceTreeNode) {
   const round = roundLabel(span);
   const friendlyName = localizeSkillOrToolName(span.name);
-  if (span.spanType === 'run') return '整次处理';
+  if (span.spanType === 'run') return span.name === 'initialize' ? '初始化处理' : '整次处理';
   if (span.spanType === 'graph_node') return `${round ? `${round} ` : ''}${span.name === 'orchestrator' ? '处理入口' : friendlyName}`;
   if (span.spanType === 'orchestrator_round') return `${round ? `${round} ` : ''}AI 决策`;
   if (span.spanType === 'approval_followup') return '确认后的回复';
@@ -583,12 +631,22 @@ function ToolSpanSummary({ node }: { node: AiRunTraceTreeNode }) {
   );
 }
 
-function TraceOverview({ spans, exchanges }: { spans: AiRunTraceTreeNode[]; exchanges: AiRunLLMExchange[] }) {
-  const failedCount = spans.filter((span) => span.status === 'failed' || span.errorCode || span.errorMessage).length;
+function computeRunDurationMs(roots: AiRunTraceTreeNode[], spans: AiRunTraceTreeNode[]): number {
+  const enclosingRun = spans.find((span) => span.spanType === 'run' && span.name !== 'initialize');
+  if (enclosingRun) return enclosingRun.durationMs;
+  const rootDurationSum = roots.reduce((total, node) => total + Math.max(0, node.durationMs), 0);
+  const maxSpanDuration = spans.reduce((max, span) => Math.max(max, span.durationMs), 0);
+  return Math.max(rootDurationSum, maxSpanDuration);
+}
+
+function TraceOverview({ roots, spans, exchanges }: { roots: AiRunTraceTreeNode[]; spans: AiRunTraceTreeNode[]; exchanges: AiRunLLMExchange[] }) {
+  const failedSpanCount = spans.filter((span) => span.status === 'failed' || span.errorCode || span.errorMessage).length;
+  const failedExchangeCount = exchanges.filter((exchange) => exchange.status === 'failed' || exchange.errorCode || exchange.errorMessage).length;
+  const failedCount = failedSpanCount + failedExchangeCount;
   const waitingCount = spans.filter((span) => span.status === 'waiting').length;
   const toolCount = spans.filter((span) => span.spanType === 'tool_call' || span.spanType === 'script_call').length;
   const tokenSummary = summarizeUsage(exchanges);
-  const runDuration = spans.find((span) => span.spanType === 'run')?.durationMs ?? spans.reduce((total, span) => Math.max(total, span.durationMs), 0);
+  const runDuration = computeRunDurationMs(roots, spans);
   return (
     <div className="ai-debug-overview-panel" aria-label="处理流程概览">
       <div className="ai-debug-overview-section">
@@ -657,7 +715,7 @@ function TraceNode({
       {node.errorCode || node.errorMessage ? (
         <p className="ai-debug-error-line">
           {node.errorCode ? <code>{node.errorCode}</code> : null}
-          {node.errorMessage ? <span>{node.errorMessage}</span> : null}
+          {node.errorMessage ? <span>{formatDebugErrorMessage(node.errorMessage)}</span> : null}
         </p>
       ) : null}
       {hasDetails ? (
@@ -798,7 +856,7 @@ function ExchangeCard({
       {exchange.errorCode || exchange.errorMessage ? (
         <p className="ai-debug-error-line">
           {exchange.errorCode ? <code>{exchange.errorCode}</code> : null}
-          {exchange.errorMessage ? <span>{exchange.errorMessage}</span> : null}
+          {exchange.errorMessage ? <span>{formatDebugErrorMessage(exchange.errorMessage)}</span> : null}
         </p>
       ) : null}
       <div className="ai-debug-exchange-tool-summary">
@@ -957,12 +1015,12 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
         ) : activeTab === 'timeline' ? (
           (traceQuery.data?.tree.length || reasoningEntries.length > 0) ? (
             <div className="ai-debug-timeline">
-              {traceQuery.data?.tree.length ? <TraceOverview spans={spans} exchanges={exchanges} /> : null}
+              {traceQuery.data?.tree.length ? <TraceOverview roots={traceQuery.data.tree} spans={spans} exchanges={exchanges} /> : null}
               {(failedSpans.length > 0 || failedExchanges.length > 0) ? (
                 <div className="ai-debug-error-pin" role="alert">
                   <span>
                     <strong>发现 {failedSpans.length + failedExchanges.length} 处异常：</strong>
-                    {failedSpans[0]?.errorMessage || failedExchanges[0]?.errorMessage || '部分步骤未能顺利完成'}
+                    {formatDebugErrorMessage(failedSpans.find((span) => span.errorMessage)?.errorMessage ?? failedExchanges.find((exchange) => exchange.errorMessage)?.errorMessage) || '部分步骤未能顺利完成'}
                   </span>
                   <button
                     type="button"
@@ -1027,7 +1085,7 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
                 <strong>{localizeSkillOrToolName(span.name)}</strong>
                 <span>{TRACE_SPAN_TYPE_LABELS[span.spanType] ?? '处理步骤'} · {statusLabel(span.status)} · {span.durationMs}ms</span>
                 {span.errorCode ? <code>{span.errorCode}</code> : null}
-                {span.errorMessage ? <p>{span.errorMessage}</p> : null}
+                {span.errorMessage ? <p>{formatDebugErrorMessage(span.errorMessage)}</p> : null}
               </article>
             ))}
             {failedExchanges.map((exchange) => (
@@ -1036,7 +1094,7 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
                 <span>{EXCHANGE_MODE_LABELS[exchange.mode] ?? '处理模式'} · {exchange.model} · {exchange.durationMs}ms</span>
                 <span>{exchangeDisplayById.get(exchange.id)?.providerLabel ?? `第 ${exchange.providerRound} 轮处理 · 第 ${exchange.attemptIndex} 次`}</span>
                 {exchange.errorCode ? <code>{exchange.errorCode}</code> : null}
-                {exchange.errorMessage ? <p>{exchange.errorMessage}</p> : null}
+                {exchange.errorMessage ? <p>{formatDebugErrorMessage(exchange.errorMessage)}</p> : null}
               </article>
             ))}
           </div>

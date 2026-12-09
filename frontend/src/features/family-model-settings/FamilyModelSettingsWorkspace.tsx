@@ -12,11 +12,9 @@ import {
   createEmptyFamilyModelDraft,
   createFamilyModelSettingsDraft,
   normalizeFamilyModelPriceRates,
-  rebindDraftProviderProfile,
   type FamilyModelSettingsDraft,
 } from './familyModelSettingsModel';
 import { deriveFamilyModelSettingsOverview } from './familyModelSettingsOverviewModel';
-import type { FamilyModelProfileRebindOptions } from './familyModelSettingsViewTypes';
 import { useFamilyModelSettingsActions } from './useFamilyModelSettingsActions';
 import { useFamilyModelSettingsQueries } from './useFamilyModelSettingsQueries';
 import { useFamilyModelSettingsState } from './useFamilyModelSettingsState';
@@ -247,24 +245,6 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
     return () => window.clearTimeout(timer);
   }, [busy, draft, persistDraftValue, state.state.dirty]);
 
-  const rebindCreatedProfile = useCallback(async (
-    fromProfileId: string,
-    toProfileId: string,
-    options?: FamilyModelProfileRebindOptions,
-  ) => {
-    let sourceDraft = draft;
-    if (options?.refreshServerDraft) {
-      const refreshed = await queries.draftQuery.refetch();
-      if (refreshed.isError) throw refreshed.error;
-      if (!refreshed.data) throw new Error('家庭模型草稿刷新后仍不可用。');
-      setServerDraft((current) => isAtLeastAsRecent(refreshed.data, current) ? refreshed.data : current);
-      sourceDraft = localDraftFromServerDraft(refreshed.data);
-    }
-    const nextDraft = rebindDraftProviderProfile(sourceDraft, fromProfileId, toProfileId);
-    setDraft(nextDraft);
-    await persistDraftValue(nextDraft);
-  }, [draft, persistDraftValue, queries.draftQuery]);
-
   const validate = useCallback(async () => {
     const currentDraft = (state.state.dirty || savingRef.current) ? await persistDraft() : serverDraft;
     if (!currentDraft) return;
@@ -472,7 +452,6 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
     onBack: requestBack,
     onSelectSection: state.actions.selectSection,
     onSelectProfile: state.actions.selectProfile,
-    onRebindCreatedProfile: rebindCreatedProfile,
     onPushMobileTask: state.actions.pushMobileTask,
     onPopMobileTask: state.actions.popMobileTask,
     onDraftChange: setLocalDraft,
