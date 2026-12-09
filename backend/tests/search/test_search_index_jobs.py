@@ -525,6 +525,70 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
         self.assertEqual(active_response.status_code, 200)
         self.assertNotIn("job-cancelled-recent", {item["job_id"] for item in active_response.json()})
 
+    def test_active_get_excludes_profile_enqueued_and_surfaces_qdrant_failure(self) -> None:
+        now = utcnow()
+        with self.SessionLocal() as db:
+            db.add_all(
+                [
+                    SearchIndexJob(
+                        id="job-canonical-enqueued",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        status="succeeded",
+                        entity_type="recipe",
+                        entity_id="recipe-1",
+                        target_name="葱烧大排",
+                        vector_status="profile_enqueued",
+                        created_at=now - timedelta(minutes=2),
+                        completed_at=now - timedelta(minutes=2),
+                        updated_at=now - timedelta(minutes=2),
+                    ),
+                    SearchIndexJob(
+                        id="job-canonical-keyword-only",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        status="succeeded",
+                        entity_type="recipe",
+                        entity_id="recipe-2",
+                        target_name="糖醋里脊",
+                        vector_status="keyword_only",
+                        created_at=now - timedelta(minutes=1),
+                        completed_at=now - timedelta(minutes=1),
+                        updated_at=now - timedelta(minutes=1),
+                    ),
+                    SearchIndexJob(
+                        id="job-profile-qdrant-failed",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-1",
+                        target_name="葱烧大排",
+                        vector_status="pending",
+                        error="搜索向量服务暂时不可用，内容已保存，服务恢复后会自动补写",
+                        error_code="search_vector_unavailable",
+                        created_at=now - timedelta(seconds=30),
+                        completed_at=now - timedelta(seconds=30),
+                        updated_at=now - timedelta(seconds=30),
+                    ),
+                ]
+            )
+            db.commit()
+
+        active_response = self.client.get("/api/search/index-jobs/active")
+        self.assertEqual(active_response.status_code, 200)
+        by_id = {item["job_id"]: item for item in active_response.json()}
+        self.assertNotIn("job-canonical-enqueued", by_id)
+        self.assertIn("job-canonical-keyword-only", by_id)
+        self.assertEqual(by_id["job-canonical-keyword-only"]["vector_status"], "keyword_only")
+        self.assertIn("job-profile-qdrant-failed", by_id)
+        self.assertEqual(by_id["job-profile-qdrant-failed"]["status"], "failed")
+        self.assertEqual(by_id["job-profile-qdrant-failed"]["error_code"], "search_vector_unavailable")
+
+        direct_get = self.client.get("/api/search/index-jobs/job-canonical-enqueued")
+        self.assertEqual(direct_get.status_code, 200)
+        self.assertEqual(direct_get.json()["vector_status"], "profile_enqueued")
+
     def test_failed_qdrant_retries_back_off_and_never_starve_fresh_canonical_jobs(self) -> None:
         now = utcnow()
         old_created = now - timedelta(minutes=10)

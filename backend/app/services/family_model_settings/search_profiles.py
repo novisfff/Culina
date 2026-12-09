@@ -603,6 +603,8 @@ def _profile_failure_detail(job: SearchIndexJob) -> str:
         return "嵌入服务返回了无法解析的响应，现有索引未被替换。"
     if job.error_code == "family_model_secret_unavailable":
         return "当前嵌入服务的凭据不可用，现有索引未被替换。"
+    if job.error_code == "search_vector_unavailable":
+        return "搜索向量库（Qdrant）暂时不可用，已生成的向量已暂存，服务恢复后会自动补写或可重试。"
     return "搜索索引建立失败，现有可用索引没有被替换。请检查向量模型配置后重试。"
 
 

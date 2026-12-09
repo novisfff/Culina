@@ -281,7 +281,12 @@ def test_unexpected_profile_worker_exception_is_persisted_instead_of_staying_run
     assert profile_document is not None and profile_document.status == "failed"
 
 
-def test_qdrant_retry_reuses_profile_pending_vector_without_another_embedding_send() -> None:
+def test_qdrant_retry_reuses_profile_pending_vector_without_another_embedding_send(
+    caplog,
+) -> None:
+    import logging
+
+    caplog.set_level(logging.WARNING, logger="app.services.search.jobs")
     SessionLocal = session_factory()
     vector_store = RecordingVectorStore(fail_times=1)
     embedding = CountingEmbeddingClient()
@@ -298,7 +303,11 @@ def test_qdrant_retry_reuses_profile_pending_vector_without_another_embedding_se
         profile_document = db.scalar(select(FamilySearchProfileDocument))
         failed_job = db.get(SearchIndexJob, job.id)
         assert profile_document is not None and profile_document.vector_json == [0.1, 0.2]
+        assert profile_document.status == "pending_handoff"
+        assert profile_document.error_code == "search_vector_unavailable"
         assert failed_job is not None and failed_job.status == "failed"
+        assert failed_job.error_code == "search_vector_unavailable"
+        assert any("qdrant unavailable" in record.getMessage() for record in caplog.records)
 
         during_cooldown = index_pending_search_documents(
             db,
@@ -331,6 +340,7 @@ def test_qdrant_retry_reuses_profile_pending_vector_without_another_embedding_se
     assert vector_store.call_count == 2
     assert profile_document is not None and profile_document.vector_json is None
     assert profile_document.status == "indexed"
+    assert profile_document.error_code is None
     assert succeeded_job is not None and succeeded_job.status == "succeeded"
 
 

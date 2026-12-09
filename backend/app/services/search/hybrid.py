@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from time import perf_counter
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.core.config import get_settings
 from app.core.enums import (
@@ -253,9 +253,23 @@ def _family_search_client_dependencies(
 
     settings = get_settings()
     transport = ProviderTransport.from_settings(settings, policy=resolver.network_policy)
+    db = getattr(resolver, "db", None)
+    get_bind = getattr(db, "get_bind", None)
+    bind = get_bind() if callable(get_bind) else None
+    credential_session_factory = (
+        sessionmaker(
+            bind=bind,
+            autoflush=False,
+            autocommit=False,
+            future=True,
+            class_=Session,
+        )
+        if bind is not None
+        else SessionLocal
+    )
 
     def resolve_credential(binding, secret_version_id):
-        with SessionLocal() as credential_db:
+        with credential_session_factory() as credential_db:
             return FamilyModelConfigurationResolver(
                 credential_db,
                 network_policy=resolver.network_policy,
@@ -524,6 +538,12 @@ def hybrid_search(
             degraded = True
             if degradation_code is None:
                 degradation_code = getattr(exc, "code", "search_embedding_unavailable")
+            logger.warning(
+                "Hybrid search semantic setup degraded family_id=%s code=%s",
+                family_id,
+                degradation_code,
+                exc_info=True,
+            )
     keyword_started_at = perf_counter()
     keyword_hits = search_keyword_documents(
         db,
@@ -548,14 +568,32 @@ def hybrid_search(
             degraded = True
             if degradation_code is None:
                 degradation_code = exc.code
-        except EmbeddingUnavailableError:
+            logger.warning(
+                "Hybrid search semantic recall degraded by model usage family_id=%s code=%s",
+                family_id,
+                exc.code,
+            )
+        except EmbeddingUnavailableError as exc:
             degraded = True
             if degradation_code is None:
                 degradation_code = "search_embedding_unavailable"
-        except VectorStoreUnavailableError:
+            logger.warning(
+                "Hybrid search semantic recall degraded family_id=%s code=%s detail=%s",
+                family_id,
+                exc.code,
+                exc.safe_detail,
+                exc_info=True,
+            )
+        except VectorStoreUnavailableError as exc:
             degraded = True
             if degradation_code is None:
                 degradation_code = "search_vector_unavailable"
+            logger.warning(
+                "Hybrid search vector lookup degraded family_id=%s code=search_vector_unavailable error=%s",
+                family_id,
+                exc,
+                exc_info=True,
+            )
         finally:
             semantic_wait_duration_ms = (perf_counter() - semantic_wait_started_at) * 1000
 
@@ -587,6 +625,12 @@ def hybrid_search(
                     exc,
                     "code",
                     "search_rerank_unavailable",
+                )
+                logger.warning(
+                    "Hybrid search rerank setup degraded family_id=%s code=%s",
+                    family_id,
+                    rerank_setup_degradation_code,
+                    exc_info=True,
                 )
     else:
         rerank_client = None
@@ -980,8 +1024,15 @@ def _sort_with_rerank(
             attempt_key=rerank_attempt_key,
         )
     except ModelUsageError as exc:
+        logger.warning("Hybrid search rerank degraded by model usage code=%s", exc.code)
         return _local_rerank_fallback(local_sorted), True, exc.code, True
     except RerankUnavailableError as exc:
+        logger.warning(
+            "Hybrid search rerank degraded code=%s error=%s",
+            exc.code,
+            exc,
+            exc_info=True,
+        )
         return _local_rerank_fallback(local_sorted), True, exc.code, True
 
     rerank_scores: dict[tuple[str, str], float] = {}
