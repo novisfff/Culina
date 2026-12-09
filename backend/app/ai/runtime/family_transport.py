@@ -203,6 +203,37 @@ def _peek_sse_or_collect(chunks: Iterator[bytes]) -> tuple[bool, Iterator[bytes]
     return False, b"".join(buffered) + b"".join(chunks)
 
 
+def _unwrap_nested_sse_lines(
+    data_lines: list[str],
+    *,
+    event_name: str | None,
+) -> tuple[list[str], str | None] | None:
+    """Unwrap one layer of proxy-duplicated SSE lines (e.g. `data:data: {...}`).
+
+    Some gateways (such as Spring WebFlux SSE relays) re-encode an upstream SSE
+    stream line-by-line as `data:<upstream-line>`, producing `data:data: {...}`,
+    `data:data: [DONE]`, and `data:` separator lines.  Only unwrap when every
+    non-empty line in the event is itself a valid SSE field/comment line so
+    malformed payloads still fail closed.
+    """
+    non_empty = [line for line in data_lines if line.strip()]
+    if not non_empty:
+        return None
+    inner_data_lines: list[str] = []
+    inner_event_name: str | None = None
+    for line in non_empty:
+        if line.startswith("data:"):
+            value = line[5:]
+            inner_data_lines.append(value[1:] if value.startswith(" ") else value)
+        elif line.startswith("event:"):
+            inner_event_name = line[6:].strip().lower() or None
+        elif line.startswith(("id:", "retry:", ":")):
+            continue
+        else:
+            return None
+    return inner_data_lines, (inner_event_name if inner_event_name is not None else event_name)
+
+
 def _parse_sse_event_payloads(
     data_lines: list[str],
     *,
@@ -210,11 +241,14 @@ def _parse_sse_event_payloads(
     status_code: int,
     content_type: str | None,
     events_received: int,
+    allow_nested_unwrap: bool = True,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Parse one SSE event's `data:` lines into `(payloads, saw_done)`.
 
     Standard single-line and multiline JSON events parse on the first
-    `json.loads`.  If a non-compliant proxy omits blank lines between
+    `json.loads`.  If a relay double-wraps SSE frames (`data:data: {...}`),
+    unwrap one nested SSE layer only when every non-empty line is a valid SSE
+    field/comment line.  If a non-compliant proxy omits blank lines between
     consecutive single-line `data:` frames (e.g. `data: {...}\\ndata: [DONE]`),
     recover line-by-line only when every non-empty line is either `[DONE]` or a
     valid JSON object; otherwise fail closed.
@@ -224,6 +258,18 @@ def _parse_sse_event_payloads(
         return [], False
     if raw == "[DONE]":
         return [], True
+    if allow_nested_unwrap:
+        unwrapped = _unwrap_nested_sse_lines(data_lines, event_name=event_name)
+        if unwrapped is not None:
+            inner_data_lines, inner_event_name = unwrapped
+            return _parse_sse_event_payloads(
+                inner_data_lines,
+                event_name=inner_event_name,
+                status_code=status_code,
+                content_type=content_type,
+                events_received=events_received,
+                allow_nested_unwrap=False,
+            )
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
