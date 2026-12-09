@@ -109,20 +109,19 @@ description: Use when reviewing Culina backend diffs, pull requests, FastAPI rou
 
 ### Skill 与工具权限
 
-- catalog Skill 的 `SKILL.md`、`skill.yaml`、references/workflows、scripts 和 registry 声明一致；routing、handoff、attachment 和 script_files 在加载期校验。
+- catalog Skill 的 `SKILL.md`、`skill.yaml`、`references/workflows.md` 和 registry 声明一致；routing、handoff、attachment 在加载期校验，已下线的 `script_files` 由 Loader 直接拒绝，不得重新引入。
 - 未注入 Skill 只获得基础 control 工具；注入后仅暴露其允许的 read/draft/control 能力。
 - `write` 工具永远不暴露给模型；`allowed_tools`、tool side effect 和 `requires_confirmation` 三层一致。
-- Script 只做隔离纯计算，不接收 DB session、家庭上下文、token 或 executor，不访问网络/文件系统或绕过 import 限制。
 - `workspace.read_artifact` 只读取当前家庭和会话的完整 artifact；摘要索引不能被模型猜测补全为完整 payload。
 
 ### 草稿、审批与正式写入
 
-- 正式写入固定经过 `draft tool -> draft capture -> AITaskDraft -> approval -> service commit`。
+- 正式写入固定经过 `draft tool -> draft capture -> AITaskDraft -> server policy commit gate -> service commit`。
 - 草稿必须来自 draft tool 的真实校验输出；模型文本、UI card 或未经 tool 验证的 payload 不能伪造正式草稿。
-- `approval_policy: draft_then_confirm`、`draft_types`、draft tool 和 `requires_confirmation=True` 保持一致。
-- 用户确认后由 `AIApplicationService` / `services/ai_operations` 写入，模型不参与 commit 决策。
+- `approval_policy`（`draft_then_confirm` / `draft_then_policy`）、`draft_types`、draft tool 和 `requires_confirmation=True` 保持一致；`draft_then_policy` 仅在服务端逐项校验通过时直接提交，否则降级人工确认。
+- 通过 commit gate 后由共享 `DraftCommitCoordinator` 与 `services/ai_operations` 写入，模型不参与 commit 决策。
 - 拒绝、取消、过期、冲突和 partial success 持久化真实状态，不被最终 assistant 文本覆盖成成功。
-- 审批失败/stale `baseUpdatedAt` 返回结构化 `currentValue` 与 `recoveryHint`，保留原始失败原因并要求重新确认。
+- 审批失败/stale `expectedRowVersion` 返回结构化 `currentValue` 与 `recoveryHint`，保留原始失败原因并要求重新确认。
 
 ### Typed continuation 与恢复
 

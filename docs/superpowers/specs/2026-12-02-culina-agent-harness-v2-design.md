@@ -1,9 +1,8 @@
 # Culina Agent Harness v2 架构设计规格书
 
-> - **状态**：Revised Draft（已吸收 PR #171 审阅意见，待最终定稿）
+> - **状态**：主干已落地（Wave 0–2 及 Wave 3 的 `PR-H3-01`、`PR-H3-02` 均已合入 `main`；实时语音 WebSocket 与旧 `script` 沙箱已在后续 PR 下线）。本文保留作为 Agent Harness v2 架构背景与 §9.2 远期可选能力参考，当前运行时规范与稳定契约以 [docs/ai-assistant-standards.md](../../ai-assistant-standards.md) 为准。
 > - **日期**：2026-12-02
-> - **工作分支 / Worktree**：`feature/ai-harness-v2`（基线 `main @ 503123b9`，已包含 `M0`、`M1` 唯一写内核与 `M4` 阶段四）
-> - **范围**：Culina Agent Harness v2 执行引擎（Runtime / Orchestrator / Tool Dispatcher / Changeset / Memory / Worker / Eval & Observability）代际重构，以及与既有 [系统架构全面整改方案](../../plans/2026-11-30-system-architecture-overhaul-plan.md)（`M2`–`M5`）的并行协同与收口边界。
+> - **范围**：Culina Agent Harness v2 执行引擎（Runtime / Orchestrator / Tool Dispatcher / Changeset / Memory / Worker / Eval & Observability）代际重构，以及与 `M2`–`M5` 系统架构整改的并行协同与收口边界。
 
 ---
 

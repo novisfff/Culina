@@ -1,6 +1,6 @@
 # 后端代码规范
 
-更新时间：2026-07-15
+更新时间：2026-12-09
 
 本文档定义 Culina 后端日常开发的默认约定。后端是家庭饮食数据、权限、媒体、AI 草稿审批和业务写入的唯一可信边界，所有实现都必须优先保证家庭数据隔离、操作者追踪和可验证的业务规则。
 
@@ -35,7 +35,7 @@ npm run backend:test
 - `backend/app/services/`：业务规则、跨模型编排、序列化、媒体绑定、库存扣减等应用逻辑。
 - `backend/app/repos/`：可复用数据访问逻辑，避免路由中重复复杂查询。
 - `backend/app/core/`：配置、枚举、权限依赖、安全、日志和通用工具。
-- `backend/app/ai/`：AI workspace、skills、tools、runtime、Orchestrator、审批和图执行。
+- `backend/app/ai/`：AI workspace、native harness、skills、tools、runtime、Orchestrator 和审批协作。
 
 路由函数可以组织请求流程，但不应承载大段业务规则。复杂规则优先下沉到 service 或 repo，并补测试。
 
