@@ -8,19 +8,13 @@ import type {
   FamilyModelProviderProfilePatch,
   FamilyModelProviderProfileDeletionCheck,
 } from '../../api/types/modelUsage';
-import { ConfirmDialog, DropdownSelect, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
-import type { FamilyModelProfileRebindOptions } from './familyModelSettingsViewTypes';
+import { ConfirmDialog, DropdownSelect, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
 import {
   FAMILY_MODEL_ADAPTER_OPTIONS,
 } from './familyModelSettingsOptions';
 
 type CreateInput = Omit<FamilyModelProviderProfileCreate, 'idempotency_key'>;
 type PatchInput = Omit<FamilyModelProviderProfilePatch, 'idempotency_key'>;
-
-type PendingRebind = {
-  fromProfileId: string;
-  toProfileId: string;
-};
 
 type DeleteDialogState =
   | { kind: 'checking'; profile: FamilyModelProviderProfile }
@@ -45,11 +39,6 @@ export type ProviderProfileEditorProps = {
     base_profile_version_number: number;
     confirmation_name: string;
   }) => Promise<unknown>;
-  onRebindCreatedProfile?: (
-    fromProfileId: string,
-    toProfileId: string,
-    options?: FamilyModelProfileRebindOptions,
-  ) => Promise<void>;
   onCheck: (profileId: string) => Promise<FamilyModelProviderConnectionCheckResult>;
 };
 
@@ -119,9 +108,6 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
   const [status, setStatus] = useState<FamilyModelProviderProfile['status']>('active');
   const [rotationKey, setRotationKey] = useState('');
   const [showRotation, setShowRotation] = useState(false);
-  const [rebindFromProfileId, setRebindFromProfileId] = useState<string | null>(null);
-  const [pendingRebind, setPendingRebind] = useState<PendingRebind | null>(null);
-  const [retryingRebind, setRetryingRebind] = useState(false);
   const [connectionMessage, setConnectionMessage] = useState<string | null>(null);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState | null>(null);
 
@@ -139,15 +125,11 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
 
   function beginCreate() {
     setCreateForm(INITIAL_CREATE_FORM);
-    setPendingRebind(null);
-    setRebindFromProfileId(selectedProfile?.id ?? null);
     setCreating(true);
     props.onSelectProfile(null);
   }
 
   function selectProfile(profileId: string | null) {
-    setPendingRebind(null);
-    setRebindFromProfileId(null);
     setCreating(profileId === null);
     props.onSelectProfile(profileId);
   }
@@ -173,43 +155,11 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
       // The write-only key is cleared before invalidating/refreshing any query.
       setCreateForm(INITIAL_CREATE_FORM);
       if (result && typeof result === 'object' && 'id' in result && typeof result.id === 'string') {
-        if (rebindFromProfileId && props.onRebindCreatedProfile) {
-          const rebind = { fromProfileId: rebindFromProfileId, toProfileId: result.id };
-          setPendingRebind(rebind);
-          setRebindFromProfileId(null);
-          setCreating(false);
-          props.onSelectProfile(result.id);
-          try {
-            await props.onRebindCreatedProfile(rebind.fromProfileId, rebind.toProfileId);
-            setPendingRebind(null);
-          } catch {
-            // The new profile already exists. Keep only the failed rebind available for retry.
-          }
-          return;
-        }
-        setRebindFromProfileId(null);
         setCreating(false);
         props.onSelectProfile(result.id);
       }
     } catch {
       // The workspace holds a safe, non-provider error message for recovery.
-    }
-  }
-
-  async function retryPendingRebind() {
-    if (!pendingRebind || !props.onRebindCreatedProfile || retryingRebind) return;
-    setRetryingRebind(true);
-    try {
-      await props.onRebindCreatedProfile(
-        pendingRebind.fromProfileId,
-        pendingRebind.toProfileId,
-        { refreshServerDraft: true },
-      );
-      setPendingRebind(null);
-    } catch {
-      // Keep the existing profile IDs so another retry never recreates the profile.
-    } finally {
-      setRetryingRebind(false);
     }
   }
 
@@ -319,7 +269,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
           <h2 id="family-model-provider-editor-title">模型服务</h2>
   <p>每个服务都有自己的连接方式、验证方式和适用范围；API 密钥会安全保存，仅用于连接当前服务。</p>
         </div>
-        <button type="button" className="ghost-button" disabled={props.busy || retryingRebind} onClick={beginCreate}>
+        <button type="button" className="ghost-button" disabled={props.busy} onClick={beginCreate}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ width: 16, height: 16, marginRight: 6 }} aria-hidden="true">
             <line x1="12" y1="5" x2="12" y2="19" />
             <line x1="5" y1="12" x2="19" y2="12" />
@@ -335,7 +285,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
               <button
                 type="button"
                 aria-current="true"
-                disabled={props.busy || retryingRebind}
+                disabled={props.busy}
                 onClick={() => props.onSelectProfile(null)}
               >
                 <span className="family-model-settings-provider-list-info">
@@ -350,7 +300,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
                 key={profile.id}
                 type="button"
                 aria-current={selectedProfile?.id === profile.id ? 'true' : undefined}
-                disabled={props.busy || retryingRebind}
+                disabled={props.busy}
                 onClick={() => selectProfile(profile.id)}
               >
                 <span className="family-model-settings-provider-list-info">
@@ -381,7 +331,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
                 label: '新增模型服务',
                 description: '添加新的连接地址和密钥。',
               }}
-              disabled={props.busy || retryingRebind}
+              disabled={props.busy}
               className="family-model-settings-dropdown"
               onChange={(value) => selectProfile(value || null)}
             />
@@ -389,25 +339,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
         </>
       ) : null}
 
-      {pendingRebind ? (
-        <div className="family-model-settings-provider-existing">
-          <StateBlock
-            status="error"
-            title="新服务已创建，但还没有关联功能"
-            description="再次尝试只会完成功能关联，不会重复创建模型服务。"
-          />
-          <div className="family-model-settings-editor-actions">
-            <button
-              className="solid-button"
-              type="button"
-              disabled={props.busy || retryingRebind}
-              onClick={() => { void retryPendingRebind(); }}
-            >
-                {props.busy || retryingRebind ? '正在重新关联' : '重试关联'}
-            </button>
-          </div>
-        </div>
-      ) : selectedProfile ? (
+      {selectedProfile ? (
         <div className="family-model-settings-provider-existing">
           <ProfileScopeSummary profile={selectedProfile} />
           <div className="family-model-settings-readonly-note">

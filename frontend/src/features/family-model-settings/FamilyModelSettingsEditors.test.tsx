@@ -320,19 +320,33 @@ describe('Family model settings editors', () => {
     );
   });
 
-  it('rebinds the old profile capabilities after creating a replacement profile', async () => {
+  it('selects the newly created profile without triggering any implicit rebind step', async () => {
     const user = userEvent.setup();
-    const onCreate = vi.fn().mockResolvedValue({ id: 'profile-new' });
-    const onRebindCreatedProfile = vi.fn().mockResolvedValue(undefined);
+    const createdProfile: FamilyModelProviderProfile = {
+      ...profile,
+      id: 'profile-new',
+      display_name: 'deepseek',
+      api_base_url: 'https://deepseek.example/v1',
+    };
+    const onCreate = vi.fn().mockResolvedValue(createdProfile);
+    const onSelectProfile = vi.fn();
     function Harness() {
+      const [profiles, setProfiles] = useState<FamilyModelProviderProfile[]>([profile]);
       const [selectedProfileId, setSelectedProfileId] = useState<string | null>(profile.id);
       return (
         <ProviderProfileEditor
           {...providerProps({
-            onCreate,
-            onRebindCreatedProfile,
+            profiles,
+            onCreate: async (input) => {
+              const result = await onCreate(input);
+              setProfiles((current) => [...current, result]);
+              return result;
+            },
             selectedProfileId,
-            onSelectProfile: setSelectedProfileId,
+            onSelectProfile: (nextId) => {
+              onSelectProfile(nextId);
+              setSelectedProfileId(nextId);
+            },
           })}
         />
       );
@@ -340,55 +354,15 @@ describe('Family model settings editors', () => {
     render(<Harness />);
 
     await user.click(screen.getByRole('button', { name: '新增服务' }));
-    await user.type(screen.getByLabelText('服务名称'), '替换服务');
-    await user.type(screen.getByLabelText('API 地址'), 'https://replacement.example/v1');
-    await user.type(screen.getByLabelText('API 密钥'), 'replacement-key');
+    await user.type(screen.getByLabelText('服务名称'), 'deepseek');
+    await user.type(screen.getByLabelText('API 地址'), 'https://deepseek.example/v1');
+    await user.type(screen.getByLabelText('API 密钥'), 'deepseek-key');
     await user.click(screen.getByRole('button', { name: '保存服务' }));
 
-    await waitFor(() => expect(onRebindCreatedProfile).toHaveBeenCalledWith('profile-a', 'profile-new'));
-  });
-
-  it('retries only the failed rebind after the replacement profile already exists', async () => {
-    const user = userEvent.setup();
-    const onCreate = vi.fn().mockResolvedValue({ id: 'profile-new' });
-    const onRebindCreatedProfile = vi.fn()
-      .mockRejectedValueOnce(new Error('draft conflict'))
-      .mockResolvedValueOnce(undefined);
-    function Harness() {
-      const [selectedProfileId, setSelectedProfileId] = useState<string | null>(profile.id);
-      return (
-        <ProviderProfileEditor
-          {...providerProps({
-            onCreate,
-            onRebindCreatedProfile,
-            selectedProfileId,
-            onSelectProfile: setSelectedProfileId,
-          })}
-        />
-      );
-    }
-    render(<Harness />);
-
-    await user.click(screen.getByRole('button', { name: '新增服务' }));
-    await user.type(screen.getByLabelText('服务名称'), '替换服务');
-    await user.type(screen.getByLabelText('API 地址'), 'https://replacement.example/v1');
-    await user.type(screen.getByLabelText('API 密钥'), 'replacement-key');
-    await user.click(screen.getByRole('button', { name: '保存服务' }));
-
-    await screen.findByRole('button', { name: '重试关联' });
-    expect(onCreate).toHaveBeenCalledTimes(1);
-    expect(onRebindCreatedProfile).toHaveBeenCalledTimes(1);
-
-    await user.click(screen.getByRole('button', { name: '重试关联' }));
-
-    await waitFor(() => expect(onRebindCreatedProfile).toHaveBeenCalledTimes(2));
-    expect(onRebindCreatedProfile).toHaveBeenNthCalledWith(
-      2,
-      'profile-a',
-      'profile-new',
-      { refreshServerDraft: true },
-    );
-    expect(onCreate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onSelectProfile).toHaveBeenLastCalledWith('profile-new'));
+    expect(screen.getByLabelText('显示名称')).toHaveValue('deepseek');
+    expect(screen.queryByRole('button', { name: '重试关联' })).not.toBeInTheDocument();
   });
 
   it('locks the active Embedding identity in the normal capability editor', () => {
