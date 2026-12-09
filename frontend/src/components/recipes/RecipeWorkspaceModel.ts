@@ -24,7 +24,7 @@ import { readJsonStorage, removeStorage, writeJsonStorage } from '../../lib/stor
 import type { AiRenderPayload } from '../../lib/aiImages';
 import { createMealBusinessDate } from '../../features/meals/MealComposerModel';
 import { buildIngredientPlaceholderSvg, emptyImages, splitTags, todayKey } from '../../lib/ui';
-import { MEAL_TYPE_OPTIONS, OPTIONAL_INGREDIENT_NOTE_PATTERN } from './RecipeWorkspaceOptions';
+import { MAX_STEP_INGREDIENTS, MEAL_TYPE_OPTIONS, OPTIONAL_INGREDIENT_NOTE_PATTERN } from './RecipeWorkspaceOptions';
 import type { RecipeCardViewModel } from './workspaceModel';
 
 export type RecipeDraftIngredient = Omit<RecipeIngredient, 'quantity'> & {
@@ -533,7 +533,7 @@ export function buildRecipePayload(
         key_points: splitTags(step.keyPoints),
         step_ingredients: (step.stepIngredients ?? [])
           .filter((item) => item.ingredient_name.trim())
-          .slice(0, 12)
+          .slice(0, MAX_STEP_INGREDIENTS)
           .map((item) => {
             const parsedQty = item.quantity.trim() ? Number(item.quantity) : null;
             return {

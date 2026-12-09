@@ -89,50 +89,50 @@ class RecipeStepDraftModel(DraftContractModel):
     estimated_minutes: int | None = Field(
         default=None,
         ge=1,
-        le=60,
-        description="可选预计耗时分钟数（1~60）。",
+        le=480,
+        description="可选预计耗时分钟数（1~480，慢炖/慢蒸/醒发如实填写）。",
     )
     tip: str = Field(default="", description="可选火候或操作小贴士。")
     key_points: list[str] = Field(
         default_factory=list,
-        max_length=3,
-        description="可选关键要点列表（最多 3 条）。",
+        max_length=6,
+        description="可选关键要点列表（最多 6 条）。",
     )
     step_ingredients: list[RecipeStepIngredientDraftModel] | None = Field(
         default=None,
-        max_length=12,
-        description="可选本步用到的食材列表（引用 ingredient_items 名称；分次下料时可填本步 quantity/unit/note）。",
+        max_length=24,
+        description="可选本步用到的食材列表（最多 24 项，引用 ingredient_items 名称；分次下料时可填本步 quantity/unit/note）。",
     )
 
 
 class RecipeBaseDraftModel(DraftContractModel):
     title: str = Field(description="菜谱标题。")
-    servings: int = Field(ge=1, le=12, description="默认人份数（1~12）。")
-    prep_minutes: int = Field(ge=5, le=240, description="预计总制作时间（5~240 分钟）。")
+    servings: int = Field(ge=1, le=20, description="默认人份数（1~20）。")
+    prep_minutes: int = Field(ge=1, le=720, description="预计总制作时间（1~720 分钟）。")
     difficulty: Literal["easy", "medium", "hard"] = Field(
         description="制作难度：easy（简单）、medium（中等）、hard（较难）。",
     )
     ingredient_items: list[RecipeIngredientItemDraftModel] = Field(
         min_length=1,
-        max_length=12,
-        description="配料清单（1~12 项，每项须绑定真实 ingredient_id）。",
+        max_length=40,
+        description="完整配料清单（1~40 项，按实际做法如实列出全部主料、辅料和主要调料，不要为压缩行数省略或并入其他食材备注，也不添加原文明确说不用/不放的食材；每项须绑定真实 ingredient_id）。",
     )
     steps: list[RecipeStepDraftModel] = Field(
         min_length=3,
-        max_length=8,
-        description="烹饪步骤列表（3~8 步，每步仅 text 必填）。",
+        max_length=24,
+        description="完整烹饪步骤列表（3~24 步，按实际工序清晰拆分，不要强行合并关键步骤；每步仅 text 必填）。",
     )
     tips: str = Field(description="可选整体烹饪小贴士。")
     scene_tags: list[SceneTagStr] = Field(
-        max_length=6,
-        description="可选场景标签数组（单个标签不含逗号/顿号/斜杠，最多 6 个）。",
+        max_length=8,
+        description="可选场景标签数组（单个标签不含逗号/顿号/斜杠，最多 8 个）。",
     )
 
 
 class RecipeOperationInputPayloadDraftModel(DraftContractModel):
     title: str | None = Field(default=None, description="菜谱标题（create/update 必填）。")
-    servings: int | None = Field(default=None, ge=1, le=12, description="默认人份数（1~12，create/update 必填）。")
-    prep_minutes: int | None = Field(default=None, ge=5, le=240, description="预计耗时分钟数（5~240，create/update 必填）。")
+    servings: int | None = Field(default=None, ge=1, le=20, description="默认人份数（1~20，create/update 必填）。")
+    prep_minutes: int | None = Field(default=None, ge=1, le=720, description="预计耗时分钟数（1~720，create/update 必填）。")
     difficulty: Literal["easy", "medium", "hard"] | None = Field(
         default=None,
         description="制作难度：easy（简单）、medium（中等）、hard（较难）。",
@@ -140,17 +140,17 @@ class RecipeOperationInputPayloadDraftModel(DraftContractModel):
     ingredient_items: list[RecipeIngredientItemDraftModel] | None = Field(
         default=None,
         min_length=1,
-        max_length=12,
-        description="完整配料清单（1~12 项，每项须绑定真实 ingredient_id）。",
+        max_length=40,
+        description="完整配料清单（1~40 项，按实际做法如实列出全部主料、辅料和主要调料，不要为压缩行数省略或并入其他食材备注，也不添加原文明确说不用/不放的食材；每项须绑定真实 ingredient_id）。",
     )
     steps: list[RecipeStepDraftModel] | None = Field(
         default=None,
         min_length=3,
-        max_length=8,
-        description="完整步骤列表（3~8 步，每步仅 text 必填）。",
+        max_length=24,
+        description="完整步骤列表（3~24 步，按实际工序清晰拆分，不要强行合并关键步骤；每步仅 text 必填）。",
     )
     tips: str | None = Field(default=None, description="可选整体烹饪小贴士。")
-    scene_tags: list[SceneTagStr] | None = Field(default=None, max_length=6, description="可选场景标签数组。")
+    scene_tags: list[SceneTagStr] | None = Field(default=None, max_length=8, description="可选场景标签数组（最多 8 个）。")
     media_ids: list[str] | None = Field(default=None, max_length=20, description="可选绑定的图片 mediaId 列表（update 省略则保留原图）。")
     reason: str | None = Field(default=None, max_length=255, description="仅 action=delete 时可选填写删除原因。")
 

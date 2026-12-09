@@ -222,8 +222,11 @@ class AIChatAttachmentIn(BaseModel):
         return normalized
 
 
+AI_CHAT_MESSAGE_MAX_LENGTH = 65536
+
+
 class AIChatRequest(BaseModel):
-    message: str = Field(default="", max_length=2000)
+    message: str = Field(default="", max_length=AI_CHAT_MESSAGE_MAX_LENGTH)
     conversation_id: str | None = Field(default=None, max_length=64)
     client_message_id: str | None = Field(default=None, max_length=120)
     client_run_id: str | None = Field(default=None, max_length=64)

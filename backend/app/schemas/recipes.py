@@ -70,7 +70,7 @@ class RecipeStepIn(BaseModel):
     estimated_minutes: int | None = None
     tip: str = ""
     key_points: list[str] = Field(default_factory=list)
-    step_ingredients: list[RecipeStepIngredientIn] = Field(default_factory=list, max_length=12)
+    step_ingredients: list[RecipeStepIngredientIn] = Field(default_factory=list, max_length=24)
 
     @field_validator("step_ingredients", mode="before")
     @classmethod

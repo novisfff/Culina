@@ -31,7 +31,8 @@ export const SHOPPING_UNIT_OPTIONS = ['个', '颗', '盒', '袋', '斤', '克', 
 export const FALLBACK_SCENES = ['工作日晚餐', '孩子也能吃', '周末轻食', '高蛋白', '早餐', '汤羹'];
 export const DUPLICATED_TYPE_LABELS = new Set(['全部', '为你推荐', '快手', '快手菜', '下饭菜', '缺少食材', '可做', '常做', '家常菜']);
 export const OPTIONAL_INGREDIENT_NOTE_PATTERN = /^(?:可选|选用|装饰|替代|没有可不放)[：:\s、，,]*/;
-export const MAX_STEP_KEY_POINTS = 3;
+export const MAX_STEP_KEY_POINTS = 6;
+export const MAX_STEP_INGREDIENTS = 24;
 
 export const DISCOVERY_SECTION_COPY: Record<RecipeQuickFilter, { title: string; description: string; emptyTitle: string; emptyDescription: string }> = {
   all: {
