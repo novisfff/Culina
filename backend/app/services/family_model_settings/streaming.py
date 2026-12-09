@@ -37,10 +37,11 @@ class ProviderStreamResponse:
         raw = self.header("content-length")
         if raw is None:
             return None
-        if not raw.isascii() or not raw.isdecimal():
+        normalized = raw.strip()
+        if not normalized or not normalized.isascii() or not normalized.isdecimal():
             raise FamilyModelProviderTransportError("family_model_provider_response_invalid")
         try:
-            length = int(raw)
+            length = int(normalized)
         except ValueError as exc:
             raise FamilyModelProviderTransportError("family_model_provider_response_invalid") from exc
         if length > self.max_bytes:

@@ -350,4 +350,115 @@ describe('AiRunDebugDrawer', () => {
     expect(text).toContain('意图清晰度未达标、原文引用未命中当前消息、实体来源不可信或受限、超出自动执行数量上限');
     rendered.unmount();
   });
+
+  it('computes total duration across root spans instead of initialize, aligns error counts, and formats provider diagnostics', async () => {
+    vi.spyOn(api, 'getAiRunTraceTree').mockResolvedValue({
+      runId: 'run-debug-1',
+      traceId: 'trace-debug-1',
+      status: 'failed',
+      tree: [
+        {
+          id: 'span-init',
+          runId: 'run-debug-1',
+          conversationId: 'conversation-1',
+          traceId: 'trace-debug-1',
+          spanId: 'span-init',
+          parentSpanId: null,
+          spanType: 'run',
+          name: 'initialize',
+          status: 'completed',
+          roundIndex: null,
+          attemptIndex: null,
+          startedAt: '2026-12-09T01:40:52Z',
+          endedAt: '2026-12-09T01:40:52Z',
+          durationMs: 8,
+          inputSummary: {},
+          outputSummary: {},
+          errorCode: null,
+          errorMessage: null,
+          exceptionType: null,
+          payload: {},
+          children: [],
+        },
+        {
+          id: 'span-orch',
+          runId: 'run-debug-1',
+          conversationId: 'conversation-1',
+          traceId: 'trace-debug-1',
+          spanId: 'span-orch',
+          parentSpanId: null,
+          spanType: 'graph_node',
+          name: 'orchestrator',
+          status: 'failed',
+          roundIndex: 1,
+          attemptIndex: null,
+          startedAt: '2026-12-09T01:40:52Z',
+          endedAt: '2026-12-09T01:40:53Z',
+          durationMs: 1044,
+          inputSummary: { status: 'running', agentRounds: 0 },
+          outputSummary: { status: 'failed', cardCount: 0, draftCount: 0, toolCallCount: 0 },
+          errorCode: null,
+          errorMessage: null,
+          exceptionType: null,
+          payload: {},
+          children: [
+            {
+              id: 'span-round',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-round',
+              parentSpanId: 'span-orch',
+              spanType: 'orchestrator_round',
+              name: 'orchestrator',
+              status: 'failed',
+              roundIndex: 1,
+              attemptIndex: null,
+              startedAt: '2026-12-09T01:40:52Z',
+              endedAt: '2026-12-09T01:40:53Z',
+              durationMs: 939,
+              inputSummary: {},
+              outputSummary: { status: 'failed' },
+              errorCode: 'orchestrator_failed',
+              errorMessage: 'family_model_provider_response_invalid (reason=non_sse_invalid_json, http_status=200, content_type=text/html)',
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(api, 'getAiRunLlmExchanges').mockResolvedValue({
+      ...llmExchanges,
+      exchanges: [
+        {
+          ...llmExchanges.exchanges[0],
+          spanId: 'span-round',
+          mode: 'stream',
+          model: 'deepseek-v4.1-flash',
+          status: 'failed',
+          errorCode: 'provider_stream_failed',
+          errorMessage: 'family_model_provider_response_invalid (reason=non_sse_invalid_json, http_status=200, content_type=text/html)',
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          cachedTokens: null,
+          tokenUsage: {},
+          durationMs: 886,
+        },
+      ],
+    });
+
+    const rendered = await renderDrawer();
+    const overview = rendered.container.querySelector('.ai-debug-overview');
+    const errorPin = rendered.container.querySelector('.ai-debug-error-pin[role="alert"]');
+    expect(overview?.textContent).toContain('总耗时 1.1s');
+    expect(overview?.textContent).not.toContain('总耗时 8ms');
+    expect(overview?.textContent).toContain('异常 3');
+    expect(errorPin?.textContent).toContain('发现 3 处异常');
+    expect(errorPin?.textContent).toContain('模型服务返回内容格式异常（上游返回了非 JSON 响应，HTTP 200，Content-Type: text/html）');
+    expect(rendered.container.textContent).toContain('初始化处理');
+    rendered.unmount();
+  });
 });

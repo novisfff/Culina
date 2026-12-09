@@ -4,13 +4,20 @@ import json
 
 import pytest
 
-from app.ai.runtime.family_transport import _sse_events
+from app.ai.runtime.family_transport import (
+    FamilyProviderResponseInvalidError,
+    _sse_events,
+)
+from app.ai.runtime.single_turn_chat import OpenAIChatSingleTurnProvider
 from app.services.family_model_settings.errors import FamilyModelProviderTransportError
 from app.services.family_model_settings.streaming import ProviderStreamResponse
 
 
-def response(chunks, *, content_type="text/event-stream"):
-    return ProviderStreamResponse(200, {"Content-Type": content_type}, iter(chunks), 4096, lambda: None)
+def response(chunks, *, content_type="text/event-stream", extra_headers=None):
+    headers = {"Content-Type": content_type} if content_type is not None else {}
+    if extra_headers:
+        headers.update(extra_headers)
+    return ProviderStreamResponse(200, headers, iter(chunks), 4096, lambda: None)
 
 
 @pytest.mark.parametrize("size", [1, 2, 7, 4096])
@@ -73,3 +80,109 @@ def test_stream_cannot_reset_size_accounting_with_a_second_iterator():
     with pytest.raises(FamilyModelProviderTransportError, match="already_consumed"):
         next(stream.iter_bytes())
     original.close()
+
+
+@pytest.mark.parametrize("content_type", ["application/octet-stream", "text/plain", "application/json", None])
+@pytest.mark.parametrize("size", [1, 2, 4096])
+def test_sse_body_is_sniffed_even_without_event_stream_content_type(content_type, size):
+    wire = (
+        '\ufeffdata: {"choices":[{"delta":{"content":"你好"}}]}\n\n'
+        'data: [DONE]\n\n'
+    ).encode()
+    chunks = [wire[index:index + size] for index in range(0, len(wire), size)]
+    assert list(_sse_events(response(chunks, content_type=content_type))) == [
+        {"choices": [{"delta": {"content": "你好"}}]},
+    ]
+
+
+def test_sse_tolerates_whitespace_separator_heartbeats_and_missing_blank_line_between_json_frames():
+    wire = (
+        b'event: ping\ndata: ping\n\n'
+        b'event: heartbeat\ndata: keep-alive\n \n'
+        b'data: {"choices":[{"delta":{"content":"A"}}]}\n'
+        b'data: {"choices":[{"delta":{"content":"B"}}]}\n\n'
+        b'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n'
+        b'data: [DONE]\n\n'
+    )
+    assert list(_sse_events(response([wire]))) == [
+        {"choices": [{"delta": {"content": "A"}}]},
+        {"choices": [{"delta": {"content": "B"}}]},
+        {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2}},
+    ]
+
+
+def test_missing_blank_line_recovery_still_fails_closed_when_any_line_is_malformed():
+    wire = (
+        b'data: {"choices":[{"delta":{"content":"A"}}]}\n'
+        b'data: {corrupted-secret-payload}\n\n'
+    )
+    with pytest.raises(FamilyProviderResponseInvalidError) as caught:
+        list(_sse_events(response([wire])))
+    assert caught.value.code == "family_model_provider_response_invalid"
+    assert caught.value.reason == "sse_invalid_json"
+    assert "corrupted-secret-payload" not in str(caught.value)
+
+
+def test_content_length_with_surrounding_whitespace_is_accepted():
+    wire = b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
+    stream = response([wire], extra_headers={"Content-Length": f" {len(wire)} "})
+    assert list(_sse_events(stream)) == [{"choices": [{"delta": {"content": "ok"}}]}]
+
+
+def test_non_sse_json_error_payload_is_rejected_without_leaking_body():
+    wire = b'{"error":{"message":"top-secret-error-body"}}'
+    with pytest.raises(FamilyModelProviderTransportError) as caught:
+        list(_sse_events(response([wire], content_type="application/json")))
+    assert caught.value.code == "family_model_provider_stream_rejected"
+    assert "top-secret-error-body" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("wire", "content_type", "expected_reason", "expected_media"),
+    [
+        (b"", "application/json", "non_sse_empty_body", "application/json"),
+        (b"", None, "non_sse_empty_body", "missing"),
+        (b"<html>sensitive-html</html>", "text/html; secret=leak-me", "non_sse_invalid_json", "text/html"),
+        (b"[]", "application/json", "non_sse_non_object", "application/json"),
+        (b"data: {bad-secret}\n\n", "text/event-stream; charset=utf-8", "sse_invalid_json", "text/event-stream"),
+        (b"data: []\n\n", "text/event-stream", "sse_non_object", "text/event-stream"),
+        (b'data: {"content":"\xe6\x99', "text/event-stream", "sse_utf8_invalid", "text/event-stream"),
+    ],
+)
+def test_invalid_response_reports_safe_structured_diagnostics_without_payload_leaks(
+    wire, content_type, expected_reason, expected_media
+):
+    with pytest.raises(FamilyProviderResponseInvalidError) as caught:
+        list(_sse_events(response([wire], content_type=content_type)))
+    err = caught.value
+    assert err.code == "family_model_provider_response_invalid"
+    assert err.reason == expected_reason
+    assert err.status_code == 200
+    assert err.content_type == expected_media
+    text = str(err)
+    assert f"reason={expected_reason}" in text
+    assert "http_status=200" in text
+    assert f"content_type={expected_media}" in text
+    assert "sensitive-html" not in text
+    assert "leak-me" not in text
+    assert "bad-secret" not in text
+
+
+def test_consume_chat_stream_accepts_non_sse_message_fallback():
+    provider = OpenAIChatSingleTurnProvider(model_name="deepseek-v4.1-flash")
+    events = _sse_events(
+        response(
+            [json.dumps({"choices": [{"message": {"content": "非流式兼容回复"}}]}).encode()],
+            content_type="application/json",
+        )
+    )
+    gen = provider._consume_chat_stream(events, name_map={})
+    emitted = []
+    while True:
+        try:
+            emitted.append(next(gen))
+        except StopIteration as stop:
+            result = stop.value
+            break
+    assert [item.text for item in emitted if item.kind == "text_delta"] == ["非流式兼容回复"]
+    assert result.text == "非流式兼容回复"

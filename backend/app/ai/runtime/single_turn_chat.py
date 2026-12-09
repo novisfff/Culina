@@ -493,6 +493,8 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                         continue
                     delta = choice.get("delta")
                     if not isinstance(delta, dict):
+                        delta = choice.get("message")
+                    if not isinstance(delta, dict):
                         continue
                     reasoning_piece = delta.get("reasoning_content")
                     if not isinstance(reasoning_piece, str) or not reasoning_piece:
