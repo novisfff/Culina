@@ -52,6 +52,7 @@ class SearchIndexJobResponse(BaseModel):
     status: SearchIndexJobStatus
     error: str | None = None
     error_code: str | None = None
+    can_retry: bool = False
     entity_type: SearchEntityType
     entity_id: str
     target_name: str

@@ -49,6 +49,7 @@ export interface SearchIndexJobResponse {
   status: SearchIndexJobStatus;
   error?: string | null;
   error_code?: ModelUsageErrorCode | SearchIndexJobErrorCode | null;
+  can_retry?: boolean;
   entity_type: SearchEntityType;
   entity_id: string;
   target_name: string;

@@ -245,6 +245,9 @@ def refresh_profile_progress(
     *,
     profile: FamilySearchProfile,
 ) -> SearchProfileDocumentCounts:
+    # SessionLocal uses autoflush=False; flush pending document status changes
+    # before running the aggregate SQL count so counters never lag behind.
+    db.flush()
     counts = profile_document_counts(
         db,
         family_id=profile.family_id,

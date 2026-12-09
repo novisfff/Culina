@@ -54,6 +54,19 @@ function isModelUsageLimitCode(errorCode: string | null | undefined) {
   return errorCode === 'model_usage_budget_exceeded' || errorCode === 'model_usage_capability_limit_exceeded';
 }
 
+function isSearchIndexJobRetryable(job: SearchIndexJobResponse): boolean {
+  if (job.status !== 'failed') {
+    return false;
+  }
+  if (typeof job.can_retry === 'boolean') {
+    return job.can_retry;
+  }
+  return (
+    job.error_code !== 'embedding_output_unavailable_after_provider_success'
+    && job.error_code !== 'search_index_target_missing'
+  );
+}
+
 function buildImageJobNotice(job: AiRenderResponse): NoticeState {
   const targetLabel = job.target_entity_type ? TARGET_LABELS[job.target_entity_type] ?? '图片' : '图片';
   if (job.status === 'failed') {
@@ -103,10 +116,13 @@ function buildSearchIndexJobNotice(job: SearchIndexJobResponse): NoticeState {
     };
   }
   if (job.status === 'failed') {
+    const canRetry = isSearchIndexJobRetryable(job);
     return {
       tone: 'danger',
       title: '搜索更新失败',
-      message: job.error || `${targetLabel}没有完成搜索更新，可以稍后重试。`,
+      message: job.error || (canRetry
+        ? `${targetLabel}没有完成搜索更新，可以稍后重试。`
+        : `${targetLabel}没有完成搜索更新，请更新内容后重试。`),
     };
   }
   if (job.vector_status === 'keyword_only') {
@@ -175,6 +191,7 @@ export function searchJobNotification(job: SearchIndexJobResponse): BackgroundTa
         : '搜索已更新';
   const isBudgetBlocked = job.status === 'budget_blocked';
   const status: BackgroundTaskNotification['status'] = job.status === 'budget_blocked' ? 'failed' : job.status;
+  const canRetry = isSearchIndexJobRetryable(job);
   if (job.status === 'queued') {
     description = '已加入队列，稍后更新搜索';
   } else if (job.status === 'running') {
@@ -184,7 +201,7 @@ export function searchJobNotification(job: SearchIndexJobResponse): BackgroundTa
   } else if (job.status === 'failed' && job.error_code === 'search_vector_unavailable') {
     description = job.error?.trim() || '搜索向量库暂时不可用，内容已保存，服务恢复后会自动补写';
   } else if (job.status === 'failed') {
-    description = job.error?.trim() || '搜索更新失败，可以直接重试';
+    description = job.error?.trim() || (canRetry ? '搜索更新失败，可以直接重试' : '搜索更新失败，请更新内容后重试');
   } else if (job.status === 'cancelled') {
     description = '搜索更新已取消，当前搜索保持不变。';
   }
@@ -197,7 +214,7 @@ export function searchJobNotification(job: SearchIndexJobResponse): BackgroundTa
       ? '搜索更新等待模型额度恢复'
       : targetName ? `${targetName}的${targetLabel}搜索更新` : `${targetLabel}搜索更新`,
     description,
-    can_retry: !isBudgetBlocked && status === 'failed',
+    can_retry: canRetry,
     can_dismiss: isTerminalSearchIndexJob(job),
     error_code: job.error_code ?? null,
     occurred_at: job.completed_at ?? job.created_at ?? null,

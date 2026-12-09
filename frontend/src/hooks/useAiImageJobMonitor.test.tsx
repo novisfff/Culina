@@ -466,4 +466,52 @@ describe('useAiImageJobMonitor', () => {
     expect(notification.title).toBe('番茄炒蛋的餐食计划搜索更新');
     expect(notification.description).toBe('关键词搜索已更新');
   });
+
+  it('disables retry on unrecoverable search index failures and respects server can_retry', () => {
+    const unrecoverable = searchJobNotification({
+      job_id: 'search-index-job-unrecoverable',
+      status: 'failed',
+      error: '嵌入结果无法恢复，请更新内容后重试',
+      error_code: 'embedding_output_unavailable_after_provider_success',
+      entity_type: 'recipe',
+      entity_id: 'recipe-1',
+      target_name: '虫草花蒸鸡翅',
+      vector_status: 'failed',
+      created_at: '2026-12-09T07:32:30Z',
+      completed_at: '2026-12-09T07:32:35Z',
+    });
+    expect(unrecoverable.can_retry).toBe(false);
+    expect(unrecoverable.can_dismiss).toBe(true);
+
+    const serverBlocked = searchJobNotification({
+      job_id: 'search-index-job-server-blocked',
+      status: 'failed',
+      error: null,
+      error_code: 'search_index_failed',
+      can_retry: false,
+      entity_type: 'recipe',
+      entity_id: 'recipe-2',
+      target_name: '家常可乐鸡翅',
+      vector_status: 'failed',
+      created_at: '2026-12-09T07:32:30Z',
+      completed_at: '2026-12-09T07:32:35Z',
+    });
+    expect(serverBlocked.can_retry).toBe(false);
+    expect(serverBlocked.description).toBe('搜索更新失败，请更新内容后重试');
+
+    const retryableHandoff = searchJobNotification({
+      job_id: 'search-index-job-retryable',
+      status: 'failed',
+      error: '搜索向量服务暂时不可用，内容已保存，服务恢复后会自动补写',
+      error_code: 'search_vector_unavailable',
+      can_retry: true,
+      entity_type: 'recipe',
+      entity_id: 'recipe-3',
+      target_name: '糖醋里脊',
+      vector_status: 'pending',
+      created_at: '2026-12-09T07:32:30Z',
+      completed_at: '2026-12-09T07:32:35Z',
+    });
+    expect(retryableHandoff.can_retry).toBe(true);
+  });
 });
