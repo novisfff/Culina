@@ -98,9 +98,77 @@
     gap: 8px;
   }
 
+  .recipe-workspace-cook-mode .recipe-cook-timer-tab-wrapper {
+    height: auto;
+    min-height: var(--tap-min);
+  }
+
   .recipe-workspace-cook-mode .recipe-cook-servings-stepper button,
-  .recipe-workspace-cook-mode .timer-tab-delete-btn {
+  .recipe-workspace-cook-mode .timer-tab-delete-btn,
+  .recipe-workspace-cook-mode .recipe-cook-timer-add-tab,
+  .recipe-editor-step-ing-remove {
+    width: var(--tap-min);
+    height: var(--tap-min);
     min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-step-node {
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    justify-content: center;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-status-chip,
+  .recipe-workspace-cook-mode .recipe-cook-popover-btn,
+  .recipe-workspace-cook-mode .recipe-cook-step-quick-timer,
+  .recipe-workspace-cook-mode .recipe-cook-step-ing-chip,
+  .recipe-workspace-cook-mode .recipe-cook-timer-tab-btn,
+  .recipe-workspace-cook-mode .recipe-cook-timer-btn,
+  .recipe-workspace-cook-mode .recipe-cook-timer-presets button,
+  .recipe-workspace-cook-mode .recipe-cook-tab-btn,
+  .recipe-workspace-cook-mode .recipe-cook-ai-quick-chip,
+  .recipe-cook-ai-toggle.is-docked-trigger,
+  .recipe-editor-step-ing-chip {
+    min-height: var(--tap-min);
+  }
+}
+
+@media (pointer: coarse) {
+  .recipe-workspace-cook-mode .recipe-cook-timer-tab-wrapper {
+    height: auto;
+    min-height: var(--tap-min);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-servings-stepper button,
+  .recipe-workspace-cook-mode .timer-tab-delete-btn,
+  .recipe-workspace-cook-mode .recipe-cook-timer-add-tab,
+  .recipe-editor-step-ing-remove {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-step-node {
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    justify-content: center;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-status-chip,
+  .recipe-workspace-cook-mode .recipe-cook-popover-btn,
+  .recipe-workspace-cook-mode .recipe-cook-step-quick-timer,
+  .recipe-workspace-cook-mode .recipe-cook-step-ing-chip,
+  .recipe-workspace-cook-mode .recipe-cook-timer-tab-btn,
+  .recipe-workspace-cook-mode .recipe-cook-timer-btn,
+  .recipe-workspace-cook-mode .recipe-cook-timer-presets button,
+  .recipe-workspace-cook-mode .recipe-cook-tab-btn,
+  .recipe-workspace-cook-mode .recipe-cook-ai-quick-chip,
+  .recipe-cook-ai-toggle.is-docked-trigger,
+  .recipe-editor-step-ing-chip {
     min-height: var(--tap-min);
   }
 }
@@ -387,6 +455,8 @@
     justify-content: center;
     gap: 4px;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: pointer;
     box-shadow: var(--shadow-sm);
     font-variant-numeric: tabular-nums;
@@ -457,12 +527,18 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-step-banner {
+    flex-wrap: wrap;
     padding: 12px 14px 10px;
     gap: 8px;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-step-banner-left {
+    flex: 1 1 180px;
     gap: 10px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-step-eyebrow {
+    flex-wrap: wrap;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-step-illus-badge {
@@ -596,6 +672,16 @@
     padding: 0 12px;
   }
 
+  .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-tab-wrapper {
+    height: auto;
+    min-height: var(--tap-min);
+  }
+
+  .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-main-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
   .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-tab-btn {
     min-height: var(--tap-min);
   }
@@ -702,7 +788,31 @@
 
   .recipe-workspace-cook-mode .recipe-cook-ai-messages {
     max-height: none;
-    padding: 72px 4px 12px 0;
+    padding: 6px 4px 10px 0;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-ai-quick-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 2px 0;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-ai-quick-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-ai-quick-chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-min);
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+
+  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-ai-quick-row {
+    display: none;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-ai-message {

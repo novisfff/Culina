@@ -247,7 +247,7 @@ export function CookingAssistantPanel({
 
   const quickPrompts = useMemo(() => {
     const prompts: string[] = ['这一步火候怎么判断？'];
-    const firstShortage = cookPreview?.shortages[0];
+    const firstShortage = cookPreview?.shortages?.[0];
     if (firstShortage) {
       prompts.push(`缺${firstShortage.ingredient_name}能用什么替代？`);
     } else {

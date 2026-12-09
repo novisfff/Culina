@@ -10,6 +10,7 @@ import sqlalchemy as sa
 
 from app.models.domain import InventoryItem, RecipeStep
 from app.services.ai_contracts.draft_validation import normalize_recipe_draft_for_tools
+from app.services.ai_contracts.drafts import validate_draft_input_envelope
 from app.services.ai_contracts.drafts.recipes import RecipeStepDraftModel
 from app.services.ai_operations.recipes import execute_recipe_draft
 from app.services.serializers import _serialize_step_ingredients
@@ -303,48 +304,149 @@ class RecipeStepIngredientsTestCase(RecipeApiTestCase):
         null_list_step = RecipeStepDraftModel(title="静置", text="静置 1 分钟。", step_ingredients=None)
         self.assertIsNone(null_list_step.step_ingredients)
 
-        # AI update preserves existing step_ingredients when a step omits step_ingredients,
-        # while honoring explicit empty list [] to clear.
-        update_draft = {
+        # AI update preserves existing step_ingredients (including partial quantity) on same-servings proposal,
+        # honors explicit empty list [] to clear, and drops stale absolute quantities when servings change.
+        same_servings_update = {
             "draftType": "recipe",
             "schemaVersion": "recipe_operation.v1",
             "action": "update",
             "targetId": recipe_id,
             "expectedRowVersion": fetched["row_version"],
             "payload": {
-                "title": "AI 番茄炒蛋（升级版）",
-                "servings": 4,
-                "prep_minutes": 15,
+                "title": "AI 番茄炒蛋（微调）",
+                "servings": 2,
+                "prep_minutes": 14,
                 "difficulty": "easy",
                 "ingredient_items": [
-                    {"ingredient_id": self.tomato.id, "ingredient_name": "番茄", "quantity": 4, "unit": "个", "note": ""},
-                    {"ingredient_id": self.egg.id, "ingredient_name": "鸡蛋", "quantity": 6, "unit": "个", "note": ""},
+                    {"ingredient_id": self.tomato.id, "ingredient_name": "番茄", "quantity": 2, "unit": "个", "note": ""},
+                    {"ingredient_id": self.egg.id, "ingredient_name": "鸡蛋", "quantity": 3, "unit": "个", "note": ""},
                 ],
                 "steps": [
                     {"title": "切配", "text": "番茄切块，鸡蛋打散。", "icon": "tomato"},
                     {"title": "炒蛋", "text": "热油滑炒鸡蛋盛出。", "icon": "pan", "step_ingredients": []},
                     {"title": "合炒装盘", "text": "炒出番茄汁后回锅鸡蛋拌匀装盘。", "icon": "plate", "step_ingredients": None},
                 ],
-                "tips": "多加一点番茄汁。",
+                "tips": "少盐提鲜。",
                 "scene_tags": ["家常菜"],
             },
         }
         with self.SessionLocal() as db:
-            normalized_update = normalize_recipe_draft_for_tools(db, family_id=self.family.id, payload=update_draft)
+            normalized_same = normalize_recipe_draft_for_tools(
+                db, family_id=self.family.id, payload=same_servings_update, phase="proposal"
+            )
             self.assertEqual(
-                normalized_update["payload"]["steps"][0]["step_ingredients"],
+                normalized_same["payload"]["steps"][0]["step_ingredients"],
                 [
                     {"ingredient_name": "番茄", "quantity": None, "unit": "", "note": "切块"},
                     {"ingredient_name": "鸡蛋", "quantity": 3.0, "unit": "个", "note": ""},
                 ],
             )
-            self.assertEqual(normalized_update["payload"]["steps"][1]["step_ingredients"], [])
+            self.assertEqual(normalized_same["payload"]["steps"][1]["step_ingredients"], [])
             self.assertEqual(
-                normalized_update["payload"]["steps"][2]["step_ingredients"],
+                normalized_same["payload"]["steps"][2]["step_ingredients"],
                 [
                     {"ingredient_name": "番茄", "quantity": None, "unit": "", "note": ""},
                     {"ingredient_name": "鸡蛋", "quantity": None, "unit": "", "note": ""},
                 ],
+            )
+
+            # When servings change on proposal, backfilled step_ingredients drop stale absolute quantities
+            scaled_update = {
+                **same_servings_update,
+                "payload": {
+                    **same_servings_update["payload"],
+                    "servings": 4,
+                    "ingredient_items": [
+                        {"ingredient_id": self.tomato.id, "ingredient_name": "番茄", "quantity": 4, "unit": "个", "note": ""},
+                        {"ingredient_id": self.egg.id, "ingredient_name": "鸡蛋", "quantity": 6, "unit": "个", "note": ""},
+                    ],
+                },
+            }
+            normalized_scaled = normalize_recipe_draft_for_tools(
+                db, family_id=self.family.id, payload=scaled_update, phase="proposal"
+            )
+            self.assertEqual(
+                normalized_scaled["payload"]["steps"][0]["step_ingredients"],
+                [
+                    {"ingredient_name": "番茄", "quantity": None, "unit": "", "note": "切块"},
+                    {"ingredient_name": "鸡蛋", "quantity": None, "unit": "", "note": ""},
+                ],
+            )
+
+            # Reordered + replaced steps never double-assign existing step_ingredients or resurrect removed ingredients
+            reordered_update = {
+                **same_servings_update,
+                "payload": {
+                    **same_servings_update["payload"],
+                    "ingredient_items": [
+                        {"ingredient_id": self.egg.id, "ingredient_name": "鸡蛋", "quantity": 3, "unit": "个", "note": ""},
+                        {"ingredient_id": self.salt.id, "ingredient_name": "盐", "quantity": 2, "unit": "g", "note": ""},
+                    ],
+                    "steps": [
+                        {"title": "腌制", "text": "鸡蛋加盐拌匀。", "icon": "bowl"},
+                        {"title": "切配", "text": "打散鸡蛋备用。", "icon": "tomato"},
+                        {"title": "合炒装盘", "text": "翻炒后装盘。", "icon": "plate"},
+                    ],
+                },
+            }
+            normalized_reordered = normalize_recipe_draft_for_tools(
+                db, family_id=self.family.id, payload=reordered_update, phase="proposal"
+            )
+            # Brand-new step 0 ("腌制") must NOT steal old step 0 ("切配") because "切配" moved to index 1
+            self.assertEqual(normalized_reordered["payload"]["steps"][0]["step_ingredients"], [])
+            # Moved step 1 ("切配") keeps 鸡蛋 but drops removed ingredient 番茄
+            self.assertEqual(
+                normalized_reordered["payload"]["steps"][1]["step_ingredients"],
+                [{"ingredient_name": "鸡蛋", "quantity": 3.0, "unit": "个", "note": ""}],
+            )
+            # Step 2 ("合炒装盘") also drops removed ingredient 番茄
+            self.assertEqual(
+                normalized_reordered["payload"]["steps"][2]["step_ingredients"],
+                [{"ingredient_name": "鸡蛋", "quantity": None, "unit": "", "note": ""}],
+            )
+
+            # In phase="approval", omitted step_ingredients (e.g. user added a new step) MUST NOT be silently backfilled
+            approval_update = {
+                **same_servings_update,
+                "payload": {
+                    **same_servings_update["payload"],
+                    "steps": [
+                        {"title": "切配", "text": "新加步骤未选本步用料。", "icon": "tomato"},
+                        {"title": "炒蛋", "text": "热油滑炒。", "icon": "pan"},
+                        {"title": "合炒装盘", "text": "装盘。", "icon": "plate"},
+                    ],
+                },
+            }
+            normalized_approval = normalize_recipe_draft_for_tools(
+                db, family_id=self.family.id, payload=approval_update, phase="approval"
+            )
+            self.assertEqual(normalized_approval["payload"]["steps"][0]["step_ingredients"], [])
+            self.assertEqual(normalized_approval["payload"]["steps"][1]["step_ingredients"], [])
+            self.assertEqual(normalized_approval["payload"]["steps"][2]["step_ingredients"], [])
+
+        # Deferred changeset envelope validation strips whitespace and rejects blank step ingredient names
+        with self.assertRaisesRegex(ValueError, "ingredient_name"):
+            validate_draft_input_envelope(
+                "recipe",
+                {
+                    "action": "create",
+                    "payload": {
+                        "title": "组合变更篮菜谱",
+                        "servings": 2,
+                        "prep_minutes": 10,
+                        "difficulty": "easy",
+                        "ingredient_items": [
+                            {"ingredient_id": "$ref:ing_1", "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个", "note": ""}
+                        ],
+                        "steps": [
+                            {"title": "s1", "text": "步骤1", "step_ingredients": [{"ingredient_name": "   "}]},
+                            {"title": "s2", "text": "步骤2"},
+                            {"title": "s3", "text": "步骤3"},
+                        ],
+                        "tips": "",
+                        "scene_tags": [],
+                    },
+                },
             )
 
     def test_step_ingredients_rejects_invalid_values_and_handles_underflow_and_cook_ssot(self) -> None:

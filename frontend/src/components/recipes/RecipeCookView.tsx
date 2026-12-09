@@ -112,6 +112,7 @@ export function RecipeCookView({
   cookSession,
   cookSteps,
   currentCookStep,
+  currentStepSuggestedSeconds,
   cookTimerDisplaySeconds,
   cookTimerDurationSeconds,
   cookTimerProgress,
@@ -374,7 +375,16 @@ export function RecipeCookView({
     if (isPhoneViewport) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      if (dishLightboxOpen || confirmingReset || pendingExitTarget || deletingTimerId || shortagePopoverOpen) return;
+      if (
+        dishLightboxOpen ||
+        confirmingReset ||
+        pendingExitTarget ||
+        deletingTimerId ||
+        shortagePopoverOpen ||
+        isAssistantOpen
+      ) {
+        return;
+      }
       if (document.querySelector('[aria-modal="true"]')) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -401,6 +411,7 @@ export function RecipeCookView({
     cookSteps.length,
     deletingTimerId,
     dishLightboxOpen,
+    isAssistantOpen,
     isPhoneViewport,
     moveCookStep,
     pendingExitTarget,
@@ -423,9 +434,11 @@ export function RecipeCookView({
   const nextStep = !isLastStep ? cookSteps[cookSession.currentStepIndex + 1] ?? null : null;
 
   const currentStepTargetSeconds =
-    currentCookStep?.estimated_minutes && currentCookStep.estimated_minutes > 0
-      ? currentCookStep.estimated_minutes * 60
-      : null;
+    currentStepSuggestedSeconds && currentStepSuggestedSeconds > 0
+      ? currentStepSuggestedSeconds
+      : currentCookStep?.estimated_minutes && currentCookStep.estimated_minutes > 0
+        ? Math.round(currentCookStep.estimated_minutes * 60)
+        : null;
 
   const currentStepTimer = useMemo(() => {
     if (!currentCookStep || !currentStepTargetSeconds) return null;

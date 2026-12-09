@@ -56,6 +56,20 @@ class RecipeStepIngredientDraftModel(DraftContractModel):
         description="可选：本步切配或下锅说明（如切丝、先用一半、喷锅底）。",
     )
 
+    @field_validator("ingredient_name", mode="before")
+    @classmethod
+    def _strip_ingredient_name(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("unit", "note", mode="before")
+    @classmethod
+    def _strip_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
     @field_validator("quantity", mode="before")
     @classmethod
     def _reject_bool_quantity(cls, value: object) -> object:

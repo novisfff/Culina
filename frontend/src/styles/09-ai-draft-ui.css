@@ -1973,7 +1973,8 @@ fieldset.ai-inventory-intake-conversion {
 
   .ai-resource-select,
   .ai-draft-item-card .compact-input,
-  .ai-draft-resource-list button {
+  .ai-draft-resource-list button,
+  .ai-draft-tag-chip.is-removable {
     min-height: var(--control-height-touch);
   }
 
