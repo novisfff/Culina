@@ -186,3 +186,52 @@ def test_consume_chat_stream_accepts_non_sse_message_fallback():
             break
     assert [item.text for item in emitted if item.kind == "text_delta"] == ["非流式兼容回复"]
     assert result.text == "非流式兼容回复"
+
+
+@pytest.mark.parametrize("size", [1, 7, 4096])
+def test_double_wrapped_sse_data_prefix_from_gateway_relays(size):
+    wire = (
+        b'data:: keep-alive\n\n'
+        b'data:data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}\n'
+        b'data:\n\n'
+        b'data:\n'
+        b'data:\n\n'
+        b'data: data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"reasoning":"think"}}]}\n'
+        b'data:\n\n'
+        b'data:event: message\n'
+        b'data:data: {"id":"chatcmpl-1","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n'
+        b'data:\n\n'
+        b'data:data: {"id":"chatcmpl-1","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}\n'
+        b'data:\n\n'
+        b'data:data: [DONE]\n'
+        b'data:\n\n'
+        b'data:\n'
+        b'data:\n\n'
+    )
+    chunks = [wire[index:index + size] for index in range(0, len(wire), size)]
+    assert list(_sse_events(response(chunks))) == [
+        {"id": "chatcmpl-1", "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]},
+        {"id": "chatcmpl-1", "choices": [{"index": 0, "delta": {"reasoning": "think"}}]},
+        {"id": "chatcmpl-1", "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": "stop"}]},
+        {"id": "chatcmpl-1", "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("wire", "expected_code"),
+    [
+        (b'data:data: {bad-secret-body}\n\n', "family_model_provider_response_invalid"),
+        (b'data:data: []\n\n', "family_model_provider_response_invalid"),
+        (b'data:data: {"error":{"message":"top-secret-error"}}\n\n', "family_model_provider_stream_rejected"),
+        (b'data:data: {"choices":[{"delta":{"content":"partial"}}]}\n\n', "family_model_provider_stream_incomplete"),
+        (b'data:data: [DONE]\n', "family_model_provider_stream_incomplete"),
+        (b'data:data: {"a":1}\ndata:not-sse-garbage\n\n', "family_model_provider_response_invalid"),
+    ],
+)
+def test_double_wrapped_sse_malformed_or_error_frames_still_fail_closed(wire, expected_code):
+    with pytest.raises(FamilyModelProviderTransportError) as caught:
+        list(_sse_events(response([wire])))
+    assert caught.value.code == expected_code
+    assert "bad-secret-body" not in str(caught.value)
+    assert "top-secret-error" not in str(caught.value)
+    assert "not-sse-garbage" not in str(caught.value)
