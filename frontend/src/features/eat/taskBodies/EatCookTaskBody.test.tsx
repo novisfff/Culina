@@ -99,6 +99,8 @@ describe('EatCookTaskBody back guard', () => {
           previewCookRecipe={vi.fn().mockResolvedValue({
             recipe_id: recipe.id,
             servings: 2,
+            preview_items: [],
+            shortages: [],
             items: [],
             can_cook: true,
             missing_count: 0,

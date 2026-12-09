@@ -209,6 +209,8 @@ export function EatCookTaskBody(props: {
         cook={{
           isPhoneViewport: props.isPhoneViewport,
           activeCookCard: cookState.activeCookCard,
+          ingredients: props.ingredients,
+          foodCover: props.food.images?.[0] ?? null,
           cookSession: cookState.cookSession,
           cookSteps: cookState.cookSteps,
           currentCookStep: cookState.currentCookStep,
@@ -219,6 +221,7 @@ export function EatCookTaskBody(props: {
           cookProgressPercent: cookState.cookProgressPercent,
           wasCookSessionRestored: cookState.wasCookSessionRestored,
           cookPreview: cookState.cookPreview,
+          isCreatingShopping: shopping.isSubmittingShopping || props.isCreatingShopping,
           isCookTimerCustomOpen: cookState.isCookTimerCustomOpen,
           cookTimerJustStarted: cookState.cookTimerJustStarted,
           cookTimerPicker: cookState.cookTimerPicker,
@@ -226,6 +229,7 @@ export function EatCookTaskBody(props: {
           cookTimerSecondWheelRef: cookState.cookTimerSecondWheelRef,
           setCookTimerPicker: cookState.setCookTimerPicker,
           setIsCookTimerCustomOpen: cookState.setIsCookTimerCustomOpen,
+          onUpdateServings: (nextServings) => cookState.updateCookSession({ servings: String(nextServings) }),
           exitCookMode: () => {
             cookState.exitCookMode('source');
             props.onClose();
@@ -239,9 +243,40 @@ export function EatCookTaskBody(props: {
           resetActiveCookSession: cookState.resetActiveCookSession,
           openCookFinishDialog: () => cookState.setIsCookFinishOpen(true),
           openShoppingDialog: () => {
-            if (cookState.activeCookCard) {
-              shopping.openShoppingDialog(cookState.activeCookCard, () => undefined);
-            }
+            if (!cookState.activeCookCard) return;
+            const liveShortages = cookState.cookPreview?.shortages
+              ? cookState.cookPreview.shortages.map((item) => ({
+                  recipeIngredientId: item.recipe_ingredient_id ?? null,
+                  ingredientId: item.ingredient_id ?? null,
+                  ingredientName: item.ingredient_name,
+                  requiredQuantity: item.required_quantity,
+                  availableQuantity: item.available_quantity,
+                  missingQuantity: item.missing_quantity,
+                  unit: item.unit,
+                  shortageType:
+                    item.shortage_type === 'presence'
+                      ? ('presence' as const)
+                      : item.shortage_type === 'quantity'
+                        ? ('quantity' as const)
+                        : undefined,
+                }))
+              : (() => {
+                  const baseServings = cookState.activeCookCard.recipe.servings > 0 ? cookState.activeCookCard.recipe.servings : 1;
+                  const parsedServings = Number(cookState.cookSession?.servings);
+                  const scale = Number.isFinite(parsedServings) && parsedServings > 0 ? parsedServings / baseServings : 1;
+                  return (cookState.activeCookCard.shortages ?? [])
+                    .map((item) => {
+                      if (item.shortageType === 'presence') return item;
+                      const requiredQuantity = Number((item.requiredQuantity * scale).toFixed(4));
+                      const missingQuantity = Math.max(0, Number((requiredQuantity - item.availableQuantity).toFixed(4)));
+                      return { ...item, requiredQuantity, missingQuantity };
+                    })
+                    .filter((item) => item.shortageType === 'presence' || item.missingQuantity > 0);
+                })();
+            shopping.openShoppingDialog(
+              { ...cookState.activeCookCard, shortages: liveShortages },
+              () => undefined,
+            );
           },
           confirmCustomCookTimer: cookState.confirmCustomCookTimer,
           openCustomCookTimer: cookState.openCustomCookTimer,
@@ -261,6 +296,7 @@ export function EatCookTaskBody(props: {
           resetTimerById: cookState.resetTimerById,
           addTimerSecondsById: cookState.addTimerSecondsById,
           setTimerById: cookState.setTimerById,
+          quickToggleStepTimer: cookState.quickToggleStepTimer,
           setCookAssistantMessages: cookState.setCookAssistantMessages,
         }}
       />

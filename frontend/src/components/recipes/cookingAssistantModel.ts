@@ -115,6 +115,7 @@ function stepSnapshot(step: RecipeStep | null | undefined, index: number) {
     estimatedMinutes: step.estimated_minutes ?? null,
     tip: step.tip || '',
     keyPoints: step.key_points ?? [],
+    stepIngredients: step.step_ingredients ?? [],
   };
 }
 
@@ -127,7 +128,7 @@ export function buildCookingAssistantRuntimeState(args: CookingAssistantSubjectA
     stepCount: args.cookSteps.length,
     timers: args.timers,
     activeTimerId: args.activeTimerId,
-    shortageCount: args.cookPreview?.shortages.length ?? args.activeCookCard.shortages.length,
+    shortageCount: args.cookPreview?.shortages?.length ?? args.activeCookCard.shortages.length,
   };
 }
 
@@ -160,7 +161,7 @@ export function buildCookingAssistantSubject(args: CookingAssistantSubjectArgs) 
     previousStep: stepSnapshot(previousStep, args.cookSession.currentStepIndex - 1),
     nextStep: stepSnapshot(nextStep, args.cookSession.currentStepIndex + 1),
     checkedIngredientIds: args.cookSession.checkedIngredientIds,
-    shortages: (args.cookPreview?.shortages ?? args.activeCookCard.shortages).map((item) => {
+    shortages: (Array.isArray(args.cookPreview?.shortages) ? args.cookPreview.shortages : args.activeCookCard.shortages).map((item) => {
       if ('ingredient_name' in item) {
         return {
           ingredientId: item.ingredient_id ?? null,
@@ -242,7 +243,7 @@ export function buildCookingAssistantSubject(args: CookingAssistantSubjectArgs) 
               : '',
         };
       }),
-      shortages: (args.cookPreview?.shortages ?? args.activeCookCard.shortages).map((item) => {
+      shortages: (Array.isArray(args.cookPreview?.shortages) ? args.cookPreview.shortages : args.activeCookCard.shortages).map((item) => {
         if ('ingredient_name' in item) {
           return {
             ingredientId: item.ingredient_id ?? null,

@@ -48,6 +48,26 @@ function recipeIngredientItemsFromUnknown(value: unknown): AiGeneratedRecipeDraf
   }));
 }
 
+function recipeStepIngredientsFromUnknown(value: unknown): NonNullable<AiGeneratedRecipeDraft['steps'][number]['step_ingredients']> {
+  return asDraftArray(value)
+    .map((item) => {
+      const name = (asText(item.ingredient_name) || asText(item.ingredientName) || asText(item.name)).trim();
+      if (!name) return null;
+      const rawQty = item.quantity;
+      const parsedQty =
+        rawQty === null || rawQty === undefined || rawQty === '' || typeof rawQty === 'boolean'
+          ? null
+          : Number(rawQty);
+      return {
+        ingredient_name: name,
+        quantity: parsedQty !== null && Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : null,
+        unit: asText(item.unit).trim(),
+        note: asText(item.note).trim(),
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+}
+
 function recipeStepsFromUnknown(value: unknown): AiGeneratedRecipeDraft['steps'] {
   return asDraftArray(value).map((item, index) => ({
     title: asText(item.title, `步骤 ${index + 1}`),
@@ -57,6 +77,7 @@ function recipeStepsFromUnknown(value: unknown): AiGeneratedRecipeDraft['steps']
     estimated_minutes: item.estimated_minutes === null ? null : asNumber(item.estimated_minutes, 5),
     tip: asText(item.tip),
     key_points: Array.isArray(item.key_points) ? item.key_points.map(String).filter(Boolean) : [],
+    step_ingredients: recipeStepIngredientsFromUnknown(item.step_ingredients ?? item.stepIngredients),
   }));
 }
 

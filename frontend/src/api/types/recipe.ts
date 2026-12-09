@@ -12,6 +12,13 @@ export interface RecipeIngredient {
   note: string;
 }
 
+export interface RecipeStepIngredient {
+  ingredient_name: string;
+  quantity?: number | null;
+  unit?: string;
+  note?: string;
+}
+
 export interface RecipeStep {
   id: string;
   title: string;
@@ -21,6 +28,7 @@ export interface RecipeStep {
   estimated_minutes?: number | null;
   tip?: string;
   key_points?: string[];
+  step_ingredients?: RecipeStepIngredient[];
 }
 
 export interface Recipe {
@@ -106,6 +114,7 @@ export interface RecipePayload {
     estimated_minutes?: number | null;
     tip?: string;
     key_points?: string[];
+    step_ingredients?: RecipeStepIngredient[];
   }>;
   tips: string;
   scene_tags?: string[];

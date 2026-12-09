@@ -910,4 +910,148 @@ describe('useRecipeCookState scoped v3', () => {
     expect(result.current.cookCompletionResult?.cookLogId).toBe('cook-retry-2');
   });
 
+  it('handles quickToggleStepTimer parallel timers, countup reset, and finished countdown restart', async () => {
+    const recipe = makeRecipe({
+      steps: [
+        { id: 'step-1', title: '处理配料', text: '切配', icon: 'tomato', estimated_minutes: 3 },
+        { id: 'step-2', title: '大火翻炒', text: '翻炒', icon: 'pan', estimated_minutes: 5 },
+      ],
+    });
+    const card = makeCard(recipe);
+    const { result } = renderHook(
+      () =>
+        useRecipeCookState({
+          cards: [card],
+          selectedCard: card,
+          view: 'cook',
+          setView: vi.fn(),
+          setSelectedRecipeId: vi.fn(),
+          previewCookRecipe: vi.fn(async () => ({ recipe_id: recipe.id, preview_items: [], shortages: [] })),
+          cookRecipe: vi.fn(async () => ({}) as never),
+          showRecipeNotice: vi.fn(),
+          sessionScope: SCOPE,
+          foodId: 'food-1',
+          ownershipVerified: true,
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => result.current.openCook(card));
+    await waitFor(() => expect(result.current.cookSession).not.toBeNull());
+
+    // 1. Start step-1 timer via quickToggleStepTimer
+    act(() => result.current.quickToggleStepTimer('step-1', 180, '处理配料'));
+    const step1Timer = result.current.timers.find((t) => t.stepId === 'step-1');
+    expect(step1Timer?.running).toBe(true);
+    expect(step1Timer?.mode).toBe('countdown');
+    expect(step1Timer?.durationSeconds).toBe(180);
+
+    // 2. Starting step-2 timer while step-1 is running appends a parallel timer instead of overwriting step-1
+    act(() => result.current.quickToggleStepTimer('step-2', 300, '大火翻炒'));
+    expect(result.current.timers.length).toBeGreaterThanOrEqual(2);
+    expect(result.current.timers.find((t) => t.stepId === 'step-1')?.running).toBe(true);
+    expect(result.current.timers.find((t) => t.stepId === 'step-2')?.running).toBe(true);
+
+    // 3. Pause step-1, switch it to countup with elapsed seconds, then quickToggleStepTimer resets seconds to 0
+    act(() => result.current.quickToggleStepTimer('step-1', 180, '处理配料'));
+    expect(result.current.timers.find((t) => t.stepId === 'step-1')?.running).toBe(false);
+    act(() => {
+      result.current.selectTimer(result.current.timers.find((t) => t.stepId === 'step-1')!.id);
+    });
+    act(() => {
+      result.current.selectCookTimerDuration(null);
+    });
+    // Advance countup seconds by setting via updateCookSession-like state: toggle on, then quick toggle back to countdown
+    act(() => {
+      const id = result.current.timers.find((t) => t.stepId === 'step-1')!.id;
+      result.current.addTimerSecondsById(id, 45);
+    });
+    const countupBefore = result.current.timers.find((t) => t.stepId === 'step-1')!;
+    expect(countupBefore.mode).toBe('countup');
+    act(() => result.current.quickToggleStepTimer('step-1', 180, '处理配料'));
+    const resetBackToCountdown = result.current.timers.find((t) => t.stepId === 'step-1')!;
+    expect(resetBackToCountdown.mode).toBe('countdown');
+    expect(resetBackToCountdown.durationSeconds).toBe(180);
+    expect(resetBackToCountdown.seconds).toBe(0);
+    expect(resetBackToCountdown.running).toBe(true);
+
+    // 4. Finished countdown restarts cleanly from seconds=0 via both toggleTimerById and quickToggleStepTimer
+    const saved = buildDefaultCookSessionV3(recipe, {
+      source: 'direct',
+      planItemId: null,
+      completionRequestId: 'cook-finished-timer',
+      date: '2026-07-16',
+      mealType: 'dinner',
+    });
+    saved.timers = [
+      {
+        id: 'timer-finished-1',
+        name: '处理配料',
+        mode: 'countdown',
+        durationSeconds: 180,
+        seconds: 180,
+        running: false,
+        lastTickedAt: null,
+        source: 'step',
+        stepId: 'step-1',
+      },
+      {
+        id: 'timer-finished-2',
+        name: '大火翻炒',
+        mode: 'countdown',
+        durationSeconds: 300,
+        seconds: 300,
+        running: false,
+        lastTickedAt: null,
+        source: 'step',
+        stepId: 'step-2',
+      },
+    ];
+    saved.activeTimerId = 'timer-finished-1';
+    saveCookSessionV3({
+      scope: SCOPE,
+      recipeId: recipe.id,
+      session: saved,
+      savedAt: new Date().toISOString(),
+    });
+
+    const { result: finishedHook } = renderHook(
+      () =>
+        useRecipeCookState({
+          cards: [card],
+          selectedCard: card,
+          view: 'library',
+          setView: vi.fn(),
+          setSelectedRecipeId: vi.fn(),
+          previewCookRecipe: vi.fn(async () => ({ recipe_id: recipe.id, preview_items: [], shortages: [] })),
+          cookRecipe: vi.fn(async () => ({}) as never),
+          showRecipeNotice: vi.fn(),
+          sessionScope: SCOPE,
+          foodId: 'food-1',
+          ownershipVerified: true,
+          launchContext: {
+            date: '2026-07-16',
+            mealType: 'dinner',
+            servings: 2,
+            source: { kind: 'direct' },
+          },
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => finishedHook.current.openCook(card));
+    act(() => finishedHook.current.continueSavedCook());
+    await waitFor(() => expect(finishedHook.current.cookSession).not.toBeNull());
+
+    act(() => finishedHook.current.quickToggleStepTimer('step-1', 180, '处理配料'));
+    const restarted1 = finishedHook.current.timers.find((t) => t.id === 'timer-finished-1')!;
+    expect(restarted1.seconds).toBe(0);
+    expect(restarted1.running).toBe(true);
+
+    act(() => finishedHook.current.toggleTimerById('timer-finished-2'));
+    const restarted2 = finishedHook.current.timers.find((t) => t.id === 'timer-finished-2')!;
+    expect(restarted2.seconds).toBe(0);
+    expect(restarted2.running).toBe(true);
+  });
+
 });

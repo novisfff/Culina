@@ -15,12 +15,15 @@ import {
   getRecipeShoppingRequirement,
   getRecipeStepIconName,
   isPresenceOnlyRecipeIngredient,
+  newDraftId,
   stripRecipeIngredientRequirementNote,
   type RecipeDraftIngredient,
   type RecipeFormState,
   type RecipeShoppingRequirement,
   type RecipeStepDraft,
+  type RecipeStepIngredientDraft,
 } from './RecipeWorkspaceModel';
+import { normalizeStepIngredientKey } from './cookStepIngredients';
 import { DIFFICULTY_LABELS } from './workspaceModel';
 
 type RecipeEditorCompletionItem = {
@@ -281,6 +284,71 @@ export function RecipeEditorView({
   handleRecipeImageGenerate,
   resetRecipeImageInput,
 }: RecipeEditorViewProps) {
+  const availableStepIngredientOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const result: Array<{ name: string; defaultUnit: string }> = [];
+    for (const row of ingredientRows) {
+      const linked = ingredients.find((entry) => entry.id === row.ingredient_id);
+      const name = (linked?.name ?? row.ingredient_name).trim();
+      if (!name) continue;
+      const key = normalizeStepIngredientKey(name);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({
+        name,
+        defaultUnit: (row.unit || linked?.default_unit || '').trim(),
+      });
+    }
+    return result;
+  }, [ingredientRows, ingredients]);
+
+  const MAX_STEP_INGREDIENTS = 12;
+
+  const toggleStepIngredient = (step: RecipeStepDraft, option: { name: string; defaultUnit: string }) => {
+    const current = step.stepIngredients ?? [];
+    const targetKey = normalizeStepIngredientKey(option.name);
+    const exists = current.some((entry) => normalizeStepIngredientKey(entry.ingredient_name) === targetKey);
+    if (exists) {
+      updateStepDraft(step.id, {
+        stepIngredients: current.filter((entry) => normalizeStepIngredientKey(entry.ingredient_name) !== targetKey),
+      });
+      return;
+    }
+    if (current.length >= MAX_STEP_INGREDIENTS) {
+      return;
+    }
+    updateStepDraft(step.id, {
+      stepIngredients: [
+        ...current,
+        {
+          id: newDraftId('step-ing'),
+          ingredient_name: option.name,
+          quantity: '',
+          unit: option.defaultUnit.slice(0, 32),
+          note: '',
+        },
+      ],
+    });
+  };
+
+  const updateStepIngredientEntry = (
+    step: RecipeStepDraft,
+    entryId: string,
+    patch: Partial<RecipeStepIngredientDraft>,
+  ) => {
+    const current = step.stepIngredients ?? [];
+    updateStepDraft(step.id, {
+      stepIngredients: current.map((entry) => (entry.id === entryId ? { ...entry, ...patch } : entry)),
+    });
+  };
+
+  const removeStepIngredientEntry = (step: RecipeStepDraft, entryId: string) => {
+    const current = step.stepIngredients ?? [];
+    updateStepDraft(step.id, {
+      stepIngredients: current.filter((entry) => entry.id !== entryId),
+    });
+  };
+
   return (
         <WorkspaceSubpageShell className="recipe-editor-subpage">
           {!compactHeader && (
@@ -497,6 +565,85 @@ export function RecipeEditorView({
                                 onChange={(event) => updateStepDraft(step.id, { text: event.target.value })}
                               />
                             </label>
+                          </section>
+
+                          <section className="recipe-editor-step-detail recipe-editor-step-wide">
+                            <span className="recipe-editor-step-detail-icon"><RecipeUiIcon name={getRecipeStepIconName('tomato')} /></span>
+                            <div className="recipe-editor-step-extra-head">
+                              <div>
+                                <strong>本步用到（选填）</strong>
+                                <small>点选上方食材即可关联；留空时做菜页会自动匹配</small>
+                              </div>
+                            </div>
+                            {availableStepIngredientOptions.length > 0 ? (
+                              <div className="recipe-editor-step-ing-picker" role="group" aria-label={`步骤 ${index + 1} 用到的食材`}>
+                                {availableStepIngredientOptions.map((option) => {
+                                  const selected = (step.stepIngredients ?? []).some(
+                                    (entry) => normalizeStepIngredientKey(entry.ingredient_name) === normalizeStepIngredientKey(option.name),
+                                  );
+                                  const limitReached = !selected && (step.stepIngredients ?? []).length >= MAX_STEP_INGREDIENTS;
+                                  return (
+                                    <button
+                                      key={option.name}
+                                      type="button"
+                                      className={`recipe-editor-step-ing-chip${selected ? ' is-selected' : ''}`}
+                                      aria-pressed={selected}
+                                      disabled={limitReached}
+                                      title={limitReached ? `每步最多关联 ${MAX_STEP_INGREDIENTS} 项用料` : undefined}
+                                      onClick={() => toggleStepIngredient(step, option)}
+                                    >
+                                      {selected ? '✓ ' : '+ '}
+                                      {option.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <p className="recipe-editor-step-ing-empty">先在上方「食材」中添加配料，这里就可以一键勾选。</p>
+                            )}
+                            {(step.stepIngredients ?? []).length > 0 ? (
+                              <div className="recipe-editor-step-ing-rows">
+                                {(step.stepIngredients ?? []).map((entry) => (
+                                  <div key={entry.id} className="recipe-editor-step-ing-row">
+                                    <span className="recipe-editor-step-ing-name">{entry.ingredient_name}</span>
+                                    <input
+                                      className="text-input recipe-editor-step-ing-qty"
+                                      type="number"
+                                      min="0"
+                                      step="any"
+                                      value={entry.quantity}
+                                      placeholder="默认全量"
+                                      aria-label={`${entry.ingredient_name}本步用量`}
+                                      onChange={(event) => updateStepIngredientEntry(step, entry.id, { quantity: event.target.value })}
+                                    />
+                                    <input
+                                      className="text-input recipe-editor-step-ing-unit"
+                                      value={entry.unit}
+                                      maxLength={32}
+                                      placeholder="单位"
+                                      aria-label={`${entry.ingredient_name}本步单位`}
+                                      onChange={(event) => updateStepIngredientEntry(step, entry.id, { unit: event.target.value })}
+                                    />
+                                    <input
+                                      className="text-input recipe-editor-step-ing-note"
+                                      value={entry.note}
+                                      maxLength={120}
+                                      placeholder="切配或分次说明（选填）"
+                                      aria-label={`${entry.ingredient_name}本步说明`}
+                                      onChange={(event) => updateStepIngredientEntry(step, entry.id, { note: event.target.value })}
+                                    />
+                                    <button
+                                      type="button"
+                                      className="recipe-editor-step-ing-remove"
+                                      onClick={() => removeStepIngredientEntry(step, entry.id)}
+                                      aria-label={`移除本步食材 ${entry.ingredient_name}`}
+                                    >
+                                      <RecipeUiIcon name="minus" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
                           </section>
 
                           <section className="recipe-editor-step-detail recipe-editor-step-wide">

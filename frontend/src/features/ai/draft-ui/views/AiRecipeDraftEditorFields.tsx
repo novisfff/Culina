@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AiGeneratedRecipeDraft, Difficulty, Ingredient } from '../../../../api/types';
 import { StatusBadge } from '../../../../components/ui-kit';
 import { RecipeUiIcon } from '../../../../components/recipes/RecipeWorkspaceCards';
+import { normalizeStepIngredientKey } from '../../../../components/recipes/cookStepIngredients';
 import { getRecipeStepIconName } from '../../../../components/recipes/RecipeWorkspaceModel';
 import { RECIPE_STEP_ICON_OPTIONS } from '../../../../components/recipes/RecipeWorkspaceOptions';
 import {
@@ -88,9 +89,46 @@ export function AiRecipeDraftEditorFields(props: {
   };
 
   const updateIngredient = (index: number, patch: Partial<AiGeneratedRecipeDraft['ingredient_items'][number]>) => {
+    const previousName = props.recipe.ingredient_items[index]?.ingredient_name?.trim() ?? '';
+    const nextIngredientItems = props.recipe.ingredient_items.map((item, itemIndex) =>
+      itemIndex === index ? { ...item, ...patch } : item,
+    );
+    const nextName = nextIngredientItems[index]?.ingredient_name?.trim() ?? '';
+    const prevKey = normalizeStepIngredientKey(previousName);
+    const nextKey = normalizeStepIngredientKey(nextName);
+    const otherHasPrev = Boolean(
+      prevKey &&
+        nextIngredientItems.some(
+          (item, itemIndex) => itemIndex !== index && normalizeStepIngredientKey(item.ingredient_name) === prevKey,
+        ),
+    );
+    const shouldSyncSteps = Boolean(prevKey && prevKey !== nextKey && !otherHasPrev);
     props.onRecipeChange({
       ...props.recipe,
-      ingredient_items: props.recipe.ingredient_items.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)),
+      ingredient_items: nextIngredientItems,
+      ...(shouldSyncSteps
+        ? {
+            steps: props.recipe.steps.map((step) => {
+              const entries = step.step_ingredients ?? [];
+              if (!entries.length) return step;
+              const seen = new Set<string>();
+              const nextStepIngredients = entries.reduce<typeof entries>((acc, entry) => {
+                const entryKey = normalizeStepIngredientKey(entry.ingredient_name);
+                if (entryKey === prevKey) {
+                  if (!nextName || seen.has(nextKey)) return acc;
+                  seen.add(nextKey);
+                  acc.push({ ...entry, ingredient_name: nextName });
+                  return acc;
+                }
+                if (entryKey && seen.has(entryKey)) return acc;
+                if (entryKey) seen.add(entryKey);
+                acc.push(entry);
+                return acc;
+              }, []);
+              return { ...step, step_ingredients: nextStepIngredients };
+            }),
+          }
+        : {}),
     });
   };
   const addIngredient = () => {
@@ -105,9 +143,26 @@ export function AiRecipeDraftEditorFields(props: {
     setExpandedIngredientIndices((current) => (
       current.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
     ));
+    const removedName = props.recipe.ingredient_items[index]?.ingredient_name?.trim() ?? '';
+    const removedKey = normalizeStepIngredientKey(removedName);
+    const nextIngredientItems = props.recipe.ingredient_items.filter((_, itemIndex) => itemIndex !== index);
+    const stillExists = Boolean(
+      removedKey &&
+        nextIngredientItems.some((item) => normalizeStepIngredientKey(item.ingredient_name) === removedKey),
+    );
     props.onRecipeChange({
       ...props.recipe,
-      ingredient_items: props.recipe.ingredient_items.filter((_, itemIndex) => itemIndex !== index),
+      ingredient_items: nextIngredientItems,
+      ...(removedKey && !stillExists
+        ? {
+            steps: props.recipe.steps.map((step) => ({
+              ...step,
+              step_ingredients: (step.step_ingredients ?? []).filter(
+                (entry) => normalizeStepIngredientKey(entry.ingredient_name) !== removedKey,
+              ),
+            })),
+          }
+        : {}),
     });
   };
   const updateStep = (index: number, patch: Partial<AiGeneratedRecipeDraft['steps'][number]>) => {
@@ -121,7 +176,19 @@ export function AiRecipeDraftEditorFields(props: {
     setExpandedStepIndices((current) => (current.includes(nextIndex) ? current : [...current, nextIndex]));
     props.onRecipeChange({
       ...props.recipe,
-      steps: [...props.recipe.steps, { title: `步骤 ${props.recipe.steps.length + 1}`, text: '', icon: 'pan', summary: '', estimated_minutes: 5, tip: '', key_points: [] }],
+      steps: [
+        ...props.recipe.steps,
+        {
+          title: `步骤 ${props.recipe.steps.length + 1}`,
+          text: '',
+          icon: 'pan',
+          summary: '',
+          estimated_minutes: 5,
+          tip: '',
+          key_points: [],
+          step_ingredients: [],
+        },
+      ],
     });
   };
   const removeStep = (index: number) => {
@@ -440,6 +507,38 @@ export function AiRecipeDraftEditorFields(props: {
                 className="ai-resource-field ai-tag-input-field"
                 onChange={(keyPoints) => updateStep(index, { key_points: keyPoints })}
               />
+              {(step.step_ingredients ?? []).length > 0 ? (
+                <div className="ai-resource-field">
+                  <span>本步用到（{(step.step_ingredients ?? []).length} 项）</span>
+                  <div className="ai-draft-tag-editor" aria-label={`步骤 ${index + 1} 本步用到列表`}>
+                    {(step.step_ingredients ?? []).map((entry, entryIndex) => {
+                      const label = [
+                        entry.ingredient_name,
+                        entry.quantity ? `${entry.quantity}${entry.unit || ''}` : '',
+                        entry.note ? `(${entry.note})` : '',
+                      ].filter(Boolean).join(' ');
+                      return props.readonly ? (
+                        <span key={`${entry.ingredient_name}-${entryIndex}`} className="ai-draft-tag-chip">
+                          <span>{label}</span>
+                        </span>
+                      ) : (
+                        <button
+                          key={`${entry.ingredient_name}-${entryIndex}`}
+                          type="button"
+                          className="ai-draft-tag-chip is-removable"
+                          aria-label={`移除步骤 ${index + 1} 用料 ${entry.ingredient_name}`}
+                          onClick={() => updateStep(index, {
+                            step_ingredients: (step.step_ingredients ?? []).filter((_, idx) => idx !== entryIndex),
+                          })}
+                        >
+                          <span>{label}</span>
+                          <span className="ai-draft-tag-remove-mark" aria-hidden="true">×</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </>
           );
 

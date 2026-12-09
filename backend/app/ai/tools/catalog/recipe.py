@@ -696,8 +696,8 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         display_name="菜谱确认表单",
         description=(
             "生成菜谱可编辑草稿（recipe_operation.v1），不直接写入业务表。统一填 action 与 payload："
-            "新建填 action='create' 并在 payload 中填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填）；"
-            "修改/删除填 action='update'|'delete'、targetId、expectedRowVersion 与 payload。"
+            "新建填 action='create' 并在 payload 中填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填，建议附带 step_ingredients 标注本步用料）；"
+            "修改/删除填 action='update'|'delete'、targetId、expectedRowVersion 与 payload（更新时请从 recipe.read_by_id 保留或同步更新既有步骤的 step_ingredients）。"
             "做菜扣减库存请改用 recipe.create_cook_draft。"
             "食材 ingredient_id 必须来自 catalog.resolve(kind='ingredient') 或 `$ref:`，draftType/schemaVersion 可省略。"
         ),

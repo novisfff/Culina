@@ -95,6 +95,7 @@ def build_recipe_draft_messages(context: AgentContext, request: RecipeDraftGener
 - 每步 text 至少两句，包含具体动作、用量或比例线索、火力或温度、时间范围、完成状态判断。
 - icon 只能是 pan、tomato、bowl、timer、tip、plate；difficulty 只能是 easy、medium、hard。
 - summary 概括本步目的，tip 给火候/口味/失败规避建议，key_points 最多 3 条可执行短句。
+- 为每步填写 step_ingredients，列出本步实际会用到或处理的食材（ingredient_name 与 ingredient_items 一致）；同一食材分多步使用时可填写本步局部 quantity、unit 或 note（如“先用一半”“喷锅底”），单次全量使用可只填 ingredient_name。
 - scene_tags 必须是字符串数组，每个数组元素只能是一个独立标签，例如 ["家常菜","快手菜"]；禁止输出 ["家常菜、快手菜"] 这种合并标签。
 工具参数 draft 固定使用 recipe_operation.v1：action="create"，并在 payload 内填写 title、servings、prep_minutes、difficulty、ingredient_items、steps、tips、scene_tags。
 """.strip()

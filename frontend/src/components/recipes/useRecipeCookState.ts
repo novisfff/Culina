@@ -660,10 +660,12 @@ export function useRecipeCookState(args: {
           return { ...advanced, running: false, lastTickedAt: null };
         } else {
           const duration = t.durationSeconds ?? (t.id === 'default-timer' ? currentStepSuggestedSeconds : null);
+          const isCountdownFinished = Boolean(duration && t.mode === 'countdown' && t.seconds >= duration);
           return {
             ...t,
             mode: duration ? ('countdown' as const) : ('countup' as const),
             durationSeconds: duration,
+            seconds: isCountdownFinished ? 0 : t.seconds,
             running: true,
             lastTickedAt: Date.now(),
           };
@@ -725,10 +727,12 @@ export function useRecipeCookState(args: {
       const nextTimers = current.timers.map((t) => {
         if (t.id !== targetId) return t;
         const duration = t.durationSeconds ?? (t.id === current.activeTimerId ? currentStepSuggestedSeconds : null);
+        const isCountdownFinished = Boolean(duration && t.mode === 'countdown' && t.seconds >= duration);
         return {
           ...t,
           mode: duration ? ('countdown' as const) : ('countup' as const),
           durationSeconds: duration,
+          seconds: isCountdownFinished ? 0 : t.seconds,
           running: true,
           lastTickedAt: Date.now(),
         };
@@ -797,6 +801,105 @@ export function useRecipeCookState(args: {
     setCookTimerJustStarted(true);
   }
 
+  function quickToggleStepTimer(stepId: string, durationSeconds: number, stepTitle: string) {
+    if (durationSeconds <= 0) return;
+    const matchedBefore = cookSession?.timers.find(
+      (timer) =>
+        timer.stepId === stepId ||
+        (timer.source === 'step' && timer.name === stepTitle && timer.durationSeconds === durationSeconds),
+    );
+    const willStart = !matchedBefore?.running;
+    setCookSession((current) => {
+      if (!current) return current;
+      const existing = current.timers.find(
+        (timer) =>
+          timer.stepId === stepId ||
+          (timer.source === 'step' && timer.name === stepTitle && timer.durationSeconds === durationSeconds),
+      );
+      if (existing) {
+        if (existing.running) {
+          const nextTimers = current.timers.map((timer) => {
+            if (timer.id !== existing.id) return timer;
+            const advanced = advanceCookTimers([timer]).timers[0] ?? timer;
+            return { ...advanced, running: false, lastTickedAt: null };
+          });
+          return { ...current, timers: nextTimers, activeTimerId: existing.id };
+        }
+        const isDone = Boolean(
+          existing.mode === 'countdown' &&
+            existing.durationSeconds &&
+            existing.seconds >= existing.durationSeconds,
+        );
+        const shouldReset = existing.mode !== 'countdown' || isDone;
+        const nextTimers = current.timers.map((timer) =>
+          timer.id === existing.id
+            ? {
+                ...timer,
+                mode: 'countdown' as const,
+                durationSeconds:
+                  existing.mode === 'countdown' && existing.durationSeconds
+                    ? existing.durationSeconds
+                    : durationSeconds,
+                seconds: shouldReset ? 0 : timer.seconds,
+                source: 'step' as const,
+                stepId,
+                running: true,
+                lastTickedAt: Date.now(),
+              }
+            : timer,
+        );
+        return { ...current, timers: nextTimers, activeTimerId: existing.id };
+      }
+
+      const active = current.timers.find((timer) => timer.id === current.activeTimerId);
+      const canReuseActive = Boolean(
+        active &&
+          !active.running &&
+          active.seconds === 0 &&
+          (!active.stepId || active.stepId === stepId),
+      );
+      if (canReuseActive && active) {
+        const nextTimers = current.timers.map((timer) =>
+          timer.id === active.id
+            ? {
+                ...timer,
+                name: stepTitle,
+                mode: 'countdown' as const,
+                durationSeconds,
+                seconds: 0,
+                source: 'step' as const,
+                stepId,
+                running: true,
+                lastTickedAt: Date.now(),
+              }
+            : timer,
+        );
+        return { ...current, timers: nextTimers, activeTimerId: active.id };
+      }
+
+      const newId = `timer-step-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+      const newTimer = {
+        id: newId,
+        name: stepTitle,
+        seconds: 0,
+        running: true,
+        lastTickedAt: Date.now(),
+        mode: 'countdown' as const,
+        durationSeconds,
+        source: 'step' as const,
+        stepId,
+      };
+      return {
+        ...current,
+        timers: [...current.timers, newTimer],
+        activeTimerId: newId,
+      };
+    });
+    if (willStart) {
+      setCookTimerJustStarted(true);
+    }
+  }
+
   function deleteTimer(id: string) {
     setCookSession((current) => {
       if (!current) return current;
@@ -829,7 +932,10 @@ export function useRecipeCookState(args: {
           const advanced = advanceCookTimers([t]).timers[0] ?? t;
           return { ...advanced, running: false, lastTickedAt: null };
         }
-        return { ...t, running: true, lastTickedAt: Date.now() };
+        const isDone = Boolean(
+          t.mode === 'countdown' && t.durationSeconds && t.seconds >= t.durationSeconds,
+        );
+        return { ...t, seconds: isDone ? 0 : t.seconds, running: true, lastTickedAt: Date.now() };
       });
       return { ...current, timers: nextTimers };
     });
@@ -1311,6 +1417,7 @@ export function useRecipeCookState(args: {
     resetTimerById,
     addTimerSecondsById,
     setTimerById,
+    quickToggleStepTimer,
     setCookAssistantMessages,
     deleteTimer,
     selectTimer,

@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.services.food_inventory import FoodStockSummary
@@ -46,6 +47,36 @@ def _to_float(value: Decimal | float | int | None) -> float:
     if value is None:
         return 0.0
     return float(value)
+
+
+def _serialize_step_ingredients(raw_items: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("ingredient_name") or "").strip()
+        if not name:
+            continue
+        raw_qty = entry.get("quantity")
+        quantity: float | None = None
+        if raw_qty is not None and not isinstance(raw_qty, bool):
+            try:
+                parsed = float(raw_qty)
+            except (TypeError, ValueError):
+                parsed = 0.0
+            if math.isfinite(parsed) and parsed > 0:
+                quantity = parsed
+        result.append(
+            {
+                "ingredient_name": name,
+                "quantity": quantity,
+                "unit": str(entry.get("unit") or "").strip(),
+                "note": str(entry.get("note") or "").strip(),
+            }
+        )
+    return result
 
 
 def _to_optional_float(value: Decimal | float | int | None) -> float | None:
@@ -354,6 +385,7 @@ def serialize_recipe(
                 "estimated_minutes": step.estimated_minutes,
                 "tip": step.tip or "",
                 "key_points": step.key_points or [],
+                "step_ingredients": _serialize_step_ingredients(getattr(step, "step_ingredients", None)),
             }
             for step in recipe.steps
         ],

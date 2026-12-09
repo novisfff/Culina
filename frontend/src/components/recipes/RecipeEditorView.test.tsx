@@ -69,6 +69,8 @@ function changeInput(input: HTMLInputElement, value: string) {
 
 async function renderEditor(options: {
   selectIngredientRow?: ReturnType<typeof vi.fn>;
+  updateStepDraft?: ReturnType<typeof vi.fn>;
+  form?: RecipeFormState;
   ingredientRows?: RecipeDraftIngredient[];
   ingredients?: Ingredient[];
   recipeDraftError?: string | null;
@@ -77,6 +79,7 @@ async function renderEditor(options: {
   selectedRecipeId?: string | null;
 } = {}) {
   const selectIngredientRow = options.selectIngredientRow ?? vi.fn();
+  const updateStepDraft = options.updateStepDraft ?? vi.fn();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -91,7 +94,7 @@ async function renderEditor(options: {
           isEditing={options.isEditing ?? false}
           isRecipeAiApplied={false}
           selectedRecipeId={options.selectedRecipeId ?? null}
-          form={recipeForm()}
+          form={options.form ?? recipeForm()}
           setForm={vi.fn()}
           ingredientRows={options.ingredientRows ?? [{ id: 'row-1', ingredient_id: '', ingredient_name: '', quantity: '', unit: '个', note: '' }]}
           ingredients={options.ingredients ?? [tomato]}
@@ -122,7 +125,7 @@ async function renderEditor(options: {
           updateIngredientRequirement={vi.fn()}
           addIngredientRow={vi.fn()}
           removeIngredientRow={vi.fn()}
-          updateStepDraft={vi.fn()}
+          updateStepDraft={updateStepDraft}
           getStepKeyPointValues={() => []}
           getStepKeyPointRowCount={() => 1}
           addStepTip={vi.fn()}
@@ -137,7 +140,7 @@ async function renderEditor(options: {
       </QueryClientProvider>
     );
   });
-  return { selectIngredientRow };
+  return { selectIngredientRow, updateStepDraft };
 }
 
 async function waitForAssertion(assertion: () => void) {
@@ -288,5 +291,58 @@ describe('RecipeEditorView ingredient picker', () => {
     expect(container?.querySelector('.recipe-editor-row-index')?.textContent).toBe('1');
     expect(container?.querySelector<HTMLTextAreaElement>('.recipe-editor-tips-field textarea')?.maxLength).toBe(200);
     expect(container?.querySelectorAll('.recipe-editor-submit-stack .ghost-button')).toHaveLength(1);
+  });
+
+  it('allows toggling and editing optional step_ingredients on each step', async () => {
+    const updateStepDraft = vi.fn();
+    await renderEditor({
+      updateStepDraft,
+      ingredientRows: [
+        { id: 'row-1', ingredient_id: 'ingredient-tomato', ingredient_name: '番茄', quantity: '2', unit: '个', note: '' },
+        { id: 'row-2', ingredient_id: 'ingredient-okra', ingredient_name: '秋葵', quantity: '4', unit: '根', note: '' },
+      ],
+      form: {
+        ...recipeForm(),
+        steps: [
+          {
+            id: 'step-1',
+            title: '切配',
+            summary: '',
+            text: '番茄切块，秋葵切段。',
+            estimatedMinutes: '3',
+            icon: 'tomato',
+            tip: '',
+            keyPoints: '',
+            stepIngredients: [
+              { id: 'si-1', ingredient_name: '番茄', quantity: '1', unit: '个', note: '切块' },
+            ],
+          },
+        ],
+      },
+    });
+
+    const toggleButtons = Array.from(container?.querySelectorAll<HTMLButtonElement>('.recipe-editor-step-ing-chip') ?? []);
+    expect(toggleButtons.map((btn) => btn.textContent)).toEqual(['✓ 番茄', '+ 秋葵']);
+    expect(toggleButtons[0]?.getAttribute('aria-pressed')).toBe('true');
+    expect(toggleButtons[1]?.getAttribute('aria-pressed')).toBe('false');
+
+    await act(async () => {
+      toggleButtons[1]?.click();
+    });
+    expect(updateStepDraft).toHaveBeenCalledWith('step-1', {
+      stepIngredients: [
+        { id: 'si-1', ingredient_name: '番茄', quantity: '1', unit: '个', note: '切块' },
+        expect.objectContaining({ ingredient_name: '秋葵', quantity: '', unit: '根', note: '' }),
+      ],
+    });
+
+    const noteInput = container?.querySelector<HTMLInputElement>('.recipe-editor-step-ing-note');
+    expect(noteInput?.value).toBe('切块');
+    changeInput(noteInput!, '去皮切块');
+    expect(updateStepDraft).toHaveBeenLastCalledWith('step-1', {
+      stepIngredients: [
+        { id: 'si-1', ingredient_name: '番茄', quantity: '1', unit: '个', note: '去皮切块' },
+      ],
+    });
   });
 });

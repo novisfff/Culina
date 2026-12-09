@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Difficulty, Ingredient } from '../../api/types/recipe';
+import { normalizeStepIngredientKey } from './cookStepIngredients';
 import {
   MAX_STEP_KEY_POINTS,
 } from './RecipeWorkspaceOptions';
@@ -35,7 +36,15 @@ export function useRecipeEditorState(args: {
   const [sortMode, setSortMode] = useState<RecipeSortMode>('updated');
   const [recommendationPage, setRecommendationPage] = useState(0);
   const [form, setForm] = useState<RecipeFormState>(() => defaultRecipeForm());
-  const [ingredientRows, setIngredientRows] = useState<RecipeDraftIngredient[]>(() => defaultIngredientRows());
+  const [ingredientRows, setIngredientRowsState] = useState<RecipeDraftIngredient[]>(() => defaultIngredientRows());
+  const ingredientRowsRef = useRef<RecipeDraftIngredient[]>(ingredientRows);
+  ingredientRowsRef.current = ingredientRows;
+
+  const setIngredientRows: Dispatch<SetStateAction<RecipeDraftIngredient[]>> = (next) => {
+    const resolved = typeof next === 'function' ? next(ingredientRowsRef.current) : next;
+    ingredientRowsRef.current = resolved;
+    setIngredientRowsState(resolved);
+  };
   const [recipeDraftAiForm, setRecipeDraftAiForm] = useState<RecipeDraftAiFormState>(() => defaultRecipeDraftAiForm());
   const [isRecipeDraftDialogOpen, setIsRecipeDraftDialogOpen] = useState(false);
   const [sceneTagDraft, setSceneTagDraft] = useState('');
@@ -82,39 +91,105 @@ export function useRecipeEditorState(args: {
     setView('edit');
   }
 
-  function updateIngredientRow(id: string, key: 'ingredient_id' | 'quantity' | 'unit' | 'note', value: string) {
-    setIngredientRows((current) =>
-      current.map((item) => {
-        if (item.id !== id) return item;
-        if (key === 'ingredient_id') {
-          const ingredient = args.ingredients.find((entry) => entry.id === value);
-          return {
-            ...item,
-            ingredient_id: value,
-            ingredient_name: ingredient?.name ?? '',
-            unit: ingredient?.default_unit ?? item.unit,
-            quantity_tracking_mode: ingredient?.quantity_tracking_mode,
-          };
-        }
-        return { ...item, [key]: value };
-      })
+  function resolveIngredientRowName(row: RecipeDraftIngredient): string {
+    const linked = row.ingredient_id ? args.ingredients.find((entry) => entry.id === row.ingredient_id) : undefined;
+    return (linked?.name ?? row.ingredient_name ?? '').trim();
+  }
+
+  function syncStepIngredientsOnRename(previousKeys: ReadonlySet<string>, nextName: string) {
+    if (previousKeys.size === 0) return;
+    const cleanNext = nextName.trim();
+    const nextKey = normalizeStepIngredientKey(cleanNext);
+    const keysToReplace = new Set([...previousKeys].filter((key) => key && key !== nextKey));
+    if (keysToReplace.size === 0) return;
+    setForm((current) => ({
+      ...current,
+      steps: current.steps.map((step) => {
+        if (!step.stepIngredients?.length) return step;
+        const alreadyHasNext = Boolean(
+          nextKey && step.stepIngredients.some((entry) => normalizeStepIngredientKey(entry.ingredient_name) === nextKey),
+        );
+        const seen = new Set<string>();
+        const nextList = step.stepIngredients.reduce<typeof step.stepIngredients>((acc, entry) => {
+          const entryKey = normalizeStepIngredientKey(entry.ingredient_name);
+          if (keysToReplace.has(entryKey)) {
+            if (!cleanNext || alreadyHasNext || seen.has(nextKey)) return acc;
+            seen.add(nextKey);
+            acc.push({ ...entry, ingredient_name: cleanNext });
+            return acc;
+          }
+          if (entryKey && seen.has(entryKey)) return acc;
+          if (entryKey) seen.add(entryKey);
+          acc.push(entry);
+          return acc;
+        }, []);
+        return { ...step, stepIngredients: nextList };
+      }),
+    }));
+  }
+
+  function collectRemovedKeys(
+    removedRow: RecipeDraftIngredient | undefined,
+    remainingRows: readonly RecipeDraftIngredient[],
+  ): Set<string> {
+    if (!removedRow) return new Set();
+    const candidateKeys = [resolveIngredientRowName(removedRow), removedRow.ingredient_name]
+      .map((name) => normalizeStepIngredientKey(name))
+      .filter(Boolean);
+    if (candidateKeys.length === 0) return new Set();
+    const remainingKeys = new Set(
+      remainingRows.flatMap((row) =>
+        [resolveIngredientRowName(row), row.ingredient_name]
+          .map((name) => normalizeStepIngredientKey(name))
+          .filter(Boolean),
+      ),
     );
+    return new Set(candidateKeys.filter((key) => !remainingKeys.has(key)));
+  }
+
+  function updateIngredientRow(id: string, key: 'ingredient_id' | 'quantity' | 'unit' | 'note', value: string) {
+    const currentRows = ingredientRowsRef.current;
+    const targetRow = currentRows.find((item) => item.id === id);
+    const nextIngredient = key === 'ingredient_id' ? args.ingredients.find((entry) => entry.id === value) : undefined;
+    const nextRows = currentRows.map((item) => {
+      if (item.id !== id) return item;
+      if (key === 'ingredient_id') {
+        return {
+          ...item,
+          ingredient_id: value,
+          ingredient_name: nextIngredient?.name ?? '',
+          unit: nextIngredient?.default_unit ?? item.unit,
+          quantity_tracking_mode: nextIngredient?.quantity_tracking_mode,
+        };
+      }
+      return { ...item, [key]: value };
+    });
+    setIngredientRows(nextRows);
+    if (key === 'ingredient_id' && targetRow) {
+      const removedKeys = collectRemovedKeys(targetRow, nextRows);
+      syncStepIngredientsOnRename(removedKeys, nextIngredient?.name ?? '');
+    }
   }
 
   function selectIngredientRow(id: string, ingredient: Ingredient | null) {
-    setIngredientRows((current) =>
-      current.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              ingredient_id: ingredient?.id ?? '',
-              ingredient_name: ingredient?.name ?? '',
-              unit: ingredient?.default_unit ?? item.unit,
-              quantity_tracking_mode: ingredient?.quantity_tracking_mode,
-            }
-          : item
-      )
+    const currentRows = ingredientRowsRef.current;
+    const targetRow = currentRows.find((item) => item.id === id);
+    const nextRows = currentRows.map((item) =>
+      item.id === id
+        ? {
+            ...item,
+            ingredient_id: ingredient?.id ?? '',
+            ingredient_name: ingredient?.name ?? '',
+            unit: ingredient?.default_unit ?? item.unit,
+            quantity_tracking_mode: ingredient?.quantity_tracking_mode,
+          }
+        : item,
     );
+    setIngredientRows(nextRows);
+    if (targetRow) {
+      const removedKeys = collectRemovedKeys(targetRow, nextRows);
+      syncStepIngredientsOnRename(removedKeys, ingredient?.name ?? '');
+    }
   }
 
   function updateIngredientNote(id: string, value: string) {
@@ -178,7 +253,15 @@ export function useRecipeEditorState(args: {
   }
 
   function removeIngredientRow(id: string) {
-    setIngredientRows((current) => (current.length > 1 ? current.filter((item) => item.id !== id) : current));
+    const currentRows = ingredientRowsRef.current;
+    if (currentRows.length <= 1) return;
+    const removed = currentRows.find((item) => item.id === id);
+    const nextRows = currentRows.filter((item) => item.id !== id);
+    setIngredientRows(nextRows);
+    if (removed) {
+      const removedKeys = collectRemovedKeys(removed, nextRows);
+      syncStepIngredientsOnRename(removedKeys, '');
+    }
   }
 
   function commitSceneTagDraft() {

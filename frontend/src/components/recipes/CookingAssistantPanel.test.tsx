@@ -28,6 +28,7 @@ vi.mock('../../hooks/useVoicePlayback', () => ({
 }));
 
 const clearMessagesSpy = vi.fn();
+const sendMessageSpy = vi.fn();
 let capturedOnReplyComplete: ((text: string) => void) | undefined;
 
 vi.mock('./useCookingAssistantStream', () => ({
@@ -42,7 +43,7 @@ vi.mock('./useCookingAssistantStream', () => ({
       progressText: '',
       cancellationPhase: 'idle',
       cancellationError: '',
-      sendMessage: vi.fn(),
+      sendMessage: sendMessageSpy,
       stop: vi.fn(),
       clearMessages: clearMessagesSpy,
     };
@@ -113,6 +114,7 @@ describe('CookingAssistantPanel', () => {
   it('marks collapsed panel inert, provides accessible composer labels, avoids live region on message history, and uses ConfirmDialog to clear', async () => {
     const onMessagesChange = vi.fn();
     const card = makeCard();
+    card.recipe.steps[0]!.estimated_minutes = 3;
     const view = render(
       <CookingAssistantPanel
         activeCookCard={card}
@@ -199,5 +201,53 @@ describe('CookingAssistantPanel', () => {
       />,
     );
     expect(stopPlaybackSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports docked mode with footer trigger, upward drawer, and quick prompt chips', async () => {
+    sendMessageSpy.mockClear();
+    const card = makeCard();
+    card.recipe.steps[0]!.estimated_minutes = 3;
+    const view = render(
+      <CookingAssistantPanel
+        activeCookCard={card}
+        cookSession={makeSession()}
+        cookSteps={card.recipe.steps}
+        currentCookStep={card.recipe.steps[0]!}
+        cookPreview={null}
+        timers={[]}
+        activeTimerId="timer-1"
+        activeMobileTab="step"
+        dockMode="docked"
+        actions={{
+          goNextStep: vi.fn(),
+          goPreviousStep: vi.fn(),
+          jumpToStep: vi.fn(),
+          switchTab: vi.fn(),
+          startTimer: vi.fn(),
+          pauseTimer: vi.fn(),
+          resetTimer: vi.fn(),
+          addTimerSeconds: vi.fn(),
+          setTimer: vi.fn(),
+          resetCookSession: vi.fn(),
+          deleteTimer: vi.fn(),
+          finishCooking: vi.fn(),
+          openShoppingDialog: vi.fn(),
+        }}
+        onMessagesChange={vi.fn()}
+      />,
+    );
+
+    expect(view.container.querySelector('.recipe-cook-ai-assistant.is-docked')).not.toBeNull();
+    const dockTrigger = view.container.querySelector<HTMLButtonElement>('.recipe-cook-ai-toggle.is-docked-trigger');
+    expect(dockTrigger).not.toBeNull();
+    expect(dockTrigger?.textContent).toContain('问小灶');
+
+    await userEvent.click(dockTrigger!);
+    expect(view.container.querySelector('.recipe-cook-ai-assistant.is-docked.open')).not.toBeNull();
+
+    const quickChips = view.container.querySelectorAll<HTMLButtonElement>('.recipe-cook-ai-quick-chip');
+    expect(quickChips).toHaveLength(3);
+    await userEvent.click(quickChips[0]!);
+    expect(sendMessageSpy).toHaveBeenCalledWith(quickChips[0]!.textContent);
   });
 });
