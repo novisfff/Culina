@@ -82,6 +82,10 @@ class FamilyModelConfigurationResolver:
         # needed only after a durable dispatch permit selects a secret version.
         self._cipher = cipher
 
+    @property
+    def cipher(self) -> FamilyModelCredentialCipher | None:
+        return self._cipher
+
     def resolve_active(
         self,
         family_id: str,

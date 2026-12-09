@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { queryKeys } from '../api/queryKeys';
 import type { AiRenderResponse, SearchIndexJobResponse } from '../api/types';
-import { hasActiveBackgroundJobs, imageJobNotification, useAiImageJobMonitor } from './useAiImageJobMonitor';
+import { hasActiveBackgroundJobs, imageJobNotification, searchJobNotification, useAiImageJobMonitor } from './useAiImageJobMonitor';
 
 function budgetBlockedSearchIndexJob(): SearchIndexJobResponse {
   return {
@@ -338,5 +338,132 @@ describe('useAiImageJobMonitor', () => {
     unmount();
     client.clear();
     window.localStorage.clear();
+  });
+
+  it('announces vector write failure once without spamming across automatic handoff retries and announces recovery', async () => {
+    window.localStorage.clear();
+    const baseJob: SearchIndexJobResponse = {
+      job_id: 'search-index-job-qdrant-1',
+      status: 'running',
+      error: null,
+      error_code: null,
+      entity_type: 'recipe',
+      entity_id: 'recipe-1',
+      target_name: '葱烧大排',
+      vector_status: 'pending',
+      created_at: '2026-12-09T07:49:39Z',
+      completed_at: null,
+    };
+    const failedJob: SearchIndexJobResponse = {
+      ...baseJob,
+      status: 'failed',
+      error: '搜索向量服务暂时不可用，内容已保存，服务恢复后会自动补写',
+      error_code: 'search_vector_unavailable',
+      completed_at: '2026-12-09T07:49:50Z',
+    };
+    const retryingJob: SearchIndexJobResponse = {
+      ...failedJob,
+      status: 'running',
+      completed_at: null,
+    };
+    const failedAgainJob: SearchIndexJobResponse = {
+      ...failedJob,
+      completed_at: '2026-12-09T07:50:30Z',
+    };
+    const recoveredJob: SearchIndexJobResponse = {
+      ...baseJob,
+      status: 'succeeded',
+      vector_status: 'indexed',
+      completed_at: '2026-12-09T07:51:00Z',
+    };
+
+    let currentJobs: SearchIndexJobResponse[] = [baseJob];
+    vi.spyOn(api, 'getActiveAiRenderJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getActiveSearchIndexJobs').mockImplementation(async () => currentJobs);
+    const onNotice = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const { result, unmount } = renderHook(() => useAiImageJobMonitor(true, { onNotice }), { wrapper });
+    await waitFor(() => expect(result.current.items[0]?.status).toBe('running'));
+    expect(onNotice).not.toHaveBeenCalled();
+
+    // First failure emits one danger notice and surfaces failed notification.
+    currentJobs = [failedJob];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(result.current.items[0]?.status).toBe('failed'));
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tone: 'danger',
+        title: '向量索引写入失败',
+      }),
+    );
+
+    // User dismisses the failed card; automatic retry cycle must neither un-dismiss nor spam toasts.
+    act(() => {
+      result.current.dismissJob('search-index:search-index-job-qdrant-1');
+    });
+    expect(result.current.items).toHaveLength(0);
+
+    currentJobs = [retryingJob];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(result.current.items[0]?.status).toBe('running'));
+    expect(result.current.items).toHaveLength(1);
+
+    currentJobs = [failedAgainJob];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(result.current.items).toHaveLength(0));
+    expect(onNotice).toHaveBeenCalledTimes(1);
+
+    // When Qdrant recovers and the job succeeds, announce recovery.
+    currentJobs = [retryingJob];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(result.current.items[0]?.status).toBe('running'));
+    currentJobs = [recoveredJob];
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(onNotice).toHaveBeenCalledTimes(2));
+    expect(onNotice).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tone: 'success',
+        title: '搜索已更新',
+      }),
+    );
+
+    unmount();
+    client.clear();
+    window.localStorage.clear();
+  });
+
+  it('formats keyword_only and meal_plan search index notifications accurately', () => {
+    const notification = searchJobNotification({
+      job_id: 'search-index-job-keyword-only',
+      status: 'succeeded',
+      error: null,
+      error_code: null,
+      entity_type: 'meal_plan',
+      entity_id: 'plan-1',
+      target_name: '番茄炒蛋',
+      vector_status: 'keyword_only',
+      created_at: '2026-12-09T07:49:39Z',
+      completed_at: '2026-12-09T07:49:40Z',
+    });
+
+    expect(notification.title).toBe('番茄炒蛋的餐食计划搜索更新');
+    expect(notification.description).toBe('关键词搜索已更新');
   });
 });

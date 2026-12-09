@@ -456,7 +456,9 @@ function GlobalSearchDialog(props: {
                       code={searchQuery.data?.degradation_code}
                     />
                   ) : (
-                    <p className="global-search-degraded">搜索结果可能不完整</p>
+                    <p className="global-search-degraded">
+                      {searchDegradationFallbackMessage(searchQuery.data?.degradation_code)}
+                    </p>
                   )
                 )}
                 {visibleResults.length > 0 && (
@@ -549,6 +551,19 @@ function GlobalSearchDialog(props: {
     </div>,
     document.body,
   );
+}
+
+function searchDegradationFallbackMessage(code: string | null | undefined): string {
+  if (code === 'search_vector_unavailable') {
+    return '向量检索服务暂时不可用，当前仅展示关键词匹配结果。';
+  }
+  if (code === 'search_embedding_unavailable') {
+    return '语义向量服务暂时不可用，当前仅展示关键词匹配结果。';
+  }
+  if (code === 'search_embedding_provisioning') {
+    return '语义索引正在建立中，当前暂用关键词匹配结果。';
+  }
+  return '搜索结果可能不完整';
 }
 
 export function GlobalSearchOverlay(props: GlobalSearchOverlayProps) {

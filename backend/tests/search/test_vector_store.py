@@ -157,6 +157,66 @@ def test_ensure_collection_rejects_existing_collection_with_wrong_vector_size() 
         _store().ensure_collection(vector_size=3)
 
 
+def test_ensure_collection_skips_existing_keyword_payload_indexes() -> None:
+    FakeHttpxClient.responses = [
+        FakeResponse(
+            body={
+                "result": {
+                    "config": {"params": {"vectors": {"size": 3, "distance": "Cosine"}}},
+                    "payload_schema": {
+                        "family_id": {"data_type": "keyword", "points": 12},
+                        "search_profile_id": {"data_type": "keyword", "points": 12},
+                        "entity_type": {"data_type": "keyword", "points": 12},
+                        "user_id": {"data_type": "keyword", "points": 0},
+                    },
+                }
+            }
+        )
+    ]
+
+    _store().ensure_collection(vector_size=3)
+
+    assert FakeHttpxClient.requests == [
+        ("GET", "http://qdrant:6333/collections/culina_search", None, {"api-key": "secret"}),
+    ]
+
+
+def test_ensure_collection_creates_only_missing_payload_indexes() -> None:
+    FakeHttpxClient.responses = [
+        FakeResponse(
+            body={
+                "result": {
+                    "config": {"params": {"vectors": {"size": 3, "distance": "Cosine"}}},
+                    "payload_schema": {
+                        "family_id": {"data_type": "keyword", "points": 5},
+                        "entity_type": {"data_type": "keyword", "points": 5},
+                    },
+                }
+            }
+        ),
+        FakeResponse(),
+        FakeResponse(),
+    ]
+
+    _store().ensure_collection(vector_size=3)
+
+    assert FakeHttpxClient.requests == [
+        ("GET", "http://qdrant:6333/collections/culina_search", None, {"api-key": "secret"}),
+        (
+            "PUT",
+            "http://qdrant:6333/collections/culina_search/index",
+            {"field_name": "search_profile_id", "field_schema": "keyword"},
+            {"api-key": "secret"},
+        ),
+        (
+            "PUT",
+            "http://qdrant:6333/collections/culina_search/index",
+            {"field_name": "user_id", "field_schema": "keyword"},
+            {"api-key": "secret"},
+        ),
+    ]
+
+
 def test_upsert_maps_business_point_id_to_qdrant_uuid_and_stores_original_id() -> None:
     _store().upsert_point(
         point_id="recipe:recipe-1",

@@ -95,11 +95,25 @@ function buildSearchIndexJobNotice(job: SearchIndexJobResponse): NoticeState {
       message: '额度或策略变化后，系统会自动继续处理。',
     };
   }
+  if (job.status === 'failed' && job.error_code === 'search_vector_unavailable') {
+    return {
+      tone: 'danger',
+      title: '向量索引写入失败',
+      message: job.error || `${targetLabel}已保存，但向量库暂时不可用；服务恢复后会自动补写。`,
+    };
+  }
   if (job.status === 'failed') {
     return {
       tone: 'danger',
       title: '搜索更新失败',
       message: job.error || `${targetLabel}没有完成搜索更新，可以稍后重试。`,
+    };
+  }
+  if (job.vector_status === 'keyword_only') {
+    return {
+      tone: 'success',
+      title: '关键词搜索已更新',
+      message: `${targetLabel}已可用于关键词搜索。`,
     };
   }
   return {
@@ -113,6 +127,7 @@ const SEARCH_TARGET_LABELS: Record<string, string> = {
   food: '食物',
   ingredient: '食材',
   recipe: '菜谱',
+  meal_plan: '餐食计划',
 };
 
 export function imageJobNotification(job: AiRenderResponse): BackgroundTaskNotification | null {
@@ -152,7 +167,12 @@ export function imageJobNotification(job: AiRenderResponse): BackgroundTaskNotif
 export function searchJobNotification(job: SearchIndexJobResponse): BackgroundTaskNotification {
   const targetLabel = SEARCH_TARGET_LABELS[job.entity_type] ?? '内容';
   const targetName = job.target_name?.trim();
-  let description = job.vector_status === 'indexed' ? '搜索和语义理解已更新' : '搜索已更新';
+  let description =
+    job.vector_status === 'indexed'
+      ? '搜索和语义理解已更新'
+      : job.vector_status === 'keyword_only'
+        ? '关键词搜索已更新'
+        : '搜索已更新';
   const isBudgetBlocked = job.status === 'budget_blocked';
   const status: BackgroundTaskNotification['status'] = job.status === 'budget_blocked' ? 'failed' : job.status;
   if (job.status === 'queued') {
@@ -161,6 +181,8 @@ export function searchJobNotification(job: SearchIndexJobResponse): BackgroundTa
     description = '正在更新搜索能力';
   } else if (isBudgetBlocked) {
     description = '额度或策略变化后，系统会自动继续处理。';
+  } else if (job.status === 'failed' && job.error_code === 'search_vector_unavailable') {
+    description = job.error?.trim() || '搜索向量库暂时不可用，内容已保存，服务恢复后会自动补写';
   } else if (job.status === 'failed') {
     description = job.error?.trim() || '搜索更新失败，可以直接重试';
   } else if (job.status === 'cancelled') {
@@ -217,6 +239,7 @@ export function useAiImageJobMonitor(
   );
   const queryClient = useQueryClient();
   const handledJobsRef = useRef<Set<string>>(new Set());
+  const notifiedVectorFailureJobsRef = useRef<Set<string>>(new Set());
   const previousStatusesRef = useRef<Map<string, AiRenderResponse['status'] | SearchIndexJobResponse['status']>>(new Map());
   const imageJobsInitializedRef = useRef(false);
   const searchJobsInitializedRef = useRef(false);
@@ -231,6 +254,7 @@ export function useAiImageJobMonitor(
     }
     lastStorageKeyRef.current = storageKey;
     handledJobsRef.current = new Set();
+    notifiedVectorFailureJobsRef.current = new Set();
     previousStatusesRef.current = new Map();
     imageJobsInitializedRef.current = false;
     searchJobsInitializedRef.current = false;
@@ -266,6 +290,7 @@ export function useAiImageJobMonitor(
         retriedJob.kind === 'search-index' ? searchIndexNotificationId(retriedJob.job.job_id) : retriedJob.job.job_id ? imageNotificationId(retriedJob.job.job_id) : null;
       if (notificationId) {
         handledJobsRef.current.delete(notificationId);
+        notifiedVectorFailureJobsRef.current.delete(notificationId);
         previousStatusesRef.current.set(notificationId, retriedJob.job.status);
         setDismissedJobIds((current) => {
           if (!current.has(notificationId)) {
@@ -345,18 +370,42 @@ export function useAiImageJobMonitor(
       imageJobsInitializedRef.current = true;
     }
     if (activeSearchIndexJobsQuery.data !== undefined) {
+      let emittedVectorUnavailableNoticeInBatch = false;
       activeSearchIndexJobsQuery.data.forEach((job) => {
         const notificationId = searchIndexNotificationId(job.job_id);
-        restoreIfRequeued(notificationId, job.status);
+        const isVectorUnavailableFailure =
+          job.status === 'failed' && job.error_code === 'search_vector_unavailable';
+        if (job.status === 'queued' || job.status === 'running') {
+          handledJobsRef.current.delete(notificationId);
+          if (!notifiedVectorFailureJobsRef.current.has(notificationId)) {
+            restoreIfRequeued(notificationId, job.status);
+          }
+        }
         if (handledJobsRef.current.has(notificationId)) {
           return;
         }
         if (isTerminalSearchIndexJob(job)) {
           handledJobsRef.current.add(notificationId);
           const previousStatus = previousStatusesRef.current.get(notificationId);
-          if ((searchJobsInitializedRef.current && !previousStatus) || (previousStatus && previousStatus !== job.status)) {
-            void invalidateAfterSearchIndexJobChanged(queryClient, job);
-            onNotice?.(buildSearchIndexJobNotice(job));
+          const shouldAnnounce =
+            (searchJobsInitializedRef.current && !previousStatus)
+            || Boolean(previousStatus && previousStatus !== job.status);
+          if (isVectorUnavailableFailure) {
+            const alreadyNotified = notifiedVectorFailureJobsRef.current.has(notificationId);
+            notifiedVectorFailureJobsRef.current.add(notificationId);
+            if (shouldAnnounce && !alreadyNotified) {
+              void invalidateAfterSearchIndexJobChanged(queryClient, job);
+              if (!emittedVectorUnavailableNoticeInBatch) {
+                emittedVectorUnavailableNoticeInBatch = true;
+                onNotice?.(buildSearchIndexJobNotice(job));
+              }
+            }
+          } else {
+            notifiedVectorFailureJobsRef.current.delete(notificationId);
+            if (shouldAnnounce) {
+              void invalidateAfterSearchIndexJobChanged(queryClient, job);
+              onNotice?.(buildSearchIndexJobNotice(job));
+            }
           }
         }
         previousStatusesRef.current.set(notificationId, job.status);
