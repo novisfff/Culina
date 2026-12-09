@@ -209,6 +209,8 @@ export function EatCookTaskBody(props: {
         cook={{
           isPhoneViewport: props.isPhoneViewport,
           activeCookCard: cookState.activeCookCard,
+          ingredients: props.ingredients,
+          foodCover: props.food.images?.[0] ?? null,
           cookSession: cookState.cookSession,
           cookSteps: cookState.cookSteps,
           currentCookStep: cookState.currentCookStep,
@@ -219,6 +221,7 @@ export function EatCookTaskBody(props: {
           cookProgressPercent: cookState.cookProgressPercent,
           wasCookSessionRestored: cookState.wasCookSessionRestored,
           cookPreview: cookState.cookPreview,
+          isCreatingShopping: shopping.isSubmittingShopping || props.isCreatingShopping,
           isCookTimerCustomOpen: cookState.isCookTimerCustomOpen,
           cookTimerJustStarted: cookState.cookTimerJustStarted,
           cookTimerPicker: cookState.cookTimerPicker,
@@ -226,6 +229,7 @@ export function EatCookTaskBody(props: {
           cookTimerSecondWheelRef: cookState.cookTimerSecondWheelRef,
           setCookTimerPicker: cookState.setCookTimerPicker,
           setIsCookTimerCustomOpen: cookState.setIsCookTimerCustomOpen,
+          onUpdateServings: (nextServings) => cookState.updateCookSession({ servings: String(nextServings) }),
           exitCookMode: () => {
             cookState.exitCookMode('source');
             props.onClose();

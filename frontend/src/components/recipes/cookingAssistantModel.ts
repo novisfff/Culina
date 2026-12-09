@@ -115,6 +115,7 @@ function stepSnapshot(step: RecipeStep | null | undefined, index: number) {
     estimatedMinutes: step.estimated_minutes ?? null,
     tip: step.tip || '',
     keyPoints: step.key_points ?? [],
+    stepIngredients: step.step_ingredients ?? [],
   };
 }
 

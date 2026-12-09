@@ -354,6 +354,16 @@ def serialize_recipe(
                 "estimated_minutes": step.estimated_minutes,
                 "tip": step.tip or "",
                 "key_points": step.key_points or [],
+                "step_ingredients": [
+                    {
+                        "ingredient_name": str(entry.get("ingredient_name") or "").strip(),
+                        "quantity": _to_float(entry.get("quantity")) if entry.get("quantity") is not None else None,
+                        "unit": str(entry.get("unit") or "").strip(),
+                        "note": str(entry.get("note") or "").strip(),
+                    }
+                    for entry in (getattr(step, "step_ingredients", None) or [])
+                    if isinstance(entry, dict) and str(entry.get("ingredient_name") or "").strip()
+                ],
             }
             for step in recipe.steps
         ],

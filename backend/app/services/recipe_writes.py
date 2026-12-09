@@ -127,6 +127,50 @@ def _delete_recipe_children_by_pk(
         db.execute(delete(model).where(model.recipe_id == recipe_id))
 
 
+def _normalize_step_ingredients(items: list[Any] | None) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in items or []:
+        if isinstance(raw, dict):
+            raw_name = raw.get("ingredient_name")
+            raw_qty = raw.get("quantity")
+            raw_unit = raw.get("unit")
+            raw_note = raw.get("note")
+        else:
+            raw_name = getattr(raw, "ingredient_name", None)
+            raw_qty = getattr(raw, "quantity", None)
+            raw_unit = getattr(raw, "unit", "")
+            raw_note = getattr(raw, "note", "")
+        name = str(raw_name or "").strip()[:120]
+        if not name:
+            continue
+        unit = str(raw_unit or "").strip()[:32]
+        note = str(raw_note or "").strip()[:120]
+        dedupe_key = (name.lower(), note.lower())
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        quantity: float | None = None
+        if raw_qty is not None:
+            try:
+                parsed = float(raw_qty)
+            except (TypeError, ValueError):
+                parsed = 0.0
+            if parsed > 0:
+                quantity = round(parsed, 4)
+        normalized.append(
+            {
+                "ingredient_name": name,
+                "quantity": quantity,
+                "unit": unit,
+                "note": note,
+            }
+        )
+        if len(normalized) >= 12:
+            break
+    return normalized
+
+
 def _write_recipe_children(
     db: Session,
     *,
@@ -171,6 +215,7 @@ def _write_recipe_children(
                 ),
                 tip=step.tip.strip(),
                 key_points=[item.strip() for item in step.key_points if item.strip()],
+                step_ingredients=_normalize_step_ingredients(getattr(step, "step_ingredients", None)),
                 sort_order=index,
             )
         )

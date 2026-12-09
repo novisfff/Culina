@@ -10,7 +10,9 @@ import type { RecipeCookSessionState } from './RecipeWorkspaceModel';
 import type { RecipeCardViewModel } from './workspaceModel';
 
 vi.mock('./CookingAssistantPanel', () => ({
-  CookingAssistantPanel: () => null,
+  CookingAssistantPanel: (props: { dockMode?: string }) => (
+    <div data-testid="mock-cooking-assistant" data-dock-mode={props.dockMode ?? 'floating'} />
+  ),
 }));
 
 function makeRecipe(): Recipe {
@@ -21,10 +23,37 @@ function makeRecipe(): Recipe {
     servings: 2,
     prep_minutes: 18,
     difficulty: 'easy',
-    ingredient_items: [],
-    steps: [{ id: 'step-1', title: '炒鸡蛋', text: '鸡蛋炒至七分熟。', key_points: [] }],
-    tips: '',
-    images: [],
+    ingredient_items: [
+      { id: 'ri-egg', ingredient_id: 'ing-egg', ingredient_name: '鸡蛋', quantity: 2, unit: '个', note: '' },
+      { id: 'ri-tomato', ingredient_id: 'ing-tomato', ingredient_name: '番茄', quantity: 2, unit: '个', note: '' },
+      { id: 'ri-pepper', ingredient_id: 'ingredient-pepper', ingredient_name: '青椒', quantity: 1, unit: '个', note: '' },
+    ],
+    steps: [
+      {
+        id: 'step-1',
+        title: '炒鸡蛋',
+        text: '鸡蛋打散下锅炒至七分熟盛出。',
+        icon: 'pan',
+        estimated_minutes: 3,
+        tip: '油温六成热下锅更蓬松。',
+        key_points: ['大火快炒'],
+        step_ingredients: [{ ingredient_name: '鸡蛋', quantity: 2, unit: '个', note: '打散' }],
+      },
+      {
+        id: 'step-2',
+        title: '炒番茄出锅',
+        text: '番茄炒出汁后倒回鸡蛋翻匀装盘。',
+        icon: 'plate',
+        estimated_minutes: 5,
+        key_points: [],
+        step_ingredients: [
+          { ingredient_name: '番茄', quantity: 2, unit: '个', note: '切块' },
+          { ingredient_name: '青椒', quantity: 1, unit: '个', note: '切丝' },
+        ],
+      },
+    ],
+    tips: '装盘前撒少许葱花增香。',
+    images: [{ id: 'img-1', name: 'tomato-egg.jpg', url: '/uploads/tomato-egg.jpg', source: 'upload', alt: '番茄炒蛋', created_at: '2026-07-01T00:00:00.000Z' }],
     cook_logs: [],
     row_version: 1,
     created_at: '2026-07-01T00:00:00.000Z',
@@ -51,7 +80,7 @@ function makeCard(recipe = makeRecipe()): RecipeCardViewModel {
   };
 }
 
-function makeSession(): RecipeCookSessionState {
+function makeSession(overrides: Partial<RecipeCookSessionState> = {}): RecipeCookSessionState {
   return {
     currentStepIndex: 0,
     checkedIngredientIds: [],
@@ -66,11 +95,12 @@ function makeSession(): RecipeCookSessionState {
     resultNote: '',
     rating: '',
     aiAssistantMessages: [],
+    ...overrides,
   };
 }
 
 function makeProps(overrides: Partial<ComponentProps<typeof RecipeCookView>> = {}): ComponentProps<typeof RecipeCookView> {
-  const recipe = makeRecipe();
+  const recipe = overrides.activeCookCard?.recipe ?? makeRecipe();
   const timer = {
     id: 'timer-1',
     name: '正计时',
@@ -87,11 +117,11 @@ function makeProps(overrides: Partial<ComponentProps<typeof RecipeCookView>> = {
     cookSession: makeSession(),
     cookSteps: recipe.steps,
     currentCookStep: recipe.steps[0]!,
-    currentStepSuggestedSeconds: null,
+    currentStepSuggestedSeconds: 180,
     cookTimerDisplaySeconds: 0,
     cookTimerDurationSeconds: null,
     cookTimerProgress: 0,
-    cookProgressPercent: 33,
+    cookProgressPercent: 50,
     wasCookSessionRestored: false,
     cookPreview: null,
     isCreatingShopping: false,
@@ -116,6 +146,7 @@ function makeProps(overrides: Partial<ComponentProps<typeof RecipeCookView>> = {
     toggleCookTimer: vi.fn(),
     addCookTimerSeconds: vi.fn(),
     toggleCookIngredient: vi.fn(),
+    onUpdateServings: vi.fn(),
     timers: [timer],
     activeTimerId: timer.id,
     addTimer: vi.fn(),
@@ -132,16 +163,21 @@ function makeProps(overrides: Partial<ComponentProps<typeof RecipeCookView>> = {
   };
 }
 
-describe('RecipeCookView desktop status placement', () => {
-  it('moves shortage and restored actions into the header while keeping mobile status in the side panel', async () => {
+describe('RecipeCookView redesigned cooking workbench', () => {
+  it('renders desktop compact status chips, shortage popover, reset confirm, servings stepper, quick-start timer, step ingredients, and docked assistant', async () => {
     const resetActiveCookSession = vi.fn();
     const openShoppingDialog = vi.fn();
+    const onUpdateServings = vi.fn();
+    const setTimerById = vi.fn();
+    const startTimerById = vi.fn();
+    const toggleCookIngredient = vi.fn();
     const props = makeProps({
       wasCookSessionRestored: true,
       cookPreview: {
         recipe_id: 'recipe-1',
         preview_items: [],
         shortages: [{
+          recipe_ingredient_id: 'ri-pepper',
           ingredient_id: 'ingredient-pepper',
           ingredient_name: '青椒',
           required_quantity: 1,
@@ -152,6 +188,10 @@ describe('RecipeCookView desktop status placement', () => {
       },
       resetActiveCookSession,
       openShoppingDialog,
+      onUpdateServings,
+      setTimerById,
+      startTimerById,
+      toggleCookIngredient,
     });
     const view = render(<RecipeCookView {...props} />);
     const header = view.container.querySelector<HTMLElement>('.recipe-cook-header');
@@ -160,52 +200,88 @@ describe('RecipeCookView desktop status placement', () => {
     expect(header).not.toBeNull();
     expect(sidePanel).not.toBeNull();
     expect(header?.querySelector('.recipe-cook-header-status')).not.toBeNull();
-    expect(within(header!).getByText('缺少 1 项食材')).toBeInTheDocument();
-    expect(within(header!).getByText('已恢复进度')).toBeInTheDocument();
-    expect(sidePanel?.querySelector('.recipe-cook-status-desktop')).toBeNull();
-    expect(sidePanel?.querySelectorAll('.recipe-cook-status-mobile')).toHaveLength(0);
-    expect(view.container.querySelector('.recipe-cook-mobile-nav')).toBeNull();
+    expect(view.container.querySelector('.recipe-cook-mobile-utility')).toBeNull();
     expect(view.container.querySelectorAll('.recipe-cook-step-actions')).toHaveLength(1);
+    expect(view.getByTestId('mock-cooking-assistant')).toHaveAttribute('data-dock-mode', 'docked');
 
-    await userEvent.click(within(header!).getByRole('button', { name: '去采购' }));
+    // Shortage chip opens popover -> 去采购
+    await userEvent.click(within(header!).getByRole('button', { name: /缺 1 项 · 去采购/ }));
+    const popover = within(header!).getByRole('region', { name: '缺少食材清单' });
+    expect(within(popover).getByText(/青椒/)).toBeInTheDocument();
+    await userEvent.click(within(popover).getByRole('button', { name: '去采购' }));
     expect(openShoppingDialog).toHaveBeenCalledWith(props.activeCookCard);
 
-    await userEvent.click(within(header!).getByRole('button', { name: '重新开始' }));
+    // Restored chip -> ConfirmDialog -> cancel / confirm reset
+    await userEvent.click(within(header!).getByRole('button', { name: /已恢复 · 重新开始/ }));
     expect(resetActiveCookSession).not.toHaveBeenCalled();
-
     const confirmDialog = view.getByRole('dialog');
     expect(within(confirmDialog).getByText('重新开始这次烹饪？')).toBeInTheDocument();
     const cancelButtons = within(confirmDialog).getAllByRole('button', { name: '继续当前进度' });
     await userEvent.click(cancelButtons[cancelButtons.length - 1]!);
     expect(resetActiveCookSession).not.toHaveBeenCalled();
 
-    await userEvent.click(within(header!).getByRole('button', { name: '重新开始' }));
+    await userEvent.click(within(header!).getByRole('button', { name: /已恢复 · 重新开始/ }));
     await userEvent.click(within(view.getByRole('dialog')).getByRole('button', { name: '重新开始' }));
     expect(resetActiveCookSession).toHaveBeenCalledTimes(1);
+
+    // Step-level structured ingredients chip syncs check-off with checklist
+    const stepChip = view.container.querySelector<HTMLButtonElement>('.recipe-cook-step-ing-chip');
+    expect(stepChip?.textContent).toContain('鸡蛋');
+    expect(stepChip?.textContent).toContain('打散');
+    await userEvent.click(stepChip!);
+    expect(toggleCookIngredient).toHaveBeenCalledWith('ri-egg');
+
+    // Current-step ingredient is prioritized at the top of the right-hand checklist with "本步" pill
+    const checklistRows = sidePanel!.querySelectorAll<HTMLButtonElement>('.recipe-cook-ing-row');
+    expect(checklistRows[0]?.textContent).toContain('鸡蛋');
+    expect(checklistRows[0]?.textContent).toContain('本步');
+
+    // Servings stepper triggers live servings adjustment
+    await userEvent.click(within(sidePanel!).getByRole('button', { name: '增加份量' }));
+    expect(onUpdateServings).toHaveBeenCalledWith(3);
+
+    // One-click step quick-start timer starts active timer with the step estimated_minutes
+    await userEvent.click(view.getByRole('button', { name: /预计 3 分钟 · 开始计时/ }));
+    expect(setTimerById).toHaveBeenCalledWith('timer-1', 180, '炒鸡蛋');
+
+    // Clicking dish cover thumbnail opens Lightbox modal
+    await userEvent.click(within(header!).getByRole('button', { name: '查看番茄炒蛋成品参考图' }));
+    const lightbox = view.getByRole('dialog');
+    expect(within(lightbox).getByText('番茄炒蛋 · 成品参考图')).toBeInTheDocument();
+    expect(within(lightbox).getByText('装盘前撒少许葱花增香。')).toBeInTheDocument();
   });
 
-  it('mounts only mobile status cards, 3 mobile tabs, and a single step-action bar on phone viewports', async () => {
-    const recipe = {
-      ...makeRecipe(),
-      steps: [
-        { id: 'step-1', title: '炒鸡蛋', text: '鸡蛋炒至七分熟。', key_points: ['大火快炒'] },
-        { id: 'step-2', title: '炒番茄', text: '番茄炒出汁。', key_points: [] },
-      ],
-    };
-    const exitCookMode = vi.fn();
+  it('shows finished dish reference card on the final step and opens the Lightbox', async () => {
+    const recipe = makeRecipe();
+    const view = render(
+      <RecipeCookView
+        {...makeProps({
+          activeCookCard: makeCard(recipe),
+          cookSession: makeSession({ currentStepIndex: 1 }),
+          cookSteps: recipe.steps,
+          currentCookStep: recipe.steps[1]!,
+        })}
+      />,
+    );
+
+    const dishRefButton = view.getByRole('button', { name: /成品出锅参考/ });
+    expect(dishRefButton).toBeInTheDocument();
+    await userEvent.click(dishRefButton);
+    expect(within(view.getByRole('dialog')).getByText('番茄炒蛋 · 成品参考图')).toBeInTheDocument();
+  });
+
+  it('renders mobile stove-stand header, 4-pill utility bar, and standard WorkspaceModal bottom sheets on phone viewports', async () => {
     const openShoppingDialog = vi.fn();
-    const resetActiveCookSession = vi.fn();
+    const jumpToCookStep = vi.fn();
+    const onUpdateServings = vi.fn();
     const props = makeProps({
       isPhoneViewport: true,
-      activeCookCard: makeCard(recipe),
-      cookSteps: recipe.steps,
-      currentCookStep: recipe.steps[0]!,
-      exitCookMode,
       wasCookSessionRestored: true,
       cookPreview: {
         recipe_id: 'recipe-1',
         preview_items: [],
         shortages: [{
+          recipe_ingredient_id: 'ri-pepper',
           ingredient_id: 'ingredient-pepper',
           ingredient_name: '青椒',
           required_quantity: 1,
@@ -215,26 +291,46 @@ describe('RecipeCookView desktop status placement', () => {
         }],
       },
       openShoppingDialog,
-      resetActiveCookSession,
+      jumpToCookStep,
+      onUpdateServings,
     });
     const view = render(<RecipeCookView {...props} />);
 
     expect(view.container.querySelector('main')).toBeNull();
-    expect(view.container.querySelector('section.recipe-cook-page')).not.toBeNull();
-    expect(view.container.querySelectorAll('.recipe-cook-header .recipe-cook-exit-btn')).toHaveLength(1);
-    expect(view.getAllByRole('button', { name: /退出烹饪/ })).toHaveLength(1);
+    expect(view.container.querySelector('section.recipe-cook-page.is-phone')).not.toBeNull();
     expect(view.container.querySelector('.recipe-cook-header-status')).toBeNull();
-    expect(view.container.querySelectorAll('.recipe-cook-status-mobile')).toHaveLength(2);
+    expect(view.container.querySelector('.recipe-cook-side-panel')).toBeNull();
+    expect(view.getByRole('button', { name: '问小灶' })).toBeInTheDocument();
     expect(view.container.querySelectorAll('.recipe-cook-step-actions')).toHaveLength(1);
 
-    const mobileTabs = view.container.querySelectorAll('.recipe-cook-mobile-tab');
-    expect(mobileTabs).toHaveLength(3);
-    expect(mobileTabs[2]?.textContent).toContain('全部步骤 (2)');
+    const toolbar = view.getByRole('toolbar', { name: '做菜快捷工具' });
+    const pills = within(toolbar).getAllByRole('button');
+    expect(pills).toHaveLength(4);
+    expect(pills[1]?.textContent).toContain('用料 0/3');
+    expect(pills[2]?.textContent).toContain('步骤 1/2');
+    expect(pills[3]?.textContent).toContain('缺1');
 
-    await userEvent.click(mobileTabs[2]!);
-    expect(view.container.querySelector('.recipe-cook-step-overview-list')).not.toBeNull();
+    // Open Ingredients sheet (standard WorkspaceModal with unified 关闭 button + servings stepper)
+    await userEvent.click(pills[1]!);
+    let dialog = view.getByRole('dialog');
+    expect(within(dialog).getByText('用料清单 (0/3)')).toBeInTheDocument();
+    const closeBtn = within(dialog).getByRole('button', { name: '关闭弹窗' });
+    expect(closeBtn.textContent).toContain('关闭');
+    await userEvent.click(within(dialog).getByRole('button', { name: '增加份量' }));
+    expect(onUpdateServings).toHaveBeenCalledWith(3);
+    await userEvent.click(closeBtn);
 
-    await userEvent.click(view.getByRole('button', { name: '去采购' }));
+    // Open Steps sheet and jump to step 2
+    await userEvent.click(pills[2]!);
+    dialog = view.getByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('button', { name: /炒番茄出锅/ }));
+    expect(jumpToCookStep).toHaveBeenCalledWith(1);
+
+    // Open Shortages sheet -> 去采购
+    await userEvent.click(pills[3]!);
+    dialog = view.getByRole('dialog');
+    expect(within(dialog).getByText('缺少 1 项食材')).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: '去采购' }));
     expect(openShoppingDialog).toHaveBeenCalledWith(props.activeCookCard);
   });
 

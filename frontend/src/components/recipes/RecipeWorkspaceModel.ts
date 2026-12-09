@@ -12,6 +12,7 @@ import type {
   RecipePayload,
   RecipeScene,
   RecipeStep,
+  RecipeStepIngredient,
 } from '../../api/types/recipe';
 import type {
   AiGeneratedRecipeDraft,
@@ -31,6 +32,14 @@ export type RecipeDraftIngredient = Omit<RecipeIngredient, 'quantity'> & {
   quantity_tracking_mode?: IngredientQuantityTrackingMode;
 };
 
+export type RecipeStepIngredientDraft = {
+  id: string;
+  ingredient_name: string;
+  quantity: string;
+  unit: string;
+  note: string;
+};
+
 export type RecipeStepDraft = {
   id: string;
   title: string;
@@ -40,6 +49,7 @@ export type RecipeStepDraft = {
   estimatedMinutes: string;
   tip: string;
   keyPoints: string;
+  stepIngredients?: RecipeStepIngredientDraft[];
 };
 
 export type RecipeFormState = {
@@ -185,7 +195,20 @@ export function createEmptyRecipeStepDraft(id = newDraftId('step')): RecipeStepD
     estimatedMinutes: '',
     tip: '',
     keyPoints: '',
+    stepIngredients: [],
   };
+}
+
+function buildStepIngredientDrafts(items: readonly RecipeStepIngredient[] | undefined, stepId: string): RecipeStepIngredientDraft[] {
+  return (items ?? [])
+    .filter((entry) => entry.ingredient_name?.trim())
+    .map((entry, idx) => ({
+      id: `${stepId}-ing-${idx}`,
+      ingredient_name: entry.ingredient_name.trim(),
+      quantity: typeof entry.quantity === 'number' && Number.isFinite(entry.quantity) && entry.quantity > 0 ? String(entry.quantity) : '',
+      unit: (entry.unit ?? '').trim(),
+      note: (entry.note ?? '').trim(),
+    }));
 }
 
 function buildRecipeStepDraft(step: RecipeStep): RecipeStepDraft {
@@ -198,6 +221,7 @@ function buildRecipeStepDraft(step: RecipeStep): RecipeStepDraft {
     estimatedMinutes: step.estimated_minutes ? String(step.estimated_minutes) : '',
     tip: step.tip || '',
     keyPoints: (step.key_points ?? []).join('\n'),
+    stepIngredients: buildStepIngredientDrafts(step.step_ingredients, step.id),
   };
 }
 
@@ -507,6 +531,17 @@ export function buildRecipePayload(
         estimated_minutes: step.estimatedMinutes.trim() ? Number(step.estimatedMinutes) : null,
         tip: step.tip.trim(),
         key_points: splitTags(step.keyPoints),
+        step_ingredients: (step.stepIngredients ?? [])
+          .filter((item) => item.ingredient_name.trim())
+          .map((item) => {
+            const parsedQty = item.quantity.trim() ? Number(item.quantity) : null;
+            return {
+              ingredient_name: item.ingredient_name.trim(),
+              quantity: parsedQty !== null && Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : null,
+              unit: item.unit.trim(),
+              note: item.note.trim(),
+            };
+          }),
       }))
       .filter((step) => step.text),
     tips: form.tips.trim(),
@@ -1215,6 +1250,21 @@ function isAiRecipeDraftIngredient(value: unknown): value is AiGeneratedRecipeDr
   );
 }
 
+function isAiRecipeDraftStepIngredient(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<RecipeStepIngredient>;
+  const qtyOk =
+    item.quantity === undefined ||
+    item.quantity === null ||
+    (typeof item.quantity === 'number' && Number.isFinite(item.quantity));
+  return (
+    typeof item.ingredient_name === 'string' &&
+    qtyOk &&
+    (item.unit === undefined || item.unit === null || typeof item.unit === 'string') &&
+    (item.note === undefined || item.note === null || typeof item.note === 'string')
+  );
+}
+
 function isAiRecipeDraftStep(value: unknown): value is AiGeneratedRecipeDraft['steps'][number] {
   if (!value || typeof value !== 'object') return false;
   const step = value as Partial<AiGeneratedRecipeDraft['steps'][number]>;
@@ -1225,7 +1275,9 @@ function isAiRecipeDraftStep(value: unknown): value is AiGeneratedRecipeDraft['s
     (typeof step.summary === 'string' || step.summary === undefined) &&
     (typeof step.estimated_minutes === 'number' || step.estimated_minutes === null || step.estimated_minutes === undefined) &&
     (typeof step.tip === 'string' || step.tip === undefined) &&
-    (isStringArray(step.key_points) || step.key_points === undefined)
+    (isStringArray(step.key_points) || step.key_points === undefined) &&
+    (step.step_ingredients === undefined ||
+      (Array.isArray(step.step_ingredients) && step.step_ingredients.every(isAiRecipeDraftStepIngredient)))
   );
 }
 
@@ -1259,16 +1311,20 @@ export function buildRecipeFormFromGeneratedDraft(
       difficulty: draft.difficulty || 'easy',
       steps:
         draft.steps.length > 0
-          ? draft.steps.map((step) => ({
-              id: newDraftId('step'),
-              title: step.title || '',
-              text: step.text || '',
-              icon: step.icon || 'pan',
-              summary: step.summary || '',
-              estimatedMinutes: step.estimated_minutes ? String(step.estimated_minutes) : '',
-              tip: step.tip || '',
-              keyPoints: (step.key_points ?? []).join('\n'),
-            }))
+          ? draft.steps.map((step) => {
+              const id = newDraftId('step');
+              return {
+                id,
+                title: step.title || '',
+                text: step.text || '',
+                icon: step.icon || 'pan',
+                summary: step.summary || '',
+                estimatedMinutes: step.estimated_minutes ? String(step.estimated_minutes) : '',
+                tip: step.tip || '',
+                keyPoints: (step.key_points ?? []).join('\n'),
+                stepIngredients: buildStepIngredientDrafts(step.step_ingredients, id),
+              };
+            })
           : currentForm.steps,
       tips: draft.tips,
       sceneTags: (draft.scene_tags ?? []).join('、'),

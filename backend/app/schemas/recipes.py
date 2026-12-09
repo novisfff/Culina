@@ -29,6 +29,25 @@ class RecipeIngredientOut(RecipeIngredientIn):
     unit: str = Field(min_length=1)
 
 
+class RecipeStepIngredientIn(BaseModel):
+    ingredient_name: str = Field(min_length=1, max_length=120)
+    quantity: float | None = Field(default=None, gt=0)
+    unit: str = Field(default="", max_length=32)
+    note: str = Field(default="", max_length=120)
+
+    @field_validator("unit", "note", mode="before")
+    @classmethod
+    def _coerce_null_optional_text(cls, value: object) -> object:
+        return "" if value is None else value
+
+
+class RecipeStepIngredientOut(BaseModel):
+    ingredient_name: str
+    quantity: float | None = None
+    unit: str = ""
+    note: str = ""
+
+
 class RecipeStepIn(BaseModel):
     title: str = ""
     text: str
@@ -37,6 +56,7 @@ class RecipeStepIn(BaseModel):
     estimated_minutes: int | None = None
     tip: str = ""
     key_points: list[str] = Field(default_factory=list)
+    step_ingredients: list[RecipeStepIngredientIn] = Field(default_factory=list, max_length=12)
 
 
 class RecipeStepOut(BaseModel):
@@ -48,6 +68,7 @@ class RecipeStepOut(BaseModel):
     estimated_minutes: int | None = None
     tip: str = ""
     key_points: list[str] = Field(default_factory=list)
+    step_ingredients: list[RecipeStepIngredientOut] = Field(default_factory=list)
 
 
 class RecipeCookLogOut(BaseModel):

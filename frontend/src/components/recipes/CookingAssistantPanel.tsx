@@ -42,6 +42,10 @@ type CookingAssistantPanelProps = {
   activeMobileTab: CookingAssistantMobileTab;
   actions: CookingAssistantActionHandlers;
   onMessagesChange: (messages: RecipeCookAssistantMessage[]) => void;
+  dockMode?: 'floating' | 'docked';
+  openSignal?: number;
+  hideTrigger?: boolean;
+  onSendingChange?: (isSending: boolean) => void;
 };
 
 function CookingAssistantTypingCue() {
@@ -88,6 +92,10 @@ export function CookingAssistantPanel({
   activeMobileTab,
   actions,
   onMessagesChange,
+  dockMode = 'floating',
+  openSignal = 0,
+  hideTrigger = false,
+  onSendingChange,
 }: CookingAssistantPanelProps) {
   const assistantState = useCookingAssistantState();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -217,12 +225,42 @@ export function CookingAssistantPanel({
     activeOutputKey: assistant.isSending ? lastAssistantMessageId : null,
     forceScrollKey: latestCookingUserMessageKey(assistant.messages),
   });
+  const lastOpenSignalRef = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal !== lastOpenSignalRef.current) {
+      lastOpenSignalRef.current = openSignal;
+      if (openSignal > 0) {
+        assistantState.togglePanel();
+      }
+    }
+  }, [assistantState, openSignal]);
+
+  useEffect(() => {
+    onSendingChange?.(assistant.isSending);
+  }, [assistant.isSending, onSendingChange]);
+
+  const quickPrompts = useMemo(() => {
+    const prompts: string[] = ['这一步火候怎么判断？'];
+    const firstShortage = cookPreview?.shortages[0];
+    if (firstShortage) {
+      prompts.push(`缺${firstShortage.ingredient_name}能用什么替代？`);
+    } else {
+      prompts.push('这一步容易翻车的点是什么？');
+    }
+    if (currentCookStep?.estimated_minutes && currentCookStep.estimated_minutes > 0) {
+      prompts.push(`帮我倒计时 ${currentCookStep.estimated_minutes} 分钟`);
+    }
+    return prompts;
+  }, [cookPreview?.shortages, currentCookStep?.estimated_minutes]);
+
   const assistantClassName = [
     'recipe-cook-ai-assistant',
+    dockMode === 'docked' ? 'is-docked' : '',
+    hideTrigger ? 'hide-trigger' : '',
     assistantState.isOpen ? 'open' : 'collapsed',
     assistantState.isClosing ? 'closing' : '',
-    assistantState.isFloatingPositioned ? 'floating-positioned' : '',
-    assistantState.isFloatingDragging ? 'dragging' : '',
+    assistantState.isFloatingPositioned && dockMode === 'floating' ? 'floating-positioned' : '',
+    assistantState.isFloatingDragging && dockMode === 'floating' ? 'dragging' : '',
   ].filter(Boolean).join(' ');
 
   const isPanelHidden = !assistantState.isOpen || assistantState.isClosing;
@@ -244,26 +282,52 @@ export function CookingAssistantPanel({
   return (
     <>
       <section ref={assistantState.floatingRef} className={assistantClassName} aria-label="小灶">
-      <button
-        className="recipe-cook-ai-toggle"
-        type="button"
-        onPointerDown={assistantState.startFloatingDrag}
-        onPointerMove={assistantState.moveFloatingDrag}
-        onPointerUp={assistantState.endFloatingDrag}
-        onPointerCancel={assistantState.endFloatingDrag}
-        onClick={(event) => {
-          if (assistantState.consumeFloatingDragClick()) {
-            event.preventDefault();
-            return;
-          }
-          assistantState.togglePanel();
-        }}
-        aria-expanded={!isPanelHidden}
-      >
-        <span><img src={avatarSrc} alt="小灶头像" draggable={false} /></span>
-        <strong>问小灶</strong>
-        {assistant.isSending ? <small className="busy">回复中</small> : null}
-      </button>
+      {hideTrigger ? null : dockMode === 'docked' ? (
+        <div className="recipe-cook-ai-dock-bar">
+          <div className="recipe-cook-ai-dock-lead">
+            <span className="recipe-cook-ai-avatar-ring">
+              <span className="recipe-cook-ai-avatar-clip">
+                <img src={avatarSrc} alt="小灶头像" draggable={false} />
+              </span>
+              <span className={`recipe-cook-ai-avatar-dot${assistant.isSending ? ' is-busy' : ''}`} aria-hidden="true" />
+            </span>
+            <div className="recipe-cook-ai-dock-copy">
+              <span>小灶实时陪做</span>
+              <small>{assistant.isSending ? '正在思考回复…' : '支持语音问答、火候判断与控制计时'}</small>
+            </div>
+          </div>
+          <button
+            className="recipe-cook-ai-toggle is-docked-trigger"
+            type="button"
+            onClick={assistantState.togglePanel}
+            aria-expanded={!isPanelHidden}
+          >
+            <strong>问小灶</strong>
+            {assistant.isSending ? <small className="busy">回复中</small> : null}
+          </button>
+        </div>
+      ) : (
+        <button
+          className="recipe-cook-ai-toggle"
+          type="button"
+          onPointerDown={assistantState.startFloatingDrag}
+          onPointerMove={assistantState.moveFloatingDrag}
+          onPointerUp={assistantState.endFloatingDrag}
+          onPointerCancel={assistantState.endFloatingDrag}
+          onClick={(event) => {
+            if (assistantState.consumeFloatingDragClick()) {
+              event.preventDefault();
+              return;
+            }
+            assistantState.togglePanel();
+          }}
+          aria-expanded={!isPanelHidden}
+        >
+          <span><img src={avatarSrc} alt="小灶头像" draggable={false} /></span>
+          <strong>问小灶</strong>
+          {assistant.isSending ? <small className="busy">回复中</small> : null}
+        </button>
+      )}
 
       <div
         className="recipe-cook-ai-panel"
@@ -282,12 +346,15 @@ export function CookingAssistantPanel({
           aria-label="拖动小灶窗口，向下拖动可收起"
         />
         <div className="recipe-cook-ai-head">
-          <div className="recipe-cook-ai-head-logo">
-            <img src={avatarSrc} alt="小灶头像" draggable={false} />
+          <div className="recipe-cook-ai-head-logo recipe-cook-ai-avatar-ring is-head">
+            <span className="recipe-cook-ai-avatar-clip">
+              <img src={avatarSrc} alt="小灶头像" draggable={false} />
+            </span>
+            <span className={`recipe-cook-ai-avatar-dot${assistant.isSending ? ' is-busy' : ''}`} aria-hidden="true" />
           </div>
           <div className="recipe-cook-ai-head-copy">
-            <span>小灶</span>
-            <strong role="status" aria-live="polite">{assistant.progressText || '可以问步骤、食材和计时'}</strong>
+            <span>小灶 · 烹饪助手</span>
+            <strong role="status" aria-live="polite">{assistant.progressText || `步骤 ${cookSession.currentStepIndex + 1}/${cookSteps.length} · 可以问火候、食材和计时`}</strong>
           </div>
           <div className="recipe-cook-ai-head-actions">
             <button
@@ -410,6 +477,23 @@ export function CookingAssistantPanel({
               {assistant.cancellationError}
             </div>
           ) : null}
+
+          <div className="recipe-cook-ai-quick-row" aria-label="快捷提问">
+            {quickPrompts.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="recipe-cook-ai-quick-chip"
+                disabled={assistant.isSending || isCancellationInFlight}
+                onClick={() => {
+                  playback.stop();
+                  void assistant.sendMessage(prompt);
+                }}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
 
           <form className="recipe-cook-ai-composer" onSubmit={submitMessage}>
             <input
