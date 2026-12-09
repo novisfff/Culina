@@ -82,26 +82,51 @@ export function useRecipeEditorState(args: {
     setView('edit');
   }
 
+  function syncStepIngredientsOnRename(previousName: string, nextName: string) {
+    const prevKey = previousName.trim().toLowerCase();
+    const cleanNext = nextName.trim();
+    if (!prevKey || prevKey === cleanNext.toLowerCase()) return;
+    setForm((current) => ({
+      ...current,
+      steps: current.steps.map((step) => {
+        if (!step.stepIngredients?.length) return step;
+        const nextList = cleanNext
+          ? step.stepIngredients.map((entry) =>
+              entry.ingredient_name.trim().toLowerCase() === prevKey
+                ? { ...entry, ingredient_name: cleanNext }
+                : entry,
+            )
+          : step.stepIngredients.filter((entry) => entry.ingredient_name.trim().toLowerCase() !== prevKey);
+        return { ...step, stepIngredients: nextList };
+      }),
+    }));
+  }
+
   function updateIngredientRow(id: string, key: 'ingredient_id' | 'quantity' | 'unit' | 'note', value: string) {
+    const targetRow = ingredientRows.find((item) => item.id === id);
+    const nextIngredient = key === 'ingredient_id' ? args.ingredients.find((entry) => entry.id === value) : undefined;
     setIngredientRows((current) =>
       current.map((item) => {
         if (item.id !== id) return item;
         if (key === 'ingredient_id') {
-          const ingredient = args.ingredients.find((entry) => entry.id === value);
           return {
             ...item,
             ingredient_id: value,
-            ingredient_name: ingredient?.name ?? '',
-            unit: ingredient?.default_unit ?? item.unit,
-            quantity_tracking_mode: ingredient?.quantity_tracking_mode,
+            ingredient_name: nextIngredient?.name ?? '',
+            unit: nextIngredient?.default_unit ?? item.unit,
+            quantity_tracking_mode: nextIngredient?.quantity_tracking_mode,
           };
         }
         return { ...item, [key]: value };
       })
     );
+    if (key === 'ingredient_id' && targetRow?.ingredient_name) {
+      syncStepIngredientsOnRename(targetRow.ingredient_name, nextIngredient?.name ?? '');
+    }
   }
 
   function selectIngredientRow(id: string, ingredient: Ingredient | null) {
+    const targetRow = ingredientRows.find((item) => item.id === id);
     setIngredientRows((current) =>
       current.map((item) =>
         item.id === id
@@ -115,6 +140,9 @@ export function useRecipeEditorState(args: {
           : item
       )
     );
+    if (targetRow?.ingredient_name) {
+      syncStepIngredientsOnRename(targetRow.ingredient_name, ingredient?.name ?? '');
+    }
   }
 
   function updateIngredientNote(id: string, value: string) {
@@ -178,7 +206,17 @@ export function useRecipeEditorState(args: {
   }
 
   function removeIngredientRow(id: string) {
+    if (ingredientRows.length <= 1) return;
+    const removed = ingredientRows.find((item) => item.id === id);
     setIngredientRows((current) => (current.length > 1 ? current.filter((item) => item.id !== id) : current));
+    if (removed?.ingredient_name) {
+      const stillExists = ingredientRows.some(
+        (item) => item.id !== id && item.ingredient_name.trim().toLowerCase() === removed.ingredient_name.trim().toLowerCase(),
+      );
+      if (!stillExists) {
+        syncStepIngredientsOnRename(removed.ingredient_name, '');
+      }
+    }
   }
 
   function commitSceneTagDraft() {

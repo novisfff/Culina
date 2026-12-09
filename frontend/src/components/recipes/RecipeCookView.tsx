@@ -100,6 +100,7 @@ type RecipeCookViewProps = {
   resetTimerById: (id?: string) => void;
   addTimerSecondsById: (id: string | undefined, seconds: number) => void;
   setTimerById: (id: string | undefined, seconds: number, name?: string) => void;
+  quickToggleStepTimer?: (stepId: string, durationSeconds: number, stepTitle: string) => void;
   setCookAssistantMessages: (messages: RecipeCookAssistantMessage[]) => void;
 };
 
@@ -150,10 +151,12 @@ export function RecipeCookView({
   resetTimerById,
   addTimerSecondsById,
   setTimerById,
+  quickToggleStepTimer,
   setCookAssistantMessages,
 }: RecipeCookViewProps) {
   const cookPageRef = useRef<HTMLElement | null>(null);
   const shortageAnchorRef = useRef<HTMLDivElement | null>(null);
+  const shortageTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'ingredients' | 'steps'>('ingredients');
   const [deletingTimerId, setDeletingTimerId] = useState<string | null>(null);
   const [mobileSheet, setMobileSheet] = useState<MobileCookSheetKind>(null);
@@ -163,6 +166,7 @@ export function RecipeCookView({
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [mobileAiOpenSignal, setMobileAiOpenSignal] = useState(0);
   const [isAssistantSending, setIsAssistantSending] = useState(false);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const wakeLock = useScreenWakeLock(true);
   const xiaozaoAvatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
@@ -187,18 +191,46 @@ export function RecipeCookView({
     return map;
   }, [ingredients]);
 
+  const nonTrackedIngredientIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of ingredients) {
+      if (item.quantity_tracking_mode === 'not_track_quantity') {
+        ids.add(item.id);
+      }
+    }
+    return ids;
+  }, [ingredients]);
+
   const activeShortages = useMemo<CookRecipeShortage[]>(() => {
     if (cookPreview?.shortages) return cookPreview.shortages;
-    return (activeCookCard.shortages ?? []).map((item) => ({
-      recipe_ingredient_id: item.recipeIngredientId ?? null,
-      ingredient_id: item.ingredientId ?? null,
-      ingredient_name: item.ingredientName,
-      required_quantity: item.requiredQuantity * servingsScale,
-      available_quantity: item.availableQuantity,
-      missing_quantity: item.missingQuantity * servingsScale,
-      unit: item.unit,
-      shortage_type: item.shortageType,
-    }));
+    return (activeCookCard.shortages ?? [])
+      .map((item) => {
+        if (item.shortageType === 'presence') {
+          return {
+            recipe_ingredient_id: item.recipeIngredientId ?? null,
+            ingredient_id: item.ingredientId ?? null,
+            ingredient_name: item.ingredientName,
+            required_quantity: item.requiredQuantity,
+            available_quantity: item.availableQuantity,
+            missing_quantity: item.missingQuantity,
+            unit: item.unit,
+            shortage_type: item.shortageType,
+          };
+        }
+        const requiredQuantity = Number((item.requiredQuantity * servingsScale).toFixed(4));
+        const missingQuantity = Math.max(0, Number((requiredQuantity - item.availableQuantity).toFixed(4)));
+        return {
+          recipe_ingredient_id: item.recipeIngredientId ?? null,
+          ingredient_id: item.ingredientId ?? null,
+          ingredient_name: item.ingredientName,
+          required_quantity: requiredQuantity,
+          available_quantity: item.availableQuantity,
+          missing_quantity: missingQuantity,
+          unit: item.unit,
+          shortage_type: item.shortageType,
+        };
+      })
+      .filter((item) => item.shortage_type === 'presence' || item.missing_quantity > 0);
   }, [activeCookCard.shortages, cookPreview?.shortages, servingsScale]);
 
   const currentStepIngredients = useMemo(
@@ -208,8 +240,9 @@ export function RecipeCookView({
         recipeIngredients: activeCookCard.recipe.ingredient_items,
         servingsScale,
         shortages: activeShortages,
+        nonTrackedIngredientIds,
       }),
-    [activeCookCard.recipe.ingredient_items, activeShortages, currentCookStep, servingsScale],
+    [activeCookCard.recipe.ingredient_items, activeShortages, currentCookStep, nonTrackedIngredientIds, servingsScale],
   );
 
   const currentStepIngredientIds = useMemo(
@@ -325,6 +358,7 @@ export function RecipeCookView({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setShortagePopoverOpen(false);
+        shortageTriggerRef.current?.focus();
       }
     };
     document.addEventListener('pointerdown', handlePointerDown);
@@ -335,13 +369,22 @@ export function RecipeCookView({
     };
   }, [shortagePopoverOpen]);
 
-  // Desktop arrow-key step navigation when not typing in an input or modal
+  // Desktop arrow-key step navigation when not typing in an input or inside any modal/popover/control
   useEffect(() => {
     if (isPhoneViewport) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (dishLightboxOpen || confirmingReset || pendingExitTarget || deletingTimerId) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (dishLightboxOpen || confirmingReset || pendingExitTarget || deletingTimerId || shortagePopoverOpen) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable ||
+          Boolean(target.closest('[role="tab"], [role="slider"], [role="spinbutton"]')))
+      ) {
         return;
       }
       if (event.key === 'ArrowRight' && cookSession.currentStepIndex < cookSteps.length - 1) {
@@ -361,6 +404,7 @@ export function RecipeCookView({
     isPhoneViewport,
     moveCookStep,
     pendingExitTarget,
+    shortagePopoverOpen,
   ]);
 
   const activeTimer = timers.find((t) => t.id === activeTimerId) ?? timers[0] ?? null;
@@ -383,28 +427,70 @@ export function RecipeCookView({
       ? currentCookStep.estimated_minutes * 60
       : null;
 
-  const isCurrentStepTimerRunning = Boolean(
-    currentStepTargetSeconds &&
-      activeTimer?.running &&
-      activeTimer.mode === 'countdown' &&
-      activeTimer.durationSeconds === currentStepTargetSeconds &&
-      (activeTimer.stepId === currentCookStep?.id || activeTimer.name === currentStepTitle),
+  const currentStepTimer = useMemo(() => {
+    if (!currentCookStep || !currentStepTargetSeconds) return null;
+    return (
+      timers.find(
+        (timer) =>
+          timer.stepId === currentCookStep.id ||
+          (timer.source === 'step' && timer.name === currentStepTitle && timer.durationSeconds === currentStepTargetSeconds),
+      ) ?? null
+    );
+  }, [currentCookStep, currentStepTargetSeconds, currentStepTitle, timers]);
+
+  const isCurrentStepTimerRunning = Boolean(currentStepTimer?.running);
+  const currentStepTimerRemaining = useMemo(() => {
+    if (!currentStepTimer) return currentStepTargetSeconds ?? 0;
+    if (currentStepTimer.mode === 'countdown') {
+      return Math.max((currentStepTimer.durationSeconds ?? 0) - currentStepTimer.seconds, 0);
+    }
+    return currentStepTimer.seconds;
+  }, [currentStepTargetSeconds, currentStepTimer]);
+  const isCurrentStepTimerPausedMidway = Boolean(
+    currentStepTimer &&
+      !currentStepTimer.running &&
+      currentStepTimer.mode === 'countdown' &&
+      currentStepTimer.seconds > 0 &&
+      currentStepTimer.durationSeconds &&
+      currentStepTimer.seconds < currentStepTimer.durationSeconds,
   );
 
   const handleQuickStartStepTimer = useCallback(() => {
-    if (!currentStepTargetSeconds) return;
-    if (isCurrentStepTimerRunning) {
-      pauseTimerById(activeTimer?.id);
+    if (!currentStepTargetSeconds || !currentCookStep) return;
+    if (quickToggleStepTimer) {
+      quickToggleStepTimer(currentCookStep.id, currentStepTargetSeconds, currentStepTitle);
+      return;
+    }
+    if (currentStepTimer?.running) {
+      pauseTimerById(currentStepTimer.id);
+      return;
+    }
+    if (currentStepTimer) {
+      selectTimer(currentStepTimer.id);
+      startTimerById(currentStepTimer.id);
       return;
     }
     setTimerById(activeTimer?.id, currentStepTargetSeconds, currentStepTitle);
-  }, [activeTimer?.id, currentStepTargetSeconds, currentStepTitle, isCurrentStepTimerRunning, pauseTimerById, setTimerById]);
+  }, [
+    activeTimer?.id,
+    currentCookStep,
+    currentStepTargetSeconds,
+    currentStepTimer,
+    currentStepTitle,
+    pauseTimerById,
+    quickToggleStepTimer,
+    selectTimer,
+    setTimerById,
+    startTimerById,
+  ]);
 
   const handleStepServings = useCallback(
     (delta: number) => {
       if (!onUpdateServings) return;
-      const base = Math.round(currentServings);
-      const next = Math.max(1, Math.min(12, base + delta));
+      const next =
+        delta > 0
+          ? Math.min(12, Math.floor(currentServings) + 1)
+          : Math.max(1, Math.ceil(currentServings) - 1);
       if (next !== currentServings) {
         onUpdateServings(next);
       }
@@ -478,33 +564,42 @@ export function RecipeCookView({
           (item.ingredient_id ? previewShortageByIngredientId.get(item.ingredient_id) : undefined) ??
           null;
         const cardAvailability = activeCookCard.ingredientAvailability.find((entry) => entry.item.id === item.id);
+        const isPresenceOnly = Boolean(item.ingredient_id && nonTrackedIngredientIds.has(item.ingredient_id));
         const scaledQuantity = formatCookQuantity(item.quantity * servingsScale);
+        const amountLabel = isPresenceOnly ? '适量' : `${scaledQuantity} ${item.unit}`;
         const thumb = resolveIngredientThumb(item.ingredient_id, item.ingredient_name);
 
         let statusClass = '';
-        let statusText = `${scaledQuantity} ${item.unit}`;
+        let statusText = amountLabel;
         if (cookPreview) {
           if (liveShortage) {
             statusClass = 'missing';
             statusText =
               liveShortage.shortage_type === 'presence'
-                ? `${scaledQuantity} ${item.unit} · 需补充`
-                : `${scaledQuantity} ${item.unit} · 缺 ${formatCookQuantity(liveShortage.missing_quantity)} ${liveShortage.unit}`;
+                ? `${amountLabel} · 需补充`
+                : `${amountLabel} · 缺 ${formatCookQuantity(liveShortage.missing_quantity)} ${liveShortage.unit}`;
           } else {
             statusClass = 'ready';
-            statusText = `${scaledQuantity} ${item.unit} · 已备齐`;
+            statusText = `${amountLabel} · 已备齐`;
           }
         } else if (activeCookCard.availabilityKnown === false) {
-          statusText = `${scaledQuantity} ${item.unit} · 库存待确认`;
+          statusText = `${amountLabel} · 库存待确认`;
         } else if (cardAvailability?.ready) {
           statusClass = 'ready';
-          statusText = `${scaledQuantity} ${item.unit} · 已备齐`;
+          statusText = `${amountLabel} · 已备齐`;
         } else if (cardAvailability) {
-          statusClass = 'missing';
-          statusText =
-            cardAvailability.shortageType === 'presence'
-              ? `${scaledQuantity} ${item.unit} · 需补充`
-              : `${scaledQuantity} ${item.unit} · 缺 ${formatCookQuantity(cardAvailability.missingQuantity * servingsScale)} ${cardAvailability.unit}`;
+          const fallbackRequired = cardAvailability.requiredQuantity * servingsScale;
+          const fallbackMissing = Math.max(0, Number((fallbackRequired - cardAvailability.availableQuantity).toFixed(4)));
+          if (cardAvailability.shortageType === 'presence') {
+            statusClass = 'missing';
+            statusText = `${amountLabel} · 需补充`;
+          } else if (fallbackMissing > 0) {
+            statusClass = 'missing';
+            statusText = `${amountLabel} · 缺 ${formatCookQuantity(fallbackMissing)} ${cardAvailability.unit}`;
+          } else {
+            statusClass = 'ready';
+            statusText = `${amountLabel} · 已备齐`;
+          }
         }
 
         return (
@@ -512,6 +607,7 @@ export function RecipeCookView({
             key={item.id}
             className={`recipe-cook-ing-row${inStep ? ' is-in-step' : ''}${checked ? ' checked' : ''}`}
             type="button"
+            aria-pressed={checked}
             onClick={() => toggleCookIngredient(item.id)}
           >
             <span className="checklist-box" aria-hidden="true">
@@ -608,7 +704,7 @@ export function RecipeCookView({
                         deleteTimer(timer.id);
                       }
                     }}
-                    aria-label="删除计时器"
+                    aria-label={`删除计时器 ${timer.name}`}
                   >
                     ×
                   </button>
@@ -813,7 +909,8 @@ export function RecipeCookView({
     </section>
   );
 
-  const stepCheckedCount = currentStepIngredients.filter(
+  const checkableStepIngredients = currentStepIngredients.filter((entry) => Boolean(entry.recipeIngredientId));
+  const stepCheckedCount = checkableStepIngredients.filter(
     (entry) => entry.recipeIngredientId && cookSession.checkedIngredientIds.includes(entry.recipeIngredientId),
   ).length;
 
@@ -846,8 +943,17 @@ export function RecipeCookView({
                 <span className="recipe-cook-pulse-dot" aria-hidden="true" />
                 <span>
                   {isPhoneViewport
-                    ? formatCookTimer(cookTimerDisplaySeconds)
-                    : `${formatCookTimer(cookTimerDisplaySeconds)} · 计时中`}
+                    ? formatCookTimer(currentStepTimerRemaining)
+                    : `${formatCookTimer(currentStepTimerRemaining)} · 计时中`}
+                </span>
+              </>
+            ) : isCurrentStepTimerPausedMidway ? (
+              <>
+                <RecipeUiIcon name="play" />
+                <span>
+                  {isPhoneViewport
+                    ? `继续 ${formatCookTimer(currentStepTimerRemaining)}`
+                    : `继续计时 · 剩 ${formatCookTimer(currentStepTimerRemaining)}`}
                 </span>
               </>
             ) : (
@@ -871,9 +977,13 @@ export function RecipeCookView({
           <div className="recipe-cook-step-ingredients-box">
             <div className="recipe-cook-step-ingredients-head">
               <span>
-                本步用到（{stepCheckedCount}/{currentStepIngredients.length} 已备好）
+                {checkableStepIngredients.length > 0
+                  ? `本步用到（${stepCheckedCount}/${checkableStepIngredients.length} 已备好）`
+                  : `本步用到（${currentStepIngredients.length} 项）`}
               </span>
-              {!isPhoneViewport ? <small>点击即可勾选，与右侧清单同步</small> : <small>点选已备好</small>}
+              {checkableStepIngredients.length > 0 ? (
+                !isPhoneViewport ? <small>点击即可勾选，与右侧清单同步</small> : <small>点选已备好</small>
+              ) : null}
             </div>
             <div className="recipe-cook-step-ing-chips">
               {currentStepIngredients.map((entry) => {
@@ -881,18 +991,13 @@ export function RecipeCookView({
                   entry.recipeIngredientId && cookSession.checkedIngredientIds.includes(entry.recipeIngredientId),
                 );
                 const thumb = resolveIngredientThumb(entry.ingredientId, entry.ingredientName);
-                const quantityLabel =
-                  entry.quantity !== null ? `${formatCookQuantity(entry.quantity)}${entry.unit ? ` ${entry.unit}` : ''}` : '';
-                return (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    className={`recipe-cook-step-ing-chip${checked ? ' checked' : ''}`}
-                    disabled={!entry.recipeIngredientId}
-                    onClick={() => {
-                      if (entry.recipeIngredientId) toggleCookIngredient(entry.recipeIngredientId);
-                    }}
-                  >
+                const quantityLabel = entry.isPresenceOnly
+                  ? '适量'
+                  : entry.quantity !== null
+                    ? `${formatCookQuantity(entry.quantity)}${entry.unit ? ` ${entry.unit}` : ''}`
+                    : '';
+                const chipInner = (
+                  <>
                     <span className={`recipe-cook-chip-thumb${checked ? ' is-checked' : ''}`} aria-hidden="true">
                       <MediaWithPlaceholder
                         src={thumb.src}
@@ -905,6 +1010,24 @@ export function RecipeCookView({
                     {quantityLabel ? <span className="recipe-cook-chip-qty">{quantityLabel}</span> : null}
                     {entry.note ? <span className="recipe-cook-chip-note">{entry.note}</span> : null}
                     {entry.shortage ? <span className="recipe-cook-chip-short">缺</span> : null}
+                  </>
+                );
+                if (!entry.recipeIngredientId) {
+                  return (
+                    <span key={entry.key} className="recipe-cook-step-ing-chip is-static">
+                      {chipInner}
+                    </span>
+                  );
+                }
+                return (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    className={`recipe-cook-step-ing-chip${checked ? ' checked' : ''}`}
+                    aria-pressed={checked}
+                    onClick={() => toggleCookIngredient(entry.recipeIngredientId!)}
+                  >
+                    {chipInner}
                   </button>
                 );
               })}
@@ -1072,22 +1195,32 @@ export function RecipeCookView({
               {activeShortages.length > 0 ? (
                 <div className="recipe-cook-shortage-anchor" ref={shortageAnchorRef}>
                   <button
+                    ref={shortageTriggerRef}
                     type="button"
                     className="recipe-cook-status-chip warning"
                     aria-expanded={shortagePopoverOpen}
+                    aria-controls="recipe-cook-shortage-popover"
                     onClick={() => setShortagePopoverOpen((open) => !open)}
                   >
                     <RecipeUiIcon name="warning" />
                     <span>缺 {activeShortages.length} 项 · 去采购</span>
                   </button>
                   {shortagePopoverOpen ? (
-                    <div className="recipe-cook-shortage-popover" role="region" aria-label="缺少食材清单">
+                    <div
+                      id="recipe-cook-shortage-popover"
+                      className="recipe-cook-shortage-popover"
+                      role="region"
+                      aria-label="缺少食材清单"
+                    >
                       <div className="recipe-cook-shortage-popover-head">
                         <strong>缺少 {activeShortages.length} 项食材</strong>
                         <button
                           type="button"
                           className="recipe-cook-popover-x"
-                          onClick={() => setShortagePopoverOpen(false)}
+                          onClick={() => {
+                            setShortagePopoverOpen(false);
+                            shortageTriggerRef.current?.focus();
+                          }}
                           aria-label="关闭缺料提示"
                         >
                           ×
@@ -1101,7 +1234,14 @@ export function RecipeCookView({
                         ))}
                       </div>
                       <div className="recipe-cook-shortage-popover-actions">
-                        <button type="button" className="recipe-cook-popover-btn" onClick={() => setShortagePopoverOpen(false)}>
+                        <button
+                          type="button"
+                          className="recipe-cook-popover-btn"
+                          onClick={() => {
+                            setShortagePopoverOpen(false);
+                            shortageTriggerRef.current?.focus();
+                          }}
+                        >
                           稍后再说
                         </button>
                         <button
@@ -1173,12 +1313,15 @@ export function RecipeCookView({
               className="recipe-cook-mobile-xiaozao-btn"
               onClick={() => setMobileAiOpenSignal((count) => count + 1)}
               aria-label="问小灶"
+              aria-expanded={isAssistantOpen}
               title="问小灶"
             >
-              <span className="recipe-cook-ai-avatar-clip">
-                <img src={xiaozaoAvatarSrc} alt="" draggable={false} />
+              <span className="recipe-cook-mobile-xiaozao-ring">
+                <span className="recipe-cook-ai-avatar-clip">
+                  <img src={xiaozaoAvatarSrc} alt="" draggable={false} />
+                </span>
+                <span className={`recipe-cook-ai-avatar-dot${isAssistantSending ? ' is-busy' : ''}`} aria-hidden="true" />
               </span>
-              <span className={`recipe-cook-ai-avatar-dot${isAssistantSending ? ' is-busy' : ''}`} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -1297,19 +1440,23 @@ export function RecipeCookView({
               <div className="recipe-cook-tabs-header">
                 <div className="recipe-cook-tabs-seg" role="tablist" aria-label="用料与步骤切换">
                   <button
+                    id="recipe-cook-tab-ingredients"
                     className={`recipe-cook-tab-btn${activeSidebarTab === 'ingredients' ? ' active' : ''}`}
                     type="button"
                     role="tab"
                     aria-selected={activeSidebarTab === 'ingredients'}
+                    aria-controls="recipe-cook-tabpanel-sidebar"
                     onClick={() => setActiveSidebarTab('ingredients')}
                   >
                     用料清单 ({cookSession.checkedIngredientIds.length}/{activeCookCard.recipe.ingredient_items.length})
                   </button>
                   <button
+                    id="recipe-cook-tab-steps"
                     className={`recipe-cook-tab-btn${activeSidebarTab === 'steps' ? ' active' : ''}`}
                     type="button"
                     role="tab"
                     aria-selected={activeSidebarTab === 'steps'}
+                    aria-controls="recipe-cook-tabpanel-sidebar"
                     onClick={() => setActiveSidebarTab('steps')}
                   >
                     全部步骤 ({cookSteps.length})
@@ -1318,7 +1465,12 @@ export function RecipeCookView({
                 {renderServingsStepper()}
               </div>
 
-              <div className="recipe-cook-tab-content">
+              <div
+                id="recipe-cook-tabpanel-sidebar"
+                className="recipe-cook-tab-content"
+                role="tabpanel"
+                aria-labelledby={activeSidebarTab === 'ingredients' ? 'recipe-cook-tab-ingredients' : 'recipe-cook-tab-steps'}
+              >
                 {activeSidebarTab === 'ingredients' ? renderIngredientChecklist() : renderStepOverviewList(false)}
               </div>
 
@@ -1334,6 +1486,7 @@ export function RecipeCookView({
                 dockMode="docked"
                 onMessagesChange={setCookAssistantMessages}
                 onSendingChange={setIsAssistantSending}
+                onOpenChange={setIsAssistantOpen}
                 actions={assistantActions}
               />
             </section>
@@ -1352,6 +1505,7 @@ export function RecipeCookView({
             openSignal={mobileAiOpenSignal}
             onMessagesChange={setCookAssistantMessages}
             onSendingChange={setIsAssistantSending}
+            onOpenChange={setIsAssistantOpen}
             actions={assistantActions}
           />
         )}
@@ -1361,7 +1515,6 @@ export function RecipeCookView({
       {isPhoneViewport && mobileSheet ? (
         <WorkspaceOverlayFrame
           rootClassName="recipe-cook-sheet-root"
-          historyBackEntry={false}
           onClose={() => setMobileSheet(null)}
         >
           <WorkspaceModal
@@ -1448,7 +1601,6 @@ export function RecipeCookView({
       {dishLightboxOpen ? (
         <WorkspaceOverlayFrame
           rootClassName="recipe-cook-dish-lightbox-root"
-          historyBackEntry={false}
           onClose={() => setDishLightboxOpen(false)}
         >
           <WorkspaceModal

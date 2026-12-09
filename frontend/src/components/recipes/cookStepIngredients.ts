@@ -13,10 +13,32 @@ export type ResolvedCookStepIngredient = {
   note: string;
   shortage: CookRecipeShortage | null;
   source: 'structured' | 'matched';
+  /** True when the linked ingredient tracks presence only (not_track_quantity) and no explicit step quantity was provided. */
+  isPresenceOnly: boolean;
 };
 
-const CULINARY_OIL_SYNONYMS = ['喷油', '倒油', '热油', '刷油', '少许油', '食用油', '植物油', '花生油', '玉米油', '菜籽油', '橄榄油'];
-const CULINARY_SAUCE_SUFFIX = /酱$|汁$|油$/;
+const COOKING_OIL_EXACT_NAMES = new Set([
+  '油',
+  '食用油',
+  '植物油',
+  '花生油',
+  '玉米油',
+  '菜籽油',
+  '葵花籽油',
+  '大豆油',
+  '橄榄油',
+  '色拉油',
+  '调和油',
+  '猪油',
+  '底油',
+]);
+
+const CULINARY_OIL_SYNONYMS = ['喷油', '倒油', '热油', '刷油', '底油', '少许油', '食用油', '植物油', '花生油', '玉米油', '菜籽油', '橄榄油'];
+
+type FallbackMatcher = {
+  term: string;
+  excludePatterns?: readonly string[];
+};
 
 export function normalizeStepIngredientKey(name: string): string {
   return name.trim().replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, '').toLowerCase();
@@ -26,58 +48,88 @@ function stripNegatedClauses(text: string): string {
   return text.replace(/(?:不要|不用|无需|不必|别|不|免|切忌|忌)(?:放|加|下|撒|用)[^，。；！？、\n]*/g, '');
 }
 
-function buildFallbackTerms(ingredientName: string): string[] {
+function buildFallbackMatchers(ingredientName: string): FallbackMatcher[] {
   const cleaned = ingredientName.trim().replace(/[（(][^）)]*[）)]/g, '').trim();
   if (!cleaned) return [];
-  const terms = new Set<string>([cleaned]);
-  if (cleaned.includes('油')) {
-    CULINARY_OIL_SYNONYMS.forEach((syn) => terms.add(syn));
+  const seen = new Set<string>();
+  const matchers: FallbackMatcher[] = [];
+  const add = (term: string, excludePatterns?: readonly string[]) => {
+    const normalized = term.toLowerCase();
+    if (!normalized || seen.has(normalized)) return;
+    seen.add(normalized);
+    matchers.push({ term: normalized, excludePatterns });
+  };
+
+  add(cleaned);
+
+  if (COOKING_OIL_EXACT_NAMES.has(cleaned)) {
+    CULINARY_OIL_SYNONYMS.forEach((syn) => add(syn));
   }
+
   if (cleaned.length >= 3) {
-    if (cleaned.endsWith('肠')) terms.add(cleaned.slice(0, -1));
+    if (cleaned.endsWith('肠')) add(cleaned.slice(0, -1));
     if (cleaned.endsWith('面饼')) {
-      terms.add(cleaned.slice(0, -2));
-      terms.add('面饼');
-      terms.add('冷面');
+      add(cleaned.slice(0, -2));
+      add('面饼');
+      add('冷面');
     }
     if (cleaned.endsWith('瓣') || cleaned.endsWith('头') || cleaned.endsWith('末')) {
-      terms.add(cleaned.slice(0, -1));
-    }
-    if (CULINARY_SAUCE_SUFFIX.test(cleaned) && cleaned.length >= 3) {
-      terms.add(cleaned.slice(-2));
+      add(cleaned.slice(0, -1));
     }
   }
-  if (cleaned === '大蒜' || cleaned === '蒜瓣' || cleaned === '蒜头') terms.add('蒜');
-  if (cleaned === '大葱' || cleaned === '小葱' || cleaned === '香葱') terms.add('葱');
-  if (cleaned === '生姜' || cleaned === '老姜') terms.add('姜');
-  if (cleaned === '食盐' || cleaned === '细盐') terms.add('盐');
-  if (cleaned === '白砂糖' || cleaned === '白糖') terms.add('糖');
-  return Array.from(terms).filter((term) => term.length >= 1);
+
+  if (cleaned === '大蒜' || cleaned === '蒜瓣' || cleaned === '蒜头') {
+    add('蒜', ['蒜苗', '蒜苔', '蒜薹', '蒜黄']);
+  }
+  if (cleaned === '大葱' || cleaned === '小葱' || cleaned === '香葱') {
+    add('葱', ['洋葱', '葱油']);
+  }
+  if (cleaned === '生姜' || cleaned === '老姜') {
+    add('姜');
+  }
+  if (cleaned === '食盐' || cleaned === '细盐') {
+    add('盐', ['椒盐', '海盐']);
+  }
+  if (cleaned === '白砂糖' || cleaned === '白糖') {
+    add('糖', ['冰糖', '红糖', '糖醋', '糖色']);
+  }
+
+  return matchers;
 }
 
-function matchesTextTerm(haystack: string, term: string): boolean {
-  if (!term) return false;
-  if (term.length === 1) {
-    // Single-character ingredients (e.g. 蒜, 葱, 姜, 盐, 醋, 糖) must appear cleanly in text
-    return haystack.includes(term);
+function matchesTextRule(haystack: string, matcher: FallbackMatcher): boolean {
+  if (!matcher.term) return false;
+  if (!matcher.excludePatterns?.length) {
+    return haystack.includes(matcher.term);
   }
-  return haystack.includes(term);
+  let sanitized = haystack;
+  for (const excluded of matcher.excludePatterns) {
+    sanitized = sanitized.split(excluded.toLowerCase()).join(' ');
+  }
+  return sanitized.includes(matcher.term);
 }
 
 function findMatchingRecipeIngredient(
   ingredientName: string,
   recipeIngredients: readonly RecipeIngredient[],
-): RecipeIngredient | null {
+): { matched: RecipeIngredient | null; exact: boolean } {
   const target = normalizeStepIngredientKey(ingredientName);
-  if (!target) return null;
+  if (!target) return { matched: null, exact: false };
   const exact = recipeIngredients.find((item) => normalizeStepIngredientKey(item.ingredient_name) === target);
-  if (exact) return exact;
-  return (
+  if (exact) return { matched: exact, exact: true };
+  // Only allow fuzzy substring linking when BOTH sides have >= 2 characters,
+  // preventing single-character staples ("油"/"葱"/"盐"/"糖") from hijacking distinct ingredients ("香油"/"洋葱"/"椒盐"/"冰糖").
+  if (target.length < 2) return { matched: null, exact: false };
+  const fuzzy =
     recipeIngredients.find((item) => {
       const key = normalizeStepIngredientKey(item.ingredient_name);
-      return Boolean(key) && (key.includes(target) || target.includes(key));
-    }) ?? null
-  );
+      if (key.length < 2) return false;
+      // Do not fuzzy-link distinct "葱" vs "洋葱" or cooking oil vs seasoning oils
+      if ((key === '大葱' || key === '小葱' || key === '香葱') && target.includes('洋葱')) return false;
+      if ((target === '大葱' || target === '小葱' || target === '香葱') && key.includes('洋葱')) return false;
+      return key.includes(target) || target.includes(key);
+    }) ?? null;
+  return { matched: fuzzy, exact: false };
 }
 
 export function resolveCookStepIngredients(args: {
@@ -85,8 +137,9 @@ export function resolveCookStepIngredients(args: {
   recipeIngredients: readonly RecipeIngredient[];
   servingsScale: number;
   shortages?: readonly CookRecipeShortage[];
+  nonTrackedIngredientIds?: ReadonlySet<string>;
 }): ResolvedCookStepIngredient[] {
-  const { step, recipeIngredients, servingsScale, shortages = [] } = args;
+  const { step, recipeIngredients, servingsScale, shortages = [], nonTrackedIngredientIds } = args;
   if (!step) return [];
 
   const scale = Number.isFinite(servingsScale) && servingsScale > 0 ? servingsScale : 1;
@@ -106,26 +159,32 @@ export function resolveCookStepIngredients(args: {
     ?? shortageByName.get(normalizeStepIngredientKey(name))
     ?? null;
 
+  const isPresenceTracked = (matched: RecipeIngredient | null) =>
+    Boolean(matched?.ingredient_id && nonTrackedIngredientIds?.has(matched.ingredient_id));
+
   // Priority 1: Structured step_ingredients persisted on RecipeStep
   const structured = (step.step_ingredients ?? []).filter((entry) => entry.ingredient_name?.trim());
   if (structured.length > 0) {
     return structured.map((entry, index) => {
       const cleanName = entry.ingredient_name.trim();
-      const matched = findMatchingRecipeIngredient(cleanName, recipeIngredients);
+      const { matched, exact } = findMatchingRecipeIngredient(cleanName, recipeIngredients);
       const hasExplicitQty = typeof entry.quantity === 'number' && Number.isFinite(entry.quantity) && entry.quantity > 0;
-      const baseQty = hasExplicitQty ? entry.quantity! : (matched?.quantity ?? null);
+      const presenceOnly = !hasExplicitQty && isPresenceTracked(matched);
+      const baseQty = presenceOnly ? null : hasExplicitQty ? entry.quantity! : (matched?.quantity ?? null);
       const scaledQty = baseQty !== null ? baseQty * scale : null;
-      const unit = (entry.unit ?? '').trim() || matched?.unit || '';
+      const unit = presenceOnly ? '' : ((entry.unit ?? '').trim() || matched?.unit || '');
       return {
         key: `${step.id}-si-${index}-${matched?.id ?? cleanName}`,
         recipeIngredientId: matched?.id ?? null,
         ingredientId: matched?.ingredient_id ?? null,
-        ingredientName: matched?.ingredient_name ?? cleanName,
+        // Preserve author's written name unless matched on exact normalized key
+        ingredientName: exact && matched ? matched.ingredient_name : cleanName,
         quantity: scaledQty,
         unit,
         note: (entry.note ?? '').trim(),
         shortage: lookupShortage(matched, cleanName),
         source: 'structured',
+        isPresenceOnly: presenceOnly,
       };
     });
   }
@@ -136,18 +195,20 @@ export function resolveCookStepIngredients(args: {
 
   const matchedItems: ResolvedCookStepIngredient[] = [];
   for (const item of recipeIngredients) {
-    const terms = buildFallbackTerms(item.ingredient_name).map((t) => t.toLowerCase());
-    if (terms.some((term) => matchesTextTerm(haystack, term))) {
+    const matchers = buildFallbackMatchers(item.ingredient_name);
+    if (matchers.some((matcher) => matchesTextRule(haystack, matcher))) {
+      const presenceOnly = isPresenceTracked(item);
       matchedItems.push({
         key: `${step.id}-match-${item.id}`,
         recipeIngredientId: item.id,
         ingredientId: item.ingredient_id ?? null,
         ingredientName: item.ingredient_name,
-        quantity: item.quantity * scale,
-        unit: item.unit,
+        quantity: presenceOnly ? null : item.quantity * scale,
+        unit: presenceOnly ? '' : item.unit,
         note: '',
         shortage: lookupShortage(item, item.ingredient_name),
         source: 'matched',
+        isPresenceOnly: presenceOnly,
       });
     }
   }

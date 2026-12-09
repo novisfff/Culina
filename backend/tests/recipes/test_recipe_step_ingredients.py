@@ -8,9 +8,11 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 import sqlalchemy as sa
 
+from app.models.domain import InventoryItem, RecipeStep
 from app.services.ai_contracts.draft_validation import normalize_recipe_draft_for_tools
 from app.services.ai_contracts.drafts.recipes import RecipeStepDraftModel
 from app.services.ai_operations.recipes import execute_recipe_draft
+from app.services.serializers import _serialize_step_ingredients
 from ._support import RecipeApiTestCase
 
 
@@ -34,11 +36,14 @@ def test_step_ingredients_migration_upgrade_downgrade_roundtrip(tmp_path: Path) 
     db_file = tmp_path / "step_ingredients.db"
     engine = sa.create_engine(f"sqlite:///{db_file}", future=True)
     with engine.begin() as conn:
+        conn.execute(sa.text("PRAGMA foreign_keys = ON"))
+        conn.execute(sa.text("CREATE TABLE recipes (id VARCHAR(64) PRIMARY KEY)"))
+        conn.execute(sa.text("INSERT INTO recipes VALUES ('recipe-1')"))
         conn.execute(
             sa.text(
                 "CREATE TABLE recipe_steps ("
                 "id VARCHAR(64) PRIMARY KEY, "
-                "recipe_id VARCHAR(64) NOT NULL, "
+                "recipe_id VARCHAR(64) NOT NULL REFERENCES recipes(id) ON DELETE CASCADE, "
                 "title VARCHAR(80), "
                 "text TEXT NOT NULL, "
                 "icon VARCHAR(32) NOT NULL, "
@@ -50,6 +55,7 @@ def test_step_ingredients_migration_upgrade_downgrade_roundtrip(tmp_path: Path) 
                 ")"
             )
         )
+        conn.execute(sa.text("CREATE INDEX ix_recipe_steps_recipe_id ON recipe_steps (recipe_id)"))
         conn.execute(
             sa.text(
                 "INSERT INTO recipe_steps VALUES "
@@ -62,12 +68,18 @@ def test_step_ingredients_migration_upgrade_downgrade_roundtrip(tmp_path: Path) 
         ctx = MigrationContext.configure(conn)
         with Operations.context(ctx):
             migration.upgrade()
-        cols = {col["name"] for col in sa.inspect(conn).get_columns("recipe_steps")}
+        insp = sa.inspect(conn)
+        cols = {col["name"]: col for col in insp.get_columns("recipe_steps")}
         assert "step_ingredients" in cols
+        assert cols["step_ingredients"]["nullable"] is False
+        indexes = {idx["name"] for idx in insp.get_indexes("recipe_steps")}
+        assert "ix_recipe_steps_recipe_id" in indexes
+        fks = insp.get_foreign_keys("recipe_steps")
+        assert any(fk.get("referred_table") == "recipes" for fk in fks)
         row = conn.execute(sa.text("SELECT step_ingredients FROM recipe_steps WHERE id = 'step-1'")).fetchone()
         assert row is not None and row[0] == "[]"
 
-        # Idempotent re-run
+        # Idempotent re-run is a true no-op when column is already NOT NULL
         with Operations.context(ctx):
             migration.upgrade()
 
@@ -82,6 +94,14 @@ def test_step_ingredients_migration_upgrade_downgrade_roundtrip(tmp_path: Path) 
             migration.upgrade()
         cols_after_reup = {col["name"] for col in sa.inspect(conn).get_columns("recipe_steps")}
         assert "step_ingredients" in cols_after_reup
+
+    # Verify ORM deserialization returns Python list []
+    from sqlalchemy.orm import Session
+
+    with Session(engine) as session:
+        step = session.get(RecipeStep, "step-1")
+        assert step is not None
+        assert step.step_ingredients == []
 
 
 class RecipeStepIngredientsTestCase(RecipeApiTestCase):
@@ -269,5 +289,182 @@ class RecipeStepIngredientsTestCase(RecipeApiTestCase):
             [
                 {"ingredient_name": "番茄", "quantity": None, "unit": "", "note": "切块"},
                 {"ingredient_name": "鸡蛋", "quantity": 3.0, "unit": "个", "note": ""},
+            ],
+        )
+
+        # AI draft model accepts nullable note and step_ingredients without throwing schema errors
+        nullable_step = RecipeStepDraftModel(
+            title="收尾",
+            text="装盘。",
+            icon="plate",
+            step_ingredients=[{"ingredient_name": "番茄", "quantity": None, "unit": None, "note": None}],
+        )
+        self.assertIsNotNone(nullable_step.step_ingredients)
+        null_list_step = RecipeStepDraftModel(title="静置", text="静置 1 分钟。", step_ingredients=None)
+        self.assertIsNone(null_list_step.step_ingredients)
+
+        # AI update preserves existing step_ingredients when a step omits step_ingredients,
+        # while honoring explicit empty list [] to clear.
+        update_draft = {
+            "draftType": "recipe",
+            "schemaVersion": "recipe_operation.v1",
+            "action": "update",
+            "targetId": recipe_id,
+            "expectedRowVersion": fetched["row_version"],
+            "payload": {
+                "title": "AI 番茄炒蛋（升级版）",
+                "servings": 4,
+                "prep_minutes": 15,
+                "difficulty": "easy",
+                "ingredient_items": [
+                    {"ingredient_id": self.tomato.id, "ingredient_name": "番茄", "quantity": 4, "unit": "个", "note": ""},
+                    {"ingredient_id": self.egg.id, "ingredient_name": "鸡蛋", "quantity": 6, "unit": "个", "note": ""},
+                ],
+                "steps": [
+                    {"title": "切配", "text": "番茄切块，鸡蛋打散。", "icon": "tomato"},
+                    {"title": "炒蛋", "text": "热油滑炒鸡蛋盛出。", "icon": "pan", "step_ingredients": []},
+                    {"title": "合炒装盘", "text": "炒出番茄汁后回锅鸡蛋拌匀装盘。", "icon": "plate", "step_ingredients": None},
+                ],
+                "tips": "多加一点番茄汁。",
+                "scene_tags": ["家常菜"],
+            },
+        }
+        with self.SessionLocal() as db:
+            normalized_update = normalize_recipe_draft_for_tools(db, family_id=self.family.id, payload=update_draft)
+            self.assertEqual(
+                normalized_update["payload"]["steps"][0]["step_ingredients"],
+                [
+                    {"ingredient_name": "番茄", "quantity": None, "unit": "", "note": "切块"},
+                    {"ingredient_name": "鸡蛋", "quantity": 3.0, "unit": "个", "note": ""},
+                ],
+            )
+            self.assertEqual(normalized_update["payload"]["steps"][1]["step_ingredients"], [])
+            self.assertEqual(
+                normalized_update["payload"]["steps"][2]["step_ingredients"],
+                [
+                    {"ingredient_name": "番茄", "quantity": None, "unit": "", "note": ""},
+                    {"ingredient_name": "鸡蛋", "quantity": None, "unit": "", "note": ""},
+                ],
+            )
+
+    def test_step_ingredients_rejects_invalid_values_and_handles_underflow_and_cook_ssot(self) -> None:
+        base_payload = {
+            "title": "边界测试菜谱",
+            "servings": 2,
+            "prep_minutes": 10,
+            "difficulty": "easy",
+            "ingredient_items": [
+                {"ingredient_id": self.egg.id, "ingredient_name": "鸡蛋", "quantity": 2, "unit": "个", "note": ""},
+            ],
+            "tips": "",
+            "scene_tags": [],
+            "media_ids": [],
+        }
+
+        # Reject Infinity, bool, <=0, whitespace-only name, and >12 items
+        bad_steps_cases = [
+            [{"title": "s", "text": "t", "step_ingredients": [{"ingredient_name": "鸡蛋", "quantity": True}]}],
+            [{"title": "s", "text": "t", "step_ingredients": [{"ingredient_name": "鸡蛋", "quantity": 0}]}],
+            [{"title": "s", "text": "t", "step_ingredients": [{"ingredient_name": "鸡蛋", "quantity": -2}]}],
+            [{"title": "s", "text": "t", "step_ingredients": [{"ingredient_name": "   "}]}],
+            [
+                {
+                    "title": "s",
+                    "text": "t",
+                    "step_ingredients": [{"ingredient_name": f"食材{i}"} for i in range(13)],
+                }
+            ],
+        ]
+        for bad_steps in bad_steps_cases:
+            res = self.client.post("/api/recipes", json={**base_payload, "steps": bad_steps})
+            self.assertEqual(res.status_code, 422, f"Expected 422 for {bad_steps}, got {res.status_code}: {res.text}")
+
+        # Raw RFC 8259 JSON with 1e309 (Infinity) must be rejected cleanly with 422 instead of 500
+        inf_res = self.client.post(
+            "/api/recipes",
+            content=(
+                '{"title":"无穷数测试","servings":2,"prep_minutes":10,"difficulty":"easy",'
+                f'"ingredient_items":[{{"ingredient_id":"{self.egg.id}","ingredient_name":"鸡蛋","quantity":2,"unit":"个","note":""}}],'
+                '"steps":[{"title":"s","text":"t","step_ingredients":[{"ingredient_name":"鸡蛋","quantity":1e309}]}],'
+                '"tips":"","scene_tags":[],"media_ids":[]}'
+            ),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(inf_res.status_code, 422, inf_res.text)
+
+        # Tiny positive quantity that rounds to 0.0 at 4 decimals coerces to None so PATCH roundtrip succeeds
+        tiny_res = self.client.post(
+            "/api/recipes",
+            json={
+                **base_payload,
+                "steps": [
+                    {
+                        "title": "炒蛋",
+                        "text": "炒鸡蛋。",
+                        "step_ingredients": [
+                            {"ingredient_name": "鸡蛋", "quantity": 0.00001, "unit": "个", "note": "极少量"},
+                            {"ingredient_name": "鸡蛋", "quantity": 99, "unit": "个", "note": "夸张引导量不影响库存"},
+                        ],
+                    }
+                ],
+            },
+        )
+        self.assertEqual(tiny_res.status_code, 201, tiny_res.text)
+        created = tiny_res.json()
+        self.assertIsNone(created["steps"][0]["step_ingredients"][0]["quantity"])
+
+        # Roundtrip PATCH succeeds without 422
+        patch_res = self.client.patch(
+            f"/api/recipes/{created['id']}",
+            json={
+                **base_payload,
+                "steps": created["steps"],
+                "expected_row_version": created["row_version"],
+            },
+        )
+        self.assertEqual(patch_res.status_code, 200, patch_res.text)
+
+        # Real POST /cook deducts ONLY from recipe.ingredient_items (2 eggs), ignoring step_ingredients (99 eggs)
+        inv_res = self.client.post(
+            "/api/inventory",
+            json={
+                "ingredient_id": self.egg.id,
+                "quantity": 10,
+                "unit": "个",
+                "storage_location": "冷藏",
+                "status": "fresh",
+                "purchase_date": "2026-06-01",
+            },
+        )
+        self.assertEqual(inv_res.status_code, 201, inv_res.text)
+        inv_id = inv_res.json()["id"]
+
+        cook_res = self.client.post(
+            f"/api/recipes/{created['id']}/cook",
+            json={"servings": 2, "meal_type": "dinner", "completion_request_id": "cook-ssot-req-1"},
+        )
+        self.assertEqual(cook_res.status_code, 200, cook_res.text)
+        inv_list = self.client.get("/api/inventory").json()
+        egg_batch = next(item for item in inv_list if item["id"] == inv_id)
+        self.assertEqual(float(egg_batch["remaining_quantity"]), 8.0)
+
+        # Serializer resilience against malformed legacy JSON payloads
+        self.assertEqual(_serialize_step_ingredients("not-a-list"), [])
+        self.assertEqual(
+            _serialize_step_ingredients(
+                [
+                    "bad-entry",
+                    {"ingredient_name": "   "},
+                    {"ingredient_name": "盐", "quantity": "适量", "unit": "", "note": ""},
+                    {"ingredient_name": "糖", "quantity": True, "unit": "g", "note": ""},
+                    {"ingredient_name": "油", "quantity": float("inf"), "unit": "ml", "note": ""},
+                    {"ingredient_name": "醋", "quantity": 1.5, "unit": "勺", "note": "沿锅边"},
+                ]
+            ),
+            [
+                {"ingredient_name": "盐", "quantity": None, "unit": "", "note": ""},
+                {"ingredient_name": "糖", "quantity": None, "unit": "g", "note": ""},
+                {"ingredient_name": "油", "quantity": None, "unit": "ml", "note": ""},
+                {"ingredient_name": "醋", "quantity": 1.5, "unit": "勺", "note": "沿锅边"},
             ],
         )

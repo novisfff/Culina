@@ -355,4 +355,66 @@ describe('RecipeCookView redesigned cooking workbench', () => {
     await userEvent.click(view.getByRole('button', { name: '8 分' }));
     expect(setCookTimerPicker).toHaveBeenCalledWith({ minutes: 8, seconds: 0 });
   });
+
+  it('uses quickToggleStepTimer without clobbering parallel timers, excludes static free step items from checkable count, and steps fractional servings cleanly', async () => {
+    const quickToggleStepTimer = vi.fn();
+    const onUpdateServings = vi.fn();
+    const recipe = makeRecipe();
+    recipe.steps[0]!.step_ingredients = [
+      { ingredient_name: '鸡蛋', quantity: 2, unit: '个', note: '打散' },
+      { ingredient_name: '清水', quantity: 20, unit: 'ml', note: '防粘' },
+    ];
+    const view = render(
+      <RecipeCookView
+        {...makeProps({
+          activeCookCard: makeCard(recipe),
+          cookSteps: recipe.steps,
+          currentCookStep: recipe.steps[0]!,
+          cookSession: makeSession({ servings: '1.5', checkedIngredientIds: ['ri-egg'] }),
+          quickToggleStepTimer,
+          onUpdateServings,
+          timers: [
+            {
+              id: 'timer-manual',
+              name: '煮汤',
+              seconds: 40,
+              running: true,
+              lastTickedAt: Date.now(),
+              mode: 'countdown',
+              durationSeconds: 600,
+              source: 'manual',
+              stepId: null,
+            },
+            {
+              id: 'timer-step-1',
+              name: '炒鸡蛋',
+              seconds: 60,
+              running: false,
+              lastTickedAt: null,
+              mode: 'countdown',
+              durationSeconds: 180,
+              source: 'step',
+              stepId: 'step-1',
+            },
+          ],
+          activeTimerId: 'timer-manual',
+        })}
+      />,
+    );
+
+    // Checkable denominator counts only linked recipe ingredients (1/1 已备好), and free item renders as static span
+    expect(view.getByText('本步用到（1/1 已备好）')).toBeInTheDocument();
+    const staticFreeChip = view.container.querySelector('.recipe-cook-step-ing-chip.is-static');
+    expect(staticFreeChip?.tagName).toBe('SPAN');
+    expect(staticFreeChip?.textContent).toContain('清水');
+
+    // Quick-start timer sees step-1 paused mid-way even though timer-manual is active, and calls quickToggleStepTimer
+    const resumeBtn = view.getByRole('button', { name: /继续计时 · 剩 02:00/ });
+    await userEvent.click(resumeBtn);
+    expect(quickToggleStepTimer).toHaveBeenCalledWith('step-1', 180, '炒鸡蛋');
+
+    // Fractional servings 1.5 + 1 -> 2 (not skipping to 3)
+    await userEvent.click(view.getByRole('button', { name: '增加份量' }));
+    expect(onUpdateServings).toHaveBeenCalledWith(2);
+  });
 });

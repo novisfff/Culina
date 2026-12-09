@@ -31,14 +31,28 @@ class RecipeIngredientOut(RecipeIngredientIn):
 
 class RecipeStepIngredientIn(BaseModel):
     ingredient_name: str = Field(min_length=1, max_length=120)
-    quantity: float | None = Field(default=None, gt=0)
+    quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     unit: str = Field(default="", max_length=32)
     note: str = Field(default="", max_length=120)
+
+    @field_validator("ingredient_name", mode="before")
+    @classmethod
+    def _strip_ingredient_name(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("quantity", mode="before")
+    @classmethod
+    def _reject_bool_quantity(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("quantity must be a positive number")
+        return value
 
     @field_validator("unit", "note", mode="before")
     @classmethod
     def _coerce_null_optional_text(cls, value: object) -> object:
-        return "" if value is None else value
+        if value is None:
+            return ""
+        return value.strip() if isinstance(value, str) else value
 
 
 class RecipeStepIngredientOut(BaseModel):
@@ -57,6 +71,11 @@ class RecipeStepIn(BaseModel):
     tip: str = ""
     key_points: list[str] = Field(default_factory=list)
     step_ingredients: list[RecipeStepIngredientIn] = Field(default_factory=list, max_length=12)
+
+    @field_validator("step_ingredients", mode="before")
+    @classmethod
+    def _coerce_null_step_ingredients(cls, value: object) -> object:
+        return [] if value is None else value
 
 
 class RecipeStepOut(BaseModel):

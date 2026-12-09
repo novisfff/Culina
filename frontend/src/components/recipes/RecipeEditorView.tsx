@@ -302,6 +302,8 @@ export function RecipeEditorView({
     return result;
   }, [ingredientRows, ingredients]);
 
+  const MAX_STEP_INGREDIENTS = 12;
+
   const toggleStepIngredient = (step: RecipeStepDraft, option: { name: string; defaultUnit: string }) => {
     const current = step.stepIngredients ?? [];
     const targetKey = normalizeStepIngredientKey(option.name);
@@ -312,6 +314,9 @@ export function RecipeEditorView({
       });
       return;
     }
+    if (current.length >= MAX_STEP_INGREDIENTS) {
+      return;
+    }
     updateStepDraft(step.id, {
       stepIngredients: [
         ...current,
@@ -319,7 +324,7 @@ export function RecipeEditorView({
           id: newDraftId('step-ing'),
           ingredient_name: option.name,
           quantity: '',
-          unit: option.defaultUnit,
+          unit: option.defaultUnit.slice(0, 32),
           note: '',
         },
       ],
@@ -576,12 +581,15 @@ export function RecipeEditorView({
                                   const selected = (step.stepIngredients ?? []).some(
                                     (entry) => normalizeStepIngredientKey(entry.ingredient_name) === normalizeStepIngredientKey(option.name),
                                   );
+                                  const limitReached = !selected && (step.stepIngredients ?? []).length >= MAX_STEP_INGREDIENTS;
                                   return (
                                     <button
                                       key={option.name}
                                       type="button"
                                       className={`recipe-editor-step-ing-chip${selected ? ' is-selected' : ''}`}
                                       aria-pressed={selected}
+                                      disabled={limitReached}
+                                      title={limitReached ? `每步最多关联 ${MAX_STEP_INGREDIENTS} 项用料` : undefined}
                                       onClick={() => toggleStepIngredient(step, option)}
                                     >
                                       {selected ? '✓ ' : '+ '}
@@ -611,6 +619,7 @@ export function RecipeEditorView({
                                     <input
                                       className="text-input recipe-editor-step-ing-unit"
                                       value={entry.unit}
+                                      maxLength={32}
                                       placeholder="单位"
                                       aria-label={`${entry.ingredient_name}本步单位`}
                                       onChange={(event) => updateStepIngredientEntry(step, entry.id, { unit: event.target.value })}
@@ -618,6 +627,7 @@ export function RecipeEditorView({
                                     <input
                                       className="text-input recipe-editor-step-ing-note"
                                       value={entry.note}
+                                      maxLength={120}
                                       placeholder="切配或分次说明（选填）"
                                       aria-label={`${entry.ingredient_name}本步说明`}
                                       onChange={(event) => updateStepIngredientEntry(step, entry.id, { note: event.target.value })}

@@ -22,8 +22,11 @@ def upgrade() -> None:
     inspector = sa.inspect(bind)
     if "recipe_steps" not in set(inspector.get_table_names()):
         return
-    columns = {col["name"] for col in inspector.get_columns("recipe_steps")}
-    if "step_ingredients" not in columns:
+    columns_by_name = {col["name"]: col for col in inspector.get_columns("recipe_steps")}
+    existing_col = columns_by_name.get("step_ingredients")
+    if existing_col is not None and existing_col.get("nullable") is False:
+        return
+    if existing_col is None:
         op.add_column("recipe_steps", sa.Column("step_ingredients", sa.JSON(), nullable=True))
     op.execute("UPDATE recipe_steps SET step_ingredients = '[]' WHERE step_ingredients IS NULL")
     with op.batch_alter_table("recipe_steps") as batch_op:

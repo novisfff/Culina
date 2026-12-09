@@ -1872,22 +1872,6 @@
   .recipe-detail-info-list dd {
     text-align: left;
   }
-
-  .recipe-cook-header:has(.recipe-cook-header-status) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 10px 14px;
-  }
-
-  .recipe-cook-header:has(.recipe-cook-header-status) .recipe-cook-header-status {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  }
-
-  .recipe-cook-header:has(.recipe-cook-header-status) .recipe-cook-header-progress {
-    grid-column: 3;
-    grid-row: 1;
-  }
 }
 
 
@@ -1957,7 +1941,7 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 38px;
+  min-height: var(--tap-min);
   padding: 0 12px 0 9px;
   border: 1px solid var(--line-soft);
   border-radius: 12px;
@@ -2164,13 +2148,16 @@
 }
 
 .recipe-cook-popover-x {
-  width: 28px;
-  height: 28px;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  margin: -8px -8px -8px 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-faint);
-  font-size: 1.1rem;
+  font-size: 1.15rem;
+  display: grid;
+  place-items: center;
   cursor: pointer;
 }
 
@@ -2630,8 +2617,11 @@
   transform: translateY(-1px);
 }
 
-.recipe-cook-step-ing-chip:disabled {
+.recipe-cook-step-ing-chip:disabled,
+.recipe-cook-step-ing-chip.is-static {
   cursor: default;
+  border-style: dashed;
+  background: var(--surface-warm);
 }
 
 .recipe-cook-step-ing-chip.checked {
@@ -3144,6 +3134,7 @@
   .recipe-cook-ai-assistant.open.closing .recipe-cook-ai-head-logo,
   .recipe-cook-ai-typing i,
   .recipe-cook-ai-stream-cursor,
+  .recipe-cook-pulse-dot,
   .recipe-cook-ai-assistant.open,
   .recipe-cook-ai-assistant.open.closing {
     animation: none;
@@ -3358,6 +3349,14 @@
   stroke-width: 2;
 }
 
+.recipe-cook-ai-messages-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .recipe-cook-ai-messages {
   display: flex;
   flex-direction: column;
@@ -3365,7 +3364,7 @@
   gap: 12px;
   min-height: 0;
   overflow-y: auto;
-  padding: 68px 4px 68px 0;
+  padding: 68px 4px 12px 0;
 }
 
 .recipe-cook-ai-messages::-webkit-scrollbar {
@@ -3380,7 +3379,7 @@
 .recipe-cook-ai-follow-button {
   position: absolute;
   left: 50%;
-  bottom: 72px;
+  bottom: 10px;
   z-index: 12;
   display: inline-flex;
   align-items: center;
@@ -3678,19 +3677,13 @@
 }
 
 .recipe-cook-ai-footer {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  flex-shrink: 0;
   z-index: 10;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  pointer-events: none;
-}
-
-.recipe-cook-ai-footer > * {
-  pointer-events: auto;
+  padding-top: 6px;
 }
 
 .recipe-cook-ai-composer {
@@ -5052,7 +5045,7 @@
   text-align: center;
 }
 
-@container recipe-cook-timer (max-width: 340px) {
+@media (max-width: 1023px) {
   .recipe-cook-time-picker {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;

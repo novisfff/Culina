@@ -51,18 +51,18 @@ function recipeIngredientItemsFromUnknown(value: unknown): AiGeneratedRecipeDraf
 function recipeStepIngredientsFromUnknown(value: unknown): NonNullable<AiGeneratedRecipeDraft['steps'][number]['step_ingredients']> {
   return asDraftArray(value)
     .map((item) => {
-      const name = asText(item.ingredient_name) || asText(item.ingredientName) || asText(item.name);
+      const name = (asText(item.ingredient_name) || asText(item.ingredientName) || asText(item.name)).trim();
       if (!name) return null;
       const rawQty = item.quantity;
       const parsedQty =
-        rawQty === null || rawQty === undefined || rawQty === ''
+        rawQty === null || rawQty === undefined || rawQty === '' || typeof rawQty === 'boolean'
           ? null
           : Number(rawQty);
       return {
         ingredient_name: name,
         quantity: parsedQty !== null && Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : null,
-        unit: asText(item.unit),
-        note: asText(item.note),
+        unit: asText(item.unit).trim(),
+        note: asText(item.note).trim(),
       };
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);

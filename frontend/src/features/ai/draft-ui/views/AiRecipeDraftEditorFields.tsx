@@ -88,9 +88,22 @@ export function AiRecipeDraftEditorFields(props: {
   };
 
   const updateIngredient = (index: number, patch: Partial<AiGeneratedRecipeDraft['ingredient_items'][number]>) => {
+    const previousName = props.recipe.ingredient_items[index]?.ingredient_name?.trim() ?? '';
+    const nextName = patch.ingredient_name?.trim() ?? previousName;
+    const renamed = Boolean(previousName && nextName && previousName !== nextName);
     props.onRecipeChange({
       ...props.recipe,
       ingredient_items: props.recipe.ingredient_items.map((item, itemIndex) => (itemIndex === index ? { ...item, ...patch } : item)),
+      ...(renamed
+        ? {
+            steps: props.recipe.steps.map((step) => ({
+              ...step,
+              step_ingredients: (step.step_ingredients ?? []).map((entry) =>
+                entry.ingredient_name.trim() === previousName ? { ...entry, ingredient_name: nextName } : entry,
+              ),
+            })),
+          }
+        : {}),
     });
   };
   const addIngredient = () => {
@@ -440,6 +453,37 @@ export function AiRecipeDraftEditorFields(props: {
                 className="ai-resource-field ai-tag-input-field"
                 onChange={(keyPoints) => updateStep(index, { key_points: keyPoints })}
               />
+              {(step.step_ingredients ?? []).length > 0 ? (
+                <div className="ai-resource-field">
+                  <span>本步用到（{(step.step_ingredients ?? []).length} 项）</span>
+                  <div className="recipe-editor-step-ing-picker">
+                    {(step.step_ingredients ?? []).map((entry, entryIndex) => {
+                      const label = [
+                        entry.ingredient_name,
+                        entry.quantity ? `${entry.quantity}${entry.unit || ''}` : '',
+                        entry.note ? `(${entry.note})` : '',
+                      ].filter(Boolean).join(' ');
+                      return props.readonly ? (
+                        <span key={`${entry.ingredient_name}-${entryIndex}`} className="recipe-editor-step-ing-chip is-selected">
+                          {label}
+                        </span>
+                      ) : (
+                        <button
+                          key={`${entry.ingredient_name}-${entryIndex}`}
+                          type="button"
+                          className="recipe-editor-step-ing-chip is-selected"
+                          aria-label={`移除步骤 ${index + 1} 用料 ${entry.ingredient_name}`}
+                          onClick={() => updateStep(index, {
+                            step_ingredients: (step.step_ingredients ?? []).filter((_, idx) => idx !== entryIndex),
+                          })}
+                        >
+                          {label} ×
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </>
           );
 

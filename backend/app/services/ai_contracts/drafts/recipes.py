@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.services.ai_contracts.drafts.base import DraftContractModel
 from app.services.ai_contracts.drafts.planning import MealTypeLiteral, QuantityTrackingModeLiteral
@@ -36,18 +36,32 @@ class RecipeIngredientItemDraftModel(DraftContractModel):
 class RecipeStepIngredientDraftModel(DraftContractModel):
     ingredient_name: str = Field(
         min_length=1,
+        max_length=120,
         description="本步用到的食材名称（优先与 ingredient_items 中的 ingredient_name 一致）。",
     )
     quantity: float | None = Field(
         default=None,
         gt=0,
+        allow_inf_nan=False,
         description="可选：仅当食材分多步使用时填写本步用量，单次全量使用可省略。",
     )
     unit: str | None = Field(
         default=None,
+        max_length=32,
         description="可选：本步局部用量单位，省略时沿用主配料表单位。",
     )
-    note: str = Field(default="", description="可选：本步切配或下锅说明（如切丝、先用一半、喷锅底）。")
+    note: str | None = Field(
+        default=None,
+        max_length=120,
+        description="可选：本步切配或下锅说明（如切丝、先用一半、喷锅底）。",
+    )
+
+    @field_validator("quantity", mode="before")
+    @classmethod
+    def _reject_bool_quantity(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("quantity must be a positive number")
+        return value
 
 
 class RecipeStepDraftModel(DraftContractModel):
@@ -70,8 +84,8 @@ class RecipeStepDraftModel(DraftContractModel):
         max_length=3,
         description="可选关键要点列表（最多 3 条）。",
     )
-    step_ingredients: list[RecipeStepIngredientDraftModel] = Field(
-        default_factory=list,
+    step_ingredients: list[RecipeStepIngredientDraftModel] | None = Field(
+        default=None,
         max_length=12,
         description="可选本步用到的食材列表（引用 ingredient_items 名称；分次下料时可填本步 quantity/unit/note）。",
     )

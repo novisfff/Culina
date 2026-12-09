@@ -19,6 +19,7 @@ from app.services.ai_contracts.draft_validation.common import (
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.inventory_usage import build_cook_inventory_plan, serialize_cook_preview_item
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
+from app.services.recipe_writes import normalize_step_ingredients
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -49,9 +50,17 @@ def _normalize_recipe_fields(
         if getattr(exc, "code", None) == "ingredient_archived":
             raise AIConflictError(str(exc), code="ingredient_archived") from exc
         raise
+    normalized_steps = [
+        {
+            **step,
+            "step_ingredients": normalize_step_ingredients(step.get("step_ingredients")),
+        }
+        for step in recipe.get("steps", [])
+    ]
     return {
         **recipe,
         "ingredient_items": normalized_items,
+        "steps": normalized_steps,
     }
 
 def normalize_recipe_draft_for_tools(
@@ -238,6 +247,41 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     for optional_key in ("tips", "scene_tags", "media_ids", "mediaIds"):
         if recipe_input.get(optional_key) is None:
             recipe_input.pop(optional_key, None)
+    # Preserve existing step_ingredients on update when a step omits step_ingredients (or passes null);
+    # an explicit empty list `[]` still clears step_ingredients intentionally.
+    raw_steps = recipe_input.get("steps")
+    existing_steps = list(recipe.steps or [])
+    if isinstance(raw_steps, list) and existing_steps:
+        existing_by_id = {step.id: step for step in existing_steps if step.id}
+        existing_by_title: dict[str, list[Any]] = {}
+        for step in existing_steps:
+            title_key = (step.title or "").strip().lower()
+            if title_key:
+                existing_by_title.setdefault(title_key, []).append(step)
+        merged_steps: list[Any] = []
+        for index, raw_step in enumerate(raw_steps):
+            if not isinstance(raw_step, dict):
+                merged_steps.append(raw_step)
+                continue
+            step_copy = dict(raw_step)
+            if "step_ingredients" not in step_copy or step_copy.get("step_ingredients") is None:
+                matched_existing = None
+                step_id = str(step_copy.get("id") or "").strip()
+                if step_id and step_id in existing_by_id:
+                    matched_existing = existing_by_id[step_id]
+                else:
+                    title_key = str(step_copy.get("title") or "").strip().lower()
+                    title_matches = existing_by_title.get(title_key, []) if title_key else []
+                    if len(title_matches) == 1:
+                        matched_existing = title_matches[0]
+                    elif len(raw_steps) == len(existing_steps):
+                        matched_existing = existing_steps[index]
+                if matched_existing is not None:
+                    existing_si = normalize_step_ingredients(getattr(matched_existing, "step_ingredients", None))
+                    if existing_si:
+                        step_copy["step_ingredients"] = existing_si
+            merged_steps.append(step_copy)
+        recipe_input["steps"] = merged_steps
     normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(recipe_input).model_dump(mode="json"))
     existing_ingredient_ids = {
         item.ingredient_id

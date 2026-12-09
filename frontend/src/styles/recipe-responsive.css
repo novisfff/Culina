@@ -52,17 +52,56 @@
 
 @media (min-width: 768px) and (max-width: 1023px) {
   .recipe-workspace-cook-mode .recipe-cook-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 340px);
     gap: 12px;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-header {
+    flex-wrap: wrap;
     padding: 8px 12px;
-    gap: 10px;
+    gap: 8px 10px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-header-identity {
+    min-width: 180px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-header-status {
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-header-progress {
-    min-width: 136px;
+    min-width: 124px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-step-banner {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-step-banner-left {
+    flex: 1 1 200px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-step-eyebrow > span {
+    white-space: nowrap;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-tabs-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-timer-main-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-servings-stepper button,
+  .recipe-workspace-cook-mode .timer-tab-delete-btn {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
   }
 }
 
@@ -177,9 +216,9 @@
 
   .recipe-workspace-cook-mode .recipe-cook-header .workspace-back-link,
   .recipe-workspace-cook-mode .recipe-cook-exit-btn {
-    min-height: 36px;
-    height: 36px;
-    padding: 0 10px 0 8px;
+    min-height: var(--tap-min);
+    height: var(--tap-min);
+    padding: 0 11px 0 8px;
     color: var(--text-soft);
     font-size: var(--text-sm);
     font-weight: 700;
@@ -198,9 +237,9 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-dish-thumb {
-    width: 36px;
-    height: 34px;
-    border-radius: 8px;
+    width: var(--tap-min);
+    height: var(--tap-min);
+    border-radius: 10px;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-header-title h2 {
@@ -220,20 +259,20 @@
   .recipe-workspace-cook-mode .recipe-cook-mobile-header-actions {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-shrink: 0;
   }
 
   .recipe-workspace-cook-mode .recipe-cook-mobile-icon-btn {
-    width: 36px;
-    height: 36px;
+    width: var(--tap-min);
+    height: var(--tap-min);
     border-radius: var(--radius-xs);
     border: 1px solid var(--line-soft);
     background: var(--surface-warm);
     color: var(--text-soft);
     display: grid;
     place-items: center;
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     cursor: pointer;
   }
 
@@ -245,16 +284,26 @@
 
   .recipe-workspace-cook-mode .recipe-cook-mobile-xiaozao-btn {
     position: relative;
-    width: 36px;
-    height: 36px;
+    width: var(--tap-min);
+    height: var(--tap-min);
     padding: 0;
+    border: 0;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    overflow: visible;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-mobile-xiaozao-ring {
+    position: relative;
+    width: 38px;
+    height: 38px;
     border-radius: var(--radius-pill);
     border: 2px solid var(--surface);
     background: var(--accent-soft);
     box-shadow: 0 0 0 1.5px var(--accent-line), var(--shadow-sm);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
+    display: block;
     overflow: visible;
   }
 
@@ -325,7 +374,7 @@
   .recipe-workspace-cook-mode .recipe-cook-util-pill {
     flex: 1;
     min-width: 0;
-    min-height: 36px;
+    min-height: var(--tap-min);
     padding: 0 8px;
     border-radius: var(--radius-xs);
     border: 1px solid var(--line-soft);
@@ -438,8 +487,8 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-step-quick-timer {
-    min-height: 32px;
-    padding: 4px 10px;
+    min-height: var(--tap-min);
+    padding: 4px 12px;
     font-size: var(--text-xs);
   }
 
@@ -463,7 +512,8 @@
   }
 
   .recipe-workspace-cook-mode .recipe-cook-step-ing-chip {
-    padding: 4px 9px 4px 4px;
+    min-height: var(--tap-min);
+    padding: 6px 10px 6px 6px;
     gap: 6px;
     font-size: var(--text-xs);
     border-radius: 10px;
@@ -542,17 +592,37 @@
 
   .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-presets button {
     flex: 0 0 auto;
-    min-height: 36px;
+    min-height: var(--tap-min);
     padding: 0 12px;
   }
 
   .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-tab-btn {
-    min-height: 36px;
+    min-height: var(--tap-min);
+  }
+
+  .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .timer-tab-delete-btn {
+    width: var(--tap-min);
+    height: var(--tap-min);
   }
 
   .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-add-tab {
-    width: 36px;
-    height: 36px;
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-timer-btn {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-servings-stepper button {
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-sheet-restored-bar button {
+    min-height: var(--tap-min);
+    padding: 0 14px;
   }
 
   .recipe-cook-sheet-root .recipe-cook-mobile-sheet-modal .recipe-cook-ing-row {
@@ -664,9 +734,23 @@
     max-height: 44px;
   }
 
-  /* Recipe Editor step_ingredients responsive row */
+  /* Recipe Editor step_ingredients responsive row & >=44px touch targets */
+  .recipe-editor-step-ing-chip {
+    min-height: var(--tap-min);
+    padding: 0 12px;
+  }
+
   .recipe-editor-step-ing-row {
     grid-template-columns: minmax(0, 1fr) 72px 64px auto;
+  }
+
+  .recipe-editor-step-ing-row .text-input {
+    min-height: var(--tap-min);
+  }
+
+  .recipe-editor-step-ing-remove {
+    width: var(--tap-min);
+    height: var(--tap-min);
   }
 
   .recipe-editor-step-ing-note {

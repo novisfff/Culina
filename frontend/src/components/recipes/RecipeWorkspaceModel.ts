@@ -533,13 +533,14 @@ export function buildRecipePayload(
         key_points: splitTags(step.keyPoints),
         step_ingredients: (step.stepIngredients ?? [])
           .filter((item) => item.ingredient_name.trim())
+          .slice(0, 12)
           .map((item) => {
             const parsedQty = item.quantity.trim() ? Number(item.quantity) : null;
             return {
-              ingredient_name: item.ingredient_name.trim(),
+              ingredient_name: item.ingredient_name.trim().slice(0, 120),
               quantity: parsedQty !== null && Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : null,
-              unit: item.unit.trim(),
-              note: item.note.trim(),
+              unit: item.unit.trim().slice(0, 32),
+              note: item.note.trim().slice(0, 120),
             };
           }),
       }))

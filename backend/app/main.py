@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import logging
+import math
 
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -213,6 +215,16 @@ async def handle_family_model_credential_configuration_error(
     )
 
 
+def _sanitize_non_finite_values(value: object) -> object:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_non_finite_values(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_non_finite_values(v) for v in value]
+    return value
+
+
 @app.exception_handler(RequestValidationError)
 async def handle_request_validation_error(request: Request, exc: RequestValidationError):
     if request.url.path.startswith(FAMILY_MODEL_SETTINGS_API_PREFIX):
@@ -230,7 +242,13 @@ async def handle_request_validation_error(request: Request, exc: RequestValidati
             status_code=422,
             content={"detail": shopping_intake_request_validation_detail(exc.errors())},
         )
-    return await request_validation_exception_handler(request, exc)
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        return JSONResponse(
+            status_code=422,
+            content={"detail": jsonable_encoder(_sanitize_non_finite_values(exc.errors()))},
+        )
 
 app.add_middleware(UnhandledApiExceptionMiddleware)
 app.add_middleware(

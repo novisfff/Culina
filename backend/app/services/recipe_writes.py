@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import math
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -127,10 +128,12 @@ def _delete_recipe_children_by_pk(
         db.execute(delete(model).where(model.recipe_id == recipe_id))
 
 
-def _normalize_step_ingredients(items: list[Any] | None) -> list[dict[str, Any]]:
+def normalize_step_ingredients(items: Any) -> list[dict[str, Any]]:
+    if not isinstance(items, list):
+        return []
     normalized: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for raw in items or []:
+    for raw in items:
         if isinstance(raw, dict):
             raw_name = raw.get("ingredient_name")
             raw_qty = raw.get("quantity")
@@ -151,13 +154,15 @@ def _normalize_step_ingredients(items: list[Any] | None) -> list[dict[str, Any]]
             continue
         seen.add(dedupe_key)
         quantity: float | None = None
-        if raw_qty is not None:
+        if raw_qty is not None and not isinstance(raw_qty, bool):
             try:
                 parsed = float(raw_qty)
             except (TypeError, ValueError):
                 parsed = 0.0
-            if parsed > 0:
-                quantity = round(parsed, 4)
+            if math.isfinite(parsed) and parsed > 0:
+                rounded = round(parsed, 4)
+                if rounded > 0:
+                    quantity = rounded
         normalized.append(
             {
                 "ingredient_name": name,
@@ -169,6 +174,9 @@ def _normalize_step_ingredients(items: list[Any] | None) -> list[dict[str, Any]]
         if len(normalized) >= 12:
             break
     return normalized
+
+
+_normalize_step_ingredients = normalize_step_ingredients
 
 
 def _write_recipe_children(

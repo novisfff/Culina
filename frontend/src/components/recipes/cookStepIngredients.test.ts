@@ -146,4 +146,67 @@ describe('cookStepIngredients', () => {
       shortage: expect.objectContaining({ ingredient_name: '洋葱' }),
     });
   });
+
+  it('prevents Chinese culinary false positives (oils, scallions vs onion, sugars) and never hijacks single-char staples', () => {
+    const trickyIngredients: RecipeIngredient[] = [
+      { id: 'r-oil', ingredient_id: 'i-oil', ingredient_name: '食用油', quantity: 1, unit: '瓶', note: '' },
+      { id: 'r-oyster', ingredient_id: 'i-oyster', ingredient_name: '蚝油', quantity: 1, unit: '勺', note: '' },
+      { id: 'r-soy', ingredient_id: 'i-soy', ingredient_name: '酱油', quantity: 1, unit: '勺', note: '' },
+      { id: 'r-sesame', ingredient_id: 'i-sesame', ingredient_name: '香油', quantity: 1, unit: '勺', note: '' },
+      { id: 'r-bokchoy', ingredient_id: 'i-bokchoy', ingredient_name: '油菜', quantity: 2, unit: '棵', note: '' },
+      { id: 'r-scallion', ingredient_id: 'i-scallion', ingredient_name: '大葱', quantity: 1, unit: '根', note: '' },
+      { id: 'r-onion', ingredient_id: 'i-onion', ingredient_name: '洋葱', quantity: 1, unit: '个', note: '' },
+      { id: 'r-sugar', ingredient_id: 'i-sugar', ingredient_name: '白糖', quantity: 1, unit: '勺', note: '' },
+    ];
+
+    const fallbackStep: RecipeStep = {
+      id: 'st-tricky',
+      title: '炒洋葱',
+      text: '热锅倒油，下洋葱炒香，再放两粒冰糖提亮。',
+      key_points: [],
+    };
+
+    const resolvedFallback = resolveCookStepIngredients({
+      step: fallbackStep,
+      recipeIngredients: trickyIngredients,
+      servingsScale: 2,
+      nonTrackedIngredientIds: new Set(['i-oil']),
+    });
+
+    const fallbackNames = resolvedFallback.map((item) => item.ingredientName);
+    expect(fallbackNames).toEqual(['食用油', '洋葱']);
+    expect(resolvedFallback[0]).toMatchObject({
+      ingredientName: '食用油',
+      isPresenceOnly: true,
+      quantity: null,
+      unit: '',
+    });
+
+    // Structured step ingredients must NOT bind to single-char staples ("油"/"葱"/"盐")
+    const singleCharIngredients: RecipeIngredient[] = [
+      { id: 's-oil', ingredient_id: 'is-oil', ingredient_name: '油', quantity: 1, unit: '勺', note: '' },
+      { id: 's-scallion', ingredient_id: 'is-scallion', ingredient_name: '葱', quantity: 1, unit: '根', note: '' },
+      { id: 's-salt', ingredient_id: 'is-salt', ingredient_name: '盐', quantity: 1, unit: 'g', note: '' },
+    ];
+    const structuredStep: RecipeStep = {
+      id: 'st-struct',
+      title: '调味',
+      text: '淋香油、撒椒盐，放洋葱丝。',
+      key_points: [],
+      step_ingredients: [
+        { ingredient_name: '香油', quantity: 1, unit: '勺', note: '出锅淋入' },
+        { ingredient_name: '洋葱', quantity: 0.5, unit: '个', note: '切丝' },
+        { ingredient_name: '椒盐', quantity: null, unit: '', note: '少许' },
+      ],
+    };
+
+    const resolvedStruct = resolveCookStepIngredients({
+      step: structuredStep,
+      recipeIngredients: singleCharIngredients,
+      servingsScale: 1,
+    });
+
+    expect(resolvedStruct.map((item) => item.ingredientName)).toEqual(['香油', '洋葱', '椒盐']);
+    expect(resolvedStruct.every((item) => item.recipeIngredientId === null)).toBe(true);
+  });
 });

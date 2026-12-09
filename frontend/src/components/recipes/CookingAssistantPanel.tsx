@@ -46,6 +46,7 @@ type CookingAssistantPanelProps = {
   openSignal?: number;
   hideTrigger?: boolean;
   onSendingChange?: (isSending: boolean) => void;
+  onOpenChange?: (isOpen: boolean) => void;
 };
 
 function CookingAssistantTypingCue() {
@@ -96,6 +97,7 @@ export function CookingAssistantPanel({
   openSignal = 0,
   hideTrigger = false,
   onSendingChange,
+  onOpenChange,
 }: CookingAssistantPanelProps) {
   const assistantState = useCookingAssistantState();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -238,6 +240,10 @@ export function CookingAssistantPanel({
   useEffect(() => {
     onSendingChange?.(assistant.isSending);
   }, [assistant.isSending, onSendingChange]);
+
+  useEffect(() => {
+    onOpenChange?.(assistantState.isOpen && !assistantState.isClosing);
+  }, [assistantState.isClosing, assistantState.isOpen, onOpenChange]);
 
   const quickPrompts = useMemo(() => {
     const prompts: string[] = ['这一步火候怎么判断？'];
@@ -385,66 +391,68 @@ export function CookingAssistantPanel({
           </div>
         </div>
 
-        <div className="recipe-cook-ai-messages" ref={messagesAutoScroll.threadScrollRef}>
-          {assistant.messages.map((message) => {
-            if (message.role === 'system') {
-              const lines = message.text.split('\n');
-              const hasLegacyLabel = lines.length >= 3;
-              const label = hasLegacyLabel ? lines[0] : '';
-              const detail = hasLegacyLabel ? lines[1] : lines[0] || message.text;
-              const status = hasLegacyLabel ? lines[2] : lines[1] || '已完成';
+        <div className="recipe-cook-ai-messages-wrap">
+          <div className="recipe-cook-ai-messages" ref={messagesAutoScroll.threadScrollRef}>
+            {assistant.messages.map((message) => {
+              if (message.role === 'system') {
+                const lines = message.text.split('\n');
+                const hasLegacyLabel = lines.length >= 3;
+                const label = hasLegacyLabel ? lines[0] : '';
+                const detail = hasLegacyLabel ? lines[1] : lines[0] || message.text;
+                const status = hasLegacyLabel ? lines[2] : lines[1] || '已完成';
+                return (
+                  <div key={message.id} className={`recipe-cook-ai-tool-card ${message.tone ?? 'normal'}`} role="status">
+                    {label ? <span>{label}</span> : null}
+                    <strong>{detail}</strong>
+                    <small>{status}</small>
+                  </div>
+                );
+              }
+              const visibleParts = message.parts?.filter((part) => !isFixedCookingSkillToolCard(part)) ?? [];
+              if (message.parts?.length && visibleParts.length === 0) return null;
+              const parts = visibleParts.length ? visibleParts : null;
               return (
-                <div key={message.id} className={`recipe-cook-ai-tool-card ${message.tone ?? 'normal'}`} role="status">
-                  {label ? <span>{label}</span> : null}
-                  <strong>{detail}</strong>
-                  <small>{status}</small>
+                <div key={message.id} className={`recipe-cook-ai-message ${message.role} ${message.tone ?? 'normal'} ${parts ? 'has-parts' : ''}`}>
+                  {parts ? (
+                    <>
+                      {parts.map((part) => {
+                        if (part.type === 'tool_card') {
+                          return (
+                            <div key={part.id} className={`recipe-cook-ai-tool-card ${part.tone ?? message.tone ?? 'normal'}`} role="status">
+                              {part.label ? <span>{part.label}</span> : null}
+                              <strong>{part.detail}</strong>
+                              <small>{part.status}</small>
+                            </div>
+                          );
+                        }
+                        return <span key={part.id} className="recipe-cook-ai-message-text">{part.text}</span>;
+                      })}
+                      {assistant.isSending && message.id === lastAssistantMessageId ? <CookingAssistantTypingCue /> : null}
+                    </>
+                  ) : message.text ? (
+                    <>
+                      {message.text}
+                      {assistant.isSending && message.id === lastAssistantMessageId ? (
+                        <span className="recipe-cook-ai-stream-cursor" aria-hidden="true" />
+                      ) : null}
+                    </>
+                  ) : message.role === 'assistant' ? (
+                    <CookingAssistantTypingCue />
+                  ) : null}
                 </div>
               );
-            }
-            const visibleParts = message.parts?.filter((part) => !isFixedCookingSkillToolCard(part)) ?? [];
-            if (message.parts?.length && visibleParts.length === 0) return null;
-            const parts = visibleParts.length ? visibleParts : null;
-            return (
-              <div key={message.id} className={`recipe-cook-ai-message ${message.role} ${message.tone ?? 'normal'} ${parts ? 'has-parts' : ''}`}>
-                {parts ? (
-                  <>
-                    {parts.map((part) => {
-                      if (part.type === 'tool_card') {
-                        return (
-                          <div key={part.id} className={`recipe-cook-ai-tool-card ${part.tone ?? message.tone ?? 'normal'}`} role="status">
-                            {part.label ? <span>{part.label}</span> : null}
-                            <strong>{part.detail}</strong>
-                            <small>{part.status}</small>
-                          </div>
-                        );
-                      }
-                      return <span key={part.id} className="recipe-cook-ai-message-text">{part.text}</span>;
-                    })}
-                    {assistant.isSending && message.id === lastAssistantMessageId ? <CookingAssistantTypingCue /> : null}
-                  </>
-                ) : message.text ? (
-                  <>
-                    {message.text}
-                    {assistant.isSending && message.id === lastAssistantMessageId ? (
-                      <span className="recipe-cook-ai-stream-cursor" aria-hidden="true" />
-                    ) : null}
-                  </>
-                ) : message.role === 'assistant' ? (
-                  <CookingAssistantTypingCue />
-                ) : null}
-              </div>
-            );
-          })}
+            })}
+          </div>
+          {messagesAutoScroll.isAutoScrollPaused ? (
+            <button className="recipe-cook-ai-follow-button" type="button" onClick={messagesAutoScroll.resumeAutoScroll}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 5v14" />
+                <path d="m6 13 6 6 6-6" />
+              </svg>
+              <span>最新回复</span>
+            </button>
+          ) : null}
         </div>
-        {messagesAutoScroll.isAutoScrollPaused ? (
-          <button className="recipe-cook-ai-follow-button" type="button" onClick={messagesAutoScroll.resumeAutoScroll}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 5v14" />
-              <path d="m6 13 6 6 6-6" />
-            </svg>
-            <span>最新回复</span>
-          </button>
-        ) : null}
 
         <div className="recipe-cook-ai-footer">
           {pendingActionCard ? (
