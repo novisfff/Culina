@@ -259,7 +259,7 @@ Runtime 不再解析 `<visible_text>` 或 `<structured_result>`。普通 assista
 
 ### Provider 上游流式传输
 
-- OpenAI-compatible Chat/Responses 使用独立 `ProviderTransport.stream_request`；普通 JSON、媒体和 WebSocket 维持各自接口。收到完整 SSE 事件即向 Provider/Runner 交付，不能先读取完整 HTTP body，也不能在纯文本 Provider 入口重新缓冲整轮。
+- OpenAI-compatible Chat/Responses 使用独立 `ProviderTransport.stream_request`；普通 JSON 与媒体维持各自接口。收到完整 SSE 事件即向 Provider/Runner 交付，不能先读取完整 HTTP body，也不能在纯文本 Provider 入口重新缓冲整轮。
 - 每次发送重新执行 DNS/IP 授权，直连与代理目标均固定到本次授权 IP；保留原始 Host、SNI 和 TLS 证书验证。HTTP(S) 出口代理的 CONNECT 和目标 TLS 身份分开处理，不使用环境代理、自动重定向或网络重试。
 - 响应头与累计字节都受大小上限约束；请求 identity 编码，不合规的压缩流失败关闭。SSE 支持 UTF-8、跨分块行、CR/LF/CRLF、注释与多行 data；没有 `[DONE]`/Responses 终结事件的 EOF 不能当成功。
 - 连接及等待响应头由已有 connect/request timeout 限制；响应体使用有界网络预取，在原调用线程轮询 Run 取消，不能在读取线程使用 SQLAlchemy Session。取消、异常、超限和提前 close 必须中断并关闭上游连接；浏览器断开不取消持久 Run。
@@ -311,7 +311,7 @@ Orchestrator 根据已注入 Skill 的 `approval_policy` 创建 Tool 作用域�
   - 按「同一次 run + 同一个工具」统计连续的参数类失败：schema 校验失败、arguments 无法解析、引用类拒绝（`invalid_entity_id`、`unknown_entity_id`、`resource_not_found`、`cross_family_reference`、`family_scope_violation`、`unknown_media`）。网络、模型服务和 handler 内部异常不计入。
   - 按调用次数计数；该工具成功一次即清零；收到用户插话（steer）后所有计数清零。
   - 第 3 次失败时，结果里带 `circuitOpen=true` 并指示模型停止调用、改用文字回复。之后同一次 run 内对该工具的调用一律拦截、不执行，返回 `tool_circuit_open`。工具仍保留在模型的工具列表里，不做隐藏。
-  - `AgentLoopEngine` 把熔断状态存在 `execution_state.toolArgumentGuard`，随 Tx C 一起提交，崩溃恢复和审批后续跑都会沿用；旧版 tool loop 使用内存实例，规则相同。
+  - `AgentLoopEngine` 把熔断状态存在 `execution_state.toolArgumentGuard`，随 Tx C 一起提交，崩溃恢复和审批后续跑都会沿用。
 
 ## 8. 草稿、服务端 commit gate 与撤销
 

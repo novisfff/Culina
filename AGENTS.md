@@ -19,8 +19,8 @@ Culina 是面向中国家庭的移动优先饮食管理 Web/PWA，覆盖菜谱�
 - `docs/frontend-code-standards.md`：前端架构、职责、缓存和验证规范。
 - `docs/backend-code-standards.md`：后端分层、权限、事务、迁移和数据边界规范。
 - `docs/ai-assistant-standards.md`：AI Skill、Tool、Runtime、草稿审批和稳定接口规范。
-- `docs/plans/`：长期保留的架构说明、体检、迁移方案和专题计划。
-- `docs/superpowers/specs/`：经确认的设计规格；`docs/superpowers/plans/`：与规格配套的可执行计划。
+- `docs/plans/`：常驻工程基线文档（体积预算、测试门禁等）与进行中的阶段性方案；已完工的历史方案不留存在工作树，保留在 Git 历史中。
+- `docs/superpowers/specs/` 与 `docs/superpowers/plans/`：按需存放当前设计规格与可执行计划；方案合入收口后及时清理过程剧本，保留稳定结论在规范文档中。
 
 组件 API、业务行为、数据模型和级联顺序以当前源码为实现事实；Culina 固定视觉值与组件样式以 `frontend-ui-style` 为规范事实。两者冲突时识别为实现漂移，不用旧页面反向改写视觉规范。
 
@@ -107,7 +107,7 @@ npm run backend:test:search
 
 ## AI、媒体与跨端契约
 
-- AI Skill catalog 位于 `backend/app/ai/skills/catalog/`，Tool catalog 位于 `backend/app/ai/tools/catalog/`；Orchestrator/Runner 位于 `backend/app/ai/workflows/`。
+- AI Skill catalog 位于 `backend/app/ai/skills/catalog/`，Tool catalog 位于 `backend/app/ai/tools/catalog/`；原生 Harness Runner 位于 `backend/app/ai/harness/`，Orchestrator 位于 `backend/app/ai/workflows/orchestrator/`。
 - 模型只获得当前家庭和已注入 Skill 允许的 read/draft/control 工具，永不获得正式 Write Tool。
 - 正式写入固定经过 `draft -> server policy commit gate -> service commit`；`draft_then_confirm` 必须等待真实用户决定，`draft_then_policy` 仅在服务端证据、当前成员/家庭授权、动作白名单、限制、版本和已注册 revert adapter 全部校验通过时直接提交，否则降级人工确认。
 - commit gate 作出人工批准或服务端策略提交决定前，不得显示或持久化成已完成；模型不参与 commit 决策。

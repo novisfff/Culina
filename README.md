@@ -29,7 +29,7 @@ Culina 是面向中国家庭的移动优先饮食管理 Web / PWA。把常做的
 | 🛒 **还需要买什么？** | 维护家庭购物清单，买齐后确认入库，让采购和库存接起来。 |
 | 📷 **这顿吃得怎么样？** | 记录餐次、食物与一起吃饭的人，补充照片、评价和备注，留下可以回看的家庭饮食记忆。 |
 | 🏡 **家里谁在打理？** | 家庭主理人（Owner）与成员（Member）分工协作，重要操作保留操作者与家庭动态。 |
-| ✨ **AI 能帮什么忙？** | AI 结合家庭食物、菜谱、库存与历史记录提供建议，生成可检查的业务草稿；按配置支持图片、语音与实时语音。 |
+| ✨ **AI 能帮什么忙？** | AI 结合家庭食物、菜谱、库存与历史记录提供建议，生成可检查的业务草稿；按配置支持图片生成与语音输入/朗读。 |
 
 从「冰箱里有番茄和鸡蛋」到「今晚做番茄炒蛋」，再到采购、做饭、记下一餐，相关信息都能在同一个家庭空间里找到。
 
@@ -113,7 +113,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml down
 
 停止命令保留命名卷。备份时应覆盖 MySQL、MinIO、Qdrant 以及保存本地模型凭据 keyring 的 `culina_backend_secrets` 卷。
 
-**公开部署**：示例默认值用于本地体验。生产环境应设置 `ENVIRONMENT`、HTTPS 的 `FRONTEND_ORIGIN`，更换 JWT、管理员、数据库与 MinIO 凭据，启用 `MODEL_USAGE_REQUIRED`，并通过部署 Secret 配置模型凭据与用量回执 keyring。变量说明见 [`deploy/.env.example`](deploy/.env.example)，完整编排及升级说明见 [部署指南](deploy/README.md)。
+**公开部署**：示例默认值用于本地体验。生产环境应设置 `ENVIRONMENT`、HTTPS 的 `FRONTEND_ORIGIN`，更换 JWT、管理员、数据库、MinIO 与 Qdrant（启用时）凭据，按需配置 `MODEL_USAGE_MODE`（默认 `simple`，可设为 `off`），并通过部署 Secret 注入模型凭据 keyring（`FAMILY_MODEL_CREDENTIAL_ACTIVE_KEY_ID` 与 `FAMILY_MODEL_CREDENTIAL_KEYS_JSON`）。变量说明见 [`deploy/.env.example`](deploy/.env.example)，完整编排及升级说明见 [部署指南](deploy/README.md)。
 
 </details>
 
@@ -217,7 +217,7 @@ Culina/
 | [后端代码规范](docs/backend-code-standards.md) | 分层、家庭权限、事务与迁移 |
 | [AI 助手规范](docs/ai-assistant-standards.md) | Skill、Tool、Runtime、草稿与提交边界 |
 | [浏览器测试说明](frontend/e2e/README.md) | P0 关键路径、截图基线与失败证据 |
-| [设计与专题记录](docs/plans/README.md) | 架构说明、专项计划与实现背景 |
+| [工程基线与计划说明](docs/plans/README.md) | 体积预算、测试门禁与计划文档约定 |
 | [AI 辅助开发指南](AGENTS.md) | 仓库导航、任务范围与交付要求 |
 
 <details>

@@ -20,7 +20,7 @@ Culina 提供两套 Docker Compose 编排：
 - `qdrant`：家庭搜索向量索引
 - `migrate`：一次性初始化任务，等待 MySQL 就绪后串行执行 `alembic upgrade head` 并退出
 - `backend`：FastAPI 后端服务，等待 `migrate` 完成后以 `CULINA_AUTO_MIGRATE=false` 启动（单独运行镜像时默认仍可自动迁移）
-- `frontend`：nginx 托管 Vite 构建产物，并代理 `/api`（包括实时语音 WebSocket）到后端
+- `frontend`：nginx 托管 Vite 构建产物，并同源代理 `/api`（含 SSE 长连接）到后端
 
 ### 2. 极简自托管版（`docker-compose.lite.yml`）
 
@@ -103,7 +103,7 @@ MinIO 控制台默认映射到 `http://localhost:9001`。S3 API 默认映射到 
 
 Qdrant 宿主机端口仅绑定 `127.0.0.1:${QDRANT_PORT:-6333}`，供本地开发使用；容器内后端继续通过 `http://qdrant:6333` 访问。`QDRANT_API_KEY` 同时注入 Qdrant 服务端和后端客户端，生产环境应设置独立强随机值。修改 key 后使用 `docker compose up -d qdrant backend` 同步更新两个容器；只重启容器不会更新环境变量。本地直连 Qdrant 的后端也必须配置相同的 key。升级时需重新创建 Qdrant 容器以应用本机端口绑定，已有索引卷会保留。
 
-实时语音会话通过同源 `/api/ai/realtime/.../ws` 建立 WebSocket。nginx 转发 Upgrade/Connection，并使用 360 秒读写超时覆盖默认 300 秒会话上限。连接认证使用 45 秒单用途 ticket 的 WebSocket 子协议，不把普通 access token 或 ticket 放进 URL。
+`/api/` 反向代理保留 `Upgrade`/`Connection` 转发与 360 秒读写超时，以满足 AI 流式 SSE 长连接和部署期 WebSocket 代理 smoke 验证；所有敏感凭据均通过请求头或 HttpOnly Cookie 传递，不放进 URL 查询参数。
 
 nginx access log 只记录不含查询字符串的 `$uri`；后端容器同时关闭 Uvicorn access log，避免媒体 capability 被上游重复记录。应用异常日志也只记录 path。
 
@@ -170,7 +170,7 @@ cd backend
 
 ## Provider 上游实时流式版本
 
-本项不增加数据库迁移；更新后端依赖并重启后端。`httpcore==1.0.9` 是原 httpx 底层依赖的显式版本约束，流式出口代理通过其公开 NetworkBackend 保留 CONNECT 后的目标域名证书验证。升级 httpcore 时需同时跑 `test_provider_stream_tls.py`。
+本项不增加数据库迁移；更新后端依赖并重启后端。`httpcore==1.0.9` 是原 httpx 底层依赖的显式版本约束，流式出口代理通过其公开 NetworkBackend 保留 CONNECT 后的目标域名证书验证。升级 httpcore 时需同时跑 `tests/family_model_settings/test_provider_stream_tls.py`。
 
 - 配置 `FAMILY_MODEL_EGRESS_PROXY_URL` 时，代理必须支持指向**已授权 IP:port** 的 CONNECT（HTTPS 目标）和 absolute-form 请求（HTTP 目标）；不能依赖目标域名重新做 DNS。原始域名仍用于 Host/SNI 和证书校验。如果代理 ACL 只接受域名 CONNECT，发布前需调整受控出口规则，不得通过关闭证书校验或恢复未固定 DNS 绕过。
 - 上游需支持 identity 编码和标准 SSE 结束标记；非合规压缩响应、超限、截断或非法 SSE 会失败关闭，不自动重发。计费记录保持 uncertain，正常结束且缺少 usage 才沿用 estimated 结算。
