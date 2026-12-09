@@ -20,6 +20,8 @@ SearchIndexVectorStatus = Literal[
     "indexed",
     "skipped",
     "failed",
+    "profile_enqueued",
+    "keyword_only",
     "delete_pending",
     "point_delete_pending",
 ]

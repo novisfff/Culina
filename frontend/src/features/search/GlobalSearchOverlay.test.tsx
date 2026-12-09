@@ -726,4 +726,21 @@ describe('GlobalSearchOverlay', () => {
 
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it('shows a specific notice when vector search degrades to keyword fallback', async () => {
+    await renderOverlay({
+      items: [],
+      total: 0,
+      query: '海鲜',
+      search_mode: 'keyword',
+      degraded: true,
+      degradation_code: 'search_vector_unavailable',
+    });
+
+    changeInput(document.querySelector<HTMLInputElement>('input[aria-label="搜索食材、食物、菜谱、餐食计划"]')!, '海鲜');
+    await waitForSearchRequest();
+    await waitForBodyText('向量检索服务暂时不可用，当前仅展示关键词匹配结果。');
+
+    expect(document.body.textContent).toContain('向量检索服务暂时不可用，当前仅展示关键词匹配结果。');
+  });
 });

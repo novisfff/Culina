@@ -341,3 +341,111 @@ def test_active_family_search_snapshot_isolated_from_price_changes_and_other_fam
     assert runtime_after.embedding_usage_snapshot is not None
     assert runtime_after.embedding_usage_snapshot.price_version_id == new_price_version_id
     assert runtime_after.embedding_usage_snapshot.price_version_id != before_price_version_id
+
+
+def test_family_search_client_dependencies_decrypt_real_credentials_and_run_hybrid_search(
+    family_model_api: FamilyModelApiContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from app.services.family_model_settings.transport import ProviderResponse
+    from app.services.search.vector_store import VectorSearchHit, VectorStoreUnavailableError
+
+    provider = family_model_api.create_profile(
+        idempotency_key="family-search-real-cred-provider",
+        api_key="sk-family-search-real-secret-key",
+    )
+    published = _publish_initial_configuration(
+        family_model_api,
+        profile_id=str(provider["id"]),
+        id_suffix="real-cred",
+    )
+    profile_id = str(published["search_profile_id"])
+    _seed_keyword_document(family_model_api)
+    _activate_profile(family_model_api, profile_id=profile_id)
+
+    with family_model_api.session_factory() as db:
+        resolver = _resolver(family_model_api, db)
+        runtime = resolve_family_search_runtime(
+            db,
+            family_id="family-a",
+            resolver=resolver,
+        )
+        assert runtime.embedding is not None
+        _transport, resolve_credential = hybrid_module._family_search_client_dependencies(resolver)
+        credential = resolve_credential(runtime.embedding, None)
+        assert credential.api_key == "sk-family-search-real-secret-key"
+
+    captured_auth_headers: list[str] = []
+    expected_dimensions = runtime.embedding.dimensions
+
+    class FakeProviderTransport:
+        def request(self, method: str, url: str, *, headers=None, json=None, **_kwargs):
+            import json as json_module
+
+            del method, url, json
+            captured_auth_headers.append(str((headers or {}).get("Authorization") or ""))
+            payload = {
+                "data": [{"index": 0, "embedding": [0.1] * expected_dimensions}],
+                "usage": {"prompt_tokens": 4},
+            }
+            return ProviderResponse(
+                status_code=200,
+                headers={"x-request-id": "req-emb-1"},
+                content=json_module.dumps(payload).encode("utf-8"),
+            )
+
+    monkeypatch.setattr(hybrid_module, "get_settings", lambda: search_settings())
+    monkeypatch.setattr(hybrid_module, "SessionLocal", family_model_api.session_factory)
+    monkeypatch.setattr(
+        hybrid_module.ProviderTransport,
+        "from_settings",
+        classmethod(lambda cls, _settings, policy=None: FakeProviderTransport()),
+    )
+
+    with family_model_api.session_factory() as db:
+        response = hybrid_search(
+            db,
+            family_id="family-a",
+            user_id="owner-a",
+            query="西红柿",
+            scopes=["ingredient"],
+            limit=10,
+            offset=0,
+            vector_store=FakeVectorStore(
+                [VectorSearchHit("ingredient", "ingredient-family-search", 0.88, 1)]
+            ),
+            family_resolver=_resolver(family_model_api, db),
+        )
+
+    assert response.search_mode == "hybrid"
+    assert response.degraded is False
+    assert response.degradation_code is None
+    assert [item.entity_id for item in response.items] == ["ingredient-family-search"]
+    assert response.items[0].semantic_score == pytest.approx(0.88)
+    assert captured_auth_headers == ["Bearer sk-family-search-real-secret-key"]
+
+    class FailingVectorStore:
+        def search(self, **_kwargs):
+            raise VectorStoreUnavailableError("qdrant connect timeout")
+
+    caplog.set_level(logging.WARNING, logger="app.services.search.hybrid")
+    with family_model_api.session_factory() as db:
+        degraded_response = hybrid_search(
+            db,
+            family_id="family-a",
+            user_id="owner-a",
+            query="番茄",
+            scopes=["ingredient"],
+            limit=10,
+            offset=0,
+            vector_store=FailingVectorStore(),  # type: ignore[arg-type]
+            family_resolver=_resolver(family_model_api, db),
+        )
+
+    assert degraded_response.search_mode == "keyword"
+    assert degraded_response.degraded is True
+    assert degraded_response.degradation_code == "search_vector_unavailable"
+    assert any("qdrant connect timeout" in record.getMessage() for record in caplog.records)

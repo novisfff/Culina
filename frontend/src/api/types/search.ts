@@ -18,6 +18,8 @@ export type SearchIndexVectorStatus =
   | 'indexed'
   | 'skipped'
   | 'failed'
+  | 'profile_enqueued'
+  | 'keyword_only'
   | 'delete_pending'
   | 'point_delete_pending';
 export type SearchResultEntity = Ingredient | Food | Recipe | FoodPlanItem;

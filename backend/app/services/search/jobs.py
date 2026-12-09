@@ -765,6 +765,7 @@ def list_active_search_index_jobs(db: Session, *, family_id: str) -> list[Search
         select(SearchIndexJob)
         .where(
             SearchIndexJob.family_id == family_id,
+            SearchIndexJob.vector_status != "profile_enqueued",
             or_(
                 SearchIndexJob.status.in_(("queued", "running", "budget_blocked")),
                 and_(
@@ -1234,7 +1235,16 @@ def _process_search_profile_point_deletion_job(
         store.delete_point(
             point_id=search_point_id(snapshot.entity_type, snapshot.entity_id)
         )
-    except VectorStoreUnavailableError:
+    except VectorStoreUnavailableError as exc:
+        logger.warning(
+            "Search profile point deletion failed; vector store unavailable job_id=%s family_id=%s collection=%s entity=%s:%s error=%s",
+            job_id,
+            snapshot.family_id,
+            snapshot.qdrant_collection,
+            snapshot.entity_type,
+            snapshot.entity_id,
+            exc,
+        )
         _mark_search_profile_point_deletion_failure(
             job_id,
             session_factory=session_factory,
@@ -1480,7 +1490,15 @@ def _process_search_document_deletion_job(
                 qdrant_collection=qdrant_collection,
             )
             store.delete_point(point_id=point_id)
-    except VectorStoreUnavailableError:
+    except VectorStoreUnavailableError as exc:
+        logger.warning(
+            "Search document vector deletion failed; vector store unavailable job_id=%s family_id=%s entity=%s:%s error=%s",
+            job_id,
+            snapshot.family_id,
+            snapshot.entity_type,
+            snapshot.entity_id,
+            exc,
+        )
         _mark_search_document_deletion_failure(
             job_id,
             session_factory=session_factory,
@@ -1753,6 +1771,16 @@ def _process_family_search_profile_job(
         # The exception carries a bounded provider diagnosis.  Persist it on
         # the job before returning so an Owner can understand a failed
         # candidate after the worker process and its in-memory state are gone.
+        logger.warning(
+            "Family search profile embedding failed job_id=%s family_id=%s profile_id=%s entity=%s:%s code=%s detail=%s",
+            job_id,
+            snapshot.family_id,
+            snapshot.search_profile_id,
+            snapshot.entity_type,
+            snapshot.entity_id,
+            exc.code,
+            exc.safe_detail,
+        )
         _mark_profile_job_failure(
             job_id,
             session_factory=session_factory,
@@ -1765,6 +1793,13 @@ def _process_family_search_profile_job(
         )
         return
     except ModelUsageError as exc:
+        logger.warning(
+            "Family search profile usage blocked job_id=%s family_id=%s profile_id=%s code=%s",
+            job_id,
+            snapshot.family_id,
+            snapshot.search_profile_id,
+            exc.code,
+        )
         _mark_profile_job_failure(
             job_id,
             session_factory=session_factory,
@@ -2197,7 +2232,17 @@ def _handoff_profile_pending_vector(
         db.commit()
     try:
         write_profile_vector_handoff(handoff, vector_store=vector_store)
-    except VectorStoreUnavailableError:
+    except VectorStoreUnavailableError as exc:
+        logger.warning(
+            "Search vector handoff failed; vector store unavailable job_id=%s family_id=%s profile_id=%s collection=%s entity=%s:%s error=%s",
+            job_id,
+            snapshot.family_id,
+            snapshot.search_profile_id,
+            getattr(vector_store, "collection", None),
+            snapshot.entity_type,
+            snapshot.entity_id,
+            exc,
+        )
         cleanup_required = False
         with session_factory() as db:
             job = db.scalar(select(SearchIndexJob).where(SearchIndexJob.id == job_id).with_for_update())
@@ -2215,9 +2260,10 @@ def _handoff_profile_pending_vector(
             elif resolved is not None:
                 live_profile, profile_document, _document = resolved
                 if profile_pending_vector_is_current(profile_document, snapshot):
+                    profile_document.error_code = "search_vector_unavailable"
                     _mark_job_failure_in_session(
                         job,
-                        error="搜索向量服务暂时不可用",
+                        error="搜索向量服务暂时不可用，内容已保存，服务恢复后会自动补写",
                         error_code="search_vector_unavailable",
                         increment_provider_attempt=False,
                         vector_status="pending",

@@ -136,12 +136,18 @@ class QdrantVectorStore:
                     self._ensure_payload_indexes(client, headers=headers)
                     return
                 get_response.raise_for_status()
-                existing_size = _collection_vector_size(get_response.json())
+                body = get_response.json()
+                existing_size = _collection_vector_size(body)
                 if existing_size is not None and existing_size != vector_size:
                     raise VectorStoreUnavailableError(
                         f"qdrant collection vector size mismatch: existing={existing_size} expected={vector_size}"
                     )
-                self._ensure_payload_indexes(client, headers=headers)
+                existing_indexes = _collection_keyword_payload_indexes(body)
+                self._ensure_payload_indexes(
+                    client,
+                    headers=headers,
+                    existing_fields=existing_indexes,
+                )
         except httpx.HTTPError as exc:  # pragma: no cover - network failure
             raise VectorStoreUnavailableError(str(exc)) from exc
 
@@ -310,13 +316,53 @@ class QdrantVectorStore:
     def _headers(self) -> dict[str, str]:
         return {"api-key": self.api_key} if self.api_key else {}
 
-    def _ensure_payload_indexes(self, client: httpx.Client, *, headers: dict[str, str]) -> None:
-        for field_name in ("family_id", "search_profile_id", "entity_type", "user_id"):
+    def _ensure_payload_indexes(
+        self,
+        client: httpx.Client,
+        *,
+        headers: dict[str, str],
+        existing_fields: set[str] | None = None,
+    ) -> None:
+        present = existing_fields or set()
+        for field_name in _REQUIRED_KEYWORD_PAYLOAD_FIELDS:
+            if field_name in present:
+                continue
             client.put(
                 f"{self.url}/collections/{self.collection}/index",
                 headers=headers,
                 json={"field_name": field_name, "field_schema": "keyword"},
             ).raise_for_status()
+
+
+_REQUIRED_KEYWORD_PAYLOAD_FIELDS = (
+    "family_id",
+    "search_profile_id",
+    "entity_type",
+    "user_id",
+)
+
+
+def _collection_keyword_payload_indexes(body: object) -> set[str]:
+    if not isinstance(body, dict):
+        return set()
+    result = body.get("result")
+    if not isinstance(result, dict):
+        return set()
+    payload_schema = result.get("payload_schema")
+    if not isinstance(payload_schema, dict):
+        return set()
+    indexed: set[str] = set()
+    for field_name, schema in payload_schema.items():
+        if not isinstance(field_name, str):
+            continue
+        if isinstance(schema, str) and schema.strip().lower() == "keyword":
+            indexed.add(field_name)
+        elif (
+            isinstance(schema, dict)
+            and str(schema.get("data_type") or "").strip().lower() == "keyword"
+        ):
+            indexed.add(field_name)
+    return indexed
 
 
 def _normalize_qdrant_score(value: object) -> float:
