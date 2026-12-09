@@ -1352,3 +1352,539 @@ class SearchIndexJobsTestCase(RecipeApiTestCase):
             self.assertEqual(done_job.status, "succeeded")
             self.assertIsNone(done_job.request_sent)
             self.assertIsNone(done_job.execution_certainty)
+
+    def _seed_confirmed_embedding_usage_event(
+        self,
+        db,
+        *,
+        attempt_key: str,
+        suffix: str,
+    ) -> str:
+        from decimal import Decimal
+
+        from app.core.enums import (
+            ModelUsageCapability,
+            ModelUsageExecutionCertainty,
+            ModelUsageMeasurementStatus,
+            ModelUsagePricingStatus,
+            ModelUsageProviderOutcome,
+            ModelUsageSubjectKind,
+        )
+        from app.models.model_usage import ModelUsageEvent, ModelUsageSubject
+
+        now = utcnow()
+        subject = ModelUsageSubject(
+            id=f"mus-{suffix}",
+            subject_key=f"sk-{suffix}",
+            family_id=self.family.id,
+            user_id=None,
+            subject_kind=ModelUsageSubjectKind.SYSTEM,
+            dimension_key=f"system:{suffix}",
+        )
+        event = ModelUsageEvent(
+            id=f"usage-event-{suffix}",
+            recovery_source="simple",
+            attempt_key=attempt_key,
+            fingerprint=f"fp-{suffix}",
+            client_attempt_id=attempt_key,
+            family_id=self.family.id,
+            subject_id=subject.id,
+            subject_key=f"sk-{suffix}",
+            capability=ModelUsageCapability.EMBEDDING,
+            provider="provider-test",
+            requested_model="text-embedding-v4",
+            reported_model="text-embedding-v4",
+            billing_model="text-embedding-v4",
+            variant_key="search",
+            billing_scheme_key="embedding-token-v1",
+            pricing_status=ModelUsagePricingStatus.PRICED,
+            period_start=now - timedelta(days=1),
+            period_end=now + timedelta(days=29),
+            provider_outcome=ModelUsageProviderOutcome.SUCCEEDED,
+            execution_certainty=ModelUsageExecutionCertainty.CONFIRMED_EXECUTED,
+            measurement_status=ModelUsageMeasurementStatus.EXACT,
+            cost_cny=Decimal("0"),
+            dispatched_at=now - timedelta(hours=2),
+            completed_at=now - timedelta(hours=2),
+        )
+        db.add_all([subject, event])
+        db.flush()
+        return event.id
+
+    def test_active_jobs_hide_superseded_failures_and_expose_can_retry(self) -> None:
+        from app.services.search.jobs import EMBEDDING_OUTPUT_UNAVAILABLE
+
+        now = utcnow()
+        with self.SessionLocal() as db:
+            profile = FamilySearchProfile(
+                id="profile-active-filter",
+                family_id=self.family.id,
+                provider_profile_id="provider-active-filter",
+                provider_profile_version_id="pver-active-filter",
+                adapter_kind="openai_compatible_http",
+                embedding_model="embed-filter",
+                dimensions=2,
+                distance="Cosine",
+                document_builder_version="v1",
+                index_identity_checksum="chk-active-filter",
+                qdrant_collection="col_active_filter",
+                status=FamilyModelSearchProfileStatus.ACTIVE,
+            )
+            db.add(profile)
+            for entity_id, title in (
+                ("recipe-superseded", "虫草花蒸鸡翅"),
+                ("recipe-unrecoverable", "可乐鸡翅"),
+                ("recipe-handoff-retry", "糖醋里脊"),
+            ):
+                upsert_search_document(
+                    db,
+                    SearchDocumentPayload(
+                        family_id=self.family.id,
+                        entity_type="recipe",
+                        entity_id=entity_id,
+                        title_text=title,
+                        keyword_text=title,
+                        detail_text="",
+                        semantic_text=f"菜谱：{title}",
+                        metadata_json={},
+                        content_hash=f"hash-{entity_id}",
+                    ),
+                )
+            db.flush()
+            docs = {
+                doc.entity_id: doc
+                for doc in db.scalars(
+                    select(SearchDocument).where(
+                        SearchDocument.family_id == self.family.id,
+                        SearchDocument.entity_id.in_(
+                            ("recipe-superseded", "recipe-unrecoverable", "recipe-handoff-retry")
+                        ),
+                    )
+                )
+            }
+            db.add_all(
+                [
+                    FamilySearchProfileDocument(
+                        id="pdoc-superseded",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        search_document_id=docs["recipe-superseded"].id,
+                        content_hash=docs["recipe-superseded"].content_hash,
+                        generation=2,
+                        status="indexed",
+                        indexed_at=now - timedelta(minutes=20),
+                    ),
+                    FamilySearchProfileDocument(
+                        id="pdoc-unrecoverable",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        search_document_id=docs["recipe-unrecoverable"].id,
+                        content_hash=docs["recipe-unrecoverable"].content_hash,
+                        generation=1,
+                        status="failed",
+                        error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
+                    ),
+                    FamilySearchProfileDocument(
+                        id="pdoc-handoff-retry",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        search_document_id=docs["recipe-handoff-retry"].id,
+                        content_hash=docs["recipe-handoff-retry"].content_hash,
+                        generation=1,
+                        status="pending_handoff",
+                        vector_json=[0.1, 0.2],
+                        vector_dimensions=2,
+                        error_code="search_vector_unavailable",
+                    ),
+                ]
+            )
+            handoff_event_id = self._seed_confirmed_embedding_usage_event(
+                db,
+                attempt_key="attempt-handoff-retry",
+                suffix="handoff-retry",
+            )
+            db.add_all(
+                [
+                    SearchIndexJob(
+                        id="job-stale-failed",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-filter",
+                        document_generation=1,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-superseded",
+                        target_name="虫草花蒸鸡翅",
+                        vector_status="failed",
+                        error="嵌入结果无法恢复，请更新内容后重试",
+                        error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
+                        attempt_count=MAX_ATTEMPTS,
+                        created_at=now - timedelta(hours=3),
+                        completed_at=now - timedelta(minutes=1),
+                        updated_at=now - timedelta(minutes=1),
+                    ),
+                    SearchIndexJob(
+                        id="job-newer-succeeded",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-filter",
+                        document_generation=2,
+                        user_id=self.user.id,
+                        status="succeeded",
+                        entity_type="recipe",
+                        entity_id="recipe-superseded",
+                        target_name="虫草花蒸鸡翅",
+                        vector_status="indexed",
+                        attempt_count=1,
+                        created_at=now - timedelta(hours=1),
+                        completed_at=now - timedelta(minutes=20),
+                        updated_at=now - timedelta(minutes=20),
+                    ),
+                    SearchIndexJob(
+                        id="job-unrecoverable-failed",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-filter",
+                        document_generation=1,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-unrecoverable",
+                        target_name="可乐鸡翅",
+                        vector_status="failed",
+                        error="嵌入结果无法恢复，请更新内容后重试",
+                        error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
+                        attempt_count=MAX_ATTEMPTS,
+                        created_at=now - timedelta(minutes=15),
+                        completed_at=now - timedelta(minutes=10),
+                        updated_at=now - timedelta(minutes=10),
+                    ),
+                    SearchIndexJob(
+                        id="job-handoff-failed",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-filter",
+                        document_generation=1,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-handoff-retry",
+                        target_name="糖醋里脊",
+                        vector_status="pending",
+                        usage_attempt_key="attempt-handoff-retry",
+                        usage_event_id=handoff_event_id,
+                        error="搜索向量服务暂时不可用，内容已保存，服务恢复后会自动补写",
+                        error_code="search_vector_unavailable",
+                        attempt_count=1,
+                        created_at=now - timedelta(minutes=10),
+                        completed_at=now - timedelta(minutes=5),
+                        updated_at=now - timedelta(minutes=5),
+                    ),
+                    SearchIndexJob(
+                        id="job-delete-failed",
+                        family_id=self.family.id,
+                        search_profile_id=None,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-superseded",
+                        target_name="虫草花蒸鸡翅",
+                        vector_status="delete_pending",
+                        error="搜索向量删除暂时不可用",
+                        error_code="search_vector_unavailable",
+                        created_at=now - timedelta(hours=2),
+                        completed_at=now - timedelta(minutes=2),
+                        updated_at=now - timedelta(minutes=2),
+                    ),
+                ]
+            )
+            db.commit()
+
+        active_response = self.client.get("/api/search/index-jobs/active")
+        self.assertEqual(active_response.status_code, 200)
+        by_id = {item["job_id"]: item for item in active_response.json()}
+        self.assertNotIn("job-stale-failed", by_id)
+        self.assertIn("job-newer-succeeded", by_id)
+        self.assertIs(by_id["job-newer-succeeded"]["can_retry"], False)
+        self.assertIn("job-unrecoverable-failed", by_id)
+        self.assertIs(by_id["job-unrecoverable-failed"]["can_retry"], False)
+        self.assertIn("job-handoff-failed", by_id)
+        self.assertIs(by_id["job-handoff-failed"]["can_retry"], True)
+        self.assertIn("job-delete-failed", by_id)
+        self.assertIs(by_id["job-delete-failed"]["can_retry"], True)
+
+    def test_stale_failed_profile_job_after_newer_success_never_clobbers_indexed_document(
+        self,
+    ) -> None:
+        from app.services.search.jobs import EMBEDDING_OUTPUT_UNAVAILABLE
+
+        now = utcnow()
+        with self.SessionLocal() as db:
+            profile = FamilySearchProfile(
+                id="profile-no-clobber",
+                family_id=self.family.id,
+                provider_profile_id="provider-no-clobber",
+                provider_profile_version_id="pver-no-clobber",
+                adapter_kind="openai_compatible_http",
+                embedding_model="embed-no-clobber",
+                dimensions=2,
+                distance="Cosine",
+                document_builder_version="v1",
+                index_identity_checksum="chk-no-clobber",
+                qdrant_collection="col_no_clobber",
+                status=FamilyModelSearchProfileStatus.ACTIVE,
+                total_documents=1,
+                indexed_documents=1,
+                failed_documents=0,
+            )
+            db.add(profile)
+            upsert_search_document(
+                db,
+                SearchDocumentPayload(
+                    family_id=self.family.id,
+                    entity_type="recipe",
+                    entity_id="recipe-no-clobber",
+                    title_text="韩式甜辣炸鸡翅",
+                    keyword_text="韩式甜辣炸鸡翅",
+                    detail_text="",
+                    semantic_text="菜谱：韩式甜辣炸鸡翅",
+                    metadata_json={},
+                    content_hash="hash-no-clobber",
+                ),
+            )
+            db.flush()
+            doc = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.family_id == self.family.id,
+                    SearchDocument.entity_id == "recipe-no-clobber",
+                )
+            )
+            assert doc is not None
+            db.add(
+                FamilySearchProfileDocument(
+                    id="pdoc-no-clobber",
+                    family_id=self.family.id,
+                    search_profile_id=profile.id,
+                    search_document_id=doc.id,
+                    content_hash=doc.content_hash,
+                    generation=2,
+                    status="indexed",
+                    vector_json=None,
+                    indexed_at=now - timedelta(minutes=10),
+                )
+            )
+            event_id_1 = self._seed_confirmed_embedding_usage_event(
+                db,
+                attempt_key="attempt-stale-worker",
+                suffix="stale-worker",
+            )
+            event_id_2 = self._seed_confirmed_embedding_usage_event(
+                db,
+                attempt_key="attempt-stale-manual",
+                suffix="stale-manual",
+            )
+            db.add_all(
+                [
+                    SearchIndexJob(
+                        id="job-stale-worker-reclaim",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-no-clobber",
+                        document_generation=2,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-no-clobber",
+                        target_name="韩式甜辣炸鸡翅",
+                        vector_status="pending",
+                        usage_attempt_key="attempt-stale-worker",
+                        usage_event_id=event_id_1,
+                        error="搜索向量服务暂时不可用",
+                        error_code="search_vector_unavailable",
+                        attempt_count=1,
+                        created_at=now - timedelta(hours=3),
+                        started_at=now - timedelta(hours=3),
+                        completed_at=now - timedelta(hours=2),
+                        updated_at=now - timedelta(hours=2),
+                    ),
+                    SearchIndexJob(
+                        id="job-stale-manual-retry",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-no-clobber",
+                        document_generation=2,
+                        user_id=self.user.id,
+                        status="failed",
+                        entity_type="recipe",
+                        entity_id="recipe-no-clobber",
+                        target_name="韩式甜辣炸鸡翅",
+                        vector_status="failed",
+                        usage_attempt_key="attempt-stale-manual",
+                        usage_event_id=event_id_2,
+                        error="嵌入结果无法恢复，请更新内容后重试",
+                        error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
+                        attempt_count=MAX_ATTEMPTS,
+                        created_at=now - timedelta(hours=3),
+                        completed_at=now - timedelta(hours=2),
+                        updated_at=now - timedelta(hours=2),
+                    ),
+                    SearchIndexJob(
+                        id="job-fresh-indexed",
+                        family_id=self.family.id,
+                        search_profile_id=profile.id,
+                        price_version_id="price-no-clobber",
+                        document_generation=2,
+                        user_id=self.user.id,
+                        status="succeeded",
+                        entity_type="recipe",
+                        entity_id="recipe-no-clobber",
+                        target_name="韩式甜辣炸鸡翅",
+                        vector_status="indexed",
+                        attempt_count=1,
+                        created_at=now - timedelta(minutes=15),
+                        completed_at=now - timedelta(minutes=10),
+                        updated_at=now - timedelta(minutes=10),
+                    ),
+                ]
+            )
+            db.commit()
+
+        class _NeverCallEmbeddingClient:
+            def embed_text(self, text: str, **kwargs):
+                raise AssertionError("stale job must never invoke embedding provider")
+
+        # 1. Worker reclaim of stale Qdrant-retry job must settle cleanly without clobbering indexed doc.
+        with self.SessionLocal() as db:
+            claimed = claim_pending_search_index_jobs(db, limit=5)
+        self.assertEqual(claimed, ["job-stale-worker-reclaim"])
+        process_search_index_job(
+            "job-stale-worker-reclaim",
+            session_factory=self.SessionLocal,
+            claimed=True,
+            embedding_client=_NeverCallEmbeddingClient(),
+        )
+        with self.SessionLocal() as db:
+            settled = db.get(SearchIndexJob, "job-stale-worker-reclaim")
+            pdoc = db.get(FamilySearchProfileDocument, "pdoc-no-clobber")
+            prof = db.get(FamilySearchProfile, profile.id)
+            assert settled is not None and pdoc is not None and prof is not None
+            self.assertEqual(settled.status, "succeeded")
+            self.assertEqual(settled.vector_status, "skipped")
+            self.assertIsNone(settled.error_code)
+            self.assertEqual(pdoc.status, "indexed")
+            self.assertEqual(prof.indexed_documents, 1)
+            self.assertEqual(prof.failed_documents, 0)
+
+        # 2. Manual retry on stale failed job whose document is already indexed settles cleanly too.
+        retry_resp = self.client.post("/api/search/index-jobs/job-stale-manual-retry/retry")
+        self.assertEqual(retry_resp.status_code, 200)
+        self.assertEqual(retry_resp.json()["status"], "succeeded")
+        self.assertEqual(retry_resp.json()["vector_status"], "skipped")
+        self.assertIs(retry_resp.json()["can_retry"], False)
+        with self.SessionLocal() as db:
+            pdoc = db.get(FamilySearchProfileDocument, "pdoc-no-clobber")
+            assert pdoc is not None
+            self.assertEqual(pdoc.status, "indexed")
+
+    def test_manual_retry_rejects_unrecoverable_embedding_output_and_preserves_state(
+        self,
+    ) -> None:
+        from app.services.search.jobs import EMBEDDING_OUTPUT_UNAVAILABLE
+
+        now = utcnow()
+        original_completed_at = now - timedelta(minutes=30)
+        with self.SessionLocal() as db:
+            profile = FamilySearchProfile(
+                id="profile-unrecoverable-retry",
+                family_id=self.family.id,
+                provider_profile_id="provider-unrec",
+                provider_profile_version_id="pver-unrec",
+                adapter_kind="openai_compatible_http",
+                embedding_model="embed-unrec",
+                dimensions=2,
+                distance="Cosine",
+                document_builder_version="v1",
+                index_identity_checksum="chk-unrec",
+                qdrant_collection="col_unrec",
+                status=FamilyModelSearchProfileStatus.ACTIVE,
+            )
+            db.add(profile)
+            upsert_search_document(
+                db,
+                SearchDocumentPayload(
+                    family_id=self.family.id,
+                    entity_type="recipe",
+                    entity_id="recipe-unrec-only",
+                    title_text="家常可乐鸡翅",
+                    keyword_text="家常可乐鸡翅",
+                    detail_text="",
+                    semantic_text="菜谱：家常可乐鸡翅",
+                    metadata_json={},
+                    content_hash="hash-unrec-only",
+                ),
+            )
+            db.flush()
+            doc = db.scalar(
+                select(SearchDocument).where(
+                    SearchDocument.family_id == self.family.id,
+                    SearchDocument.entity_id == "recipe-unrec-only",
+                )
+            )
+            assert doc is not None
+            db.add(
+                FamilySearchProfileDocument(
+                    id="pdoc-unrec-only",
+                    family_id=self.family.id,
+                    search_profile_id=profile.id,
+                    search_document_id=doc.id,
+                    content_hash=doc.content_hash,
+                    generation=1,
+                    status="failed",
+                    error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
+                )
+            )
+            event_id = self._seed_confirmed_embedding_usage_event(
+                db,
+                attempt_key="attempt-unrec-only",
+                suffix="unrec-only",
+            )
+            db.add(
+                SearchIndexJob(
+                    id="job-unrec-only",
+                    family_id=self.family.id,
+                    search_profile_id=profile.id,
+                    price_version_id="price-unrec",
+                    document_generation=1,
+                    user_id=self.user.id,
+                    status="failed",
+                    entity_type="recipe",
+                    entity_id="recipe-unrec-only",
+                    target_name="家常可乐鸡翅",
+                    vector_status="failed",
+                    usage_attempt_key="attempt-unrec-only",
+                    usage_event_id=event_id,
+                    error="嵌入结果无法恢复，请更新内容后重试",
+                    error_code=EMBEDDING_OUTPUT_UNAVAILABLE,
+                    attempt_count=MAX_ATTEMPTS,
+                    created_at=now - timedelta(minutes=35),
+                    completed_at=original_completed_at,
+                    updated_at=original_completed_at,
+                )
+            )
+            db.commit()
+
+        get_resp = self.client.get("/api/search/index-jobs/job-unrec-only")
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertIs(get_resp.json()["can_retry"], False)
+
+        retry_resp = self.client.post("/api/search/index-jobs/job-unrec-only/retry")
+        self.assertEqual(retry_resp.status_code, 400)
+        with self.SessionLocal() as db:
+            job = db.get(SearchIndexJob, "job-unrec-only")
+            assert job is not None
+            self.assertEqual(job.status, "failed")
+            self.assertEqual(
+                job.completed_at.replace(tzinfo=timezone.utc),
+                original_completed_at.replace(tzinfo=timezone.utc),
+            )

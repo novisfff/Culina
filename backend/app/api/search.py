@@ -16,7 +16,12 @@ from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
 from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
 from app.schemas.search import SearchIndexJobResponse, SearchResponseOut
 from app.services.search.hybrid import HybridSearchResult, hybrid_search
-from app.services.search.jobs import get_search_index_job, list_active_search_index_jobs, retry_failed_search_index_job
+from app.services.search.jobs import (
+    get_search_index_job,
+    list_active_search_index_jobs,
+    retry_failed_search_index_job,
+    search_index_job_can_retry,
+)
 from app.services.serializers import serialize_food, serialize_food_plan_item, serialize_ingredient, serialize_recipe
 
 router = APIRouter(tags=["search"])
@@ -235,12 +240,13 @@ def _load_entities(
     return payloads
 
 
-def _render_search_index_job_response(job) -> dict:
+def _render_search_index_job_response(job, *, db: Session) -> dict:
     return {
         "job_id": job.id,
         "status": job.status,
         "error": job.error,
         "error_code": job.error_code,
+        "can_retry": search_index_job_can_retry(db, job),
         "entity_type": job.entity_type,
         "entity_id": job.entity_id,
         "target_name": job.target_name,
@@ -256,7 +262,10 @@ def list_active_search_index_job_notifications(
     db: Session = Depends(get_db),
 ) -> list[dict]:
     _, membership = auth
-    return [_render_search_index_job_response(job) for job in list_active_search_index_jobs(db, family_id=membership.family_id)]
+    return [
+        _render_search_index_job_response(job, db=db)
+        for job in list_active_search_index_jobs(db, family_id=membership.family_id)
+    ]
 
 
 @router.get("/api/search/index-jobs/{job_id}", response_model=SearchIndexJobResponse)
@@ -269,7 +278,7 @@ def get_search_index_job_notification(
     job = get_search_index_job(db, family_id=membership.family_id, job_id=job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Search index job not found")
-    return _render_search_index_job_response(job)
+    return _render_search_index_job_response(job, db=db)
 
 
 @router.post("/api/search/index-jobs/{job_id}/retry", response_model=SearchIndexJobResponse)
@@ -286,4 +295,4 @@ def retry_search_index_job_notification(
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Search index job not found")
     commit_session(db)
-    return _render_search_index_job_response(job)
+    return _render_search_index_job_response(job, db=db)

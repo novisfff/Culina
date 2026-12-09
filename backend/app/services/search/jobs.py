@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
 from typing import Any, Callable
 
-from sqlalchemy import and_, case, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import and_, case, exists, or_, select
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.core.config import get_settings
 from app.core.enums import (
@@ -82,6 +82,12 @@ WORKER_MAX_IN_FLIGHT = 2
 ACTIVE_COMPLETED_WINDOW = timedelta(hours=24)
 SEARCH_INDEX_ENTITY_TYPES = {"ingredient", "food", "recipe", "meal_plan"}
 EMBEDDING_OUTPUT_UNAVAILABLE = "embedding_output_unavailable_after_provider_success"
+NON_RETRYABLE_SEARCH_INDEX_ERROR_CODES = frozenset(
+    {
+        EMBEDDING_OUTPUT_UNAVAILABLE,
+        "search_index_target_missing",
+    }
+)
 SEARCH_DOCUMENT_DELETE_PENDING = "delete_pending"
 SEARCH_PROFILE_POINT_DELETE_PENDING = "point_delete_pending"
 
@@ -716,22 +722,181 @@ def get_search_index_job(db: Session, *, family_id: str, job_id: str) -> SearchI
     return db.scalar(select(SearchIndexJob).where(SearchIndexJob.family_id == family_id, SearchIndexJob.id == job_id))
 
 
+def _profile_document_already_indexed(
+    profile_document: FamilySearchProfileDocument,
+    document: SearchDocument,
+) -> bool:
+    return (
+        profile_document.status == "indexed"
+        and profile_document.content_hash == document.content_hash
+    )
+
+
+def _profile_job_is_superseded(
+    db: Session,
+    *,
+    job: SearchIndexJob,
+    profile_document: FamilySearchProfileDocument,
+) -> bool:
+    if (
+        job.search_profile_id is None
+        or job.vector_status == SEARCH_PROFILE_POINT_DELETE_PENDING
+    ):
+        return False
+    other = aliased(SearchIndexJob)
+    if job.document_generation is not None:
+        strictly_newer = or_(
+            and_(
+                other.document_generation.is_not(None),
+                other.document_generation > job.document_generation,
+            ),
+            and_(
+                or_(
+                    other.document_generation.is_(None),
+                    other.document_generation == job.document_generation,
+                ),
+                other.created_at > job.created_at,
+            ),
+        )
+    else:
+        strictly_newer = other.created_at > job.created_at
+    newer_id = db.scalar(
+        select(other.id)
+        .where(
+            other.family_id == job.family_id,
+            other.search_profile_id == job.search_profile_id,
+            other.entity_type == job.entity_type,
+            other.entity_id == job.entity_id,
+            other.id != job.id,
+            other.vector_status != SEARCH_PROFILE_POINT_DELETE_PENDING,
+            other.status.in_(("queued", "running", "succeeded")),
+            strictly_newer,
+        )
+        .limit(1)
+    )
+    if newer_id is not None:
+        return True
+    if (
+        job.document_generation is not None
+        and profile_document.generation is not None
+        and job.document_generation < profile_document.generation
+    ):
+        current_gen_id = db.scalar(
+            select(other.id)
+            .where(
+                other.family_id == job.family_id,
+                other.search_profile_id == job.search_profile_id,
+                other.entity_type == job.entity_type,
+                other.entity_id == job.entity_id,
+                other.id != job.id,
+                other.vector_status != SEARCH_PROFILE_POINT_DELETE_PENDING,
+                other.status.in_(("queued", "running", "succeeded")),
+                other.document_generation >= profile_document.generation,
+            )
+            .limit(1)
+        )
+        return current_gen_id is not None
+    return False
+
+
+def _profile_job_has_current_pending_vector(
+    db: Session,
+    *,
+    job: SearchIndexJob,
+    resolved: tuple[FamilySearchProfile, FamilySearchProfileDocument, SearchDocument] | None = None,
+) -> bool:
+    pair = resolved if resolved is not None else _profile_job_document(db, job=job, for_update=False)
+    if pair is None:
+        return False
+    profile, profile_document, document = pair
+    if profile_document.content_hash != document.content_hash:
+        return False
+    snapshot = snapshot_profile_document(
+        profile_document,
+        document=document,
+        search_profile=profile,
+    )
+    return profile_pending_vector_is_current(profile_document, snapshot)
+
+
+def search_index_job_can_retry(db: Session, job: SearchIndexJob) -> bool:
+    if job.status != "failed":
+        return False
+    if job.vector_status in {
+        SEARCH_DOCUMENT_DELETE_PENDING,
+        SEARCH_PROFILE_POINT_DELETE_PENDING,
+    }:
+        return True
+    if job.error_code in NON_RETRYABLE_SEARCH_INDEX_ERROR_CODES:
+        return False
+    if job.search_profile_id is None:
+        return True
+    resolved = _profile_job_document(db, job=job, for_update=False)
+    if resolved is None:
+        return False
+    _profile, profile_document, document = resolved
+    if _profile_document_already_indexed(profile_document, document):
+        return False
+    if _profile_job_has_current_pending_vector(db, job=job, resolved=resolved):
+        return True
+    return not _attempt_output_is_unrecoverable(db, job=job)
+
+
 def retry_failed_search_index_job(db: Session, *, family_id: str, job_id: str) -> SearchIndexJob | None:
-    job = get_search_index_job(db, family_id=family_id, job_id=job_id)
+    job = db.scalar(
+        select(SearchIndexJob)
+        .where(SearchIndexJob.family_id == family_id, SearchIndexJob.id == job_id)
+        .with_for_update()
+    )
     if job is None:
         return None
     if job.status not in {"failed", "budget_blocked"}:
         raise ValueError("Only failed search index jobs can be retried")
     now = utcnow()
-    vector_status = (
-        job.vector_status
-        if job.vector_status
-        in {
-            SEARCH_DOCUMENT_DELETE_PENDING,
-            SEARCH_PROFILE_POINT_DELETE_PENDING,
-        }
-        else "pending"
-    )
+    is_delete_job = job.vector_status in {
+        SEARCH_DOCUMENT_DELETE_PENDING,
+        SEARCH_PROFILE_POINT_DELETE_PENDING,
+    }
+    if not is_delete_job and job.error_code == "search_index_target_missing":
+        raise ValueError("索引对象不存在或已删除，无法重试")
+    if not is_delete_job and job.search_profile_id is not None:
+        resolved = _profile_job_document(db, job=job, for_update=True)
+        if resolved is None:
+            raise ValueError("索引对象不存在或已删除，无法重试")
+        profile, profile_document, document = resolved
+        if _profile_document_already_indexed(profile_document, document):
+            # A newer attempt already wrote the current content_hash into Qdrant.
+            # Settle this stale failed job cleanly without clobbering indexed state.
+            _finish_job_in_session(job, vector_status="skipped", now=now)
+            db.flush()
+            return job
+        has_current_pending = _profile_job_has_current_pending_vector(
+            db,
+            job=job,
+            resolved=resolved,
+        )
+        superseded = _profile_job_is_superseded(
+            db,
+            job=job,
+            profile_document=profile_document,
+        )
+        if not has_current_pending and (
+            job.error_code == EMBEDDING_OUTPUT_UNAVAILABLE
+            or _attempt_output_is_unrecoverable(db, job=job)
+        ):
+            if superseded:
+                _finish_job_in_session(job, vector_status="skipped", now=now)
+                db.flush()
+                return job
+            raise ValueError("嵌入结果无法恢复，请更新内容后重试")
+        if job.status == "failed" and superseded:
+            _finish_job_in_session(job, vector_status="skipped", now=now)
+            db.flush()
+            return job
+    else:
+        resolved = None
+        has_current_pending = False
+    vector_status = job.vector_status if is_delete_job else "pending"
     job.status = "queued"
     job.vector_status = vector_status
     job.error = None
@@ -739,18 +904,16 @@ def retry_failed_search_index_job(db: Session, *, family_id: str, job_id: str) -
     _set_job_failure_diagnostics(job, None)
     job.budget_blocked_period_start = None
     job.budget_blocked_policy_version_id = None
-    if job.search_profile_id is not None:
-        resolved = _profile_job_document(db, job=job, for_update=True)
-        if resolved is not None:
-            profile, profile_document, _document = resolved
-            # Retain a durable handoff vector so a Qdrant-only retry never
-            # sends another embedding request.  Provider failures instead
-            # return the row to a fresh profile-local attempt.
-            if profile_document.status != "pending_handoff":
-                clear_profile_pending_vector(profile_document)
-                profile_document.status = "pending"
-                profile_document.error_code = None
-            refresh_profile_progress(db, profile=profile)
+    if resolved is not None:
+        profile, profile_document, _document = resolved
+        # Retain a durable handoff vector so a Qdrant-only retry never
+        # sends another embedding request.  Provider failures instead
+        # return the row to a fresh profile-local attempt.
+        if not has_current_pending:
+            clear_profile_pending_vector(profile_document)
+            profile_document.status = "pending"
+            profile_document.error_code = None
+        refresh_profile_progress(db, profile=profile)
     job.locked_at = None
     job.started_at = None
     job.completed_at = None
@@ -761,11 +924,88 @@ def retry_failed_search_index_job(db: Session, *, family_id: str, job_id: str) -
 
 def list_active_search_index_jobs(db: Session, *, family_id: str) -> list[SearchIndexJob]:
     cutoff = utcnow() - ACTIVE_COMPLETED_WINDOW
+    newer_job = aliased(SearchIndexJob)
+    is_delete_job = SearchIndexJob.vector_status.in_(
+        (SEARCH_DOCUMENT_DELETE_PENDING, SEARCH_PROFILE_POINT_DELETE_PENDING)
+    )
+    same_profile = or_(
+        and_(
+            SearchIndexJob.search_profile_id.is_(None),
+            newer_job.search_profile_id.is_(None),
+        ),
+        newer_job.search_profile_id == SearchIndexJob.search_profile_id,
+    )
+    not_older_generation = or_(
+        SearchIndexJob.document_generation.is_(None),
+        newer_job.document_generation.is_(None),
+        newer_job.document_generation >= SearchIndexJob.document_generation,
+    )
+    same_or_missing_generation = or_(
+        SearchIndexJob.document_generation.is_(None),
+        newer_job.document_generation.is_(None),
+        newer_job.document_generation == SearchIndexJob.document_generation,
+    )
+    newer_order = or_(
+        and_(
+            SearchIndexJob.document_generation.is_not(None),
+            newer_job.document_generation.is_not(None),
+            newer_job.document_generation > SearchIndexJob.document_generation,
+        ),
+        and_(
+            not_older_generation,
+            newer_job.created_at > SearchIndexJob.created_at,
+        ),
+        and_(
+            same_or_missing_generation,
+            newer_job.created_at == SearchIndexJob.created_at,
+            newer_job.id != SearchIndexJob.id,
+            newer_job.status.in_(("queued", "running", "succeeded")),
+        ),
+    )
+    has_newer_superseding_job = exists(
+        select(1).where(
+            newer_job.family_id == SearchIndexJob.family_id,
+            newer_job.entity_type == SearchIndexJob.entity_type,
+            newer_job.entity_id == SearchIndexJob.entity_id,
+            same_profile,
+            newer_job.id != SearchIndexJob.id,
+            newer_job.vector_status != "profile_enqueued",
+            newer_job.vector_status.not_in(
+                (SEARCH_DOCUMENT_DELETE_PENDING, SEARCH_PROFILE_POINT_DELETE_PENDING)
+            ),
+            newer_job.status != "cancelled",
+            newer_order,
+        )
+    )
+    profile_doc_already_indexed = exists(
+        select(1)
+        .select_from(FamilySearchProfileDocument)
+        .join(
+            SearchDocument,
+            SearchDocument.id == FamilySearchProfileDocument.search_document_id,
+        )
+        .where(
+            SearchIndexJob.search_profile_id.is_not(None),
+            FamilySearchProfileDocument.family_id == SearchIndexJob.family_id,
+            FamilySearchProfileDocument.search_profile_id == SearchIndexJob.search_profile_id,
+            SearchDocument.family_id == SearchIndexJob.family_id,
+            SearchDocument.entity_type == SearchIndexJob.entity_type,
+            SearchDocument.entity_id == SearchIndexJob.entity_id,
+            FamilySearchProfileDocument.status == "indexed",
+            FamilySearchProfileDocument.content_hash == SearchDocument.content_hash,
+        )
+    )
+    superseded_failure = and_(
+        SearchIndexJob.status.in_(("failed", "budget_blocked")),
+        ~is_delete_job,
+        or_(has_newer_superseding_job, profile_doc_already_indexed),
+    )
     statement = (
         select(SearchIndexJob)
         .where(
             SearchIndexJob.family_id == family_id,
             SearchIndexJob.vector_status != "profile_enqueued",
+            ~superseded_failure,
             or_(
                 SearchIndexJob.status.in_(("queued", "running", "budget_blocked")),
                 and_(
@@ -862,6 +1102,16 @@ def recover_interrupted_search_index_jobs(
                     restoration_targets.add((profile.family_id, profile.id))
                 _finish_job_in_session(job, vector_status="skipped", now=now)
                 continue
+            _finish_job_in_session(job, vector_status="skipped", now=now)
+            continue
+        if _profile_document_already_indexed(
+            profile_document,
+            _document,
+        ) or _profile_job_is_superseded(
+            db,
+            job=job,
+            profile_document=profile_document,
+        ):
             _finish_job_in_session(job, vector_status="skipped", now=now)
             continue
         has_pending = (
@@ -1982,6 +2232,17 @@ def _prepare_profile_embedding_attempt(
             document=document,
             search_profile=profile,
         )
+        if _profile_document_already_indexed(
+            profile_document,
+            document,
+        ) or _profile_job_is_superseded(
+            db,
+            job=job,
+            profile_document=profile_document,
+        ):
+            _finish_job_in_session(job, vector_status="skipped", now=utcnow())
+            db.commit()
+            return None
         if profile_pending_vector_is_current(profile_document, snapshot):
             job.vector_status = "pending"
             job.error = None
@@ -2499,7 +2760,16 @@ def _mark_unexpected_search_index_job_failure(
             return
 
         profile, profile_document, _document = resolved
-        if profile_document.status == "pending_handoff" and profile_document.vector_json is not None:
+        if _profile_document_already_indexed(
+            profile_document,
+            _document,
+        ) or _profile_job_is_superseded(
+            db,
+            job=job,
+            profile_document=profile_document,
+        ):
+            _finish_job_in_session(job, vector_status="skipped", now=utcnow())
+        elif profile_document.status == "pending_handoff" and profile_document.vector_json is not None:
             _mark_job_failure_in_session(
                 job,
                 error="搜索向量写入暂时中断，稍后会继续",
