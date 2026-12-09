@@ -88,13 +88,13 @@ def build_recipe_draft_messages(context: AgentContext, request: RecipeDraftGener
 - ingredient.search 只是候选召回，不能把检索结果自动当作匹配成功；多个候选或不确定时，不要强行绑定。
 - 没有合适候选的自由食材不要写入 ingredient_items，可写入步骤、tips 或说明，等待用户先补充食材档案。
 - ingredient_items 只能包含已绑定真实 ingredient_id 的食材；ingredient_id 不能为空。
-- ingredient_items 要包含主料、必要辅料和主要调料/蘸料，帮助用户做菜前准备充分；盐、生抽、老抽、料酒、醋、糖、淀粉、食用油、姜、葱、蒜、辣椒、花椒、胡椒粉、香油、蚝油等只要会明显影响成菜且能匹配真实食材，就不要只藏在步骤或 tips 里。
+- ingredient_items 要完整列出全部主料、必要辅料和主要调料/蘸料（最多 40 项），不要为压缩行数而把调料藏进步骤、tips 或并入其他食材备注；盐、生抽、老抽、料酒、醋、糖、淀粉、食用油、姜、葱、蒜、辣椒、花椒、胡椒粉、香油、蚝油等只要会明显影响成菜且能匹配真实食材，都应独立列项。原文明确强调“不用/不放”的食材禁止加入 ingredient_items。
 - 只有点缀项、极少量可选调味、按口味自调且不适合库存追踪的内容，才可以写入步骤或 tips；主要调料没有候选食材时，必须在 tips 中提示需要先补食材档案或确认替代项。
 - 数量要按 servings 估算，不能都写 1 或“适量”；但 `quantityTrackingMode=not_track_quantity` 的主要调料可以不填结构化数量，必须在步骤或备注里给可执行用量线索。
-- steps 必须 3 到 8 步，覆盖备菜、预处理或烹调、调味收尾、装盘检查。涉及肉蛋海鲜必须写熟透判断。
+- steps 按实际做法清晰拆分（常规 3 到 12 步，复杂菜谱最多 24 步），不要强行合并关键工序；覆盖备菜、预处理或烹调、调味收尾、装盘检查。涉及肉蛋海鲜必须写熟透判断；慢炖、慢蒸、醒发步骤如实填写 estimated_minutes。
 - 每步 text 至少两句，包含具体动作、用量或比例线索、火力或温度、时间范围、完成状态判断。
 - icon 只能是 pan、tomato、bowl、timer、tip、plate；difficulty 只能是 easy、medium、hard。
-- summary 概括本步目的，tip 给火候/口味/失败规避建议，key_points 最多 3 条可执行短句。
+- summary 概括本步目的，tip 给火候/口味/失败规避建议，key_points 最多 6 条可执行短句。
 - 为每步填写 step_ingredients，列出本步实际会用到或处理的食材（ingredient_name 与 ingredient_items 一致）；同一食材分多步使用时可填写本步局部 quantity、unit 或 note（如“先用一半”“喷锅底”），单次全量使用可只填 ingredient_name。
 - scene_tags 必须是字符串数组，每个数组元素只能是一个独立标签，例如 ["家常菜","快手菜"]；禁止输出 ["家常菜、快手菜"] 这种合并标签。
 工具参数 draft 固定使用 recipe_operation.v1：action="create"，并在 payload 内填写 title、servings、prep_minutes、difficulty、ingredient_items、steps、tips、scene_tags。
@@ -124,7 +124,7 @@ def build_recipe_image_render_payload(draft: dict[str, Any]) -> dict[str, Any]:
         for item in draft.get("ingredient_items", [])
         if isinstance(item, dict) and isinstance(item.get("ingredient_name"), str)
     ]
-    scene_tags = _tag_list(draft.get("scene_tags"), maximum=6)
+    scene_tags = _tag_list(draft.get("scene_tags"), maximum=8)
     return {
         "entity_type": MediaEntityType.RECIPE.value,
         "title": _string(draft.get("title"), "家庭菜谱"),

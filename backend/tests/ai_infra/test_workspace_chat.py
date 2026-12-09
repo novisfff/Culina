@@ -750,8 +750,22 @@ class AIWorkspaceChatTestCase(AIAgentInfraTestCase):
             self.assertEqual(response.status_code, 422, response.text)
 
         def test_ai_chat_request_rejects_overlong_message_before_running_agent(self) -> None:
-            response = self.client.post("/api/ai/chat", json={"message": "x" * 2001})
+            from app.schemas.ai import AI_CHAT_MESSAGE_MAX_LENGTH, AIChatRequest
+
+            self.assertEqual(AI_CHAT_MESSAGE_MAX_LENGTH, 65536)
+            valid_long = AIChatRequest.model_validate({"message": "厨" * AI_CHAT_MESSAGE_MAX_LENGTH})
+            self.assertEqual(len(valid_long.message), AI_CHAT_MESSAGE_MAX_LENGTH)
+
+            response = self.client.post("/api/ai/chat", json={"message": "x" * (AI_CHAT_MESSAGE_MAX_LENGTH + 1)})
             self.assertEqual(response.status_code, 422, response.text)
+
+        def test_ai_chat_request_accepts_long_recipe_message_over_legacy_2000_limit(self) -> None:
+            long_prompt = "请整理这段菜谱教程：" + ("五花肉切块小火慢炖，" * 300)
+            self.assertGreater(len(long_prompt), 2000)
+            response = self.client.post("/api/ai/chat", json={"message": long_prompt})
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertTrue(body.get("conversation_id"))
 
         def test_generation_entrypoint_chat_propagates_capability(self) -> None:
             from app.services.ai_contracts.draft_contracts import AI_DRAFT_CONTRACTS_HEADER

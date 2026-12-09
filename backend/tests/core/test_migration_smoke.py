@@ -19,7 +19,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 def test_repository_has_exactly_one_alembic_head() -> None:
     heads = load_declared_heads(BACKEND_ROOT)
 
-    assert assert_single_declared_head(heads) == "w5e6f7a8b9c0"
+    assert assert_single_declared_head(heads) == "x6f7a8b9c0d1"
 
 
 @pytest.mark.parametrize("heads", [(), ("head-a", "head-b")])

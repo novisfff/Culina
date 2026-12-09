@@ -5,6 +5,7 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { useIngredientResourceSearch } from '../../hooks/useIngredientResourceSearch';
 import { ActionButton, DropdownSelect, ImageComposer, QuantityUnitField, SearchableResourceSelect, StateBlock, WorkspaceSubpageShell } from '../ui-kit';
 import {
+  MAX_STEP_INGREDIENTS,
   MAX_STEP_KEY_POINTS,
   RECIPE_STEP_ICON_OPTIONS,
   SHOPPING_UNIT_OPTIONS,
@@ -301,8 +302,6 @@ export function RecipeEditorView({
     }
     return result;
   }, [ingredientRows, ingredients]);
-
-  const MAX_STEP_INGREDIENTS = 12;
 
   const toggleStepIngredient = (step: RecipeStepDraft, option: { name: string; defaultUnit: string }) => {
     const current = step.stepIngredients ?? [];

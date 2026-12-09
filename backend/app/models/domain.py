@@ -1004,8 +1004,8 @@ class AIConversation(Base):
         default=AIConversationVisibility.PRIVATE,
         nullable=False,
     )
-    prompt: Mapped[str] = mapped_column(Text, nullable=False)
-    response: Mapped[str] = mapped_column(Text, nullable=False)
+    prompt: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"), nullable=False)
+    response: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"), nullable=False)
     context: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     compacted_summary_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     title: Mapped[str] = mapped_column(String(120), default="", nullable=False)
@@ -1190,7 +1190,7 @@ class AIMessage(Base):
     family_id: Mapped[str] = mapped_column(ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("ai_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
     role: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    content: Mapped[str] = mapped_column(Text().with_variant(mysql.MEDIUMTEXT(), "mysql"), default="", nullable=False)
     content_type: Mapped[str] = mapped_column(String(32), default="text", nullable=False)
     parts: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     run_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)

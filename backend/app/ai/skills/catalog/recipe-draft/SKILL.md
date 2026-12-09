@@ -19,17 +19,17 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 ## 工作模式
 
 - `query`：搜索或读取真实菜谱并摘要，不生成草稿。
-- `create`：根据用户目标构思结构，但进入草稿前必须批量解析所有正式配料并绑定真实 Ingredient ID；统一使用 `recipe_operation.v1`（`action=create`，所有菜谱字段放入 `payload` 内）；每步尽量填写 `step_ingredients`（引用 `ingredient_items` 的食材名称，分多步下料时填局部 `quantity`/`unit`/`note`）。
+- `create`：根据用户目标构思结构，但进入草稿前必须批量解析所有正式配料并绑定真实 Ingredient ID；统一使用 `recipe_operation.v1`（`action=create`，所有菜谱字段放入 `payload` 内）；如实保留全部主料、辅料与主要调料（最多 40 项）及完整工序步骤（最多 24 步），不要为压缩行数省略、合并或把调料塞进其他食材备注；每步尽量填写 `step_ingredients`（引用 `ingredient_items` 的食材名称，分多步下料时填局部 `quantity`/`unit`/`note`）、`summary`、`tip`、`key_points` 与如实的 `estimated_minutes`（慢炖/慢蒸/醒发可超过 60 分钟）。
 - `update`：先读取完整真实菜谱（获取整数 `rowVersion`），在现有结构上合成完整结构，并在草稿顶层传入 `targetId` 与 `expectedRowVersion`；payload 至少包含 `title`、`servings`、`prep_minutes`、`difficulty`、`ingredient_items` 和 `steps`，并从 `recipe.read_by_id` 保留或同步更新既有步骤的 `step_ingredients`（仅在明确删除步骤用料时才传空数组）。
 - 删除前先锁定真实目标并读取 `rowVersion`，使用 `action=delete` 并传入 `targetId` 与 `expectedRowVersion`。
 - `difficulty` 只能是 `easy`、`medium`、`hard`；步骤图标优先 `pan`、`tomato`、`bowl`、`timer`、`tip`、`plate`。
 
 ## 前置条件
 
-- 使用 `catalog.resolve(kind="ingredient", names=[...])` 一次解析最多 30 个配料；`exact` 才可直接绑定，`candidate`/`ambiguous` 必须结合名称、分类、默认单位、备注、match reason 和上下文确认，`missing` 进入 handoff。
+- 使用 `catalog.resolve(kind="ingredient", names=[...])` 一次解析最多 30 个配料（超过 30 个时分批调用）；`exact` 才可直接绑定，`candidate`/`ambiguous` 必须结合名称、分类、默认单位、备注、match reason 和上下文确认，`missing` 进入 handoff。
 - `track_quantity` 食材使用真实 `defaultUnit`、`supportedUnits`、`unitConversions`；无法换算时追问或进入食材档案，不保留 unsupported unit。
-- `not_track_quantity` 食材可以保留正式配料行但省略结构化 `quantity`/`unit`，把“少许/按口味”等写入 note 或步骤。
-- 主要调料、辅料和蘸料也要进入候选解析；不能为了避免缺档案而全部藏进步骤。只有点缀、极少量可选调味才可只写备注。
+- `not_track_quantity` 食材可以保留正式配料行但省略结构化 `quantity`/`unit`，把“少许/按口味”或精确克/勺用量写入 note 和步骤。
+- 主要调料、辅料和蘸料也要进入候选解析；不能为了避免缺档案或减少行数而全部藏进步骤或并入其他食材备注。原文明确说“不用/不放”的食材禁止加入 `ingredient_items`；只有点缀、极少量可选调味才可只写备注。
 - 当前消息图片只有在用户明确要求作为菜谱图或生成参考图时，才将 `currentAttachments` 中真实 `mediaId` 写入 `media_ids`；不得引用历史或跨家庭媒体。
 - 接收 `subject.extra.mealIdea` 时只接受 `schemaVersion=meal_idea_subject.v1`；必须按当前家庭重新读取每个 `ingredientId`，任何 ID 缺失或跨家庭时停止并请求重新确认，不能按名称替换。
 

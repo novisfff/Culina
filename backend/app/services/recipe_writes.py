@@ -171,7 +171,7 @@ def normalize_step_ingredients(items: Any) -> list[dict[str, Any]]:
                 "note": note,
             }
         )
-        if len(normalized) >= 12:
+        if len(normalized) >= 24:
             break
     return normalized
 

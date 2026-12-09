@@ -463,7 +463,7 @@ class RecipeStepIngredientsTestCase(RecipeApiTestCase):
             "media_ids": [],
         }
 
-        # Reject Infinity, bool, <=0, whitespace-only name, and >12 items
+        # Reject Infinity, bool, <=0, whitespace-only name, and >24 items
         bad_steps_cases = [
             [{"title": "s", "text": "t", "step_ingredients": [{"ingredient_name": "鸡蛋", "quantity": True}]}],
             [{"title": "s", "text": "t", "step_ingredients": [{"ingredient_name": "鸡蛋", "quantity": 0}]}],
@@ -473,13 +473,50 @@ class RecipeStepIngredientsTestCase(RecipeApiTestCase):
                 {
                     "title": "s",
                     "text": "t",
-                    "step_ingredients": [{"ingredient_name": f"食材{i}"} for i in range(13)],
+                    "step_ingredients": [{"ingredient_name": f"食材{i}"} for i in range(25)],
                 }
             ],
         ]
         for bad_steps in bad_steps_cases:
             res = self.client.post("/api/recipes", json={**base_payload, "steps": bad_steps})
             self.assertEqual(res.status_code, 422, f"Expected 422 for {bad_steps}, got {res.status_code}: {res.text}")
+
+        # Complex recipes with >12 ingredients, >8 steps, >60m slow-cook step, 6 key_points, and 24 step_ingredients
+        # must pass AI draft SSOT validation cleanly without forcing premature compression.
+        from app.services.ai_contracts.drafts.recipes import RecipeBaseDraftModel, RecipeInputDraftModel
+
+        complex_payload = {
+            "title": "复杂宴客硬菜",
+            "servings": 16,
+            "prep_minutes": 300,
+            "difficulty": "hard",
+            "ingredient_items": [
+                {"ingredient_id": self.egg.id, "ingredient_name": f"配料{i}", "quantity": 1, "unit": "个", "note": ""}
+                for i in range(20)
+            ],
+            "steps": [
+                {
+                    "title": f"工序{i + 1}",
+                    "text": f"执行第 {i + 1} 步，慢炖 150 分钟至软烂。",
+                    "icon": "timer" if i == 0 else "pan",
+                    "estimated_minutes": 150 if i == 0 else 10,
+                    "key_points": [f"要点{k}" for k in range(1, 7)],
+                    "step_ingredients": [{"ingredient_name": f"配料{j}"} for j in range(24)] if i == 0 else [],
+                }
+                for i in range(12)
+            ],
+            "tips": "慢火久炖更入味。",
+            "scene_tags": ["宴客菜", "家常菜", "下饭菜", "慢炖", "年夜菜", "硬菜", "备餐"],
+        }
+        parsed_base = RecipeBaseDraftModel.model_validate(complex_payload)
+        self.assertEqual(len(parsed_base.ingredient_items), 20)
+        self.assertEqual(len(parsed_base.steps), 12)
+        self.assertEqual(parsed_base.steps[0].estimated_minutes, 150)
+        self.assertEqual(len(parsed_base.steps[0].key_points), 6)
+        self.assertEqual(len(parsed_base.steps[0].step_ingredients or []), 24)
+        parsed_input = RecipeInputDraftModel.model_validate({"action": "create", "payload": complex_payload})
+        self.assertEqual(len(parsed_input.payload.ingredient_items or []), 20)
+        self.assertEqual(len(parsed_input.payload.steps or []), 12)
 
         # Raw RFC 8259 JSON with 1e309 (Infinity) must be rejected cleanly with 422 instead of 500
         inf_res = self.client.post(
