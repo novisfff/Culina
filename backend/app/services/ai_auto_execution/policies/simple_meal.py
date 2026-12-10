@@ -25,6 +25,7 @@ from app.services.ai_auto_execution.policy_types import (
     CriticalEvidenceRequirement,
 )
 from app.services.ai_contracts.drafts.planning import (
+    MEAL_LOG_CREATE_ALLOWED_PAYLOAD_FIELDS,
     MEAL_LOG_CREATE_ENVELOPE_FIELDS,
     MEAL_LOG_CREATE_PAYLOAD_FIELDS,
     MEAL_LOG_FOOD_ALLOWED_FIELDS,
@@ -120,7 +121,9 @@ class SimpleMealPolicy:
             or envelope.get("schemaVersion") != "meal_log_operation.v1"
             or envelope.get("action") != "create"
             or not isinstance(inner, dict)
-            or set(inner) != MEAL_LOG_CREATE_PAYLOAD_FIELDS
+            or not MEAL_LOG_CREATE_PAYLOAD_FIELDS.issubset(inner)
+            or not set(inner).issubset(MEAL_LOG_CREATE_ALLOWED_PAYLOAD_FIELDS)
+            or ("syncToPlan" in inner and not isinstance(inner.get("syncToPlan"), bool))
         ):
             return denied("domain_constraint_failed")
         foods = inner.get("foods")
@@ -142,6 +145,7 @@ class SimpleMealPolicy:
                 and raw_plan_item_id == plan_item_id
                 and type(raw_plan_version) is int
                 and raw_plan_version >= 1
+                and inner.get("syncToPlan") is not True
             )
         if (
             not isinstance(foods, list)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.services.ai_contracts.drafts.planning import (
+    MEAL_LOG_CREATE_ALLOWED_PAYLOAD_FIELDS,
     MEAL_LOG_CREATE_ENVELOPE_FIELDS,
     MEAL_LOG_CREATE_PAYLOAD_FIELDS,
     MEAL_LOG_FOOD_ALLOWED_FIELDS,
@@ -34,7 +35,7 @@ from app.services.clock import today_for_family
 from app.services.food_inventory import food_canonical_unit, lock_food_inventory_batches
 from app.services.ingredient_units import UnitConversionError, normalize_unit_label, resolve_ratio_to_default
 from app.services.food_plan_locking import FoodPlanConflict, lock_plan_item_after_food
-from app.services.food_plan_writes import mark_plan_items_cooked
+from app.services.food_plan_writes import mark_plan_items_cooked, sync_meal_log_to_food_plan
 from app.services.inventory_operation_locking import LockedInventoryTargets
 from app.services.inventory_operations import apply_inventory_quantity_operations
 from app.services.meal_log_references import MealLogReferenceError, lock_and_validate_meal_log_references
@@ -128,7 +129,9 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
         or envelope.get("schemaVersion") != "meal_log_operation.v1"
         or envelope.get("action") != "create"
         or not isinstance(inner, dict)
-        or set(inner) != MEAL_LOG_CREATE_PAYLOAD_FIELDS
+        or not MEAL_LOG_CREATE_PAYLOAD_FIELDS.issubset(inner)
+        or not set(inner).issubset(MEAL_LOG_CREATE_ALLOWED_PAYLOAD_FIELDS)
+        or ("syncToPlan" in inner and not isinstance(inner.get("syncToPlan"), bool))
     ):
         return False
     foods = inner.get("foods")
@@ -145,6 +148,7 @@ def _simple_meal_ledger_eligible(context: DraftExecuteContext) -> bool:
             and raw_plan_item_id == plan_item_id
             and type(raw_plan_version) is int
             and raw_plan_version >= 1
+            and inner.get("syncToPlan") is not True
         )
     if (
         participant_ids is None
@@ -263,6 +267,8 @@ def _simple_meal_record_request(context: DraftExecuteContext) -> RecordMealReque
                 "expected_food_plan_item_row_version": int(inner["expectedPlanItemRowVersion"]),
             }
         ]
+    elif inner.get("syncToPlan") is True:
+        request_data["sync_to_plan"] = True
     return RecordMealRequest.model_validate(request_data)
 
 
@@ -309,10 +315,13 @@ def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionR
     completed_plan_item_ids = sorted(
         {str(item_id).strip() for item_id in (response.completed_plan_item_ids or []) if str(item_id).strip()}
     )
+    created_plan_item_ids = sorted(
+        {str(item_id).strip() for item_id in (response.created_plan_item_ids or []) if str(item_id).strip()}
+    )
     scopes: list[AICacheScope] = ["meal_log"]
     if affects_recipe:
         scopes.append("recipe")
-    if completed_plan_item_ids:
+    if completed_plan_item_ids or created_plan_item_ids:
         scopes.append("meal_plan")
     scopes.append("ai_conversation")
     revert_context: dict[str, Any] = {
@@ -321,6 +330,8 @@ def _execute_simple_meal_ledger(context: DraftExecuteContext) -> DraftExecutionR
     }
     if completed_plan_item_ids:
         revert_context["completed_plan_item_ids"] = completed_plan_item_ids
+    if created_plan_item_ids:
+        revert_context["created_plan_item_ids"] = created_plan_item_ids
     return DraftExecutionReceipt(
         business_entity=response.meal_log.model_dump(mode="json"),
         entity_ids=(response.meal_log.id,),
@@ -770,6 +781,22 @@ def execute_meal_log_draft(
         )
     elif raw_plan_version is not None:
         raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
+    elif effective_payload.get("syncToPlan") is True:
+        auto_completed_ids, created_plan_items = sync_meal_log_to_food_plan(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            meal_log_id=meal_log.id,
+            plan_date=meal_log.date,
+            meal_type=meal_log.meal_type,
+            food_ids=[food.id for food, _ in food_entries],
+            locked_foods=references.foods_by_id,
+            completed_at=utcnow(),
+            activity_summary_complete=lambda row: f"AI 完成菜单计划 {row.food.name if row.food else '食物'}",
+            activity_summary_create=lambda row: f"AI 随餐食记录同步加入菜单计划 {row.food.name if row.food else '食物'}",
+        )
+        if _execution_flags is not None and (auto_completed_ids or created_plan_items):
+            _execution_flags["synced_meal_plan"] = True
     log_activity(
         db,
         family_id=family_id,
@@ -807,7 +834,7 @@ def execute_meal_log_draft_receipt(context: DraftExecuteContext) -> DraftExecuti
     ):
         scopes.append("food")
         scopes.append("inventory")
-    if effective_payload.get("planItemId"):
+    if effective_payload.get("planItemId") or execution_flags.get("synced_meal_plan"):
         scopes.append("meal_plan")
     scopes.append("ai_conversation")
     rating_payload = payload.get("payload")

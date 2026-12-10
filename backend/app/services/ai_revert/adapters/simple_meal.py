@@ -34,7 +34,12 @@ class SimpleMealRevertAdapter:
             not isinstance(payload, dict)
             or not {"schema_version", "meal_log_record_operation_id"}.issubset(payload)
             or not set(payload).issubset(
-                {"schema_version", "meal_log_record_operation_id", "completed_plan_item_ids"}
+                {
+                    "schema_version",
+                    "meal_log_record_operation_id",
+                    "completed_plan_item_ids",
+                    "created_plan_item_ids",
+                }
             )
             or type(payload.get("schema_version")) is not int
             or payload["schema_version"] != self.schema_version
@@ -57,6 +62,17 @@ class SimpleMealRevertAdapter:
             ):
                 raise AIRevertAdapterVersionUnsupported()
             context_plan_ids = list(raw_plan_ids)
+        context_created_plan_ids: list[str] = []
+        if "created_plan_item_ids" in payload:
+            raw_created_plan_ids = payload.get("created_plan_item_ids")
+            if (
+                not isinstance(raw_created_plan_ids, list)
+                or not raw_created_plan_ids
+                or not all(isinstance(item, str) and item.strip() for item in raw_created_plan_ids)
+                or raw_created_plan_ids != sorted({item.strip() for item in raw_created_plan_ids})
+            ):
+                raise AIRevertAdapterVersionUnsupported()
+            context_created_plan_ids = list(raw_created_plan_ids)
         try:
             response = revert_record_operation(
                 context.db,
@@ -117,6 +133,7 @@ class SimpleMealRevertAdapter:
         )
 
         completed_plan_ids: list[str] = list(context_plan_ids)
+        created_plan_ids: list[str] = list(context_created_plan_ids)
         if op_locked is not None and op_locked.family_id == context.family_id:
             result_plan_ids = (op_locked.result_json or {}).get("completed_plan_item_ids")
             if isinstance(result_plan_ids, list) and result_plan_ids:
@@ -124,6 +141,15 @@ class SimpleMealRevertAdapter:
                     {
                         str(item_id).strip()
                         for item_id in result_plan_ids
+                        if str(item_id).strip()
+                    }
+                )
+            result_created_plan_ids = (op_locked.result_json or {}).get("created_plan_item_ids")
+            if isinstance(result_created_plan_ids, list) and result_created_plan_ids:
+                created_plan_ids = sorted(
+                    {
+                        str(item_id).strip()
+                        for item_id in result_created_plan_ids
                         if str(item_id).strip()
                     }
                 )
@@ -139,11 +165,13 @@ class SimpleMealRevertAdapter:
         ]
         for plan_id in completed_plan_ids:
             entities.append({"id": plan_id, "label": "餐食计划", "operation": "update"})
+        for plan_id in created_plan_ids:
+            entities.append({"id": plan_id, "label": "餐食计划", "operation": "delete"})
         scopes: list[AICacheScope] = []
         if affects_recipe:
             scopes.append("recipe")
         scopes.append("meal_log")
-        if completed_plan_ids:
+        if completed_plan_ids or created_plan_ids:
             scopes.append("meal_plan")
         scopes.append("ai_conversation")
         return AIRevertResult(

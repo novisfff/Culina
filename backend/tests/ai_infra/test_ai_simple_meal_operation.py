@@ -546,6 +546,196 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                 phase="proposal",
             )
             self.assertEqual(normalized["payload"]["participantUserIds"], [self.user.id])
+            self.assertIs(normalized["payload"]["syncToPlan"], True)
             receipt = self._execute(db, payload=normalized, key="default-actor-participant")
             self.assertEqual(receipt.revert_adapter_key, "meal_log.simple_create.v1")
             self.assertIsNotNone(receipt.revert_context)
+
+    def test_normalize_meal_log_sync_to_plan_defaults_and_plan_binding_override(self) -> None:
+        from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
+
+        with self.SessionLocal() as db:
+            plan = FoodPlanItem(
+                id="plan-simple-meal-override",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                food_id="food-tomato",
+                plan_date=date(2026, 8, 1),
+                meal_type=MealType.DINNER,
+                note="",
+                status="planned",
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(plan)
+            db.flush()
+            base_payload = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": "2026-08-01",
+                    "mealType": "dinner",
+                    "foods": [{"foodId": "food-tomato", "servings": 1}],
+                },
+            }
+            default_norm = normalize_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=base_payload,
+                phase="proposal",
+            )
+            self.assertIs(default_norm["payload"]["syncToPlan"], True)
+
+            opt_out_payload = deepcopy(base_payload)
+            opt_out_payload["payload"]["syncToPlan"] = False
+            opt_out_norm = normalize_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=opt_out_payload,
+                phase="proposal",
+            )
+            self.assertIs(opt_out_norm["payload"]["syncToPlan"], False)
+
+            bound_payload = deepcopy(base_payload)
+            bound_payload["payload"]["planItemId"] = plan.id
+            bound_payload["payload"]["expectedPlanItemRowVersion"] = int(plan.row_version)
+            bound_payload["payload"]["syncToPlan"] = True
+            bound_norm = normalize_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=bound_payload,
+                phase="proposal",
+            )
+            self.assertEqual(bound_norm["payload"]["planItemId"], plan.id)
+            self.assertIs(bound_norm["payload"]["syncToPlan"], False)
+
+    def test_simple_meal_sync_to_plan_creates_plan_and_ai_revert_deletes_it(self) -> None:
+        with self.SessionLocal() as db:
+            payload = self._payload()
+            payload["payload"]["syncToPlan"] = True
+            receipt = self._execute(db, payload=payload, key="sync-to-plan-revert")
+            self.assertIn("meal_plan", receipt.cache_scopes)
+            self.assertEqual(receipt.revert_adapter_key, "meal_log.simple_create.v1")
+            assert receipt.revert_context is not None
+            created_plan_ids = receipt.revert_context.get("created_plan_item_ids")
+            self.assertIsInstance(created_plan_ids, list)
+            self.assertEqual(len(created_plan_ids), 1)
+            created_plan_id = created_plan_ids[0]
+            meal_id = receipt.entity_ids[0]
+
+            plan = db.get(FoodPlanItem, created_plan_id)
+            assert plan is not None
+            self.assertEqual(plan.status, "cooked")
+            self.assertEqual(plan.meal_log_id, meal_id)
+
+            operation = self._persist_ai_operation(
+                db,
+                payload=payload,
+                receipt=receipt,
+                suffix="sync-to-plan-revert",
+            )
+            reverted = self._revert(
+                db,
+                operation,
+                suffix="sync-to-plan-revert",
+                now=NOW + timedelta(minutes=5),
+            )
+            self.assertEqual(reverted.projection.result_status, "reverted")
+            self.assertIn("meal_plan", reverted.cache_scopes)
+            db.refresh(operation)
+            self.assertEqual(
+                ((operation.revert_result_json or {}).get("result_json") or {}).get("removed_plan_item_ids"),
+                [created_plan_id],
+            )
+            self.assertIsNone(db.get(FoodPlanItem, created_plan_id))
+            self.assertIsNone(db.get(MealLog, meal_id))
+
+    def test_simple_meal_sync_to_plan_revert_rejects_when_synced_plan_modified(self) -> None:
+        with self.SessionLocal() as db:
+            payload = self._payload()
+            payload["payload"]["syncToPlan"] = True
+            receipt = self._execute(db, payload=payload, key="sync-to-plan-modified")
+            assert receipt.revert_context is not None
+            created_plan_id = receipt.revert_context["created_plan_item_ids"][0]
+            meal_id = receipt.entity_ids[0]
+            operation = self._persist_ai_operation(
+                db,
+                payload=payload,
+                receipt=receipt,
+                suffix="sync-to-plan-modified",
+            )
+            plan = db.get(FoodPlanItem, created_plan_id)
+            assert plan is not None
+            plan.note = "用户之后修改了计划备注"
+            db.flush()
+
+            with self.assertRaises(AIRevertError) as raised:
+                self._revert(
+                    db,
+                    operation,
+                    suffix="sync-to-plan-modified",
+                    now=NOW + timedelta(minutes=5),
+                )
+            self.assertEqual(raised.exception.code, "revert_target_changed")
+            self.assertIsNotNone(db.get(FoodPlanItem, created_plan_id))
+            self.assertIsNotNone(db.get(MealLog, meal_id))
+
+    def test_meal_log_non_ledger_path_honors_sync_to_plan_flag(self) -> None:
+        with self.SessionLocal() as db:
+            sync_payload = self._payload()
+            sync_payload["payload"]["syncToPlan"] = True
+            sync_receipt = draft_operation_registry.execute(
+                DraftExecuteContext(
+                    db=db,
+                    draft_type="meal_log",
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload=sync_payload,
+                    operation_idempotency_key="non-ledger-sync-true",
+                    committed_at=None,
+                    revertible_until=None,
+                )
+            )
+            self.assertIn("meal_plan", sync_receipt.cache_scopes)
+            synced_plans = list(
+                db.scalars(
+                    select(FoodPlanItem).where(
+                        FoodPlanItem.family_id == self.family.id,
+                        FoodPlanItem.meal_log_id == sync_receipt.entity_ids[0],
+                    )
+                )
+            )
+            self.assertEqual(len(synced_plans), 1)
+            self.assertEqual(synced_plans[0].status, "cooked")
+
+            no_sync_payload = self._payload()
+            no_sync_payload["payload"]["date"] = "2026-08-02"
+            no_sync_payload["payload"]["syncToPlan"] = False
+            no_sync_receipt = draft_operation_registry.execute(
+                DraftExecuteContext(
+                    db=db,
+                    draft_type="meal_log",
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    payload=no_sync_payload,
+                    operation_idempotency_key="non-ledger-sync-false",
+                    committed_at=None,
+                    revertible_until=None,
+                )
+            )
+            self.assertNotIn("meal_plan", no_sync_receipt.cache_scopes)
+            self.assertEqual(
+                list(
+                    db.scalars(
+                        select(FoodPlanItem).where(
+                            FoodPlanItem.family_id == self.family.id,
+                            FoodPlanItem.meal_log_id == no_sync_receipt.entity_ids[0],
+                        )
+                    )
+                ),
+                [],
+            )
