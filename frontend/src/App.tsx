@@ -876,6 +876,8 @@ function App() {
       notifications={appNotifications.items}
       notificationsLoading={appNotifications.isLoading}
       onDismissBackgroundTask={aiImageJobMonitor.dismissJob}
+      onDismissCompletedBackgroundTasks={aiImageJobMonitor.dismissCompletedJobs}
+      onRestoreDismissedBackgroundTasks={aiImageJobMonitor.restoreDismissedJobs}
       onRetryBackgroundTask={aiImageJobMonitor.retryJob}
       retryingBackgroundTaskId={aiImageJobMonitor.retryingJobId}
       onTabChange={handlePrimaryTabChange}

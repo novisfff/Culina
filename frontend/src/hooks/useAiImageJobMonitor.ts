@@ -225,6 +225,8 @@ export type BackgroundNotificationSource = {
   items: BackgroundTaskNotification[];
   isLoading: boolean;
   dismissJob: (notificationId: string) => void;
+  dismissCompletedJobs?: () => string[];
+  restoreDismissedJobs?: (notificationIds: readonly string[]) => void;
   retryJob: (notificationId: string) => void;
   retryingJobId: string | null;
 };
@@ -264,6 +266,8 @@ export function useAiImageJobMonitor(
   const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(
     () => new Set(readJsonStorage<string[]>(storageKey, [])),
   );
+  const dismissedJobIdsRef = useRef<Set<string>>(dismissedJobIds);
+  dismissedJobIdsRef.current = dismissedJobIds;
 
   useEffect(() => {
     if (lastStorageKeyRef.current === storageKey) {
@@ -275,7 +279,9 @@ export function useAiImageJobMonitor(
     previousStatusesRef.current = new Map();
     imageJobsInitializedRef.current = false;
     searchJobsInitializedRef.current = false;
-    setDismissedJobIds(new Set(readJsonStorage<string[]>(storageKey, [])));
+    const loaded = new Set(readJsonStorage<string[]>(storageKey, []));
+    dismissedJobIdsRef.current = loaded;
+    setDismissedJobIds(loaded);
   }, [storageKey]);
 
   const activeJobsQuery = useQuery({
@@ -445,10 +451,53 @@ export function useAiImageJobMonitor(
       }
       const next = new Set(current);
       next.add(notificationId);
+      dismissedJobIdsRef.current = next;
       writeJsonStorage(storageKey, Array.from(next));
       return next;
     });
   }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data, storageKey]);
+
+  const dismissCompletedJobs = useCallback((): string[] => {
+    const allJobs = [
+      ...(activeJobsQuery.data ?? []).map(imageJobNotification).filter((job): job is BackgroundTaskNotification => job !== null),
+      ...(activeSearchIndexJobsQuery.data ?? []).map(searchJobNotification),
+    ];
+    const eligibleIds = allJobs
+      .filter((item) => item.can_dismiss && item.status === 'succeeded')
+      .map((item) => item.notification_id);
+    const currentSet = dismissedJobIdsRef.current;
+    const newlyDismissed = Array.from(new Set(eligibleIds.filter((id) => !currentSet.has(id))));
+    if (newlyDismissed.length === 0) {
+      return [];
+    }
+    const next = new Set(currentSet);
+    newlyDismissed.forEach((id) => next.add(id));
+    dismissedJobIdsRef.current = next;
+    writeJsonStorage(storageKey, Array.from(next));
+    setDismissedJobIds(next);
+    return newlyDismissed;
+  }, [activeJobsQuery.data, activeSearchIndexJobsQuery.data, storageKey]);
+
+  const restoreDismissedJobs = useCallback((notificationIds: readonly string[]) => {
+    if (notificationIds.length === 0) {
+      return;
+    }
+    setDismissedJobIds((current) => {
+      let changed = false;
+      const next = new Set(current);
+      notificationIds.forEach((id) => {
+        if (next.delete(id)) {
+          changed = true;
+        }
+      });
+      if (!changed) {
+        return current;
+      }
+      dismissedJobIdsRef.current = next;
+      writeJsonStorage(storageKey, Array.from(next));
+      return next;
+    });
+  }, [storageKey]);
 
   const retryJob = useCallback((notificationId: string) => {
     void retryJobMutation.mutateAsync(notificationId).catch(() => undefined);
@@ -466,6 +515,8 @@ export function useAiImageJobMonitor(
     items,
     isLoading: activeJobsQuery.isLoading || activeSearchIndexJobsQuery.isLoading,
     dismissJob,
+    dismissCompletedJobs,
+    restoreDismissedJobs,
     retryJob,
     retryingJobId: retryJobMutation.isPending ? retryJobMutation.variables ?? null : null,
   };

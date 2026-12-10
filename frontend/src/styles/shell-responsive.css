@@ -523,20 +523,32 @@
     font-size: 0.58rem;
   }
 
+  .app-notification-mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-mobile-notification) - 1);
+    background: var(--overlay-backdrop);
+  }
+
   .mobile-notification-center .app-notification-popover,
   .mobile-notification-popover {
     position: fixed;
-    top: calc(env(safe-area-inset-top, 0px) + 86px);
+    top: calc(env(safe-area-inset-top, 0px) + 64px);
     right: auto;
     left: 50%;
     z-index: var(--z-mobile-notification);
-    width: min(420px, calc(100vw - 32px));
+    width: min(420px, calc(100vw - 24px));
+    padding: 14px;
     grid-template-rows: auto minmax(0, 1fr);
-    max-height: min(456px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 102px));
+    max-height: min(480px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 168px));
     overflow: hidden;
     border-radius: var(--radius-md);
     isolation: isolate;
     transform: translateX(-50%);
+  }
+
+  .mobile-notification-popover:has(.app-notification-undo-bar) {
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
 
   .mobile-notification-center .app-notification-list,
@@ -552,180 +564,42 @@
     align-items: center;
   }
 
-  .mobile-notification-center .app-notification-summary,
-  .mobile-notification-popover .app-notification-summary {
-    min-width: 0;
-    max-width: 48%;
-    white-space: normal;
-    text-align: right;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
+  .mobile-notification-popover .app-notification-clear-all,
+  .mobile-notification-popover .app-notification-undo-btn {
+    min-height: var(--tap-min);
   }
 
-  .mobile-notification-center .app-notification-row,
   .mobile-notification-popover .app-notification-row {
     width: 100%;
     max-width: 100%;
-    grid-template-columns: var(--space-8) minmax(0, 1fr) auto;
-    align-items: center;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
     gap: var(--space-3);
-    min-height: calc(var(--control-height-touch) + var(--space-5));
-    overflow: visible;
-    padding: var(--space-5);
+    min-height: 50px;
+    padding: 7px 2px 7px 10px;
   }
 
-  .mobile-notification-center .app-notification-row.is-actionable,
-  .mobile-notification-popover .app-notification-row.is-actionable {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: 0;
+  .mobile-notification-popover .app-notification-row.is-expanded {
+    padding: 8px 4px 10px 10px;
   }
 
-  /* Action-bearing notifications need the full card width for their title. Keep
-   * retry/clear controls in a second row instead of squeezing the copy into
-   * a narrow column that wraps Chinese titles character by character. */
-  .mobile-notification-center .app-notification-row.is-mobile-stacked,
-  .mobile-notification-popover .app-notification-row.is-mobile-stacked {
-    grid-template-columns: var(--space-8) minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    row-gap: 0;
-    padding: var(--space-5);
-  }
-
-  .mobile-notification-center .app-notification-row.is-actionable.is-mobile-stacked,
-  .mobile-notification-popover .app-notification-row.is-actionable.is-mobile-stacked {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .mobile-notification-center .app-notification-row.is-actionable.is-mobile-stacked .app-notification-open,
-  .mobile-notification-popover .app-notification-row.is-actionable.is-mobile-stacked .app-notification-open {
-    grid-column: 1;
-    grid-row: 1;
-    padding: 0;
-  }
-
-  .mobile-notification-center .app-notification-row.is-mobile-stacked .app-notification-row-actions,
-  .mobile-notification-popover .app-notification-row.is-mobile-stacked .app-notification-row-actions {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-content: flex-end;
-    padding: var(--space-3) 0 0;
-  }
-
-  .mobile-notification-center .app-notification-row.is-mobile-stacked .app-notification-row-title,
-  .mobile-notification-popover .app-notification-row.is-mobile-stacked .app-notification-row-title {
-    flex-wrap: nowrap;
-  }
-
-  .mobile-notification-center .app-notification-row.is-mobile-stacked .app-notification-row-copy strong,
-  .mobile-notification-popover .app-notification-row.is-mobile-stacked .app-notification-row-copy strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    overflow-wrap: normal;
-  }
-
-  .mobile-notification-center .app-notification-open,
-  .mobile-notification-popover .app-notification-open {
-    grid-template-columns: var(--space-8) minmax(0, 1fr);
-    gap: var(--space-3);
-    padding: var(--space-5);
-  }
-
-  .mobile-notification-center .app-notification-row-actions,
   .mobile-notification-popover .app-notification-row-actions {
-    grid-column: 3;
-    grid-row: 1;
     min-width: 0;
-    align-self: center;
     flex-wrap: nowrap;
     justify-content: flex-end;
-    gap: var(--space-2);
+    gap: 0;
   }
+}
 
-  .mobile-notification-center .app-notification-row.is-actionable .app-notification-row-actions,
-  .mobile-notification-popover .app-notification-row.is-actionable .app-notification-row-actions {
-    grid-column: 2;
-    grid-row: 1;
-    padding: var(--space-5) var(--space-5) var(--space-5) 0;
-  }
-
-  .mobile-notification-center .app-notification-row.is-actionable.is-mobile-stacked .app-notification-row-actions,
-  .mobile-notification-popover .app-notification-row.is-actionable.is-mobile-stacked .app-notification-row-actions {
-    grid-column: 1;
-    grid-row: 2;
-    justify-content: flex-end;
-    padding: var(--space-3) 0 0;
-  }
-
-  .mobile-notification-center .app-notification-row-icon,
-  .mobile-notification-popover .app-notification-row-icon {
-    width: var(--space-8);
-    height: var(--space-8);
-    border-radius: var(--radius-xs);
-  }
-
-  .mobile-notification-center .app-notification-row-title,
-  .mobile-notification-popover .app-notification-row-title {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    min-width: 0;
-    align-items: flex-start;
-  }
-
-  .mobile-notification-center .app-notification-row-copy small,
-  .mobile-notification-popover .app-notification-row-copy small {
-    display: block;
-    font-size: var(--text-sm);
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-
-  .mobile-notification-center .app-notification-row-copy strong,
-  .mobile-notification-popover .app-notification-row-copy strong {
-    min-width: 0;
-    font-size: var(--text-meta);
-    font-weight: 700;
-    overflow-wrap: anywhere;
-  }
-
-  .mobile-notification-center .app-notification-row-title em,
-  .mobile-notification-popover .app-notification-row-title em {
-    max-width: none;
-    padding: var(--space-1) var(--space-2);
-    font-size: var(--text-xs);
-    white-space: nowrap;
-  }
-
-  .mobile-notification-center .app-notification-retry,
-  .mobile-notification-popover .app-notification-retry {
-    flex: 0 0 auto;
-    width: var(--tap-min);
-    min-width: var(--tap-min);
-    height: var(--tap-min);
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app-notification-clear-all,
+  .app-notification-undo-btn {
     min-height: var(--tap-min);
-    padding: 0;
-    border-radius: var(--radius-xs);
   }
+}
 
-  .mobile-notification-center .app-notification-retry span,
-  .mobile-notification-popover .app-notification-retry span {
-    width: 18px;
-    height: 18px;
-  }
-
-  .mobile-notification-center .app-notification-retry svg,
-  .mobile-notification-popover .app-notification-retry svg {
-    width: 18px;
-    height: 18px;
-  }
-
-  .mobile-notification-center .app-notification-clear,
-  .mobile-notification-popover .app-notification-clear {
-    flex: 0 0 var(--tap-min);
-    width: var(--tap-min);
-    min-width: var(--tap-min);
-    height: var(--tap-min);
+@media (pointer: coarse) {
+  .app-notification-clear-all,
+  .app-notification-undo-btn {
     min-height: var(--tap-min);
   }
 }

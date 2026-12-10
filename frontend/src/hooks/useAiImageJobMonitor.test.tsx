@@ -514,4 +514,97 @@ describe('useAiImageJobMonitor', () => {
     });
     expect(retryableHandoff.can_retry).toBe(true);
   });
+
+  it('dismissCompletedJobs clears only succeeded notifications including beyond display cap while keeping failed, cancelled, and active tasks', async () => {
+    window.localStorage.clear();
+    const searchJobs: SearchIndexJobResponse[] = [
+      {
+        job_id: 'run-1',
+        status: 'running',
+        error: null,
+        error_code: null,
+        entity_type: 'recipe',
+        entity_id: 'r-run',
+        target_name: '番茄炒蛋',
+        vector_status: 'pending',
+        created_at: '2026-12-10T01:00:00Z',
+        completed_at: null,
+      },
+      {
+        job_id: 'fail-1',
+        status: 'failed',
+        error: '模型超时',
+        error_code: 'search_index_failed',
+        entity_type: 'recipe',
+        entity_id: 'r-fail',
+        target_name: '板栗烧鸡',
+        vector_status: 'failed',
+        created_at: '2026-12-10T00:55:00Z',
+        completed_at: '2026-12-10T00:55:10Z',
+      },
+      {
+        job_id: 'cancel-1',
+        status: 'cancelled',
+        error: null,
+        error_code: null,
+        entity_type: 'food',
+        entity_id: 'f-cancel',
+        target_name: '清炒生菜',
+        vector_status: 'pending',
+        created_at: '2026-12-10T00:50:00Z',
+        completed_at: '2026-12-10T00:50:10Z',
+      },
+      ...Array.from({ length: 7 }, (_, idx) => ({
+        job_id: `ok-${idx + 1}`,
+        status: 'succeeded' as const,
+        error: null,
+        error_code: null,
+        entity_type: 'food' as const,
+        entity_id: `f-${idx + 1}`,
+        target_name: `菜品 ${idx + 1}`,
+        vector_status: 'indexed' as const,
+        created_at: `2026-12-10T00:0${idx}:00Z`,
+        completed_at: `2026-12-10T00:0${idx}:10Z`,
+      })),
+    ];
+
+    vi.spyOn(api, 'getActiveAiRenderJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getActiveSearchIndexJobs').mockResolvedValue(searchJobs);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const { result, unmount } = renderHook(
+      () => useAiImageJobMonitor(true, { sessionScope: { userId: 'u1', familyId: 'f1' } }),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.items).toHaveLength(10));
+
+    let clearedIds: string[] = [];
+    act(() => {
+      clearedIds = result.current.dismissCompletedJobs();
+    });
+
+    // Only the 7 succeeded jobs are dismissed atomically; running, failed, and cancelled stay visible
+    expect(clearedIds).toHaveLength(7);
+    expect(result.current.items.map((item) => item.notification_id)).toEqual([
+      'search-index:run-1',
+      'search-index:fail-1',
+      'search-index:cancel-1',
+    ]);
+
+    // Restoring brings all 7 completed jobs back
+    act(() => {
+      result.current.restoreDismissedJobs(clearedIds);
+    });
+    expect(result.current.items).toHaveLength(10);
+
+    unmount();
+    client.clear();
+    window.localStorage.clear();
+  });
 });

@@ -45,6 +45,8 @@ export function useAppOverlayComposition(args: Args): AppOverlayComposition {
       isLoading={args.appNotifications.isLoading}
       variant="mobileIcon"
       onDismissBackgroundTask={args.aiImageJobMonitor.dismissJob}
+      onDismissCompletedBackgroundTasks={args.aiImageJobMonitor.dismissCompletedJobs}
+      onRestoreDismissedBackgroundTasks={args.aiImageJobMonitor.restoreDismissedJobs}
       onRetryBackgroundTask={args.aiImageJobMonitor.retryJob}
       retryingBackgroundTaskId={args.aiImageJobMonitor.retryingJobId}
     />
