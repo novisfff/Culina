@@ -4617,6 +4617,17 @@ input:checked + .family-model-settings-switch-track::after,
   font-size: var(--text-xs);
 }
 
+.family-model-settings-provider-dashscope {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.family-model-settings-adopt-dim-btn {
+  width: fit-content;
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
 .family-model-settings-inline-rate-grid {
   display: grid;
   gap: var(--space-4);

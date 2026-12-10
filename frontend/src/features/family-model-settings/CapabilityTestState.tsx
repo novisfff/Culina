@@ -9,6 +9,7 @@ export type CapabilityTestState = {
   message: string;
   checkedAt?: string;
   audioPreview?: string;
+  detectedEmbeddingDimensions?: number;
 };
 
 type TestStates = Record<string, CapabilityTestState>;

@@ -16,8 +16,9 @@ from pydantic import (
 
 from app.core.enums import FamilyModelProviderStatus, ModelUsageMeter
 from app.services.family_model_settings.adapter_registry import (
-    DASHSCOPE_API_BASE_URL,
-    DASHSCOPE_WEBSOCKET_BASE_URL,
+    DASHSCOPE_REGION_ENDPOINTS,
+    DashScopeRegion,
+    derive_dashscope_websocket_url,
 )
 from app.services.family_model_settings.reasoning_profile import (
     DeepEffortValue,
@@ -113,6 +114,7 @@ class ProviderProfileCreateRequest(_StrictModel):
     display_name: str = Field(min_length=1, max_length=160)
     adapter_kind: FamilyModelAdapterKind
     auth_mode: FamilyModelAuthMode = "api_key"
+    dashscope_region: DashScopeRegion | None = None
     api_base_url: str | None = Field(default=None, max_length=2048)
     websocket_base_url: str | None = Field(default=None, max_length=2048)
     options: ProviderProfileScopeOptions = Field(default_factory=ProviderProfileScopeOptions)
@@ -139,9 +141,19 @@ class ProviderProfileCreateRequest(_StrictModel):
     @model_validator(mode="after")
     def _require_auth_material(self) -> ProviderProfileCreateRequest:
         if self.adapter_kind == "dashscope":
-            self.api_base_url = DASHSCOPE_API_BASE_URL
-            self.websocket_base_url = DASHSCOPE_WEBSOCKET_BASE_URL
             self.auth_mode = "api_key"
+            region = self.dashscope_region or "cn-beijing"
+            if region == "custom":
+                if not self.api_base_url:
+                    raise ValueError("family_model_api_base_url_required")
+                if not self.websocket_base_url:
+                    self.websocket_base_url = derive_dashscope_websocket_url(
+                        self.api_base_url
+                    )
+            else:
+                preset_api, preset_ws = DASHSCOPE_REGION_ENDPOINTS[region]
+                self.api_base_url = preset_api
+                self.websocket_base_url = self.websocket_base_url or preset_ws
         elif not self.api_base_url:
             raise ValueError("family_model_api_base_url_required")
         direct_scope = {
@@ -650,6 +662,7 @@ class CapabilityTestRequest(_StrictModel):
     provider_profile_id: str | None = Field(default=None, min_length=1, max_length=120)
     requested_model: str | None = Field(default=None, min_length=1, max_length=160)
     dimensions: int | None = Field(default=None, ge=1, le=65536)
+    send_dimensions: bool | None = None
     idempotency_key: str = Field(min_length=8, max_length=160)
 
     @field_validator(
@@ -672,6 +685,7 @@ class CapabilityTestOut(BaseModel):
     detail: str
     checked_at: datetime
     detected_reasoning_profile: LlmReasoningProfile | None = None
+    detected_embedding_dimensions: int | None = None
     updated_draft_version_number: int | None = None
 
 

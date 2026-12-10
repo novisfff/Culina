@@ -1,6 +1,7 @@
 import type {
   FamilyModelAdapterKind,
   FamilyModelCapability,
+  FamilyModelDashScopeRegion,
   FamilyModelProviderProfile,
   ModelUsageMeter,
 } from '../../api/types/modelUsage';
@@ -99,6 +100,62 @@ export function familyModelCapabilityLabel(capability: FamilyModelCapability): s
 export function familyModelSlotShortTitle(capability: FamilyModelCapability, variantKey: string): string {
   return FAMILY_MODEL_SLOT_SHORT_TITLES[`${capability}:${variantKey}`]
     ?? `${familyModelCapabilityLabel(capability)} · ${familyModelVariantLabel(variantKey)}`;
+}
+
+export const DASHSCOPE_REGION_PRESETS: ReadonlyArray<{
+  value: FamilyModelDashScopeRegion;
+  label: string;
+  apiBaseUrl: string;
+  websocketBaseUrl: string;
+}> = [
+  {
+    value: 'cn-beijing',
+    label: '中国北京',
+    apiBaseUrl: 'https://dashscope.aliyuncs.com/api/v1',
+    websocketBaseUrl: 'wss://dashscope.aliyuncs.com/api-ws/v1',
+  },
+  {
+    value: 'intl-singapore',
+    label: '国际新加坡',
+    apiBaseUrl: 'https://dashscope-intl.aliyuncs.com/api/v1',
+    websocketBaseUrl: 'wss://dashscope-intl.aliyuncs.com/api-ws/v1',
+  },
+  {
+    value: 'custom',
+    label: '自定义代理',
+    apiBaseUrl: '',
+    websocketBaseUrl: '',
+  },
+];
+
+export function deriveDashScopeWebSocketUrl(apiBaseUrl: string): string {
+  const trimmed = apiBaseUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const wsProtocol = parsed.protocol === 'http:' ? 'ws:' : 'wss:';
+    const basePath = parsed.pathname.replace(/\/+$/, '');
+    let wsPath = '/api-ws/v1';
+    if (basePath.endsWith('/api/v1')) {
+      wsPath = `${basePath.slice(0, -'/api/v1'.length)}/api-ws/v1`;
+    } else if (basePath.endsWith('/compatible-mode/v1')) {
+      wsPath = `${basePath.slice(0, -'/compatible-mode/v1'.length)}/api-ws/v1`;
+    } else if (basePath.endsWith('/api-ws/v1')) {
+      wsPath = basePath;
+    } else if (basePath) {
+      wsPath = `${basePath}/api-ws/v1`;
+    }
+    return `${wsProtocol}//${parsed.host}${wsPath}`;
+  } catch {
+    return '';
+  }
+}
+
+export function describeDashScopeRegion(apiBaseUrl: string): string {
+  const normalized = apiBaseUrl.trim().toLowerCase();
+  if (normalized.includes('dashscope-intl.aliyuncs.com')) return '国际新加坡';
+  if (normalized.includes('dashscope.aliyuncs.com')) return '中国北京';
+  return '自定义代理';
 }
 
 export function profileSupportsCapability(

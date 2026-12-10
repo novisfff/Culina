@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   FamilyModelBindingDraft,
   FamilyModelCapability,
+  FamilyModelCapabilityTestOverride,
   FamilyModelProviderConnectionCheckResult,
   FamilyModelProviderProfile,
 } from '../../api/types/modelUsage';
@@ -28,7 +29,12 @@ export type CapabilityBindingEditorProps = {
   testBusy?: boolean;
   onDraftChange: (draft: FamilyModelSettingsDraft) => void;
   onDiscoverModels: (profileId: string) => Promise<FamilyModelProviderConnectionCheckResult>;
-  onTestCapability: (capability: FamilyModelCapability, variantKey: string, confirmBillable: boolean) => Promise<unknown>;
+  onTestCapability: (
+    capability: FamilyModelCapability,
+    variantKey: string,
+    confirmBillable: boolean,
+    override?: FamilyModelCapabilityTestOverride,
+  ) => Promise<unknown>;
   scope?: 'general' | 'search';
   embedded?: boolean;
   blockedTests?: readonly FamilyModelCapability[];
@@ -239,7 +245,22 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
       [key]: { fingerprint, requestId, status: 'running', message: '正在等待模型响应。' },
     }));
     try {
-      const result = await props.onTestCapability(binding.capability, binding.variant_key, true);
+      const embeddingOverride: FamilyModelCapabilityTestOverride | undefined = (
+        binding.capability === 'embedding'
+        && !isActiveEmbedding(props.draft, binding)
+        && binding.provider_profile_id
+        && binding.requested_model.trim()
+      )
+        ? {
+          provider_profile_id: binding.provider_profile_id,
+          requested_model: binding.requested_model.trim(),
+          dimensions: binding.dimensions,
+          send_dimensions: binding.send_dimensions ?? true,
+        }
+        : undefined;
+      const result = embeddingOverride
+        ? await props.onTestCapability(binding.capability, binding.variant_key, true, embeddingOverride)
+        : await props.onTestCapability(binding.capability, binding.variant_key, true);
       const resultStatus = result && typeof result === 'object' && 'status' in result
         ? result.status
         : 'failed';
@@ -250,6 +271,13 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
       const checkedAt = result && typeof result === 'object' && 'checked_at' in result
         && typeof result.checked_at === 'string' && Number.isFinite(Date.parse(result.checked_at))
         ? result.checked_at : new Date().toISOString();
+      const detectedEmbeddingDimensions = result && typeof result === 'object'
+        && 'detected_embedding_dimensions' in result
+        && typeof result.detected_embedding_dimensions === 'number'
+        && Number.isInteger(result.detected_embedding_dimensions)
+        && result.detected_embedding_dimensions > 0
+        ? result.detected_embedding_dimensions
+        : undefined;
       const audioPreview = result && typeof result === 'object' && 'audio_preview_data_url' in result
         && typeof result.audio_preview_data_url === 'string' && result.audio_preview_data_url.length <= 710000
         && /^data:audio\/(mpeg|wav|ogg|flac|mp4);base64,[A-Za-z0-9+/=]+$/.test(result.audio_preview_data_url)
@@ -261,7 +289,7 @@ export function CapabilityBindingEditor(props: CapabilityBindingEditorProps) {
           : { fingerprint, requestId, status: 'failed', message: resultDetail || '服务未通过功能测试，请检查模型服务、模型和价格配置后重试。' };
       setCapabilityTests((current) => current[key]?.requestId === requestId ? {
         ...current,
-        [key]: { ...nextState, checkedAt, audioPreview },
+        [key]: { ...nextState, checkedAt, audioPreview, detectedEmbeddingDimensions },
       } : current);
     } catch (reason) {
       setCapabilityTests((current) => current[key]?.requestId === requestId ? {

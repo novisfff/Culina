@@ -48,9 +48,11 @@ from app.repos.family_model_settings.profiles import (
 from app.repos.model_usage.catalog import next_price_version_number
 from app.services.ai_audio import cosyvoice
 from app.services.ai_audio.dashscope_protocols import audio_binding_issue, is_cosyvoice_model, tts_output_format
+from app.services.family_model_settings.adapter_registry import derive_dashscope_compatible_url
 from app.services.family_model_settings.probe_contracts import (
     audio_preview,
     image_probe,
+    inspect_embedding_probe_dimensions,
     inspect_llm_probe_reasoning,
     llm_probe,
     probe_response_detail,
@@ -90,7 +92,10 @@ from app.services.family_model_settings.types import (
     FamilyModelCapability,
     ResolvedCapabilityBinding,
 )
-from app.schemas.family_model_settings import FamilyModelConfigDraftPayload
+from app.schemas.family_model_settings import (
+    EmbeddingBindingDraft,
+    FamilyModelConfigDraftPayload,
+)
 from app.services.family_model_settings.validation import (
     ValidatedCapabilityBinding,
     ValidatedFamilyPriceRate,
@@ -130,6 +135,7 @@ class CapabilityTestCommand:
     provider_profile_id: str | None = None
     requested_model: str | None = None
     dimensions: int | None = None
+    send_dimensions: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +148,7 @@ class CapabilityTestResult:
     # Ephemeral sample: excluded from the durable idempotency record. Replays do not resend.
     audio_preview_data_url: str | None = None
     detected_reasoning_profile: dict[str, object] | None = None
+    detected_embedding_dimensions: int | None = None
     updated_draft_version_number: int | None = None
 
     def response_record(self) -> dict[str, object]:
@@ -154,6 +161,8 @@ class CapabilityTestResult:
         }
         if self.detected_reasoning_profile is not None:
             record["detected_reasoning_profile"] = dict(self.detected_reasoning_profile)
+        if self.detected_embedding_dimensions is not None:
+            record["detected_embedding_dimensions"] = self.detected_embedding_dimensions
         if self.updated_draft_version_number is not None:
             record["updated_draft_version_number"] = self.updated_draft_version_number
         return record
@@ -181,6 +190,12 @@ class CapabilityTestResult:
             raise FamilyModelOperationInProgress()
         raw_profile = payload.get("detected_reasoning_profile")
         detected_profile = dict(raw_profile) if isinstance(raw_profile, Mapping) else None
+        raw_dimensions = payload.get("detected_embedding_dimensions")
+        detected_dimensions = (
+            raw_dimensions
+            if isinstance(raw_dimensions, int) and not isinstance(raw_dimensions, bool) and raw_dimensions > 0
+            else None
+        )
         raw_version = payload.get("updated_draft_version_number")
         updated_version = (
             raw_version
@@ -194,6 +209,7 @@ class CapabilityTestResult:
             detail=detail,
             checked_at=checked_at,
             detected_reasoning_profile=detected_profile,
+            detected_embedding_dimensions=detected_dimensions,
             updated_draft_version_number=updated_version,
         )
 
@@ -407,7 +423,10 @@ def _send_llm_probe_variant(
     headers = _headers(binding, credential)
     url = _binding_url(binding, suffix)
     if binding.adapter_kind == "dashscope":
-        url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+        url = derive_dashscope_compatible_url(
+            binding.endpoint.normalized_url,
+            "chat/completions",
+        )
     return transport.request("POST", url, headers=headers, json=payload)
 
 
@@ -718,7 +737,10 @@ def _run_http_probe(
     headers = _headers(binding, credential)
     url = _binding_url(binding, suffix)
     if binding.adapter_kind == "dashscope" and binding.capability == "llm":
-        url = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+        url = derive_dashscope_compatible_url(
+            binding.endpoint.normalized_url,
+            "chat/completions",
+        )
     if binding.capability == "stt" and binding.adapter_kind == "openai_compatible_http":
         from app.services.ai_audio.openai_audio import _multipart_form
         body, content_type = _multipart_form(payload, filename="capability-test-silence.wav", payload=silence_wav(), media_type="audio/wav")
@@ -897,9 +919,19 @@ def _materialize_draft_test_binding(
     settings = lock_family_model_settings(db, family_id=command.family_id)
     draft = get_config_draft(db, family_id=command.family_id, for_update=True)
     if draft is None:
-        raise FamilyModelDraftInvalid("family_model_capability_test_binding_incomplete")
-    require_draft_version(draft, command.base_draft_version_number)
-    payload, _payload_issues = _safe_payload_from_raw(draft.payload_json)
+        if (
+            command.base_draft_version_number == 0
+            and command.capability == "embedding"
+            and command.provider_profile_id is not None
+            and command.requested_model is not None
+            and command.dimensions is not None
+        ):
+            payload = FamilyModelConfigDraftPayload(bindings=[], price_rates=[])
+        else:
+            raise FamilyModelDraftInvalid("family_model_capability_test_binding_incomplete")
+    else:
+        require_draft_version(draft, command.base_draft_version_number)
+        payload, _payload_issues = _safe_payload_from_raw(draft.payload_json)
 
     target_binding = next(
         (
@@ -910,7 +942,23 @@ def _materialize_draft_test_binding(
         ),
         None,
     )
-    if target_binding is not None:
+    if (
+        target_binding is None
+        and command.capability == "embedding"
+        and command.provider_profile_id is not None
+        and command.requested_model is not None
+        and command.dimensions is not None
+    ):
+        target_binding = EmbeddingBindingDraft(
+            capability="embedding",
+            variant_key="search",
+            enabled=True,
+            provider_profile_id=command.provider_profile_id,
+            requested_model=command.requested_model,
+            dimensions=command.dimensions,
+            send_dimensions=True if command.send_dimensions is None else command.send_dimensions,
+        )
+    elif target_binding is not None:
         override: dict[str, object] = {}
         if command.provider_profile_id is not None:
             override["provider_profile_id"] = command.provider_profile_id
@@ -918,6 +966,8 @@ def _materialize_draft_test_binding(
             override["requested_model"] = command.requested_model
         if command.dimensions is not None and command.capability == "embedding":
             override["dimensions"] = command.dimensions
+        if command.send_dimensions is not None and command.capability == "embedding":
+            override["send_dimensions"] = command.send_dimensions
         if override:
             # Replacement probes intentionally test the candidate even when
             # the persisted draft still has the active binding locked or
@@ -953,6 +1003,7 @@ def _materialize_draft_test_binding(
                 command.provider_profile_id,
                 command.requested_model,
                 command.dimensions,
+                command.send_dimensions,
             )
         ),
     )
@@ -1292,8 +1343,32 @@ def run_family_capability_test(
         if reasoning_outcome is not None and reasoning_outcome.content_invalid:
             raise ValueError("probe_content_invalid")
         preview = None
+        detected_embedding_dimensions: int | None = None
         if binding.capability == "tts" and provider_response is not None:
             preview = audio_preview(binding, provider_response, dependencies.transport)
+        if binding.capability == "embedding" and provider_response is not None:
+            detected_embedding_dimensions = inspect_embedding_probe_dimensions(
+                binding, provider_response
+            )
+            configured_dimensions = int(binding.options["dimensions"])
+            if (
+                detected_embedding_dimensions is not None
+                and detected_embedding_dimensions != configured_dimensions
+            ):
+                result = replace(
+                    _safe_result(
+                        command,
+                        status="failed",
+                        now=dependencies.now(),
+                        detail=(
+                            f"服务返回 {detected_embedding_dimensions} 维向量，"
+                            f"与当前配置的 {configured_dimensions} 维不一致；"
+                            f"可一键采用实测维度 {detected_embedding_dimensions} 维。"
+                        ),
+                    ),
+                    detected_embedding_dimensions=detected_embedding_dimensions,
+                )
+                return _complete_result(db, claim=claim, result=result, result_id=usage_event_id)
         detail = (
             "已收到当前音色的音频数据。"
             if preview
@@ -1329,6 +1404,7 @@ def run_family_capability_test(
             _safe_result(command, status="succeeded", now=dependencies.now(), detail=detail),
             audio_preview_data_url=preview,
             detected_reasoning_profile=detected_profile,
+            detected_embedding_dimensions=detected_embedding_dimensions,
             updated_draft_version_number=updated_draft_version_number,
         )
     except Exception:

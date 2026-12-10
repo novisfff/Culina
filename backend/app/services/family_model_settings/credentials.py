@@ -66,8 +66,8 @@ from app.repos.family_model_settings.profiles import (
 from app.services.activity import log_activity
 from app.services.family_model_settings.adapter_registry import (
     DASHSCOPE_API_BASE_URL,
-    DASHSCOPE_WEBSOCKET_BASE_URL,
     adapter_definition,
+    derive_dashscope_websocket_url,
     require_adapter_endpoint_contract,
 )
 from app.services.family_model_settings.network_policy import ProviderNetworkPolicy
@@ -714,8 +714,11 @@ def canonical_credential_scope(
     if adapter_kind == "dashscope":
         if auth_mode != "api_key":
             raise FamilyModelProviderProtocolUnsupported()
-        api_base_url = DASHSCOPE_API_BASE_URL
-        websocket_base_url = DASHSCOPE_WEBSOCKET_BASE_URL
+        api_base_url = (api_base_url or "").strip() or DASHSCOPE_API_BASE_URL
+        websocket_base_url = (
+            (websocket_base_url or "").strip()
+            or derive_dashscope_websocket_url(api_base_url)
+        )
     main_protocol = (
         "http"
         if any(protocol in {"http", "https"} for protocol in definition.http_protocols)
@@ -732,6 +735,12 @@ def canonical_credential_scope(
         if websocket_base_url
         else None
     )
+    if (
+        adapter_kind == "dashscope"
+        and websocket_endpoint is not None
+        and websocket_endpoint.scheme not in definition.http_protocols
+    ):
+        raise FamilyModelProviderProtocolUnsupported()
     normalized_options = {
         str(key): value
         for key, value in sorted(options.items())

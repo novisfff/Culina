@@ -165,11 +165,14 @@ describe('Family model settings editors', () => {
     expect(screen.queryByRole('option', { name: /^OpenAI Realtime/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('option', { name: /^DashScope/ }));
 
-    expect(screen.queryByLabelText('API 地址')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '百炼接入区域' })).toBeVisible();
+    expect(screen.getByLabelText('API 地址')).toHaveAttribute('readonly');
+    expect(screen.getByLabelText('API 地址')).toHaveValue('https://dashscope.aliyuncs.com/api/v1');
+    expect(screen.queryByRole('button', { name: '验证方式' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('API 密钥')).toBeVisible();
   });
 
-  it('在 DashScope 创建表单中只保留整行 API 密钥', async () => {
+  it('在 DashScope 创建表单中显示区域预设与 API 密钥且隐藏验证方式', async () => {
     const user = userEvent.setup();
     render(<ProviderProfileEditor {...providerProps({ profiles: [], selectedProfileId: null })} />);
 
@@ -181,7 +184,7 @@ describe('Family model settings editors', () => {
     const keyInput = screen.getByLabelText('API 密钥');
     const keySection = keyInput.closest('.family-model-settings-form-section');
     if (!keySection) throw new Error('Expected the DashScope API key section.');
-    expect(keySection).toHaveClass('family-model-settings-provider-key-only');
+    expect(keySection).toHaveClass('family-model-settings-provider-dashscope');
   });
 
   it('updates an API Key without asking for the account password', async () => {
@@ -409,7 +412,7 @@ describe('Family model settings editors', () => {
     expect(within(card).getByRole('button', { name: '模型服务' })).toBeDisabled();
     expect(within(card).getByLabelText('模型名称')).toBeDisabled();
     expect(within(card).getByLabelText('模型维度')).toBeDisabled();
-    expect(within(card).getByRole('button', { name: '测试功能' })).toBeDisabled();
+    expect(within(card).getByRole('button', { name: '探测实测维度' })).toBeDisabled();
   });
 
   it('groups capabilities into a Master-Detail workbench and edits one slot at a time', async () => {
@@ -721,6 +724,7 @@ describe('Family model settings editors', () => {
       provider_profile_id: profile.id,
       requested_model: 'text-embedding-v4',
       dimensions: 1536,
+      send_dimensions: true,
     }));
     expect(screen.getByRole('alert')).toHaveTextContent('模型服务拒绝了请求（HTTP 422）');
     await user.click(screen.getByRole('button', { name: '重新测试' }));
@@ -1794,4 +1798,89 @@ it('omits unset fast_effort instead of displaying phantom 默认 in persisted re
   const primarySlot = screen.getByRole('heading', { name: '主用对话' }).closest('[data-slot-key="llm:primary"]') as HTMLElement;
   expect(within(primarySlot).getByText(/已探测思考档位：medium \/ high（支持展示思考过程）/)).toBeVisible();
   expect(within(primarySlot).queryByText(/默认 \/ medium/)).not.toBeInTheDocument();
+});
+
+it('supports DashScope region presets and auto-derived WS URL in ProviderProfileEditor', async () => {
+  const user = userEvent.setup();
+  const onCreate = vi.fn().mockResolvedValue({ id: 'profile-ds-sg' });
+  render(
+    <ProviderProfileEditor
+      profiles={[]}
+      settingsVersionNumber={1}
+      selectedProfileId={null}
+      busy={false}
+      onSelectProfile={vi.fn()}
+      onCreate={onCreate}
+      onPatch={vi.fn()}
+      onRotate={vi.fn()}
+      onCheck={vi.fn()}
+    />,
+  );
+
+  await user.type(screen.getByLabelText('服务名称'), '百炼新加坡');
+  await chooseDropdown(user, '连接方式', /DashScope/);
+  expect(screen.getByLabelText('API 地址')).toHaveValue('https://dashscope.aliyuncs.com/api/v1');
+
+  await user.click(screen.getByRole('button', { name: '国际新加坡' }));
+  expect(screen.getByLabelText('API 地址')).toHaveValue('https://dashscope-intl.aliyuncs.com/api/v1');
+  await user.type(screen.getByLabelText('API 密钥'), 'sk-sg-secret');
+  await user.click(screen.getByRole('button', { name: '保存服务' }));
+
+  expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({
+    display_name: '百炼新加坡',
+    adapter_kind: 'dashscope',
+    dashscope_region: 'intl-singapore',
+    api_key: 'sk-sg-secret',
+  }));
+});
+
+it('probes embedding dimensions and offers one-click adopt on dimension mismatch', async () => {
+  const user = userEvent.setup();
+  const draft = createEmptyFamilyModelDraft();
+  const onTestCapability = vi.fn().mockResolvedValue({
+    capability: 'embedding',
+    variant_key: 'search',
+    status: 'failed',
+    detail: '服务返回 1024 维向量，与当前配置的 1536 维不一致；可一键采用实测维度 1024 维。',
+    detected_embedding_dimensions: 1024,
+    checked_at: '2026-12-10T10:00:00Z',
+  });
+  render(
+    <SearchProfilePanel
+      settings={settings}
+      draft={draft}
+      busyAction={null}
+      searchReplacement={null}
+      replacementProfileId={null}
+      actions={{} as React.ComponentProps<typeof SearchProfilePanel>['actions']}
+      onReplacementProfileIdChange={vi.fn()}
+      onDraftChange={vi.fn()}
+      onConfirmInitialSearchIndex={vi.fn().mockResolvedValue(undefined)}
+      onDiscoverModels={vi.fn().mockResolvedValue({ status: 'not_supported', models: [] })}
+      onTestCapability={onTestCapability}
+    />,
+  );
+
+  const embeddingSlot = screen.getByRole('heading', { name: '向量检索' }).closest('[data-slot-key="embedding:search"]') as HTMLElement;
+  await user.click(within(embeddingSlot).getByRole('checkbox', { name: '未启用' }));
+  await user.click(within(embeddingSlot).getByRole('button', { name: '模型服务' }));
+  await user.click(screen.getByRole('option', { name: /家庭主服务/ }));
+  await user.type(within(embeddingSlot).getByLabelText('模型名称'), 'bge-m3');
+
+  await user.click(within(embeddingSlot).getByRole('button', { name: '探测实测维度' }));
+  await waitFor(() => expect(onTestCapability).toHaveBeenCalledWith(
+    'embedding',
+    'search',
+    true,
+    expect.objectContaining({
+      provider_profile_id: profile.id,
+      requested_model: 'bge-m3',
+      dimensions: 1536,
+      send_dimensions: true,
+    }),
+  ));
+
+  const adoptButton = await within(embeddingSlot).findByRole('button', { name: '采用实测维度（1024 维）' });
+  await user.click(adoptButton);
+  expect(within(embeddingSlot).getByLabelText('模型维度')).toHaveValue('1024');
 });

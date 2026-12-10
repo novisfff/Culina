@@ -94,6 +94,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   const [replacementTest, setReplacementTest] = useState<{
     status: 'running' | 'succeeded' | 'blocked' | 'failed' | 'request-error';
     message: string;
+    detectedDimensions?: number;
   } | null>(null);
   const [dismissedReplacementId, setDismissedReplacementId] = useState<string | null>(null);
   const [startedReplacement, setStartedReplacement] = useState<FamilyModelSearchReplacement | null>(null);
@@ -246,6 +247,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
         provider_profile_id: providerProfileId,
         requested_model: requestedModel.trim(),
         dimensions: Number(dimensions) || 0,
+        send_dimensions: embedding.send_dimensions ?? true,
       });
       const resultStatus = result && typeof result === 'object' && 'status' in result
         ? result.status
@@ -254,6 +256,13 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
         && typeof result.detail === 'string'
         ? result.detail
         : null;
+      const detectedDimensions = result && typeof result === 'object'
+        && 'detected_embedding_dimensions' in result
+        && typeof result.detected_embedding_dimensions === 'number'
+        && Number.isInteger(result.detected_embedding_dimensions)
+        && result.detected_embedding_dimensions > 0
+        ? result.detected_embedding_dimensions
+        : undefined;
       const status = resultStatus === 'succeeded'
         ? 'succeeded'
         : resultStatus === 'blocked'
@@ -261,6 +270,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
           : 'failed';
       setReplacementTest({
         status,
+        detectedDimensions,
         message: resultDetail || (status === 'succeeded'
           ? '测试成功，可以继续查看更新范围。'
           : status === 'blocked'
@@ -512,7 +522,6 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
             busy={busy}
             scope="search"
             embedded
-            blockedTests={['embedding']}
             onDraftChange={handleSearchDraftChange}
             onDiscoverModels={props.onDiscoverModels}
             onTestCapability={props.onTestCapability}
@@ -647,6 +656,20 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                     <span className="family-model-settings-replacement-test-error" role="alert">
                       {replacementTest.message}
                     </span>
+                  ) : null}
+                  {replacementTest?.detectedDimensions && replacementTest.detectedDimensions !== Number(dimensions) ? (
+                    <button
+                      type="button"
+                      className="tertiary-button family-model-settings-adopt-dim-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setDimensions(String(replacementTest.detectedDimensions));
+                        setPreview(null);
+                        setReplacementTest(null);
+                      }}
+                    >
+                      采用实测维度（{replacementTest.detectedDimensions} 维）
+                    </button>
                   ) : null}
                 </div>
               </div>
