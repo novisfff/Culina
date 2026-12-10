@@ -750,3 +750,229 @@ def enqueue_meal_plan_reindex_for_food(
             target_name=target_name,
         )
     return len(plan_ids)
+
+
+def discover_meal_slot_plan_item_ids(
+    db: Session,
+    *,
+    family_id: str,
+    plan_date: date,
+    meal_type: MealType | str,
+    food_ids: Sequence[str],
+) -> list[str]:
+    ordered_food_ids = sorted({str(fid).strip() for fid in food_ids if str(fid or "").strip()})
+    if not ordered_food_ids:
+        return []
+    meal_type_enum = _meal_type_enum(meal_type)
+    stmt = (
+        select(FoodPlanItem.id)
+        .where(
+            FoodPlanItem.family_id == family_id,
+            FoodPlanItem.plan_date == plan_date,
+            FoodPlanItem.meal_type == meal_type_enum,
+            FoodPlanItem.food_id.in_(ordered_food_ids),
+        )
+        .order_by(FoodPlanItem.id.asc())
+    )
+    session_ids = [str(plan_id) for plan_id in db.scalars(stmt).all() if plan_id]
+    committed_ids = _probe_committed_mysql_ids(db, stmt)
+    return sorted(set(session_ids) | set(committed_ids))
+
+
+def sync_meal_log_to_food_plan(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    meal_log_id: str,
+    plan_date: date,
+    meal_type: MealType | str,
+    food_ids: Sequence[str],
+    locked_foods: Mapping[str, Food],
+    already_completed_food_ids: set[str] | frozenset[str] = frozenset(),
+    prelocked_plan_items: Mapping[str, FoodPlanItem] | None = None,
+    completed_at: datetime | None = None,
+    activity_summary_complete: str | Callable[[FoodPlanItem], str] = "完成菜单计划",
+    activity_summary_create: str | Callable[[FoodPlanItem], str] | None = None,
+) -> tuple[list[str], list[FoodPlanItem]]:
+    """Sync recorded meal foods into same-day/same-meal FoodPlanItem rows under held Food/MealLog locks.
+
+    For each unique food_id not already completed by explicit plan completion:
+    - If a `cooked` or meal-linked plan item already exists in that slot: skip (no duplicate).
+    - Else if an unlinked `planned` item exists in that slot: complete it via `mark_plan_items_cooked`.
+    - Else: create a new `cooked` FoodPlanItem linked to `meal_log_id`.
+    """
+    meal_type_enum = _meal_type_enum(meal_type)
+    ordered_food_ids: list[str] = []
+    seen_food_ids: set[str] = set()
+    for raw_food_id in food_ids:
+        fid = str(raw_food_id or "").strip()
+        if not fid or fid in seen_food_ids or fid in already_completed_food_ids:
+            continue
+        if fid not in locked_foods:
+            continue
+        seen_food_ids.add(fid)
+        ordered_food_ids.append(fid)
+    if not ordered_food_ids:
+        return [], []
+
+    if prelocked_plan_items is not None:
+        locked_candidates = [
+            prelocked_plan_items[plan_id] for plan_id in sorted(prelocked_plan_items)
+        ]
+    else:
+        candidate_ids = discover_meal_slot_plan_item_ids(
+            db,
+            family_id=family_id,
+            plan_date=plan_date,
+            meal_type=meal_type_enum,
+            food_ids=ordered_food_ids,
+        )
+        locked_candidates = []
+        if candidate_ids:
+            locked_candidates = list(
+                db.scalars(
+                    select(FoodPlanItem)
+                    .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                    .where(
+                        FoodPlanItem.family_id == family_id,
+                        FoodPlanItem.id.in_(candidate_ids),
+                    )
+                    .order_by(FoodPlanItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+
+    by_food_id: dict[str, list[FoodPlanItem]] = {}
+    for candidate in locked_candidates:
+        if (
+            candidate.plan_date != plan_date
+            or _meal_type_enum(candidate.meal_type) != meal_type_enum
+            or candidate.food_id not in seen_food_ids
+        ):
+            continue
+        if candidate.food_id in locked_foods:
+            candidate.food = locked_foods[candidate.food_id]
+        by_food_id.setdefault(candidate.food_id, []).append(candidate)
+
+    timestamp = completed_at or utcnow()
+    to_complete: list[FoodPlanItem] = []
+    created_items: list[FoodPlanItem] = []
+
+    for fid in ordered_food_ids:
+        slot_items = by_food_id.get(fid, [])
+        if any(item.status == "cooked" or item.meal_log_id is not None for item in slot_items):
+            continue
+        planned_items = [
+            item
+            for item in slot_items
+            if item.status == "planned" and item.meal_log_id is None
+        ]
+        if planned_items:
+            planned_items.sort(
+                key=lambda row: (
+                    row.created_at.timestamp() if row.created_at is not None else 0.0,
+                    row.id,
+                )
+            )
+            to_complete.append(planned_items[0])
+            continue
+        food = locked_foods[fid]
+        created_item = FoodPlanItem(
+            id=create_id("food-plan"),
+            family_id=family_id,
+            user_id=user_id,
+            food_id=food.id,
+            plan_date=plan_date,
+            meal_type=meal_type_enum,
+            note="",
+            status="cooked",
+            completed_at=timestamp,
+            meal_log_id=meal_log_id,
+            created_by=user_id,
+            updated_by=user_id,
+        )
+        created_item.food = food
+        db.add(created_item)
+        created_items.append(created_item)
+
+    auto_completed_ids: list[str] = []
+    if to_complete:
+        auto_completed_ids = mark_plan_items_cooked(
+            db,
+            family_id=family_id,
+            user_id=user_id,
+            plan_items=to_complete,
+            meal_log_id=meal_log_id,
+            completed_at=timestamp,
+            log_plan_activity=True,
+            activity_summary=activity_summary_complete,
+            highlight_summary=None,
+        )
+
+    if created_items:
+        db.flush()
+        for item in created_items:
+            food_name = item.food.name if item.food else "食物"
+            enqueue_search_index_job(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                entity_type="meal_plan",
+                entity_id=item.id,
+                target_name=food_name,
+            )
+            log_activity(
+                db,
+                family_id=family_id,
+                actor_id=user_id,
+                action=ActivityAction.CREATE,
+                entity_type="FoodPlanItem",
+                entity_id=item.id,
+                summary=_resolve_summary(
+                    activity_summary_create,
+                    item,
+                    f"随餐食记录同步加入菜单计划 {food_name}",
+                ),
+            )
+
+    return auto_completed_ids, created_items
+
+
+def delete_synced_meal_plan_items(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+    plan_items: Sequence[FoodPlanItem],
+    foods_by_id: Mapping[str, Food] | None = None,
+) -> list[str]:
+    """Delete FoodPlanItem rows that were auto-created by `sync_meal_log_to_food_plan` during revert."""
+    deleted_ids: list[str] = []
+    for item in plan_items:
+        food = (foods_by_id or {}).get(item.food_id) or item.food
+        food_name = food.name if food is not None else "食物"
+        item_id = item.id
+        db.delete(item)
+        deleted_ids.append(item_id)
+        delete_search_document(
+            db,
+            family_id=family_id,
+            entity_type="meal_plan",
+            entity_id=item_id,
+            delete_vector=True,
+            user_id=user_id,
+        )
+        log_activity(
+            db,
+            family_id=family_id,
+            actor_id=user_id,
+            action=ActivityAction.DELETE,
+            entity_type="FoodPlanItem",
+            entity_id=item_id,
+            summary=f"撤销随餐食记录同步生成的菜单计划 {food_name}",
+        )
+    if deleted_ids:
+        _flush_or_raise_stale(db)
+    return deleted_ids

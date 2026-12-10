@@ -2064,7 +2064,7 @@ describe('ApprovalPanel', () => {
     expect(rendered.container.textContent).toContain('总份数1 份');
     expect(rendered.container.textContent).toContain('参与家人1 人');
     expect(rendered.container.textContent).toContain('照片1 张');
-    expect(rendered.container.textContent).toContain('餐食安排未关联');
+    expect(rendered.container.textContent).toContain('餐食安排同步到当日安排');
     expect(rendered.container.textContent).toContain('心情满足');
     expect(rendered.container.textContent).toContain('晚餐记录');
     const foodCard = rendered.container.querySelector('.ai-meal-log-food-item');
@@ -2185,6 +2185,54 @@ describe('ApprovalPanel', () => {
       '',
     );
     rendered.unmount();
+  });
+
+  it('defaults meal log create syncToPlan to checked, lets user disable it, and hides toggle when planItemId is bound', async () => {
+    const pending = mealLogApproval();
+    const decideSpy = vi.fn().mockResolvedValue(undefined);
+    const foods = [
+      { id: 'food-tomato-egg', name: '番茄炒蛋', category: '家常菜', type: 'selfMade', images: [] },
+    ] as unknown as Food[];
+    const rendered = await renderWithQuery(<ApprovalPanel approval={pending} foods={foods} onDecision={decideSpy} />);
+
+    const syncToggle = rendered.container.querySelector<HTMLInputElement>('.ai-meal-log-plan-sync-toggle input[type="checkbox"]');
+    expect(syncToggle).not.toBeNull();
+    expect(syncToggle?.checked).toBe(true);
+    expect(rendered.container.textContent).toContain('餐食安排同步到当日安排');
+    expect(rendered.container.textContent).toContain('并同步到当日餐食安排（已吃）');
+
+    await act(async () => {
+      syncToggle?.click();
+    });
+    expect(syncToggle?.checked).toBe(false);
+    expect(rendered.container.textContent).toContain('餐食安排不同步');
+    expect(rendered.container.textContent).not.toContain('并同步到当日餐食安排（已吃）');
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(decideSpy).toHaveBeenCalledWith(
+      pending,
+      'approved',
+      {
+        draft: expect.objectContaining({
+          action: 'create',
+          payload: expect.objectContaining({
+            syncToPlan: false,
+          }),
+        }),
+      },
+      '',
+    );
+    rendered.unmount();
+
+    const boundPending = mealLogApproval({ planItemId: 'food-plan-1' });
+    const boundRendered = await renderWithQuery(<ApprovalPanel approval={boundPending} foods={foods} onDecision={vi.fn()} />);
+    expect(boundRendered.container.querySelector('.ai-meal-log-plan-sync-toggle')).toBeNull();
+    expect(boundRendered.container.textContent).toContain('餐食安排已关联');
+    expect(boundRendered.container.textContent).toContain('餐食安排：已关联（确认后将自动标为已吃）');
+    boundRendered.unmount();
   });
 
   it('edits operation-create meal log drafts with the same structured sections', async () => {

@@ -82,7 +82,23 @@ function mealLogFoodsFromDraft(value: unknown) {
   }));
 }
 
-function mealLogSummaryItems(record: Record<string, unknown>) {
+function mealLogPlanSyncLabel(
+  record: Record<string, unknown>,
+  recordAction: string,
+  status: AiApprovalRequest['status'],
+) {
+  if (asText(record.planItemId)) return '已关联';
+  if (recordAction !== 'create') return '未关联';
+  if (record.syncToPlan === false) return '不同步';
+  if (status !== 'pending' && record.syncToPlan !== true) return '未关联';
+  return '同步到当日安排';
+}
+
+function mealLogSummaryItems(
+  record: Record<string, unknown>,
+  recordAction: string,
+  status: AiApprovalRequest['status'],
+) {
   const foods = mealLogFoodsFromDraft(record.foods);
   const totalServings = foods.reduce((sum, food) => sum + asNumber(food.servings, 0), 0);
   return [
@@ -92,7 +108,7 @@ function mealLogSummaryItems(record: Record<string, unknown>) {
     { label: '总份数', value: `${formatServingCount(totalServings)} 份` },
     { label: '参与家人', value: countLabel(record.participantUserIds, '人') },
     { label: '照片', value: countLabel(record.mediaIds, '张') },
-    { label: '餐食安排', value: asText(record.planItemId) ? '已关联' : '未关联餐食安排' },
+    { label: '餐食安排', value: mealLogPlanSyncLabel(record, recordAction, status) },
     { label: '心情', value: asText(record.mood) || '未填写心情' },
   ];
 }
@@ -177,7 +193,7 @@ export function AiMealLogDraftView(props: {
       className="ai-meal-log-summary-card"
     >
       <dl className="ai-draft-summary-items">
-        {mealLogSummaryItems(record).map((item) => (
+        {mealLogSummaryItems(record, recordAction, props.status).map((item) => (
           <div key={item.label} className="ai-draft-summary-item">
             <dt>{item.label}</dt>
             <dd>{item.value}</dd>
@@ -192,7 +208,7 @@ export function AiMealLogDraftView(props: {
     <>
       <AiDraftSummaryCard
         title={pendingTitle(recordAction)}
-        items={mealLogSummaryItems(record)}
+        items={mealLogSummaryItems(record, recordAction, props.status)}
         className="ai-meal-log-summary-card"
       >
         <p className="ai-meal-log-summary-context">
@@ -201,7 +217,15 @@ export function AiMealLogDraftView(props: {
         {renderSummaryNotes(record)}
       </AiDraftSummaryCard>
       <AiDraftImpactNote tone="plan" title="确认后">
-        <p>{recordAction === 'update_details' ? '只补充这顿饭的详情，不会修改其中的食物。' : recordAction === 'rate_food' ? '会更新下方食物评分。' : '会保存这条餐食记录。'}</p>
+        <p>
+          {recordAction === 'update_details'
+            ? '只补充这顿饭的详情，不会修改其中的食物。'
+            : recordAction === 'rate_food'
+              ? '会更新下方食物评分。'
+              : !asText(record.planItemId) && record.syncToPlan !== false
+                ? '会保存这条餐食记录，并同步到当日餐食安排（已吃）。'
+                : '会保存这条餐食记录。'}
+        </p>
       </AiDraftImpactNote>
     </>
   );
@@ -267,9 +291,23 @@ export function AiMealLogDraftView(props: {
               onChange={(mealType) => updateCreateRecord({ mealType })}
             />
           </div>
-          <p className="ai-approval-compare-copy">
-            餐食安排：{asText(createRecord.planItemId) ? '已关联' : '未关联餐食安排'}
-          </p>
+          {asText(createRecord.planItemId) ? (
+            <p className="ai-approval-compare-copy">
+              餐食安排：已关联（确认后将自动标为已吃）
+            </p>
+          ) : (
+            <div className="ai-meal-log-plan-sync">
+              <label className="ai-meal-log-plan-sync-toggle">
+                <input
+                  type="checkbox"
+                  checked={createRecord.syncToPlan !== false}
+                  disabled={props.readonly}
+                  onChange={(event) => updateCreateRecord({ syncToPlan: event.target.checked })}
+                />
+                <span>同步加入当日餐食安排（标为已吃）</span>
+              </label>
+            </div>
+          )}
         </AiDraftSection>
         <AiDraftSection
           title="食物项"

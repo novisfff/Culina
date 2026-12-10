@@ -789,6 +789,19 @@ def _normalize_meal_log_create_payload(
             )
     elif supplied_plan_version is not None:
         raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
+    raw_sync_to_plan = (
+        payload.get("syncToPlan")
+        if "syncToPlan" in payload
+        else payload.get("sync_to_plan")
+    )
+    if plan_item is not None:
+        sync_to_plan = False
+    elif isinstance(raw_sync_to_plan, bool):
+        sync_to_plan = raw_sync_to_plan
+    elif raw_sync_to_plan is None:
+        sync_to_plan = True
+    else:
+        raise ValueError("syncToPlan 必须是布尔值")
     participant_user_ids = [
         str(item).strip()
         for item in payload.get("participantUserIds") or payload.get("participant_user_ids") or []
@@ -806,6 +819,7 @@ def _normalize_meal_log_create_payload(
         "mediaIds": [str(item) for item in payload.get("mediaIds") or payload.get("media_ids") or [] if str(item).strip()],
         "planItemId": plan_item.id if plan_item is not None else None,
         "expectedPlanItemRowVersion": expected_plan_item_row_version,
+        "syncToPlan": sync_to_plan,
     })
 
 def _normalize_meal_log_operation_draft(

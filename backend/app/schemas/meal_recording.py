@@ -159,6 +159,7 @@ class RecordMealRequest(BaseModel):
     new_foods: list[RecordMealNewFoodIn] = Field(default_factory=list)
     entries: list[RecordMealEntryIn] = Field(min_length=1)
     plan_item_completions: list[RecordMealPlanCompletionIn] = Field(default_factory=list)
+    sync_to_plan: bool = False
     participant_user_ids: list[str] | None = None
     notes: str = Field(default="", max_length=2000)
     mood: str = Field(default="", max_length=120)
@@ -234,6 +235,7 @@ class RecordMealResponse(BaseModel):
     outcome: Literal["created", "appended", "replayed"]
     operation: MealLogRecordOperationOut
     completed_plan_item_ids: list[str] = Field(default_factory=list)
+    created_plan_item_ids: list[str] = Field(default_factory=list)
 
 
 class MealLogRecordOperationFoodSummaryOut(BaseModel):
@@ -256,5 +258,6 @@ class RevertMealRecordResponse(BaseModel):
     status: Literal["reverted"]
     meal_log: MealLogOut | None
     removed_food_ids: list[str]
+    removed_plan_item_ids: list[str] = Field(default_factory=list)
     replayed: bool
     reverted_inventory_operation_id: str | None = None

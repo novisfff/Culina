@@ -182,7 +182,7 @@ class AIDraftExecutionReceiptTestCase(AIAgentInfraTestCase):
                         "mediaIds": [],
                     },
                 },
-                ("meal_log", "ai_conversation"),
+                ("meal_log", "meal_plan", "ai_conversation"),
             ),
             RegisteredDraftExecutionFixture(
                 "meal_plan",

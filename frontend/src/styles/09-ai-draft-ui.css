@@ -1105,7 +1105,8 @@
   width: 100%;
 }
 
-.ai-meal-log-stock-header {
+.ai-meal-log-stock-header,
+.ai-meal-log-plan-sync {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1114,12 +1115,14 @@
   width: 100%;
 }
 
-.ai-meal-log-stock-toggle {
+.ai-meal-log-stock-toggle,
+.ai-meal-log-plan-sync-toggle {
   display: inline-flex;
   align-items: center;
   flex-direction: row;
   gap: var(--space-2);
   width: auto;
+  min-height: var(--tap-min);
   color: var(--text);
   font-size: var(--text-body);
   font-weight: 600;
@@ -1127,7 +1130,8 @@
   user-select: none;
 }
 
-.ai-meal-log-stock-toggle input[type='checkbox'] {
+.ai-meal-log-stock-toggle input[type='checkbox'],
+.ai-meal-log-plan-sync-toggle input[type='checkbox'] {
   appearance: none;
   display: inline-grid;
   place-items: center;
@@ -1143,7 +1147,8 @@
   transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 
-.ai-meal-log-stock-toggle input[type='checkbox']::after {
+.ai-meal-log-stock-toggle input[type='checkbox']::after,
+.ai-meal-log-plan-sync-toggle input[type='checkbox']::after {
   content: '';
   width: 5px;
   height: 9px;
@@ -1161,20 +1166,33 @@
   box-shadow: 0 2px 6px color-mix(in srgb, var(--warning) 25%, transparent);
 }
 
-.ai-meal-log-stock-toggle input[type='checkbox']:checked::after {
+.ai-meal-log-plan-sync-toggle input[type='checkbox']:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.ai-meal-log-stock-toggle input[type='checkbox']:checked::after,
+.ai-meal-log-plan-sync-toggle input[type='checkbox']:checked::after {
   transform: rotate(45deg) scale(1);
 }
 
-.ai-meal-log-stock-toggle input[type='checkbox']:focus-visible {
+.ai-meal-log-stock-toggle input[type='checkbox']:focus-visible,
+.ai-meal-log-plan-sync-toggle input[type='checkbox']:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.ai-meal-log-stock-toggle input[type='checkbox']:disabled {
+.ai-meal-log-stock-toggle input[type='checkbox']:disabled,
+.ai-meal-log-plan-sync-toggle input[type='checkbox']:disabled {
   border-color: var(--line-soft);
   background: var(--surface-muted);
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.ai-meal-log-plan-sync-toggle:has(input:disabled) {
+  cursor: default;
+  opacity: 0.62;
 }
 
 .ai-meal-log-stock-current,

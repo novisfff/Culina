@@ -43,7 +43,10 @@ from app.schemas.meal_recording import (
 )
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.food_plan_locking import FoodPlanConflict
-from app.services.food_plan_writes import restore_plan_items_to_planned
+from app.services.food_plan_writes import (
+    delete_synced_meal_plan_items,
+    restore_plan_items_to_planned,
+)
 from app.services.inventory_operation_history import (
     InventoryOperationNotFoundError,
     InventoryOperationPermissionError,
@@ -152,6 +155,15 @@ def _completed_plan_item_ids(operation: MealLogRecordOperation) -> list[str]:
         return []
     return _unique_sorted_ids(
         [str(item) for item in (result.get("completed_plan_item_ids") or []) if str(item).strip()]
+    )
+
+
+def _created_plan_item_ids(operation: MealLogRecordOperation) -> list[str]:
+    result = operation.result_json or {}
+    if not isinstance(result, dict):
+        return []
+    return _unique_sorted_ids(
+        [str(item) for item in (result.get("created_plan_item_ids") or []) if str(item).strip()]
     )
 
 
@@ -489,6 +501,8 @@ def _response_from_saved_revert(
         saved["status"] = "reverted"
     if "removed_food_ids" not in saved:
         saved["removed_food_ids"] = []
+    if "removed_plan_item_ids" not in saved:
+        saved["removed_plan_item_ids"] = []
     if "meal_log" not in saved:
         saved["meal_log"] = None
     if "reverted_inventory_operation_id" not in saved:
@@ -803,8 +817,10 @@ def revert_record_operation(
     effect_entry_ids = _effect_entry_ids(operation)
     created_food_ids = _created_food_ids(operation)
     completed_plan_item_ids = _completed_plan_item_ids(operation)
+    created_plan_item_ids = _created_plan_item_ids(operation)
+    own_plan_item_ids = _unique_sorted_ids([*completed_plan_item_ids, *created_plan_item_ids])
 
-    # Pre-read effect entry and completed plan Food IDs without row locks, then lock in
+    # Pre-read effect entry and linked plan Food IDs without row locks, then lock in
     # strict global order: MealLogRecordOperation → InventoryOperation → Ingredient → Food → InventoryItem → MealLog → FoodPlanItem.
     effect_food_ids = _discover_effect_entry_food_ids(db, entry_ids=effect_entry_ids)
     plan_food_ids = (
@@ -812,11 +828,11 @@ def revert_record_operation(
             db.scalars(
                 select(FoodPlanItem.food_id).where(
                     FoodPlanItem.family_id == family_id,
-                    FoodPlanItem.id.in_(completed_plan_item_ids),
+                    FoodPlanItem.id.in_(own_plan_item_ids),
                 )
             )
         )
-        if completed_plan_item_ids
+        if own_plan_item_ids
         else []
     )
 
@@ -901,19 +917,21 @@ def revert_record_operation(
         set_committed_value(meal_log, "food_entries", locked_entries)
 
     completed_plan_id_set = set(completed_plan_item_ids)
+    created_plan_id_set = set(created_plan_item_ids)
+    own_plan_id_set = completed_plan_id_set | created_plan_id_set
     other_plans: list[FoodPlanItem] = []
     cook_logs: list[RecipeCookLog] = []
     current_media_ids: set[str] = set()
 
     if require_pristine_target and meal_log is not None:
-        # Lock ALL FoodPlanItem rows (completed + linked) in ONE ascending-PK
+        # Lock ALL FoodPlanItem rows (completed + created + linked) in ONE ascending-PK
         # FORCE INDEX (PRIMARY) query to preserve global lock order and avoid
         # MySQL secondary-index empty-range gap locks.
         probed_ok, discovered_plan_ids, discovered_cook_ids, discovered_media_ids = (
             _discover_meal_log_related_ids(db, family_id=family_id, meal_log_id=meal_log.id)
         )
         if probed_ok:
-            all_plan_ids = _unique_sorted_ids([*completed_plan_item_ids, *discovered_plan_ids])
+            all_plan_ids = _unique_sorted_ids([*own_plan_item_ids, *discovered_plan_ids])
             locked_plans = (
                 list(
                     db.scalars(
@@ -973,14 +991,14 @@ def revert_record_operation(
                 else set()
             )
         else:
-            # Pool-saturated MySQL fallback: lock all completed and linked plans
+            # Pool-saturated MySQL fallback: lock all completed, created, and linked plans
             # in ONE ascending-PK query so lock order is never inverted.
             fallback_condition = (
                 or_(
                     FoodPlanItem.meal_log_id == meal_log.id,
-                    FoodPlanItem.id.in_(completed_plan_item_ids),
+                    FoodPlanItem.id.in_(own_plan_item_ids),
                 )
-                if completed_plan_item_ids
+                if own_plan_item_ids
                 else (FoodPlanItem.meal_log_id == meal_log.id)
             )
             locked_plans = list(
@@ -1022,31 +1040,34 @@ def revert_record_operation(
                 )
             )
         completed_plan_items = [plan for plan in locked_plans if plan.id in completed_plan_id_set]
+        created_plan_items = [plan for plan in locked_plans if plan.id in created_plan_id_set]
         other_plans = [
             plan
             for plan in locked_plans
-            if plan.id not in completed_plan_id_set and plan.meal_log_id == meal_log.id
+            if plan.id not in own_plan_id_set and plan.meal_log_id == meal_log.id
         ]
     else:
-        completed_plan_items = (
+        locked_own_plans = (
             list(
                 db.scalars(
                     select(FoodPlanItem)
                     .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
                     .where(
                         FoodPlanItem.family_id == family_id,
-                        FoodPlanItem.id.in_(completed_plan_item_ids),
+                        FoodPlanItem.id.in_(own_plan_item_ids),
                     )
                     .order_by(FoodPlanItem.id.asc())
                     .with_for_update()
                     .execution_options(populate_existing=True)
                 )
             )
-            if completed_plan_item_ids
+            if own_plan_item_ids
             else []
         )
+        completed_plan_items = [plan for plan in locked_own_plans if plan.id in completed_plan_id_set]
+        created_plan_items = [plan for plan in locked_own_plans if plan.id in created_plan_id_set]
 
-    for plan_item in completed_plan_items:
+    for plan_item in (*completed_plan_items, *created_plan_items):
         if plan_item.food_id in locked_foods:
             set_committed_value(plan_item, "food", locked_foods[plan_item.food_id])
     if require_pristine_target:
@@ -1059,13 +1080,21 @@ def revert_record_operation(
             cook_logs=cook_logs,
             current_media_ids=current_media_ids,
         )
-    if len(completed_plan_items) != len(completed_plan_item_ids):
+    if len(completed_plan_items) != len(completed_plan_item_ids) or len(created_plan_items) != len(created_plan_item_ids):
         raise MealRecordHistoryError(
             "meal_record_plan_changed",
             "本次记录关联的菜单计划已变化，无法撤销",
             status_code=409,
         )
-    for plan_item in completed_plan_items:
+    saved_result_json = operation.result_json if isinstance(operation.result_json, dict) else {}
+    saved_post_refs = saved_result_json.get("post_state_refs") if isinstance(saved_result_json.get("post_state_refs"), dict) else {}
+    raw_created_plan_versions = saved_post_refs.get("created_plan_versions")
+    saved_created_plan_versions = (
+        {str(k): int(v) for k, v in raw_created_plan_versions.items()}
+        if isinstance(raw_created_plan_versions, dict)
+        else {}
+    )
+    for plan_item in (*completed_plan_items, *created_plan_items):
         if (
             plan_item.status != "cooked"
             or plan_item.meal_log_id != operation.meal_log_id
@@ -1076,6 +1105,15 @@ def revert_record_operation(
                 "本次记录关联的菜单计划已变化，无法撤销",
                 status_code=409,
             )
+    if require_pristine_target and created_plan_items and saved_created_plan_versions:
+        for plan_item in created_plan_items:
+            expected_version = saved_created_plan_versions.get(plan_item.id)
+            if expected_version is not None and int(plan_item.row_version) != expected_version:
+                raise MealRecordHistoryError(
+                    RECORD_OPERATION_TARGET_CHANGED_CODE,
+                    "本次记录同步生成的菜单计划已变化，无法撤销",
+                    status_code=409,
+                )
     if completed_plan_items:
         try:
             restore_plan_items_to_planned(
@@ -1093,6 +1131,22 @@ def revert_record_operation(
             )
             raise MealRecordHistoryError(
                 error_code,
+                exc.message,
+                status_code=409,
+            ) from exc
+    removed_plan_item_ids: list[str] = []
+    if created_plan_items:
+        try:
+            removed_plan_item_ids = delete_synced_meal_plan_items(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                plan_items=created_plan_items,
+                foods_by_id=locked_foods,
+            )
+        except FoodPlanConflict as exc:
+            raise MealRecordHistoryError(
+                "meal_record_plan_changed",
                 exc.message,
                 status_code=409,
             ) from exc
@@ -1148,6 +1202,7 @@ def revert_record_operation(
         "status": "reverted",
         "meal_log": remaining_meal_log_payload,
         "removed_food_ids": removed_food_ids,
+        "removed_plan_item_ids": removed_plan_item_ids,
         "replayed": False,
         "reverted_inventory_operation_id": reverted_inventory_operation_id,
     }

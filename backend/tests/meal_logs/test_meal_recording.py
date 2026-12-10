@@ -717,3 +717,195 @@ def test_committed_operations_always_have_meal_log_id(seed: RecordingSeed) -> No
         ops = list(db.scalars(select(MealLogRecordOperation)))
         assert ops
         assert all(op.meal_log_id for op in ops)
+
+
+def test_record_meal_sync_to_plan_creates_cooked_plan_and_revert_deletes_it(seed: RecordingSeed) -> None:
+    payload = {
+        "client_request_id": "record-sync-create",
+        "date": "2026-07-16",
+        "meal_type": "dinner",
+        "target": {"kind": "new"},
+        "new_foods": [],
+        "entries": [{"food_id": seed.food_id, "servings": 2}],
+        "sync_to_plan": True,
+    }
+    first = seed.client.post("/api/meal-logs/record", json=payload)
+    assert first.status_code == 200
+    body = first.json()
+    assert body["completed_plan_item_ids"] == []
+    assert len(body["created_plan_item_ids"]) == 1
+    created_plan_id = body["created_plan_item_ids"][0]
+    meal_log_id = body["meal_log"]["id"]
+    op_id = body["operation"]["id"]
+
+    # Idempotent replay preserves created_plan_item_ids without duplicating rows.
+    replay = seed.client.post("/api/meal-logs/record", json=payload)
+    assert replay.status_code == 200
+    assert replay.json()["outcome"] == "replayed"
+    assert replay.json()["created_plan_item_ids"] == [created_plan_id]
+
+    with seed.SessionLocal() as db:
+        plan = db.get(FoodPlanItem, created_plan_id)
+        assert plan is not None
+        assert plan.status == "cooked"
+        assert plan.meal_log_id == meal_log_id
+        assert plan.food_id == seed.food_id
+        assert plan.plan_date == date(2026, 7, 16)
+        assert plan.meal_type == MealType.DINNER
+        assert _count(db, FoodPlanItem) == 1
+
+    reverted = seed.client.post(f"/api/meal-logs/record-operations/{op_id}/revert")
+    assert reverted.status_code == 200
+    assert reverted.json()["removed_plan_item_ids"] == [created_plan_id]
+    with seed.SessionLocal() as db:
+        assert db.get(FoodPlanItem, created_plan_id) is None
+        assert db.get(MealLog, meal_log_id) is None
+
+
+def test_record_meal_sync_to_plan_completes_existing_planned_item_without_duplicate_and_revert_restores_it(
+    seed: RecordingSeed,
+) -> None:
+    with seed.SessionLocal() as db:
+        existing_plan = FoodPlanItem(
+            id="plan-existing-dinner",
+            family_id=seed.family_id,
+            user_id=seed.user_id,
+            food_id=seed.food_id,
+            plan_date=date(2026, 7, 17),
+            meal_type=MealType.DINNER,
+            note="提前安排",
+            status="planned",
+            created_by=seed.user_id,
+            updated_by=seed.user_id,
+        )
+        db.add(existing_plan)
+        db.commit()
+
+    response = seed.client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "record-sync-complete-planned",
+            "date": "2026-07-17",
+            "meal_type": "dinner",
+            "target": {"kind": "new"},
+            "new_foods": [],
+            "entries": [{"food_id": seed.food_id, "servings": 1}],
+            "sync_to_plan": True,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["completed_plan_item_ids"] == ["plan-existing-dinner"]
+    assert body["created_plan_item_ids"] == []
+    op_id = body["operation"]["id"]
+
+    with seed.SessionLocal() as db:
+        plan = db.get(FoodPlanItem, "plan-existing-dinner")
+        assert plan is not None
+        assert plan.status == "cooked"
+        assert plan.meal_log_id == body["meal_log"]["id"]
+        assert _count(db, FoodPlanItem) == 1
+
+    reverted = seed.client.post(f"/api/meal-logs/record-operations/{op_id}/revert")
+    assert reverted.status_code == 200
+    assert reverted.json()["removed_plan_item_ids"] == []
+    with seed.SessionLocal() as db:
+        plan = db.get(FoodPlanItem, "plan-existing-dinner")
+        assert plan is not None
+        assert plan.status == "planned"
+        assert plan.meal_log_id is None
+
+
+def test_record_meal_sync_to_plan_skips_when_cooked_slot_already_exists(seed: RecordingSeed) -> None:
+    with seed.SessionLocal() as db:
+        cooked_plan = FoodPlanItem(
+            id="plan-already-cooked",
+            family_id=seed.family_id,
+            user_id=seed.user_id,
+            food_id=seed.food_id,
+            plan_date=date(2026, 7, 18),
+            meal_type=MealType.DINNER,
+            note="",
+            status="cooked",
+            completed_at=utcnow(),
+            created_by=seed.user_id,
+            updated_by=seed.user_id,
+        )
+        db.add(cooked_plan)
+        db.commit()
+
+    response = seed.client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "record-sync-skip-cooked",
+            "date": "2026-07-18",
+            "meal_type": "dinner",
+            "target": {"kind": "new"},
+            "new_foods": [],
+            "entries": [{"food_id": seed.food_id, "servings": 1}],
+            "sync_to_plan": True,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["completed_plan_item_ids"] == []
+    assert body["created_plan_item_ids"] == []
+    with seed.SessionLocal() as db:
+        assert _count(db, FoodPlanItem) == 1
+
+
+def test_record_meal_sync_to_plan_combined_with_explicit_plan_completion(seed: RecordingSeed) -> None:
+    with seed.SessionLocal() as db:
+        planned = FoodPlanItem(
+            id="plan-explicit-z",
+            family_id=seed.family_id,
+            user_id=seed.user_id,
+            food_id=seed.food_id,
+            plan_date=date(2026, 7, 19),
+            meal_type=MealType.LUNCH,
+            note="",
+            status="planned",
+            created_by=seed.user_id,
+            updated_by=seed.user_id,
+        )
+        db.add(planned)
+        db.commit()
+        expected_version = int(planned.row_version)
+
+    response = seed.client.post(
+        "/api/meal-logs/record",
+        json={
+            "client_request_id": "record-sync-and-explicit",
+            "date": "2026-07-19",
+            "meal_type": "lunch",
+            "target": {"kind": "new"},
+            "new_foods": [],
+            "entries": [
+                {"food_id": seed.food_id, "servings": 1},
+                {"food_id": seed.other_food_id, "servings": 1},
+            ],
+            "plan_item_completions": [
+                {
+                    "food_plan_item_id": "plan-explicit-z",
+                    "expected_food_plan_item_row_version": expected_version,
+                }
+            ],
+            "sync_to_plan": True,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["completed_plan_item_ids"] == ["plan-explicit-z"]
+    assert len(body["created_plan_item_ids"]) == 1
+    created_plan_id = body["created_plan_item_ids"][0]
+    op_id = body["operation"]["id"]
+
+    reverted = seed.client.post(f"/api/meal-logs/record-operations/{op_id}/revert")
+    assert reverted.status_code == 200
+    assert reverted.json()["removed_plan_item_ids"] == [created_plan_id]
+    with seed.SessionLocal() as db:
+        restored = db.get(FoodPlanItem, "plan-explicit-z")
+        assert restored is not None
+        assert restored.status == "planned"
+        assert restored.meal_log_id is None
+        assert db.get(FoodPlanItem, created_plan_id) is None

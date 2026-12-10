@@ -56,7 +56,11 @@ from app.services.food_plan_locking import (
     FoodPlanConflict,
     require_expected_food_plan_item_version,
 )
-from app.services.food_plan_writes import mark_plan_items_cooked
+from app.services.food_plan_writes import (
+    discover_meal_slot_plan_item_ids,
+    mark_plan_items_cooked,
+    sync_meal_log_to_food_plan,
+)
 from app.services.ingredient_inventory_state import PresenceStateRequiredError
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
@@ -176,6 +180,8 @@ def canonical_record_request_hash(request: RecordMealRequest) -> str:
         payload["participant_user_ids"] = sorted(
             {str(value).strip() for value in request.participant_user_ids if str(value).strip()}
         )
+    if request.sync_to_plan:
+        payload["sync_to_plan"] = True
     normalized = _normalize_for_hash(payload)
     canonical = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -353,6 +359,7 @@ def _complete_requested_plan_items(
     included_food_ids: set[str],
     locked_foods: dict[str, Food],
     now: datetime,
+    prelocked_plan_items: dict[str, FoodPlanItem] | None = None,
 ) -> list[str]:
     if not request.plan_item_completions:
         return []
@@ -362,19 +369,27 @@ def _complete_requested_plan_items(
         for item in request.plan_item_completions
     }
     ordered_ids = sorted(refs_by_id)
-    plan_items = list(
-        db.scalars(
-            select(FoodPlanItem)
-            .where(
-                FoodPlanItem.family_id == family_id,
-                FoodPlanItem.id.in_(ordered_ids),
+    if prelocked_plan_items is not None:
+        items_by_id = {
+            item_id: prelocked_plan_items[item_id]
+            for item_id in ordered_ids
+            if item_id in prelocked_plan_items
+        }
+    else:
+        plan_items = list(
+            db.scalars(
+                select(FoodPlanItem)
+                .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    FoodPlanItem.family_id == family_id,
+                    FoodPlanItem.id.in_(ordered_ids),
+                )
+                .order_by(FoodPlanItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-            .order_by(FoodPlanItem.id.asc())
-            .with_for_update()
-            .execution_options(populate_existing=True)
         )
-    )
-    items_by_id = {item.id: item for item in plan_items}
+        items_by_id = {item.id: item for item in plan_items}
     if set(items_by_id) != set(ordered_ids):
         raise FoodPlanConflict("food_plan_item_not_found", "餐食计划不存在或已被删除")
 
@@ -762,6 +777,38 @@ def record_meal(
             day_label = "今天" if request.date == family_today else request.date.isoformat()
             summary = f"记录了{day_label}的{_meal_type_label(request.meal_type)}"
 
+        prelocked_plan_items: dict[str, FoodPlanItem] | None = None
+        if request.plan_item_completions and request.sync_to_plan:
+            requested_plan_ids = {
+                item.food_plan_item_id for item in request.plan_item_completions
+            }
+            slot_candidate_ids = discover_meal_slot_plan_item_ids(
+                db,
+                family_id=family_id,
+                plan_date=meal_log.date,
+                meal_type=meal_log.meal_type,
+                food_ids=[item.food_id for item in entry_writes],
+            )
+            combined_plan_ids = sorted(requested_plan_ids | set(slot_candidate_ids))
+            prelocked_plan_items = (
+                {
+                    item.id: item
+                    for item in db.scalars(
+                        select(FoodPlanItem)
+                        .with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                        .where(
+                            FoodPlanItem.family_id == family_id,
+                            FoodPlanItem.id.in_(combined_plan_ids),
+                        )
+                        .order_by(FoodPlanItem.id.asc())
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                }
+                if combined_plan_ids
+                else {}
+            )
+
         completed_plan_item_ids = _complete_requested_plan_items(
             db,
             family_id=family_id,
@@ -771,7 +818,45 @@ def record_meal(
             included_food_ids={item.food_id for item in entry_writes},
             locked_foods=locked_foods,
             now=now,
+            prelocked_plan_items=prelocked_plan_items,
         )
+        created_plan_items: list[FoodPlanItem] = []
+        if request.sync_to_plan:
+            already_completed_food_ids: set[str] = set()
+            if completed_plan_item_ids:
+                if prelocked_plan_items is not None:
+                    already_completed_food_ids.update(
+                        str(prelocked_plan_items[pid].food_id)
+                        for pid in completed_plan_item_ids
+                        if pid in prelocked_plan_items and prelocked_plan_items[pid].food_id
+                    )
+                else:
+                    already_completed_food_ids.update(
+                        str(fid)
+                        for fid in db.scalars(
+                            select(FoodPlanItem.food_id).where(
+                                FoodPlanItem.family_id == family_id,
+                                FoodPlanItem.id.in_(completed_plan_item_ids),
+                            )
+                        )
+                        if fid
+                    )
+            auto_completed_ids, created_plan_items = sync_meal_log_to_food_plan(
+                db,
+                family_id=family_id,
+                user_id=actor_user_id,
+                meal_log_id=meal_log.id,
+                plan_date=meal_log.date,
+                meal_type=meal_log.meal_type,
+                food_ids=[item.food_id for item in entry_writes],
+                locked_foods=locked_foods,
+                already_completed_food_ids=already_completed_food_ids,
+                prelocked_plan_items=prelocked_plan_items,
+                completed_at=now,
+            )
+            if auto_completed_ids:
+                completed_plan_item_ids = sorted({*completed_plan_item_ids, *auto_completed_ids})
+        created_plan_item_ids = sorted(item.id for item in created_plan_items)
 
         if deduction_ops:
             assert locked_inventory_targets is not None
@@ -797,12 +882,13 @@ def record_meal(
         meal_log_payload = _serialize_meal_log_payload(db, family_id=family_id, meal_log_id=meal_log.id)
         created_foods_payload = _serialize_created_foods(db, family_id=family_id, foods=created_foods)
         completed_plan_set = set(completed_plan_item_ids)
+        created_plan_set = set(created_plan_item_ids)
+        own_plan_set = completed_plan_set | created_plan_set
         # Capture post_state_refs via FOR SHARE current reads (in ascending PK
         # order after MealLog is already locked) so MySQL REPEATABLE READ never
         # persists a pre-lock stale FoodPlanItem row_version or misses cook logs.
-        existing_other_plan_versions = {
-            str(plan.id): int(plan.row_version)
-            for plan in db.scalars(
+        linked_plans = list(
+            db.scalars(
                 select(FoodPlanItem)
                 .where(
                     FoodPlanItem.family_id == family_id,
@@ -812,7 +898,16 @@ def record_meal(
                 .with_for_update(read=True)
                 .execution_options(populate_existing=True)
             )
-            if plan.id not in completed_plan_set
+        )
+        existing_other_plan_versions = {
+            str(plan.id): int(plan.row_version)
+            for plan in linked_plans
+            if plan.id not in own_plan_set
+        }
+        created_plan_versions = {
+            str(plan.id): int(plan.row_version)
+            for plan in linked_plans
+            if plan.id in created_plan_set
         }
         existing_cook_log_ids = sorted(
             str(cook_id)
@@ -834,12 +929,16 @@ def record_meal(
             "outcome": outcome,
             "operation": _build_operation_out(operation, now=now),
             "completed_plan_item_ids": completed_plan_item_ids,
+            "created_plan_item_ids": created_plan_item_ids,
         }
         stored_result_json = jsonable_encoder(response_payload)
-        stored_result_json["post_state_refs"] = {
+        post_state_refs: dict[str, Any] = {
             "other_plan_versions": existing_other_plan_versions,
             "cook_log_ids": existing_cook_log_ids,
         }
+        if created_plan_versions:
+            post_state_refs["created_plan_versions"] = created_plan_versions
+        stored_result_json["post_state_refs"] = post_state_refs
         operation.result_json = stored_result_json
 
         log_activity(

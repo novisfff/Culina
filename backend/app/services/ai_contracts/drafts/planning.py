@@ -78,6 +78,10 @@ MEAL_LOG_CREATE_PAYLOAD_FIELDS: frozenset[str] = frozenset(
         "expectedPlanItemRowVersion",
     }
 )
+MEAL_LOG_CREATE_OPTIONAL_PAYLOAD_FIELDS: frozenset[str] = frozenset({"syncToPlan"})
+MEAL_LOG_CREATE_ALLOWED_PAYLOAD_FIELDS: frozenset[str] = (
+    MEAL_LOG_CREATE_PAYLOAD_FIELDS | MEAL_LOG_CREATE_OPTIONAL_PAYLOAD_FIELDS
+)
 MEAL_LOG_FOOD_REQUIRED_FIELDS: frozenset[str] = frozenset(
     {"foodId", "name", "foodType", "servings", "note", "rating", "deductStock"}
 )
@@ -373,6 +377,10 @@ class MealLogOperationInputPayloadDraftModel(DraftContractModel):
         ge=1,
         description="可选：关联计划项的并发版本号（来自 meal_plan.read_existing）。",
     )
+    syncToPlan: bool | None = Field(
+        default=None,
+        description="可选：未关联已有 planItemId 时是否自动同步写入当日餐食安排并标为已吃（默认 true）。",
+    )
     foods: list[MealLogOpFoodItemInputDraftModel] | None = Field(
         default=None,
         min_length=1,
@@ -444,6 +452,7 @@ class MealLogOperationPayloadDraftModel(DraftContractModel):
     mediaIds: list[str] = Field(default_factory=list, max_length=20)
     planItemId: str | None = None
     expectedPlanItemRowVersion: int | None = Field(default=None, ge=1)
+    syncToPlan: bool = True
     foods: list[MealLogOpFoodItemDraftModel] = Field(default_factory=list, min_length=1, max_length=20)
     notes: str = Field(default="", max_length=1000)
     foodEntryRatings: list[MealLogFoodEntryRatingDraftModel] = Field(default_factory=list, max_length=20)
