@@ -66,6 +66,8 @@ from app.models.domain import (
     FoodPlanItem,
     Ingredient,
     InventoryItem,
+    MealLog,
+    MealLogFood,
     Membership,
     Recipe,
     ShoppingListItem,
@@ -2282,3 +2284,544 @@ class TestPRH203SSOTDagM2AndOtel(AIAgentInfraTestCase):
             self.assertIsNotNone(dashi)
             assert bonito is not None and mirin is not None and dashi is not None
             self.assertEqual({ri.ingredient_id for ri in dashi.ingredient_items}, {bonito.id, mirin.id})
+
+    def test_dag_food_profile_intake_meal_plan_meal_log_deduct_stock_atomic_commit_and_rollback(self) -> None:
+        import copy
+
+        today_str = date.today().isoformat()
+        conv_id, run_id = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            # Stage intentionally out of stock order: meal_log BEFORE inventory_intake,
+            # verifying Kahn's implicit `inventory_intake -> meal_log(deductStock=True)` edge.
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="food_profile",
+                payload={
+                    "draftType": "food_profile",
+                    "schemaVersion": "food_profile_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "name": "空刻意面",
+                        "type": "readyMade",
+                        "category": "主食",
+                        "suitable_meal_types": ["lunch", "dinner"],
+                        "default_unit": "份",
+                        "default_storage": "冷藏",
+                    },
+                },
+                temp_ref_key="food_kongke",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "date": today_str,
+                                "mealType": "dinner",
+                                "title": "空刻意面",
+                                "foodId": "$ref:food_kongke",
+                                "reason": "今晚安排空刻意面",
+                            },
+                        }
+                    ],
+                },
+                temp_ref_key="plan_kongke",
+                depends_on_refs=["food_kongke"],
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_log",
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": today_str,
+                        "mealType": "dinner",
+                        "planItemId": "$ref:plan_kongke",
+                        "foods": [
+                            {
+                                "foodId": "$ref:food_kongke",
+                                "servings": 2,
+                                "deductStock": True,
+                                "stockQuantity": "2",
+                                "stockUnit": "份",
+                            }
+                        ],
+                        "notes": "今晚吃了两份空刻意面",
+                    },
+                },
+                depends_on_refs=["food_kongke", "plan_kongke"],
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="inventory_intake",
+                payload={
+                    "draftType": "inventory_intake",
+                    "schemaVersion": "inventory_intake.v1",
+                    "sourceType": "manual_text",
+                    "intakeDate": today_str,
+                    "intakeDateSource": "family_today",
+                    "items": [
+                        {
+                            "sourceKind": "direct",
+                            "action": "stock_only",
+                            "targetKind": "food",
+                            "targetId": "$ref:food_kongke",
+                            "enteredQuantity": "5",
+                            "enteredUnit": "份",
+                            "storageLocation": "冷藏",
+                            "inventoryStatus": "fresh",
+                        }
+                    ],
+                    "ignoredItems": [],
+                },
+                depends_on_refs=["food_kongke"],
+            )
+            cs, app_req, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+            )
+            db.commit()
+            self.assertEqual(cs.bundle_kind, BUNDLE_KIND_GENERIC_REF_DAG)
+            app_id = app_req.id
+            cs_ver = int(cs.version)
+            initial_values = copy.deepcopy(app_req.initial_values)
+
+        # 1) Failure in final meal_log (deducting 9 > 5 stocked) rolls back ALL 4 drafts atomically!
+        bad_values = copy.deepcopy(initial_values)
+        for item in bad_values["changeset"]["items"]:
+            if item["draftType"] == "meal_log":
+                item["payload"]["payload"]["foods"][0]["stockQuantity"] = "9"
+        fail_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": bad_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(fail_resp.status_code, 409, fail_resp.text)
+        with self.SessionLocal() as db:
+            self.assertIsNone(
+                db.scalar(select(Food).where(Food.family_id == self.family.id, Food.name == "空刻意面"))
+            )
+            self.assertEqual(
+                list(db.scalars(select(MealLog).where(MealLog.family_id == self.family.id))),
+                [],
+            )
+            refreshed_app = db.get(AIApprovalRequest, app_id)
+            assert refreshed_app is not None
+            self.assertEqual(refreshed_app.status, "pending")
+
+        # 2) Valid approval commits all 4 items atomically: Food + 5 stocked - 2 deducted = 3 left + cooked plan + MealLog
+        ok_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": initial_values,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+        ok_body = ok_resp.json()
+        self.assertEqual(ok_body["operation_result"]["revert_availability"], "unsupported")
+        self.assertIn("meal_log", ok_body["cache_scopes"])
+        self.assertIn("meal_plan", ok_body["cache_scopes"])
+        self.assertIn("inventory", ok_body["cache_scopes"])
+        with self.SessionLocal() as db:
+            food = db.scalar(select(Food).where(Food.family_id == self.family.id, Food.name == "空刻意面"))
+            assert food is not None
+            batches = list(
+                db.scalars(
+                    select(InventoryItem).where(
+                        InventoryItem.family_id == self.family.id,
+                        InventoryItem.food_id == food.id,
+                    )
+                )
+            )
+            self.assertEqual(len(batches), 1)
+            self.assertEqual(batches[0].quantity, Decimal("5.00"))
+            self.assertEqual(batches[0].consumed_quantity, Decimal("2.00"))
+            plans = list(
+                db.scalars(
+                    select(FoodPlanItem).where(
+                        FoodPlanItem.family_id == self.family.id,
+                        FoodPlanItem.food_id == food.id,
+                    )
+                )
+            )
+            self.assertEqual(len(plans), 1)
+            meals = list(db.scalars(select(MealLog).where(MealLog.family_id == self.family.id)))
+            self.assertEqual(len(meals), 1)
+            self.assertEqual(plans[0].status, "cooked")
+            self.assertEqual(plans[0].meal_log_id, meals[0].id)
+            entries = list(db.scalars(select(MealLogFood).where(MealLogFood.meal_log_id == meals[0].id)))
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0].food_id, food.id)
+            self.assertEqual(entries[0].servings, Decimal("2.00"))
+
+    def test_dag_meal_plan_to_meal_log_atomic_commit_and_reverse_one_hour_revert(self) -> None:
+        import copy
+
+        target_day = (date.today() + timedelta(days=3)).isoformat()
+        conv_id, run_id = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "date": target_day,
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                                "reason": "安排并记录晚餐",
+                            },
+                        }
+                    ],
+                },
+                temp_ref_key="plan_dinner",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_log",
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": target_day,
+                        "mealType": "dinner",
+                        "planItemId": "$ref:plan_dinner",
+                        "foods": [{"foodId": "food-tomato", "servings": 1}],
+                        "notes": "安排并记已吃",
+                    },
+                },
+                depends_on_refs=["plan_dinner"],
+            )
+            cs, app_req, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+            )
+            db.commit()
+            cs_id = cs.id
+            app_id = app_req.id
+            cs_ver = int(cs.version)
+            init_vals = copy.deepcopy(app_req.initial_values)
+
+        commit_resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": init_vals,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(commit_resp.status_code, 200, commit_resp.text)
+        commit_body = commit_resp.json()
+        self.assertEqual(commit_body["operation_result"]["revert_availability"], "available")
+
+        with self.SessionLocal() as db:
+            plans = list(
+                db.scalars(
+                    select(FoodPlanItem).where(
+                        FoodPlanItem.family_id == self.family.id,
+                        FoodPlanItem.plan_date == date.fromisoformat(target_day),
+                    )
+                )
+            )
+            meals = list(
+                db.scalars(
+                    select(MealLog).where(
+                        MealLog.family_id == self.family.id,
+                        MealLog.date == date.fromisoformat(target_day),
+                    )
+                )
+            )
+            self.assertEqual(len(plans), 1)
+            self.assertEqual(len(meals), 1)
+            self.assertEqual(plans[0].status, "cooked")
+            self.assertEqual(plans[0].meal_log_id, meals[0].id)
+            plan_id = plans[0].id
+            meal_id = meals[0].id
+
+        # 1-hour reverse-order atomic revert deletes BOTH MealLog and FoodPlanItem!
+        revert_resp = self.client.post(
+            f"/api/ai/changesets/{cs_id}/revert",
+            json={"client_request_id": "revert-plan-to-log-1"},
+        )
+        self.assertEqual(revert_resp.status_code, 200, revert_resp.text)
+        revert_body = revert_resp.json()
+        self.assertEqual(revert_body["status"], "reverted")
+        self.assertIn("meal_log", revert_body["cache_scopes"])
+        self.assertIn("meal_plan", revert_body["cache_scopes"])
+        with self.SessionLocal() as db:
+            self.assertIsNone(db.get(MealLog, meal_id))
+            self.assertIsNone(db.get(FoodPlanItem, plan_id))
+
+        # External modification to the chained FoodPlanItem blocks revert fail-closed!
+        target_day2 = (date.today() + timedelta(days=4)).isoformat()
+        conv2, run2 = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv2,
+                run_id=run2,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "date": target_day2,
+                                "mealType": "lunch",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                            },
+                        }
+                    ],
+                },
+                temp_ref_key="plan_lunch",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv2,
+                run_id=run2,
+                message_id=None,
+                draft_type="meal_log",
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": target_day2,
+                        "mealType": "lunch",
+                        "planItemId": "$ref:plan_lunch",
+                        "foods": [{"foodId": "food-tomato", "servings": 1}],
+                    },
+                },
+                depends_on_refs=["plan_lunch"],
+            )
+            cs2, app2, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv2,
+                run_id=run2,
+            )
+            db.commit()
+            cs2_id = cs2.id
+            app2_id = app2.id
+            cs2_ver = int(cs2.version)
+            init2 = copy.deepcopy(app2.initial_values)
+
+        commit2 = self.client.post(
+            f"/api/ai/conversations/{conv2}/approvals/{app2_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs2_ver,
+                "values": init2,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(commit2.status_code, 200, commit2.text)
+        with self.SessionLocal() as db:
+            tampered_plan = db.scalar(
+                select(FoodPlanItem).where(
+                    FoodPlanItem.family_id == self.family.id,
+                    FoodPlanItem.plan_date == date.fromisoformat(target_day2),
+                )
+            )
+            assert tampered_plan is not None
+            tampered_plan.note = "用户之后改了计划备注"
+            db.commit()
+            tampered_plan_id = tampered_plan.id
+            tampered_meal_id = tampered_plan.meal_log_id
+            assert tampered_meal_id is not None
+
+        blocked_resp = self.client.post(
+            f"/api/ai/changesets/{cs2_id}/revert",
+            json={"client_request_id": "revert-plan-to-log-tampered"},
+        )
+        self.assertEqual(blocked_resp.status_code, 409, blocked_resp.text)
+        with self.SessionLocal() as db:
+            self.assertIsNotNone(db.get(FoodPlanItem, tampered_plan_id))
+            self.assertIsNotNone(db.get(MealLog, tampered_meal_id))
+
+    def test_dag_meal_plan_multi_op_indexed_ref_and_non_create_meal_log_rejection(self) -> None:
+        import copy
+
+        target_day = (date.today() + timedelta(days=5)).isoformat()
+        conv_id, run_id = self._create_conversation_and_run()
+        with self.SessionLocal() as db:
+            with self.assertRaisesRegex(ValueError, "action=create"):
+                StagingChangesetService.stage_draft_item(
+                    db,
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id=conv_id,
+                    run_id=run_id,
+                    message_id=None,
+                    draft_type="meal_log",
+                    payload={
+                        "draftType": "meal_log",
+                        "schemaVersion": "meal_log_operation.v1",
+                        "action": "rate_food",
+                        "targetId": "meal-fake",
+                        "payload": {"foodEntryRatings": [{"id": "entry-1", "rating": 5}]},
+                    },
+                )
+
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_plan",
+                payload={
+                    "draftType": "meal_plan",
+                    "schemaVersion": "meal_plan_operation.v1",
+                    "operations": [
+                        {
+                            "action": "create",
+                            "payload": {
+                                "date": target_day,
+                                "mealType": "lunch",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                            },
+                        },
+                        {
+                            "action": "create",
+                            "payload": {
+                                "date": target_day,
+                                "mealType": "dinner",
+                                "title": "番茄小炒",
+                                "foodId": "food-tomato",
+                            },
+                        },
+                    ],
+                },
+                temp_ref_key="plans_pair",
+            )
+            StagingChangesetService.stage_draft_item(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+                message_id=None,
+                draft_type="meal_log",
+                payload={
+                    "draftType": "meal_log",
+                    "schemaVersion": "meal_log_operation.v1",
+                    "action": "create",
+                    "payload": {
+                        "date": target_day,
+                        "mealType": "dinner",
+                        "planItemId": "$ref:plans_pair.1",
+                        "foods": [{"foodId": "food-tomato", "servings": 1}],
+                    },
+                },
+                depends_on_refs=["plans_pair"],
+            )
+            cs, app_req, _ = StagingChangesetService.submit_changeset_for_approval(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id=conv_id,
+                run_id=run_id,
+            )
+            db.commit()
+            app_id = app_req.id
+            cs_ver = int(cs.version)
+            init_vals = copy.deepcopy(app_req.initial_values)
+
+        resp = self.client.post(
+            f"/api/ai/conversations/{conv_id}/approvals/{app_id}/decision",
+            json={
+                "decision": "approved",
+                "draft_version": 1,
+                "changeset_version": cs_ver,
+                "values": init_vals,
+            },
+            headers=CHANGESET_HEADERS,
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        with self.SessionLocal() as db:
+            plans = list(
+                db.scalars(
+                    select(FoodPlanItem).where(
+                        FoodPlanItem.family_id == self.family.id,
+                        FoodPlanItem.plan_date == date.fromisoformat(target_day),
+                    )
+                )
+            )
+            by_meal = {p.meal_type: p for p in plans}
+            self.assertEqual(by_meal[MealType.LUNCH].status, "planned")
+            self.assertIsNone(by_meal[MealType.LUNCH].meal_log_id)
+            self.assertEqual(by_meal[MealType.DINNER].status, "cooked")
+            self.assertIsNotNone(by_meal[MealType.DINNER].meal_log_id)

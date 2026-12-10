@@ -15,7 +15,7 @@
 3. 把餐别映射为 `breakfast`、`lunch`、`dinner` 或 `snack`；不要使用自由餐别值。
 4. “安排/作为今天晚餐/放到今晚菜单/加到今天安排里”，以及未出现明确过去时词的当天即将吃表达（如“买了 5 份空刻意面，今晚吃 2 份”）创建的是 `FoodPlanItem` 餐食计划，不是用餐记录（**不提前扣库存、不创建用餐记录**）；只有用户明确说“吃了/刚吃完/已吃/记录”才把 `meal_log` 纳入后续或同轮记录流程。
 5. 使用真实 `foodId` 和匹配的 `recipeId` 生成完整计划；如果食物不在食物库中，且本任务明确需要建档（与可选入库）并同步安排该餐，优先联合 `food_profile`（及 `inventory_analysis`）采用 `stageInChangeset=true` + `tempRefKey` + `$ref:<key>` + `changeset.submit` 合并为 1 张组合方案单一次确认；仅当缺失目标多、需先确认建档后再决定排餐内容时，再按 `missing_food` handoff 创建指向 `food_profile` 的 typed `continuation`。
-6. 如果用户同时要求“安排并记录/已吃”，保留原始完整目标；计划确认后由 Orchestrator 根据审批 artifact 再注入 `meal_log`，用餐记录尽量关联真实 `planItemId`。不要在计划草稿里携带自由格式后续指令，也不要自动生成下一草稿。
+6. 如果用户同时要求“安排并记录/已吃”且关键信息明确，优先联合 `meal_log` 采用组合暂存模式（`meal_plan` 配 `stageInChangeset=true` + `tempRefKey="plan_..."`，`meal_log` 配 `stageInChangeset=true` + `planItemId="$ref:plan_..."`，再调用 `changeset.submit` 一次确认）；若需分步确认则保留原始完整目标，计划确认后由 Orchestrator 根据审批 artifact 再注入 `meal_log`，不要在计划草稿里携带自由格式后续指令，也不要自动生成下一草稿。
 7. 缺失食材提醒中有真实食材匹配时绑定 `ingredientId`；没有匹配时只保留名称和数量，不假装已创建食材档案。
 8. 使用 `operations: [{action: "create", payload: {...}}]` 调用 `meal_plan.create_draft`。
 9. 返回待确认草稿。

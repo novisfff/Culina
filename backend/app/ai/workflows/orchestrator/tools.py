@@ -357,8 +357,30 @@ class OrchestratorToolGateway:
             and self.context.conversation_id
         ):
             from app.services.ai_operations.changeset_dag import has_payload_refs
+            from app.services.ai_operations.changeset_dry_run import (
+                _meal_log_uses_upstream_food_intake,
+                collect_upstream_food_intakes,
+            )
+            from app.services.ai_operations.staging_changeset import StagingChangesetService
 
-            if has_payload_refs(raw_draft_for_staging):
+            needs_deferred_staging = has_payload_refs(raw_draft_for_staging)
+            if (
+                not needs_deferred_staging
+                and self.state.active_changeset_id is not None
+                and isinstance(raw_draft_for_staging, dict)
+            ):
+                prior_staged = StagingChangesetService.load_changeset_drafts(
+                    self.context.db,
+                    family_id=self.context.family_id,
+                    changeset_id=self.state.active_changeset_id,
+                )
+                upstream_intakes = collect_upstream_food_intakes(
+                    [(d.draft_type, d.payload) for d in prior_staged if isinstance(d.payload, dict)]
+                )
+                if _meal_log_uses_upstream_food_intake(raw_draft_for_staging, upstream_intakes):
+                    needs_deferred_staging = True
+
+            if needs_deferred_staging:
                 try:
                     try:
                         candidate_draft_type = self.injection_manager.draft_type_from_tool_output(
@@ -411,7 +433,11 @@ class OrchestratorToolGateway:
                     )
                     if not isinstance(inner, dict):
                         raise ValueError("草稿载荷格式不正确")
-                    canonical_inner = _canonicalize_deferred_payload_aliases(expected_draft_type, inner)
+                    canonical_inner = _canonicalize_deferred_payload_aliases(
+                        expected_draft_type,
+                        inner,
+                        user_id=tool_ctx.user_id,
+                    )
                     validate_draft_input_envelope(expected_draft_type, canonical_inner)
                     staged_copy = copy.deepcopy(canonical_inner)
                     validate_draft_media_attachments(

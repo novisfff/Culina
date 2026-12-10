@@ -34,6 +34,7 @@ import {
   deselectConflictingItems,
   getApprovalChangeset,
   isChangesetApproval,
+  isRefToken,
   summarizeChangesetBundle,
   validateChangesetBundleForSubmit,
 } from '../draft-ui/views/changesetApprovalModel';
@@ -446,23 +447,31 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
   }
   const foods = mealLogFoodsFromDraft(record.foods);
   if (foods.length === 0) return '餐食记录至少需要 1 项食物';
-  const invalidFood = foods.find((food) => !asText(food.foodId).trim() || !asText(food.name).trim());
+  const invalidFood = foods.find((food) => (
+    !asText(food.foodId).trim()
+    || (!isRefToken(food.foodId) && !asText(food.name).trim())
+  ));
   if (invalidFood) return '请选择餐食记录中的食物；找不到的食物请先添加';
   const invalidServing = foods.find((food) => typeof food.servings !== 'number' || !Number.isFinite(food.servings) || food.servings <= 0);
   if (invalidServing) return '每项食物的份数需要大于 0';
   for (const food of foods) {
     if (!food.deductStock) continue;
-    if (!READY_LIKE_FOOD_TYPES.has(food.foodType)) return '只有成品、速食或包装食品可以在记录餐食时扣减库存';
-    if (!food.stockUnit) return `${food.name}未设置库存单位，请先补充。`;
-    const currentQuantity = Number(food.stockCurrentQuantity);
+    const isDeferredRefFood = isRefToken(food.foodId);
+    const displayFoodName = asText(food.name) || (isDeferredRefFood ? '前置新建食物' : '该食物');
+    if (!isDeferredRefFood && food.foodType && !READY_LIKE_FOOD_TYPES.has(food.foodType)) {
+      return '只有成品、速食或包装食品可以在记录餐食时扣减库存';
+    }
+    if (!isDeferredRefFood && !food.stockUnit) return `${displayFoodName}未设置库存单位，请先补充。`;
+    const hasCurrentStock = food.stockCurrentQuantity.trim() !== '';
+    const currentQuantity = hasCurrentStock ? Number(food.stockCurrentQuantity) : Number.NaN;
     const parsed = parseFoodStockQuantity(
       food.stockQuantity,
-      `${food.name}扣减数量`,
-      Number.isFinite(currentQuantity) && currentQuantity > 0 ? currentQuantity : null,
+      `${displayFoodName}扣减数量`,
+      hasCurrentStock && Number.isFinite(currentQuantity) && currentQuantity > 0 ? currentQuantity : null,
     );
     if (parsed.error) return parsed.error;
-    if (parsed.quantity !== null && Number.isFinite(currentQuantity) && parsed.quantity > currentQuantity) {
-      return `${food.name}当前最多只能扣减 ${food.stockCurrentQuantity} ${food.stockUnit}`;
+    if (hasCurrentStock && parsed.quantity !== null && Number.isFinite(currentQuantity) && parsed.quantity > currentQuantity) {
+      return `${displayFoodName}当前最多只能扣减 ${food.stockCurrentQuantity} ${food.stockUnit}`;
     }
   }
   return '';

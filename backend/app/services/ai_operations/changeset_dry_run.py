@@ -16,15 +16,22 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.enums import MealType
+from app.core.enums import FoodType, MealType, MembershipStatus
 from app.core.utils import create_id
 from app.models.domain import (
     Food,
     FoodPlanItem,
     Ingredient,
+    Membership,
     Recipe,
     ShoppingListItem,
 )
+from app.services.food_inventory import (
+    food_canonical_unit,
+    is_food_stock_managed,
+    load_food_stock_summaries,
+)
+from app.services.ingredient_units import UnitConversionError, normalize_unit_label, quantize_quantity, resolve_ratio_to_default
 from app.services.ai_contracts.draft_contracts import default_draft_schema_version
 from app.services.ai_contracts.drafts import validate_draft_envelope, validate_draft_input_envelope
 from app.services.ai_contracts.errors import AIConflictError
@@ -329,6 +336,17 @@ def _dry_run_meal_plan(
             )
         for food_row in db.scalars(food_stmt):
             foods_by_id[food_row.id] = food_row
+
+    stock_summaries = (
+        load_food_stock_summaries(
+            db,
+            family_id=family_id,
+            foods=foods_by_id.values(),
+            current_read=locked,
+        )
+        if foods_by_id
+        else {}
+    )
 
     recipes_by_id: dict[str, Recipe] = {}
     if recipe_ids:
@@ -689,6 +707,17 @@ def _dry_run_shopping_list(
         for food_row in db.scalars(food_stmt):
             foods_by_id[food_row.id] = food_row
 
+    stock_summaries = (
+        load_food_stock_summaries(
+            db,
+            family_id=family_id,
+            foods=foods_by_id.values(),
+            current_read=locked,
+        )
+        if foods_by_id
+        else {}
+    )
+
     items_by_id: dict[str, ShoppingListItem] = {}
     open_by_ingredient_id: dict[str, ShoppingListItem] = {}
     open_by_food_id: dict[str, ShoppingListItem] = {}
@@ -975,11 +1004,387 @@ def _check_shopping_create_item(
             )
 
 
+def collect_upstream_food_intakes(
+    payloads: list[tuple[str, dict[str, Any]]],
+) -> dict[str, list[tuple[Decimal, str]]]:
+    """Collect planned food stock additions from upstream `inventory_intake` payloads (concrete foodId only)."""
+    intakes: dict[str, list[tuple[Decimal, str]]] = {}
+    for draft_type, payload in payloads:
+        if draft_type != "inventory_intake" or not isinstance(payload, dict):
+            continue
+        items = payload.get("items") if isinstance(payload.get("items"), list) else []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("targetKind") or "").strip() != "food":
+                continue
+            if str(item.get("action") or "").strip() not in {"stock_only", "complete_and_stock"}:
+                continue
+            target_id = str(item.get("targetId") or "").strip()
+            if not target_id or is_ref_token(target_id):
+                continue
+            raw_qty = item.get("enteredQuantity")
+            unit = str(item.get("enteredUnit") or "").strip()
+            if raw_qty is None or not unit:
+                continue
+            try:
+                qty = Decimal(str(raw_qty))
+            except (InvalidOperation, TypeError, ValueError):
+                continue
+            if qty.is_finite() and qty > 0:
+                intakes.setdefault(target_id, []).append((qty, unit))
+    return intakes
+
+
+def _meal_log_uses_upstream_food_intake(
+    payload: Mapping[str, Any],
+    upstream_food_intakes: Mapping[str, list[tuple[Decimal, str]]] | None,
+) -> bool:
+    if not upstream_food_intakes:
+        return False
+    inner = payload.get("payload") if isinstance(payload.get("payload"), Mapping) else None
+    if not isinstance(inner, Mapping):
+        return False
+    foods = inner.get("foods") if isinstance(inner.get("foods"), list) else []
+    for entry in foods:
+        if not isinstance(entry, Mapping) or entry.get("deductStock") is not True:
+            continue
+        fid = str(entry.get("foodId") or entry.get("food_id") or "").strip()
+        if fid and not is_ref_token(fid) and fid in upstream_food_intakes:
+            return True
+    return False
+
+
+def _dry_run_meal_log(
+    db: Session,
+    *,
+    family_id: str,
+    payload: dict[str, Any],
+    locked: bool,
+    upstream_food_intakes: Mapping[str, list[tuple[Decimal, str]]] | None = None,
+) -> list[dict[str, Any]]:
+    diagnostics: list[dict[str, Any]] = []
+    action = str(payload.get("action") or "").strip()
+    if action != "create":
+        diagnostics.append(
+            _diagnostic(
+                severity="error",
+                code="unsupported_changeset_action",
+                message="组合变更集仅支持新建餐食记录（action=create），更新或评分请发起独立草稿。",
+                recovery_hint="请取消勾选此项并单独发起更新或评分草稿。",
+            )
+        )
+        return diagnostics
+    inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+    raw_date = str(inner.get("date") or "").strip()
+    raw_meal_type = str(inner.get("mealType") or "").strip()
+    parsed_date: date | None = None
+    parsed_meal_type: MealType | None = None
+    try:
+        parsed_date = date.fromisoformat(raw_date)
+    except ValueError:
+        diagnostics.append(
+            _diagnostic(
+                severity="error",
+                code="invalid_date",
+                message="餐食记录日期格式不正确，需为 YYYY-MM-DD。",
+                recovery_hint="请修正日期后再提交。",
+            )
+        )
+    try:
+        parsed_meal_type = MealType(raw_meal_type)
+    except ValueError:
+        diagnostics.append(
+            _diagnostic(
+                severity="error",
+                code="invalid_meal_type",
+                message="餐别无效，仅支持早餐、午餐、晚餐或加餐。",
+                recovery_hint="请选择有效餐别后再提交。",
+            )
+        )
+
+    participant_ids = [
+        str(uid).strip()
+        for uid in (inner.get("participantUserIds") or [])
+        if str(uid).strip()
+    ]
+    if participant_ids:
+        active_members = set(
+            db.scalars(
+                select(Membership.user_id).where(
+                    Membership.family_id == family_id,
+                    Membership.user_id.in_(sorted(set(participant_ids))),
+                    Membership.status == MembershipStatus.ACTIVE,
+                )
+            )
+        )
+        invalid_members = sorted(set(participant_ids) - active_members)
+        if invalid_members:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="invalid_participant",
+                    message="参与用餐的家庭成员不存在或已失效。",
+                    recovery_hint="请重新核对参与家人后再提交。",
+                )
+            )
+
+    foods = inner.get("foods") if isinstance(inner.get("foods"), list) else []
+    if not foods:
+        diagnostics.append(
+            _diagnostic(
+                severity="error",
+                code="empty_foods",
+                message="餐食记录至少需要包含一项食物。",
+                recovery_hint="请补充食物后再提交。",
+            )
+        )
+        return diagnostics
+
+    concrete_food_ids: set[str] = set()
+    has_ref_food = False
+    for entry in foods:
+        if not isinstance(entry, dict):
+            continue
+        fid = str(entry.get("foodId") or entry.get("food_id") or "").strip()
+        if not fid:
+            continue
+        if is_ref_token(fid):
+            has_ref_food = True
+        else:
+            concrete_food_ids.add(fid)
+
+    foods_by_id: dict[str, Food] = {}
+    if concrete_food_ids:
+        food_stmt = (
+            select(Food)
+            .where(
+                Food.family_id == family_id,
+                Food.id.in_(sorted(concrete_food_ids)),
+            )
+            .order_by(Food.id.asc())
+        )
+        if locked:
+            food_stmt = (
+                food_stmt.with_hint(Food, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        for food_row in db.scalars(food_stmt):
+            foods_by_id[food_row.id] = food_row
+
+    stock_summaries = (
+        load_food_stock_summaries(
+            db,
+            family_id=family_id,
+            foods=foods_by_id.values(),
+            current_read=locked,
+        )
+        if foods_by_id
+        else {}
+    )
+
+    for entry in foods:
+        if not isinstance(entry, dict):
+            continue
+        fid = str(entry.get("foodId") or entry.get("food_id") or "").strip()
+        if not fid or is_ref_token(fid):
+            continue
+        food_row = foods_by_id.get(fid)
+        if food_row is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="food_not_found",
+                    message=f"餐食记录引用的食物（{entry.get('name') or fid}）不存在或不属于当前家庭。",
+                    recovery_hint="请重新选择已有食物或取消勾选此项。",
+                    target_id=fid,
+                )
+            )
+            continue
+        if food_row.archived_at is not None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="food_archived",
+                    message=f"食物「{food_row.name}」已归档，请先恢复后再记录用餐。",
+                    recovery_hint="请先恢复该食物或取消勾选此项。",
+                    target_id=fid,
+                )
+            )
+            continue
+        if entry.get("deductStock") is True:
+            if not is_food_stock_managed(food_row):
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="food_stock_not_managed",
+                        message=f"{food_row.name} 不是成品、速食或包装食品，不支持随记餐扣减库存。",
+                        recovery_hint="请取消勾选该食物的库存扣减。",
+                        target_id=fid,
+                    )
+                )
+                continue
+            effective_unit = food_canonical_unit(food_row)
+            if not effective_unit:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="food_stock_unit_missing",
+                        message=f"{food_row.name} 缺少默认单位，无法扣减库存。",
+                        recovery_hint="请先维护该食物的默认单位，或取消勾选库存扣减。",
+                        target_id=fid,
+                    )
+                )
+                continue
+            requested_unit = normalize_unit_label(str(entry.get("stockUnit") or "")) or effective_unit
+            raw_stock_qty = entry.get("stockQuantity")
+            if raw_stock_qty in (None, ""):
+                raw_stock_qty = entry.get("servings", 1)
+            try:
+                stock_qty = Decimal(str(raw_stock_qty))
+            except (InvalidOperation, TypeError, ValueError):
+                stock_qty = Decimal("0")
+            if not stock_qty.is_finite() or stock_qty <= 0:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="invalid_stock_quantity",
+                        message=f"{food_row.name} 的扣减数量必须大于 0。",
+                        recovery_hint="请修改扣减数量或取消勾选库存扣减。",
+                        target_id=fid,
+                    )
+                )
+                continue
+            try:
+                ratio = resolve_ratio_to_default(
+                    effective_unit,
+                    food_row.unit_conversions or [],
+                    requested_unit,
+                )
+            except UnitConversionError as exc:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="invalid_stock_unit",
+                        message=f"{food_row.name}：{exc}",
+                        recovery_hint="请改为默认单位或已配置的换算单位。",
+                        target_id=fid,
+                    )
+                )
+                continue
+            deduct_in_default = stock_qty * ratio
+            stock_summary = stock_summaries.get(food_row.id)
+            available_in_default = quantize_quantity(
+                (stock_summary.total_quantity if stock_summary is not None else None) or Decimal("0")
+            )
+            for up_qty, up_unit in (upstream_food_intakes or {}).get(food_row.id, ()):
+                try:
+                    up_ratio = resolve_ratio_to_default(
+                        effective_unit,
+                        food_row.unit_conversions or [],
+                        up_unit,
+                    )
+                    available_in_default += up_qty * up_ratio
+                except UnitConversionError:
+                    continue
+            if deduct_in_default > available_in_default:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="insufficient_stock",
+                        message=f"{food_row.name} 当前及本次入库后可用库存不足以扣减 {stock_qty}{requested_unit}。",
+                        recovery_hint="请调小扣减数量、先补充入库或取消勾选库存扣减。",
+                        target_id=fid,
+                    )
+                )
+
+    raw_plan_id = str(inner.get("planItemId") or inner.get("plan_item_id") or "").strip()
+    if raw_plan_id and not is_ref_token(raw_plan_id):
+        plan_stmt = select(FoodPlanItem).where(
+            FoodPlanItem.family_id == family_id,
+            FoodPlanItem.id == raw_plan_id,
+        )
+        if locked:
+            plan_stmt = (
+                plan_stmt.with_hint(FoodPlanItem, "FORCE INDEX (PRIMARY)", "mysql")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        plan_row = db.scalar(plan_stmt)
+        if plan_row is None:
+            diagnostics.append(
+                _diagnostic(
+                    severity="error",
+                    code="target_not_found",
+                    message="关联的餐食计划项不存在或已被删除。",
+                    recovery_hint="请取消勾选此项或重新生成草稿。",
+                    target_id=raw_plan_id,
+                )
+            )
+        else:
+            if plan_row.status != "planned" or plan_row.meal_log_id is not None:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="plan_item_not_planned",
+                        message="关联的餐食计划项已完成或状态已变化。",
+                        recovery_hint="请取消勾选此项或刷新后重试。",
+                        target_id=raw_plan_id,
+                        current_row_version=int(plan_row.row_version),
+                        current_value=_meal_plan_current_value(plan_row),
+                    )
+                )
+            raw_expected_rv = inner.get("expectedPlanItemRowVersion")
+            if isinstance(raw_expected_rv, int) and not isinstance(raw_expected_rv, bool):
+                if int(plan_row.row_version) != raw_expected_rv:
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code="stale_row_version",
+                            message="关联的餐食计划项已被更新，版本号已变化。",
+                            recovery_hint="请刷新后重新生成草稿或取消勾选此项。",
+                            target_id=raw_plan_id,
+                            expected_row_version=raw_expected_rv,
+                            current_row_version=int(plan_row.row_version),
+                            current_value=_meal_plan_current_value(plan_row),
+                        )
+                    )
+            if (parsed_date is not None and plan_row.plan_date != parsed_date) or (
+                parsed_meal_type is not None and plan_row.meal_type != parsed_meal_type
+            ):
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="food_plan_slot_mismatch",
+                        message="关联计划项的日期或餐别与餐食记录不一致。",
+                        recovery_hint="请调整日期餐别与计划保持一致，或取消勾选此项。",
+                        target_id=raw_plan_id,
+                    )
+                )
+            if not has_ref_food and plan_row.food_id not in concrete_food_ids:
+                diagnostics.append(
+                    _diagnostic(
+                        severity="error",
+                        code="food_plan_food_not_selected",
+                        message="关联计划项对应的食物不在本次餐食记录的食物列表中。",
+                        recovery_hint="请核对食物项或取消勾选此项。",
+                        target_id=raw_plan_id,
+                    )
+                )
+    return diagnostics
+
+
 def _default_deferred_schema_version(draft_type: str, payload: dict[str, Any]) -> str:
     return default_draft_schema_version(draft_type, payload)
 
 
-def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _canonicalize_deferred_payload_aliases(
+    draft_type: str,
+    payload: dict[str, Any],
+    *,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     """Canonicalize legacy snake_case FK aliases and input-only fields before strict Pydantic envelope validation."""
     cloned = copy.deepcopy(payload)
     if not str(cloned.get("draftType") or "").strip():
@@ -1048,6 +1453,57 @@ def _canonicalize_deferred_payload_aliases(draft_type: str, payload: dict[str, A
             for op in cloned["operations"]:
                 if isinstance(op, dict) and isinstance(op.get("payload"), dict):
                     _norm_shop_entry(op["payload"])
+    elif draft_type == "meal_log":
+        inner = cloned.get("payload")
+        if isinstance(inner, dict):
+            if "plan_item_id" in inner:
+                if not inner.get("planItemId"):
+                    inner["planItemId"] = inner["plan_item_id"]
+                inner.pop("plan_item_id", None)
+            if "expected_plan_item_row_version" in inner:
+                if inner.get("expectedPlanItemRowVersion") is None:
+                    inner["expectedPlanItemRowVersion"] = inner["expected_plan_item_row_version"]
+                inner.pop("expected_plan_item_row_version", None)
+            if "participant_user_ids" in inner:
+                if not inner.get("participantUserIds"):
+                    inner["participantUserIds"] = inner["participant_user_ids"]
+                inner.pop("participant_user_ids", None)
+            if "media_ids" in inner:
+                if not inner.get("mediaIds"):
+                    inner["mediaIds"] = inner["media_ids"]
+                inner.pop("media_ids", None)
+            if "sync_to_plan" in inner:
+                if "syncToPlan" not in inner or inner.get("syncToPlan") is None:
+                    inner["syncToPlan"] = inner["sync_to_plan"]
+                inner.pop("sync_to_plan", None)
+            if not inner.get("participantUserIds") and user_id and str(user_id).strip():
+                inner["participantUserIds"] = [str(user_id).strip()]
+            if inner.get("notes") is None:
+                inner["notes"] = ""
+            if inner.get("mood") is None:
+                inner["mood"] = ""
+            if inner.get("mediaIds") is None:
+                inner["mediaIds"] = []
+            plan_ref = str(inner.get("planItemId") or "").strip()
+            if plan_ref:
+                inner["syncToPlan"] = False
+            elif inner.get("syncToPlan") is None:
+                inner["syncToPlan"] = True
+            foods_list = inner.get("foods")
+            if isinstance(foods_list, list):
+                for entry in foods_list:
+                    if not isinstance(entry, dict):
+                        continue
+                    if "food_id" in entry:
+                        if not entry.get("foodId"):
+                            entry["foodId"] = entry["food_id"]
+                        entry.pop("food_id", None)
+                    if entry.get("servings") is None:
+                        entry["servings"] = 1
+                    if entry.get("note") is None:
+                        entry["note"] = ""
+                    if entry.get("deductStock") is None:
+                        entry["deductStock"] = False
     elif draft_type == "inventory_intake":
         if not str(cloned.get("clientRequestId") or "").strip():
             cloned["clientRequestId"] = create_id("ai-inventory-intake")
@@ -1110,10 +1566,23 @@ def run_draft_dry_run(
     allow_deferred_refs: bool = False,
     deferred_producers: Mapping[str, str] | None = None,
     deferred_producer_payloads: Mapping[str, Mapping[str, Any]] | None = None,
+    upstream_food_intakes: Mapping[str, list[tuple[Decimal, str]]] | None = None,
 ) -> DryRunResult:
-    if allow_deferred_refs and isinstance(payload, dict) and has_payload_refs(payload):
+    needs_deferred_meal_log_intake = (
+        allow_deferred_refs
+        and draft_type == "meal_log"
+        and isinstance(payload, dict)
+        and _meal_log_uses_upstream_food_intake(payload, upstream_food_intakes)
+    )
+    if allow_deferred_refs and isinstance(payload, dict) and (
+        has_payload_refs(payload) or needs_deferred_meal_log_intake
+    ):
         diagnostics: list[dict[str, Any]] = []
-        canonical_payload = _canonicalize_deferred_payload_aliases(draft_type, payload)
+        canonical_payload = _canonicalize_deferred_payload_aliases(
+            draft_type,
+            payload,
+            user_id=user_id,
+        )
         try:
             validate_draft_input_envelope(draft_type, canonical_payload)
         except ValueError as input_exc:
@@ -1192,6 +1661,16 @@ def run_draft_dry_run(
         normalized_copy = copy.deepcopy(canonical_payload)
         if draft_type == "meal_plan":
             diagnostics.extend(_dry_run_meal_plan(db, family_id=family_id, payload=normalized_copy, locked=locked))
+        elif draft_type == "meal_log":
+            diagnostics.extend(
+                _dry_run_meal_log(
+                    db,
+                    family_id=family_id,
+                    payload=normalized_copy,
+                    locked=locked,
+                    upstream_food_intakes=upstream_food_intakes,
+                )
+            )
         elif draft_type == "shopping_list":
             diagnostics.extend(_dry_run_shopping_list(db, family_id=family_id, payload=normalized_copy, locked=locked))
         elif draft_type == "ingredient_profile":
@@ -1234,6 +1713,14 @@ def run_draft_dry_run(
     diagnostics = []
     if draft_type == "meal_plan":
         diagnostics = _dry_run_meal_plan(db, family_id=family_id, payload=normalized, locked=locked)
+    elif draft_type == "meal_log":
+        diagnostics = _dry_run_meal_log(
+            db,
+            family_id=family_id,
+            payload=normalized,
+            locked=locked,
+            upstream_food_intakes=upstream_food_intakes,
+        )
     elif draft_type == "shopping_list":
         diagnostics = _dry_run_shopping_list(db, family_id=family_id, payload=normalized, locked=locked)
     elif draft_type == "ingredient_profile":

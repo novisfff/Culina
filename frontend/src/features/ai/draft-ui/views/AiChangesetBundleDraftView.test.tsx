@@ -1202,4 +1202,165 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     expect(singleEl.querySelector('.ai-draft-expand-all-button')).toBeNull();
     expect(singleEl.querySelectorAll('.ai-changeset-item-editor')).toHaveLength(1);
   });
+
+  it('renders meal_log $ref placeholders without exposing raw tokens, cascades meal_plan dependency, and passes ApprovalPanel validation', async () => {
+    const bundleWithMealLog: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'cs-dag-meal-log',
+      changesetVersion: 1,
+      bundleKind: 'generic_ref_dag',
+      summary: '建档、入库、安排晚餐并记录已吃',
+      items: [
+        {
+          draftId: 'draft-food-kk',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'food_profile',
+          previewSummary: '新增食物 · 空刻意面',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'food_kongke',
+          dependsOnRefs: [],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'food_profile',
+            schemaVersion: 'food_profile_operation.v1',
+            action: 'create',
+            payload: {
+              name: '空刻意面',
+              type: 'readyMade',
+              category: '主食',
+              suitable_meal_types: ['dinner'],
+              default_unit: '份',
+              default_storage: '冷藏',
+            },
+          },
+        },
+        {
+          draftId: 'draft-plan-kk',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'meal_plan',
+          previewSummary: '安排今日晚餐 · 空刻意面',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'plan_kongke',
+          dependsOnRefs: ['food_kongke'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_plan',
+            schemaVersion: 'meal_plan_operation.v1',
+            operations: [
+              {
+                operationId: 'op-plan-kk',
+                action: 'create',
+                payload: {
+                  date: '2026-12-10',
+                  mealType: 'dinner',
+                  title: '空刻意面',
+                  foodId: '$ref:food_kongke',
+                },
+              },
+            ],
+          },
+        },
+        {
+          draftId: 'draft-log-kk',
+          draftVersion: 1,
+          seq: 3,
+          draftType: 'meal_log',
+          previewSummary: '记录今日晚餐 · 空刻意面 2 份',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['food_kongke', 'plan_kongke'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_log',
+            schemaVersion: 'meal_log_operation.v1',
+            action: 'create',
+            payload: {
+              date: '2026-12-10',
+              mealType: 'dinner',
+              planItemId: '$ref:plan_kongke',
+              syncToPlan: false,
+              foods: [
+                {
+                  foodId: '$ref:food_kongke',
+                  servings: 2,
+                  note: '',
+                  deductStock: true,
+                  stockQuantity: '2',
+                  stockUnit: '份',
+                },
+              ],
+              participantUserIds: ['user-1'],
+              notes: '吃了两份',
+              mood: '',
+              mediaIds: [],
+            },
+          },
+        },
+      ],
+    };
+
+    const approval = makeChangesetApproval({
+      id: 'app-dag-meal-log',
+      changeset_id: 'cs-dag-meal-log',
+      changeset_version: 1,
+      approval_type: 'changeset.generic_ref_dag',
+      initial_values: { changeset: bundleWithMealLog },
+    });
+    const onDecision = vi.fn(async () => undefined);
+
+    const el = mount(
+      <ApprovalPanel
+        approval={approval}
+        foods={[]}
+        ingredients={[]}
+        onDecision={onDecision}
+      />,
+    );
+
+    const expandLogBtn = el.querySelector<HTMLButtonElement>('button[aria-label="展开 3. 餐食记录"]');
+    expect(expandLogBtn).toBeTruthy();
+    act(() => {
+      expandLogBtn?.click();
+    });
+
+    expect(el.textContent).toContain('餐食安排关联前置安排');
+    expect(el.textContent).toContain('餐食安排：将自动关联前置新建餐食安排（确认后自动标为已吃）');
+    expect(el.textContent).toContain('将自动关联前置新建食物');
+    expect(el.textContent).toContain('将按前置入库后的库存扣减');
+    expect(el.textContent).not.toContain('$ref:food_kongke');
+    expect(el.textContent).not.toContain('$ref:plan_kongke');
+    expect(el.querySelector('.ai-meal-log-plan-sync-toggle')).toBeNull();
+
+    // Unchecking meal_plan cascades to uncheck meal_log, while re-checking meal_log restores upstream items.
+    const afterUncheckPlan = toggleBundleItemSelectionWithDependencies(bundleWithMealLog, 'draft-plan-kk', false);
+    expect(afterUncheckPlan.items.map((item) => [item.draftId, item.selected])).toEqual([
+      ['draft-food-kk', true],
+      ['draft-plan-kk', false],
+      ['draft-log-kk', false],
+    ]);
+    const afterRecheckLog = toggleBundleItemSelectionWithDependencies(afterUncheckPlan, 'draft-log-kk', true);
+    expect(afterRecheckLog.items.map((item) => [item.draftId, item.selected])).toEqual([
+      ['draft-food-kk', true],
+      ['draft-plan-kk', true],
+      ['draft-log-kk', true],
+    ]);
+
+    // Submitting passes frontend validation without blocking deferred $ref foodId/deductStock.
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
+    expect(approveBtn).toBeTruthy();
+    await act(async () => {
+      approveBtn!.click();
+    });
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    expect((onDecision.mock.calls[0] as unknown[])[1]).toBe('approved');
+  });
 });

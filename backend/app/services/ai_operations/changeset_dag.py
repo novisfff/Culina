@@ -33,12 +33,13 @@ ALLOWED_DAG_BUNDLE_DRAFT_TYPES = frozenset(
         "food_profile",
         "recipe",
         "meal_plan",
+        "meal_log",
         "shopping_list",
         "inventory_intake",
     }
 )
 ELIGIBLE_REF_PRODUCER_DRAFT_TYPES = frozenset(
-    {"ingredient_profile", "food_profile", "recipe"}
+    {"ingredient_profile", "food_profile", "recipe", "meal_plan"}
 )
 
 REF_TOKEN_PREFIX = "$ref:"
@@ -139,7 +140,7 @@ def is_create_producer_draft(draft_type: str, payload: Mapping[str, Any] | None)
         return False
     if not isinstance(payload, Mapping):
         return False
-    if draft_type == "ingredient_profile":
+    if draft_type in {"ingredient_profile", "meal_plan"}:
         ops = payload.get("operations")
         return isinstance(ops, list) and bool(ops) and all(
             isinstance(op, Mapping) and str(op.get("action") or "") == "create"
@@ -190,6 +191,19 @@ def _allowed_producers_for_location(
             ("operations", "[]", "payload", "missingIngredientItems", "[]", "ingredient_id"),
         }:
             return frozenset({"ingredient_profile"}), "ingredient"
+        return None, None
+
+    if draft_type == "meal_log":
+        if field_name in {"foodId", "food_id"} and path_segments in {
+            ("payload", "foods", "[]", "foodId"),
+            ("payload", "foods", "[]", "food_id"),
+        }:
+            return frozenset({"food_profile", "recipe"}), "food"
+        if field_name in {"planItemId", "plan_item_id"} and path_segments in {
+            ("payload", "planItemId"),
+            ("payload", "plan_item_id"),
+        }:
+            return frozenset({"meal_plan"}), "meal_plan"
         return None, None
 
     if draft_type == "shopping_list":
@@ -317,6 +331,8 @@ _PRODUCER_ATTR_ENTITY_KIND: dict[tuple[str, str], str] = {
     ("recipe", "id"): "recipe",
     ("recipe", "recipe_id"): "recipe",
     ("recipe", "food_id"): "food",
+    ("meal_plan", "id"): "meal_plan",
+    ("meal_plan", "plan_item_id"): "meal_plan",
 }
 
 
@@ -342,15 +358,22 @@ def validate_ref_occurrence_against_producer(
         else None
     )
     if occ.ref_attr is None:
-        if producer_draft_type == "ingredient_profile" and producer_ops is not None and len(producer_ops) > 1:
+        if (
+            producer_draft_type in {"ingredient_profile", "meal_plan"}
+            and producer_ops is not None
+            and len(producer_ops) > 1
+        ):
+            entity_label = "食材" if producer_draft_type == "ingredient_profile" else "餐食计划"
             return (
                 "incompatible_ref_type",
-                f"前置草稿「{occ.ref_key}」批量产出了 {len(producer_ops)} 项食材，字段 {occ.path} 请使用 $ref:{occ.ref_key}.0 等索引引用。",
+                f"前置草稿「{occ.ref_key}」批量产出了 {len(producer_ops)} 项{entity_label}，字段 {occ.path} 请使用 $ref:{occ.ref_key}.0 等索引引用。",
             )
         return None
     if occ.ref_attr.isdigit():
         idx = int(occ.ref_attr)
-        if producer_draft_type != "ingredient_profile" or (producer_payload is not None and producer_ops is None):
+        if producer_draft_type not in {"ingredient_profile", "meal_plan"} or (
+            producer_payload is not None and producer_ops is None
+        ):
             return (
                 "incompatible_ref_type",
                 f"前置草稿「{occ.ref_key}」（{producer_draft_type}）不支持批量数字索引引用「{occ.token}」。",
@@ -360,10 +383,12 @@ def validate_ref_occurrence_against_producer(
                 "incompatible_ref_type",
                 f"引用索引「{occ.token}」超出前置草稿「{occ.ref_key}」的批量项数（共 {len(producer_ops)} 项）。",
             )
-        if expected_kind and expected_kind != "ingredient":
+        indexed_kind = "ingredient" if producer_draft_type == "ingredient_profile" else "meal_plan"
+        indexed_label = "食材" if producer_draft_type == "ingredient_profile" else "餐食计划"
+        if expected_kind and expected_kind != indexed_kind:
             return (
                 "incompatible_ref_type",
-                f"字段 {occ.path} 期望 {expected_kind} 类型引用，不能使用食材索引「{occ.token}」。",
+                f"字段 {occ.path} 期望 {expected_kind} 类型引用，不能使用{indexed_label}索引「{occ.token}」。",
             )
         return None
     emitted_kind = _PRODUCER_ATTR_ENTITY_KIND.get((producer_draft_type, occ.ref_attr))
@@ -444,7 +469,7 @@ def validate_and_sort_changeset_dag(
                     _dag_conflict(
                         draft,
                         code="invalid_ref_producer",
-                        message=f"引用键「{key}」只能绑定在新建食材、食物或菜谱草稿上。",
+                        message=f"引用键「{key}」只能绑定在新建食材、食物、菜谱或餐食计划草稿上。",
                         recovery_hint="请调整组合方案单中的依赖定义后重试。",
                         target_id=key,
                     )
@@ -644,6 +669,55 @@ def validate_and_sort_changeset_dag(
 
         effective_depends_by_draft_id[draft.id] = referenced_keys_ordered
 
+    # 2.5 Implicit stock-ordering edges: ensure any selected `inventory_intake`
+    # stocking a food target commits BEFORE any selected `meal_log(deductStock=True)`
+    # consuming that exact food target (concrete foodId or same `$ref:<key>`).
+    def _food_target_key(raw_target: Any) -> tuple[str, str] | None:
+        token = str(raw_target or "").strip()
+        if not token:
+            return None
+        if is_ref_token(token):
+            try:
+                ref_key, _attr = parse_ref_token(token)
+                return ("ref", ref_key)
+            except ValueError:
+                return None
+        return ("id", token)
+
+    intake_ids_by_food_target: dict[tuple[str, str], list[str]] = {}
+    for draft in selected_drafts:
+        if draft.draft_type != "inventory_intake":
+            continue
+        intake_payload = _payload_for(draft)
+        items = intake_payload.get("items") if isinstance(intake_payload.get("items"), list) else []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("targetKind") or "").strip() != "food":
+                continue
+            if str(item.get("action") or "").strip() not in {"stock_only", "complete_and_stock"}:
+                continue
+            target_key = _food_target_key(item.get("targetId"))
+            if target_key is not None:
+                intake_ids_by_food_target.setdefault(target_key, []).append(draft.id)
+
+    if intake_ids_by_food_target:
+        for draft in selected_drafts:
+            if draft.draft_type != "meal_log":
+                continue
+            log_payload = _payload_for(draft)
+            inner = log_payload.get("payload") if isinstance(log_payload.get("payload"), dict) else {}
+            foods = inner.get("foods") if isinstance(inner.get("foods"), list) else []
+            for entry in foods:
+                if not isinstance(entry, dict) or entry.get("deductStock") is not True:
+                    continue
+                target_key = _food_target_key(entry.get("foodId") or entry.get("food_id"))
+                if target_key is None:
+                    continue
+                for intake_draft_id in intake_ids_by_food_target.get(target_key, ()):
+                    if intake_draft_id != draft.id:
+                        deps_by_draft_id[draft.id].add(intake_draft_id)
+
     # 3. Kahn topological sort with deterministic `(changeset_seq, draft.id)` priority.
     in_degree: dict[str, int] = {}
     for draft in selected_drafts:
@@ -743,6 +817,12 @@ def _resolve_single_ref_value(
         if isinstance(ingredient_id, str) and ingredient_id.strip():
             return ingredient_id
         raise ValueError(f"前置草稿「{key}」未产出可用的食材 ID（{token}）")
+
+    if target_kind_hint == "meal_plan" or field_name in {"planItemId", "plan_item_id"}:
+        plan_item_id = entry.get("plan_item_id") or (entry.get("id") if entity_type == "meal_plan" else None)
+        if isinstance(plan_item_id, str) and plan_item_id.strip():
+            return plan_item_id
+        raise ValueError(f"前置草稿「{key}」未产出可用的餐食计划 ID（{token}）")
 
     primary_id = entry.get("id")
     if not isinstance(primary_id, str) or not primary_id.strip():
@@ -862,6 +942,25 @@ def extract_resolved_ref_entry(
             "food_id": str(synced_food_id) if synced_food_id else None,
             "ids": ids,
             "entity_type": "recipe",
+        }
+    if draft.draft_type == "meal_plan":
+        ordered_plan_ids: list[str] = []
+        result_json = operation.result_json if isinstance(operation.result_json, dict) else {}
+        biz = result_json.get("business_entity") if isinstance(result_json.get("business_entity"), dict) else {}
+        ops = biz.get("operations") if isinstance(biz.get("operations"), list) else []
+        for op_entry in ops:
+            if not isinstance(op_entry, dict):
+                continue
+            item_dict = op_entry.get("item") if isinstance(op_entry.get("item"), dict) else None
+            pid = str(item_dict.get("id") or "").strip() if item_dict else ""
+            if pid:
+                ordered_plan_ids.append(pid)
+        effective_ids = ordered_plan_ids or ids
+        return {
+            "id": effective_ids[0],
+            "plan_item_id": effective_ids[0],
+            "ids": effective_ids,
+            "entity_type": "meal_plan",
         }
     return {
         "id": primary_id,

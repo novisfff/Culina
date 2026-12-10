@@ -294,8 +294,8 @@ def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[s
                     "type": ["string", "null"],
                     "pattern": TEMP_REF_KEY_RE.pattern,
                     "description": (
-                        "可选：仅用于 action='create' 的新建食材/食物/菜谱草稿，声明临时产出引用键"
-                        "（英文开头，仅字母/数字/_/-，如 'ing_1'、'recipe_1'），供下游草稿用 `$ref:<key>` 引用。"
+                        "可选：仅用于 action='create' 的新建食材/食物/菜谱/餐食计划草稿，声明临时产出引用键"
+                        "（英文开头，仅字母/数字/_/-，如 'ing_1'、'recipe_1'、'plan_1'），供下游草稿用 `$ref:<key>` 引用。"
                     ),
                 }
             model_properties["dependsOnRefs"] = {
@@ -303,7 +303,7 @@ def build_model_tool_parameters(definition: ToolDefinition) -> tuple[str, dict[s
                 "items": {"type": "string"},
                 "description": (
                     "可选：声明本草稿依赖的上游 tempRefKey 列表；配合草稿外键里的 `$ref:<key>`"
-                    "（批量新建食材用 `$ref:<key>.0`，菜谱转食物用 `$ref:<key>.food_id`）使用。"
+                    "（批量新建食材或餐食计划用 `$ref:<key>.0`，菜谱转食物用 `$ref:<key>.food_id`）使用。"
                 ),
             }
             if is_ref_producer:

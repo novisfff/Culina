@@ -17,6 +17,9 @@ allowed_tools:
 - workspace.read_artifact
 - meal_log.read_recent
 - meal_log.create_draft
+- changeset.update_item
+- changeset.remove_item
+- changeset.submit
 output_types: []
 draft_types:
 - meal_log
