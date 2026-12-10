@@ -723,12 +723,13 @@ function configuredFamilyModelState() {
   const bindings = [
     {
       capability: 'llm', variant_key: 'primary', enabled: true, provider_profile_id: httpProfile.id,
-      requested_model: 'culina-chat-v1', billing_scheme_key: 'llm-split-v1', max_output_tokens: 4096,
-      supports_vision: true, prompt_cache_enabled: true,
+      requested_model: 'culina-chat-v1', billing_scheme_key: 'llm-split-v1', context_window_tokens: 128000,
+      max_input_tokens: null, max_output_tokens: 32768,
+      supports_vision: true, supports_streaming: true, prompt_cache_enabled: true,
     },
     {
       capability: 'image_generation', variant_key: 'text', enabled: true, provider_profile_id: httpProfile.id,
-      requested_model: 'culina-image-v1', billing_scheme_key: 'image-count-v1', image_size: '1024x1024', response_format: 'b64_json',
+      requested_model: 'culina-image-v1', billing_scheme_key: 'image-count-v1', openai_image_api_style: 'auto',
     },
     {
       capability: 'stt', variant_key: 'default', enabled: true, provider_profile_id: httpProfile.id,
@@ -736,15 +737,15 @@ function configuredFamilyModelState() {
     },
     {
       capability: 'tts', variant_key: 'default', enabled: true, provider_profile_id: httpProfile.id,
-      requested_model: 'culina-tts-v1', billing_scheme_key: 'tts-characters-v1', voice: 'warm', output_format: 'mp3',
+      requested_model: 'culina-tts-v1', billing_scheme_key: 'tts-characters-v1', voice: 'warm', speed: 1.0, output_format: 'mp3',
     },
     {
       capability: 'embedding', variant_key: 'search', enabled: true, provider_profile_id: httpProfile.id,
-      requested_model: 'culina-embedding-v1', billing_scheme_key: 'embedding-token-v1', dimensions: 1536,
+      requested_model: 'culina-embedding-v1', billing_scheme_key: 'embedding-token-v1', dimensions: 1536, send_dimensions: true,
     },
     {
       capability: 'rerank', variant_key: 'search', enabled: true, provider_profile_id: httpProfile.id,
-      requested_model: 'culina-rerank-v1', billing_scheme_key: 'rerank-token-v1', top_n: 20, instruction: null,
+      requested_model: 'culina-rerank-v1', billing_scheme_key: 'rerank-token-v1', top_n: 20, rerank_endpoint_path: '/rerank',
     },
   ];
   const rates = [

@@ -5,8 +5,9 @@ test.use({ familyModelScenario: 'qwen-tts' });
 
 test('model output and Qwen audio controls remain reachable', async ({ app }, testInfo) => {
   const { page } = app;
+  const isPhone = (page.viewportSize()?.width ?? 1280) < 768;
   await openModelSettings(page);
-  const tokens = page.getByLabel('最大回复长度（Token）', { exact: true });
+  const tokens = page.getByLabel('最大输出 Token', { exact: true });
   await tokens.scrollIntoViewIfNeeded();
   await expect(tokens).toBeInViewport();
   const advanced = page.locator('.family-model-settings-binding-advanced');
@@ -15,17 +16,21 @@ test('model output and Qwen audio controls remain reachable', async ({ app }, te
   await expect(cache).toBeChecked();
   await cache.locator('..').scrollIntoViewIfNeeded();
   await expect(cache.locator('..').locator('.family-model-settings-switch-track')).toBeInViewport();
+  await expect(page.getByLabel('输入价格 单价', { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await attachCheckpointScreenshot(page, testInfo, 'model-output-controls');
 
-  await page.getByRole('button', { name: '对话与图片理解 · 主用', exact: true }).click();
-  await page.getByRole('button', { name: '语音播报 · 默认', exact: true }).click();
+  if (isPhone) {
+    await page.getByRole('button', { name: '返回功能设置', exact: true }).click();
+  }
+  await page.getByRole('button', { name: /语音播报/ }).click();
   const format = page.getByRole('button', { name: '音频格式', exact: true });
   await format.scrollIntoViewIfNeeded();
   await expect(format).toBeInViewport();
   await expect(format).toBeDisabled();
   await expect(format).toHaveText('WAV');
   await expect(page.getByLabel('音色', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('播报语速', { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await attachCheckpointScreenshot(page, testInfo, 'qwen-audio-controls');
 });

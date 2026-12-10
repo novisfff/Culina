@@ -56,7 +56,8 @@ describe('deriveFamilyModelSettingsOverview', () => {
 
     expect(overview.primarySection).toBe('providers');
     expect(overview.primaryLabel).toBe('添加第一个 AI 服务');
-    expect(overview.steps.map((step) => step.status)).toEqual(['current', 'upcoming', 'upcoming', 'upcoming']);
+    expect(overview.totalCapabilityCount).toBe(6);
+    expect(overview.steps.map((step) => step.status)).toEqual(['current', 'upcoming', 'upcoming']);
     expect(overview.configurationStatus.kind).toBe('unconfigured');
   });
 
@@ -70,7 +71,7 @@ describe('deriveFamilyModelSettingsOverview', () => {
     expect(overview.providerCount).toBe(1);
     expect(overview.primarySection).toBe('capabilities');
     expect(overview.primaryLabel).toBe('选择需要的功能');
-    expect(overview.steps.map((step) => step.status)).toEqual(['complete', 'current', 'upcoming', 'upcoming']);
+    expect(overview.steps.map((step) => step.status)).toEqual(['complete', 'current', 'upcoming']);
   });
 
   it('keeps the service step current when every saved Provider is disabled', () => {
@@ -114,7 +115,7 @@ describe('deriveFamilyModelSettingsOverview', () => {
     expect(overview.pricedCapabilityCount).toBe(0);
     expect(overview.primarySection).toBe('review');
     expect(overview.primaryLabel).toBe('检查配置是否完整');
-    expect(overview.steps[2]?.status).toBe('complete');
+    expect(overview.steps[1]?.status).toBe('complete');
   });
 
   it('does not count automatically supplied zero prices as manually filled prices', () => {
@@ -132,7 +133,7 @@ describe('deriveFamilyModelSettingsOverview', () => {
     expect(overview.pricedCapabilityCount).toBe(0);
   });
 
-  it('guides a fully priced draft to the non-blocking configuration check', () => {
+  it('counts llm pricing with blank cached input fallback as priced', () => {
     const draft = createEmptyFamilyModelDraft();
     draft.bindings[0] = {
       ...draft.bindings[0],
@@ -142,7 +143,7 @@ describe('deriveFamilyModelSettingsOverview', () => {
     };
     draft.price_rates = [
       rate('llm', 'primary', 'uncached_input_tokens'),
-      rate('llm', 'primary', 'cached_input_tokens'),
+      { ...rate('llm', 'primary', 'cached_input_tokens'), unit_price: null },
       rate('llm', 'primary', 'output_tokens'),
     ];
 
@@ -154,7 +155,7 @@ describe('deriveFamilyModelSettingsOverview', () => {
     expect(overview.configurationStatus.kind).toBe('saving');
   });
 
-  it('returns to pricing when a stale rule makes the complete draft invalid', () => {
+  it('returns to capabilities when a stale rule makes the complete draft invalid', () => {
     const draft = createEmptyFamilyModelDraft();
     draft.bindings[0] = {
       ...draft.bindings[0],
@@ -172,9 +173,10 @@ describe('deriveFamilyModelSettingsOverview', () => {
     const overview = deriveFamilyModelSettingsOverview({ settings: settings([provider()]), draft, dirty: true });
 
     expect(overview.pricedCapabilityCount).toBe(1);
-    expect(overview.primarySection).toBe('prices');
-    expect(overview.steps[2]?.status).toBe('current');
-    expect(overview.steps[3]?.status).toBe('upcoming');
+    expect(overview.primarySection).toBe('capabilities');
+    expect(overview.primaryLabel).toBe('修正模型价格');
+    expect(overview.steps[1]?.status).toBe('current');
+    expect(overview.steps[2]?.status).toBe('upcoming');
   });
 
   it('describes an active clean configuration as automatically applied', () => {
@@ -201,7 +203,7 @@ describe('deriveFamilyModelSettingsOverview', () => {
     expect(overview.configurationStatus).toEqual({
       kind: 'active',
       label: '配置已生效',
-      description: '当前家庭正在使用这份配置，后续修改也会自动保存并生效。',
+      description: '当前家庭正在使用这份配置，单价随每个模型维护，修改会自动保存并生效。',
     });
     expect(overview.title).toBe('家庭 AI 服务已配置');
     expect(overview.primaryLabel).toBe('查看配置是否完整');

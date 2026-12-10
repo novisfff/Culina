@@ -35,9 +35,10 @@ export type FamilyModelSettingsSurfaceProps = {
   onRetrySave?: () => void;
   replacementProfileId: string | null;
   onBack: () => void;
-  onSelectSection: (section: FamilyModelSettingsSection) => void;
+  onSelectSection: (section: FamilyModelSettingsSection, capabilityKey?: string | null) => void;
   onSelectProfile: (profileId: string | null) => void;
-  onPushMobileTask: (section: FamilyModelSettingsSection) => void;
+  onSelectCapability: (capabilityKey: string) => void;
+  onPushMobileTask: (section: FamilyModelSettingsSection, capabilityKey?: string | null) => void;
   onPopMobileTask: () => void;
   onDraftChange: (draft: FamilyModelSettingsDraft) => void;
   onConfirmInitialSearchIndex: (draft: FamilyModelSettingsDraft) => Promise<void>;

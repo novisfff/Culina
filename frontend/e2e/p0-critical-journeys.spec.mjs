@@ -476,7 +476,7 @@ test('@p0 family model settings save changes and retain test results across navi
   await test.step('修改输出长度后自动保存，再测试当前配置', async () => {
     const saved = page.waitForResponse((response) => response.request().method() === 'PUT'
       && new URL(response.url()).pathname === '/api/family/model-settings/draft');
-    const tokens = page.getByLabel('最大回复长度（Token）', { exact: true });
+    const tokens = page.getByLabel('最大输出 Token', { exact: true });
     await tokens.fill('131072');
     await tokens.blur();
     const response = await saved;
@@ -485,18 +485,23 @@ test('@p0 family model settings save changes and retain test results across navi
       expect.objectContaining({ capability: 'llm', variant_key: 'primary', max_output_tokens: 131072 }),
     ]));
     await expect(page.getByText('修改已保存', { exact: true })).toBeVisible();
+    await expect(page.getByText(/实际费用以服务商账单为准/)).toBeVisible();
     await page.getByRole('button', { name: '测试功能', exact: true }).click();
     await expect(page.getByText('测试通过', { exact: true })).toBeVisible();
   });
 
   await test.step('切页返回后保留修改和测试结果，不重复调用模型', async () => {
-    if (isPhone) await page.getByRole('button', { name: '返回服务概览' }).click();
-    await page.getByRole('button', { name: /^模型价格/ }).click();
-    await expect(page.getByText(/实际费用以服务商账单为准/)).toBeVisible();
-    if (isPhone) await page.getByRole('button', { name: '返回服务概览' }).click();
+    if (isPhone) {
+      await page.getByRole('button', { name: '返回功能设置', exact: true }).click();
+      await page.getByRole('button', { name: '返回服务概览', exact: true }).click();
+    }
+    await page.getByRole('button', { name: /^配置检查/ }).click();
+    await expect(page.getByRole('heading', { name: '配置检查' })).toBeVisible();
+    if (isPhone) await page.getByRole('button', { name: '返回服务概览', exact: true }).click();
     await page.getByRole('button', { name: /^功能设置/ }).click();
+    if (isPhone) await page.getByRole('button', { name: /主用对话/ }).click();
     await expect(page.getByText('测试通过', { exact: true })).toBeVisible();
-    await expect(page.getByLabel('最大回复长度（Token）', { exact: true })).toHaveValue('131072');
+    await expect(page.getByLabel('最大输出 Token', { exact: true })).toHaveValue('131072');
     expect(familyModelRequests.filter((request) => request.pathname.endsWith('/capabilities/llm/test'))).toHaveLength(1);
     await expectNoHorizontalOverflow(page);
   });

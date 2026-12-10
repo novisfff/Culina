@@ -234,19 +234,21 @@ export interface FamilyModelLlmReasoningProfile {
 export interface FamilyModelLlmBindingDraft
   extends FamilyModelBindingDraftBase<'llm', 'primary' | 'fast'> {
   billing_scheme_key: 'llm-split-v1';
-  max_output_tokens: number;
+  context_window_tokens?: number;
+  max_input_tokens?: number | null;
+  max_output_tokens: number | null;
   supports_vision: boolean;
   supports_reasoning_effort?: boolean;
   reasoning_profile?: FamilyModelLlmReasoningProfile | null;
   prompt_cache_enabled: boolean;
+  supports_streaming?: boolean;
   runtime_protocol?: 'chat_completions' | 'responses';
 }
 
 export interface FamilyModelImageGenerationBindingDraft
   extends FamilyModelBindingDraftBase<'image_generation', 'text' | 'reference'> {
   billing_scheme_key: 'image-count-v1';
-  image_size: '1024x1024' | '1024x1536' | '1536x1024';
-  response_format: 'b64_json' | 'url';
+  openai_image_api_style?: 'auto' | 'gpt_image' | 'legacy_openai';
 }
 
 export interface FamilyModelSttBindingDraft
@@ -260,20 +262,22 @@ export interface FamilyModelTtsBindingDraft
   extends FamilyModelBindingDraftBase<'tts', 'default'> {
   billing_scheme_key: 'tts-characters-v1';
   voice: string | null;
-  output_format: 'mp3' | 'wav' | 'ogg' | 'flac' | 'mp4';
+  speed?: number;
+  output_format: 'mp3' | 'opus' | 'wav' | 'flac';
 }
 
 export interface FamilyModelEmbeddingBindingDraft
   extends FamilyModelBindingDraftBase<'embedding', 'search'> {
   billing_scheme_key: 'embedding-token-v1';
   dimensions: number;
+  send_dimensions?: boolean;
 }
 
 export interface FamilyModelRerankBindingDraft
   extends FamilyModelBindingDraftBase<'rerank', 'search'> {
-  billing_scheme_key: 'rerank-token-v1';
+  billing_scheme_key: 'rerank-token-v1' | 'rerank-request-v1';
   top_n: number;
-  instruction: string | null;
+  rerank_endpoint_path?: '/rerank' | '/reranks';
 }
 
 export type FamilyModelBindingDraft =
@@ -289,9 +293,9 @@ export interface FamilyModelPriceRate {
   variant_key: string;
   meter: ModelUsageMeter;
   unit_quantity: string;
-  unit_price: string;
+  unit_price: string | null;
   source_currency: string;
-  fx_to_cny: string;
+  fx_to_cny: string | null;
   reported_model_aliases: string[];
 }
 
@@ -299,12 +303,13 @@ export interface FamilyModelPriceRateOut extends FamilyModelPriceRate {
   provider_profile_id: string;
   billing_model: string;
   billing_scheme_key: string;
-  unit_price_cny: string;
+  unit_price_cny: string | null;
 }
 
 export interface FamilyModelPriceDraftPayload {
   base_price_version_id: string | null;
   rates: FamilyModelPriceRate[];
+  fx_rates?: Record<string, string>;
   change_note: string;
 }
 
@@ -318,6 +323,7 @@ export interface FamilyModelConfigDraftPayload {
   search_profile_id: string | null;
   bindings: FamilyModelBindingDraft[];
   price_rates: FamilyModelPriceRate[];
+  fx_rates?: Record<string, string>;
   price_draft: FamilyModelPriceDraftPayload | null;
   change_note: string;
 }
@@ -366,6 +372,7 @@ export interface FamilyModelPriceVersionSummary {
 export interface FamilyModelPrices {
   active_config_revision_id: string | null;
   active_price_version_id: string | null;
+  fx_rates?: Record<string, string>;
   current_rates: FamilyModelPriceRateOut[];
   history: FamilyModelPriceVersionSummary[];
   draft: FamilyModelPricesDraft | null;

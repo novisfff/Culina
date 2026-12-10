@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { FamilyModelBindingDraft } from '../../api/types/modelUsage';
-import { DropdownSelect } from '../../components/ui-kit';
+import type { FamilyModelBindingDraft, FamilyModelTtsBindingDraft } from '../../api/types/modelUsage';
+import { DEFAULT_TTS_SPEED } from './familyModelSettingsModel';
+import { STT_LANGUAGE_PRESETS } from './familyModelSettingsOptions';
 
 function voicePlaceholder(binding: FamilyModelBindingDraft, dashscope: boolean): string {
   if (!dashscope) return '默认 alloy';
@@ -21,45 +22,172 @@ export function ModelAudioOptions({ binding, dashscope, disabled, onChange, onVa
   const [hotwords, setHotwords] = useState(binding.capability === 'stt' ? binding.hotwords.join('、') : '');
   const savedWords = binding.capability === 'stt' ? binding.hotwords.join('、') : '';
   useEffect(() => { setHotwords(savedWords); }, [savedWords]);
+
   const words = [...new Set(hotwords.split(/[,，、\n]/).map((word) => word.trim()).filter(Boolean))];
   const validWords = words.length <= 32 && words.every((word) => word.length <= 80);
   const model = binding.requested_model.trim().toLowerCase();
   const fixedWav = dashscope && binding.capability === 'tts'
     && (model.startsWith('qwen-tts') || model.startsWith('qwen3-tts')) && !model.includes('-realtime');
-  return <>
-    {binding.capability === 'stt' ? <div className="family-model-settings-field">
-      <span>识别语言</span>
-      <DropdownSelect ariaLabel="识别语言选项" triggerAriaLabel="识别语言" placeholder="自动识别" className="family-model-settings-dropdown"
-        value={binding.language_hint || ''} disabled={disabled}
-        options={[{ value: '', label: '自动识别' }, { value: 'zh', label: '中文' }, { value: 'en', label: '英语' }]}
-        onChange={(value) => onChange({ language_hint: value || null })} />
-    </div> : null}
-    {binding.capability === 'tts' ? <label className="family-model-settings-field">
-      <span>音色</span>
-      <input aria-label="音色" value={binding.voice || ''} maxLength={80} disabled={disabled}
-        placeholder={voicePlaceholder(binding, dashscope)}
-        onChange={(event) => onChange({ voice: event.target.value.trim() || null })} />
-      <small>填写当前模型支持的音色名称；留空使用默认音色。</small>
-    </label> : null}
-    {binding.capability === 'stt' && dashscope ? <label className="family-model-settings-field">
-      <span>识别热词</span>
-      <textarea value={hotwords} disabled={disabled} aria-invalid={!validWords}
-        placeholder="如：藜麦、鹰嘴豆" onChange={(event) => {
-          const next = event.target.value;
-          setHotwords(next);
-          const nextWords = [...new Set(next.split(/[,，、\n]/).map((word) => word.trim()).filter(Boolean))];
-          onValidityChange?.(nextWords.length <= 32 && nextWords.every((word) => word.length <= 80));
-        }}
-        onBlur={() => { if (validWords) onChange({ hotwords: words }); }} />
-      <small>{validWords ? '用逗号或顿号分隔，最多 32 个；模型需支持热词。' : '最多 32 个热词，每个不超过 80 字；当前修改尚未保存。'}</small>
-    </label> : null}
-    {binding.capability === 'tts' ? <div className="family-model-settings-field">
-      <span>音频格式</span>
-      <DropdownSelect ariaLabel="音频格式选项" triggerAriaLabel="音频格式" placeholder="选择音频格式" className="family-model-settings-dropdown"
-        value={fixedWav ? 'wav' : binding.output_format} disabled={disabled || fixedWav}
-        options={(fixedWav ? ['wav'] : [...new Set([...(dashscope ? ['mp3', 'wav'] : ['mp3', 'wav', 'flac']), binding.output_format])]).map((value) => ({ value, label: value.toUpperCase() }))}
-        onChange={(value) => onChange({ output_format: value as 'mp3' | 'wav' | 'ogg' | 'flac' | 'mp4' })} />
-      <small>{fixedWav ? '当前 Qwen 播报模型固定返回 WAV。' : '默认 MP3。其他格式需当前模型支持。'}</small>
-    </div> : null}
-  </>;
+
+  if (binding.capability === 'stt') {
+    const currentLanguage = (binding.language_hint ?? '').trim();
+    const isCustomLanguage = currentLanguage.length > 0
+      && !STT_LANGUAGE_PRESETS.some((preset) => preset.value === currentLanguage);
+
+    return (
+      <div className="family-model-settings-audio-stack">
+        <div className="family-model-settings-field">
+          <span>识别语言</span>
+          <div className="family-model-settings-cap-pills" role="group" aria-label="识别语言">
+            {STT_LANGUAGE_PRESETS.map((preset) => {
+              const active = currentLanguage === preset.value;
+              return (
+                <button
+                  key={preset.value || 'auto'}
+                  type="button"
+                  className={`family-model-settings-cap-pill ${active ? 'is-active' : ''}`}
+                  aria-pressed={active}
+                  disabled={disabled}
+                  onClick={() => onChange({ language_hint: preset.value || null })}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            {isCustomLanguage ? (
+              <span className="family-model-settings-cap-pill is-active" aria-label={`当前自定义语言 ${currentLanguage}`}>
+                {currentLanguage}
+              </span>
+            ) : null}
+          </div>
+          <small>优先按所选语言识别厨房口语；选「自动识别」则由模型自行判断。</small>
+        </div>
+
+        <label className="family-model-settings-field">
+          <span>识别热词</span>
+          <textarea
+            aria-label="识别热词"
+            rows={2}
+            value={hotwords}
+            disabled={disabled}
+            aria-invalid={!validWords}
+            placeholder="如：藜麦、鹰嘴豆、干锅花菜"
+            onChange={(event) => {
+              const next = event.target.value;
+              setHotwords(next);
+              const nextWords = [...new Set(next.split(/[,，、\n]/).map((word) => word.trim()).filter(Boolean))];
+              onValidityChange?.(nextWords.length <= 32 && nextWords.every((word) => word.length <= 80));
+            }}
+            onBlur={() => {
+              if (validWords) onChange({ hotwords: words });
+            }}
+          />
+          <small>
+            {validWords
+              ? '用逗号或顿号分隔家中常说菜名与调料，最多 32 个；DashScope 与 OpenAI Whisper 均会自动生效。'
+              : '最多 32 个热词，每个不超过 80 字；当前修改尚未保存。'}
+          </small>
+        </label>
+      </div>
+    );
+  }
+
+  if (binding.capability === 'tts') {
+    const speed = typeof binding.speed === 'number' && Number.isFinite(binding.speed)
+      ? binding.speed
+      : DEFAULT_TTS_SPEED;
+    const allowedFormats: readonly FamilyModelTtsBindingDraft['output_format'][] = fixedWav
+      ? ['wav']
+      : dashscope
+        ? ['mp3', 'wav']
+        : ['mp3', 'opus', 'wav', 'flac'];
+    const displayFormats = fixedWav
+      ? allowedFormats
+      : ([...new Set([...allowedFormats, binding.output_format])] as FamilyModelTtsBindingDraft['output_format'][]);
+    const activeFormat = fixedWav ? 'wav' : binding.output_format;
+
+    return (
+      <div className="family-model-settings-audio-stack">
+        <div className="family-model-settings-form-grid">
+          <label className="family-model-settings-field">
+            <span>音色</span>
+            <input
+              aria-label="音色"
+              value={binding.voice || ''}
+              maxLength={80}
+              disabled={disabled}
+              placeholder={voicePlaceholder(binding, dashscope)}
+              onChange={(event) => onChange({ voice: event.target.value.trim() || null })}
+            />
+            <small>填写当前模型支持的音色名称；留空使用默认音色。</small>
+          </label>
+
+          <div className="family-model-settings-field">
+            <div className="family-model-settings-slider-head">
+              <span>播报语速</span>
+              <strong className="family-model-settings-slider-value">{speed.toFixed(1)}x</strong>
+            </div>
+            <div className="family-model-settings-slider-control">
+              <span aria-hidden="true">慢</span>
+              <input
+                aria-label="播报语速"
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.1}
+                value={speed}
+                disabled={disabled}
+                onChange={(event) => onChange({ speed: Number(Number(event.target.value).toFixed(1)) })}
+              />
+              <span aria-hidden="true">快</span>
+            </div>
+            <small>支持 0.5x – 2.0x 调节，OpenAI 与百炼播报均生效。</small>
+          </div>
+        </div>
+
+        <div className="family-model-settings-field">
+          <span>音频格式</span>
+          {fixedWav ? (
+            <div className="family-model-settings-cap-pills">
+              <button
+                type="button"
+                aria-label="音频格式"
+                className="family-model-settings-cap-pill is-locked"
+                disabled
+              >
+                WAV
+              </button>
+            </div>
+          ) : (
+            <div className="family-model-settings-cap-pills" role="group" aria-label="音频格式">
+              {displayFormats.map((format) => {
+                const active = activeFormat === format;
+                return (
+                  <button
+                    key={format}
+                    type="button"
+                    className={`family-model-settings-cap-pill ${active ? 'is-active' : ''}`}
+                    aria-pressed={active}
+                    disabled={disabled}
+                    onClick={() => onChange({ output_format: format })}
+                  >
+                    {format.toUpperCase()}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <small>
+            {fixedWav
+              ? '当前 Qwen 播报模型固定返回 WAV。'
+              : dashscope
+                ? 'CosyVoice 支持 MP3 与 WAV，默认 MP3。'
+                : '默认 MP3；OPUS 体积更小，WAV / FLAC 为无损格式。'}
+          </small>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
 }

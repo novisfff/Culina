@@ -15,7 +15,7 @@ describe('useFamilyModelSettingsState', () => {
     const state = reduceFamilyModelSettingsState(readyState, { type: 'busy', action: 'rotate' });
 
     expect(reduceFamilyModelSettingsState(state, { type: 'close-overlay' })).toBe(state);
-    expect(reduceFamilyModelSettingsState(state, { type: 'select-section', section: 'prices' })).toBe(state);
+    expect(reduceFamilyModelSettingsState(state, { type: 'select-section', section: 'capabilities' })).toBe(state);
   });
 
   it('keeps sensitive editor state in React only rather than browser storage', () => {
@@ -25,11 +25,38 @@ describe('useFamilyModelSettingsState', () => {
     act(() => {
       result.current.actions.markDirty();
       result.current.actions.openOverlay({ kind: 'provider', profileId: null });
-      result.current.actions.selectSection('prices');
+      result.current.actions.selectSection('capabilities', 'llm:fast');
     });
 
     expect(result.current.state.dirty).toBe(true);
+    expect(result.current.state.selectedCapabilityKey).toBe('llm:fast');
     expect(storageSpy).not.toHaveBeenCalled();
     storageSpy.mockRestore();
+  });
+
+  it('supports 3-level mobile drill-down from overview to capability list to single slot and pops cleanly', () => {
+    let state = initialFamilyModelSettingsState;
+    state = reduceFamilyModelSettingsState(state, { type: 'push-mobile-task', section: 'capabilities' });
+    expect(state.section).toBe('capabilities');
+    expect(state.mobileCapabilityKey).toBeNull();
+    expect(state.mobileTaskStack).toEqual([{ section: 'overview', capabilityKey: null }]);
+
+    state = reduceFamilyModelSettingsState(state, {
+      type: 'push-mobile-task',
+      section: 'capabilities',
+      capabilityKey: 'tts:default',
+    });
+    expect(state.section).toBe('capabilities');
+    expect(state.mobileCapabilityKey).toBe('tts:default');
+    expect(state.selectedCapabilityKey).toBe('tts:default');
+    expect(state.mobileTaskStack).toHaveLength(2);
+
+    state = reduceFamilyModelSettingsState(state, { type: 'pop-mobile-task' });
+    expect(state.section).toBe('capabilities');
+    expect(state.mobileCapabilityKey).toBeNull();
+
+    state = reduceFamilyModelSettingsState(state, { type: 'pop-mobile-task' });
+    expect(state.section).toBe('overview');
+    expect(state.mobileTaskStack).toEqual([]);
   });
 });

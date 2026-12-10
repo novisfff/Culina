@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { SettingsSaveStatus } from './SettingsSaveStatus';
 import { CapabilityBindingEditor } from './CapabilityBindingEditor';
-import { ModelPriceEditor } from './ModelPriceEditor';
 import { ProviderProfileEditor } from './ProviderProfileEditor';
 import { ConfigurationCheck } from './ConfigurationCheck';
 import { SearchProfilePanel } from './SearchProfilePanel';
+import { FAMILY_MODEL_SLOT_SHORT_TITLES } from './familyModelSettingsOptions';
 import type { FamilyModelSettingsSection } from './useFamilyModelSettingsState';
 import type { FamilyModelSettingsSurfaceProps } from './familyModelSettingsViewTypes';
 
@@ -13,18 +13,17 @@ const MOBILE_TASKS: ReadonlyArray<{
   label: string;
   description: string;
 }> = [
-  { id: 'providers', label: '模型服务', description: '管理连接方式、服务范围与密钥。' },
-  { id: 'capabilities', label: '功能设置', description: '配置对话、图片与语音。' },
-  { id: 'prices', label: '模型价格', description: '可选，用于估算模型费用。' },
-  { id: 'search', label: '智能搜索', description: '查看或安全地更换家庭搜索设置。' },
-  { id: 'review', label: '配置检查', description: '查看服务、功能和价格是否完整。' },
+  { id: 'providers', label: '模型服务', description: '管理连接地址、服务状态与密钥。' },
+  { id: 'capabilities', label: '功能设置', description: '配置对话、图片、语音模型与单价。' },
+  { id: 'search', label: '智能搜索', description: '管理向量检索、精排与安全更换。' },
+  { id: 'review', label: '配置检查', description: '查看服务、功能、单价与搜索状态。' },
 ];
 
 function getMobileTaskIcon(id: string): ReactNode {
   switch (id) {
     case 'providers':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="6" rx="2" />
           <rect x="3" y="14" width="18" height="6" rx="2" />
           <circle cx="7" cy="7" r="1" fill="currentColor" />
@@ -34,28 +33,21 @@ function getMobileTaskIcon(id: string): ReactNode {
       );
     case 'capabilities':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 2l2.4 5.6L20 10l-5.6 2.4L12 18l-2.4-5.6L4 10l5.6-2.4L12 2Z" />
           <path d="M18.5 15.5l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2Z" />
         </svg>
       );
-    case 'prices':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
-          <circle cx="7" cy="7" r="1.5" fill="currentColor" />
-        </svg>
-      );
     case 'search':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7.5" />
           <line x1="21" y1="21" x2="16.5" y2="16.5" />
         </svg>
       );
     case 'review':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
           <path d="m9 12 2 2 4-4" />
         </svg>
@@ -65,7 +57,10 @@ function getMobileTaskIcon(id: string): ReactNode {
   }
 }
 
-function taskTitle(section: FamilyModelSettingsSection): string {
+function taskTitle(section: FamilyModelSettingsSection, mobileCapabilityKey: string | null): string {
+  if (section === 'capabilities' && mobileCapabilityKey) {
+    return FAMILY_MODEL_SLOT_SHORT_TITLES[mobileCapabilityKey] ?? '功能设置';
+  }
   if (section === 'overview') return '家庭 AI 服务';
   return MOBILE_TASKS.find((task) => task.id === section)?.label ?? '家庭 AI 服务';
 }
@@ -88,7 +83,7 @@ function MobileOverview(props: FamilyModelSettingsSurfaceProps) {
             <span>模型服务</span>
           </div>
           <div className="family-model-settings-mobile-stat">
-            <strong>{props.overview.enabledCapabilityCount}</strong>
+            <strong>{props.overview.enabledCapabilityCount}/{props.overview.totalCapabilityCount}</strong>
             <span>已选功能</span>
           </div>
           <div className="family-model-settings-mobile-stat">
@@ -104,7 +99,7 @@ function MobileOverview(props: FamilyModelSettingsSurfaceProps) {
         {MOBILE_TASKS.map((task) => {
           const isComplete = props.overview.steps.find((step) => step.id === task.id)?.status === 'complete';
           const isNext = props.overview.primarySection === task.id;
-          const optional = task.id === 'prices' || task.id === 'search' || task.id === 'review';
+          const optional = task.id === 'search' || task.id === 'review';
           const statusKind = optional
             ? 'optional'
             : isComplete
@@ -179,13 +174,15 @@ function MobileTaskBody(props: FamilyModelSettingsSurfaceProps) {
           profiles={props.settings.provider_profiles}
           busy={busy}
           testBusy={busy}
+          isPhone
+          selectedCapabilityKey={props.state.selectedCapabilityKey}
+          mobileCapabilityKey={props.state.mobileCapabilityKey}
+          onSelectCapability={props.onSelectCapability}
           onDraftChange={props.onDraftChange}
           onDiscoverModels={props.onDiscoverModels}
           onTestCapability={props.onTestCapability}
         />
       );
-    case 'prices':
-      return <ModelPriceEditor draft={props.draft} busy={props.busyAction !== null && props.busyAction !== 'autosave'} onDraftChange={props.onDraftChange} />;
     case 'search':
       return <SearchProfilePanel {...props} onSelectSection={props.onPushMobileTask} />;
     case 'review':
@@ -218,10 +215,27 @@ function MobileFooter(props: FamilyModelSettingsSurfaceProps) {
   );
 }
 
-/** A phone-first task shell; it intentionally does not reuse desktop layout JSX. */
+/** A phone-first 3-level task shell (Overview -> Slot List -> Slot Detail). */
 export function FamilyModelSettingsMobilePage(props: FamilyModelSettingsSurfaceProps) {
   const busy = props.busyAction !== null && props.busyAction !== 'autosave';
   const isOverview = props.state.section === 'overview';
+  const isSlotDetail = props.state.section === 'capabilities' && props.state.mobileCapabilityKey !== null;
+  const previousEntry = props.state.mobileTaskStack.at(-1);
+  const backAriaLabel = isOverview
+    ? '返回家庭'
+    : isSlotDetail && previousEntry?.section === 'capabilities'
+      ? '返回功能设置'
+      : previousEntry?.section === 'review'
+        ? '返回配置检查'
+        : '返回服务概览';
+  const backVisibleLabel = isOverview
+    ? '返回家庭'
+    : isSlotDetail && previousEntry?.section === 'capabilities'
+      ? '功能设置'
+      : previousEntry?.section === 'review'
+        ? '配置检查'
+        : '返回概览';
+
   const handleBack = () => {
     if (isOverview) {
       props.onBack();
@@ -240,16 +254,16 @@ export function FamilyModelSettingsMobilePage(props: FamilyModelSettingsSurfaceP
         <button
           className="family-model-settings-mobile-back"
           type="button"
-          aria-label={isOverview ? '返回家庭' : '返回服务概览'}
+          aria-label={backAriaLabel}
           disabled={busy}
           onClick={handleBack}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6" />
           </svg>
-          <span>{isOverview ? '返回家庭' : '返回概览'}</span>
+          <span>{backVisibleLabel}</span>
         </button>
-        <strong>{taskTitle(props.state.section)}</strong>
+        <strong>{taskTitle(props.state.section, props.state.mobileCapabilityKey)}</strong>
         <span className="family-model-settings-mobile-header-spacer" aria-hidden="true" />
       </header>
       <div className="family-model-settings-mobile-scroll">

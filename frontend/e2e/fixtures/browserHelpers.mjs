@@ -32,5 +32,9 @@ export async function openModelSettings(page) {
   await page.getByRole('button', { name: '家庭', exact: true }).first().click();
   await page.getByRole('button', { name: /AI 服务.*管理家庭/ }).click();
   await page.getByRole('button', { name: /^功能设置/ }).click();
+  const isPhone = (page.viewportSize()?.width ?? 1280) < 768;
+  if (isPhone) {
+    await page.getByRole('button', { name: /主用对话/ }).click();
+  }
   await expect(page.getByRole('combobox', { name: '模型名称', exact: true })).toBeVisible();
 }

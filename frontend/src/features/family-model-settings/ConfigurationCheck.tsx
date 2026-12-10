@@ -1,5 +1,11 @@
 import { useMemo } from 'react';
-import { FAMILY_MODEL_REQUIRED_METERS, validateMoneyInput } from './familyModelSettingsModel';
+import {
+  isBindingPriced,
+  isCachedFallbackMeter,
+  requiredMetersForBinding,
+  resolveFamilyFxRate,
+  validateNullableMoneyInput,
+} from './familyModelSettingsModel';
 import {
   FAMILY_MODEL_CAPABILITY_OPTIONS,
   familyModelVariantLabel,
@@ -25,27 +31,36 @@ type DescribedValidationIssue = {
   message: string;
   section: FamilyModelSettingsSection;
   sectionLabel: string;
+  capabilityKey?: string | null;
 };
 
 function describeValidationIssue(
   issue: { code: string; field?: string | null },
   bindings: ConfigurationCheckProps['draft']['bindings'],
+  priceRates: ConfigurationCheckProps['draft']['price_rates'],
   index: number,
 ): DescribedValidationIssue {
   const field = issue.field ?? '';
   const bindingMatch = /^bindings\.(\d+)/.exec(field);
+  const priceRateMatch = /^price_rates\.(\d+)/.exec(field);
   const binding = bindingMatch ? bindings[Number(bindingMatch[1])] : undefined;
-  const bindingPrefix = binding
-    ? `${FAMILY_MODEL_CAPABILITY_OPTIONS[binding.capability].label}（${familyModelVariantLabel(binding.variant_key)}）：`
+  const priceRate = priceRateMatch ? priceRates[Number(priceRateMatch[1])] : undefined;
+  const resolvedCapability = binding?.capability ?? priceRate?.capability;
+  const resolvedVariant = binding?.variant_key ?? priceRate?.variant_key;
+  const bindingPrefix = resolvedCapability && resolvedVariant
+    ? `${FAMILY_MODEL_CAPABILITY_OPTIONS[resolvedCapability].label}（${familyModelVariantLabel(resolvedVariant)}）：`
     : '';
-  const isSearchBinding = binding?.capability === 'embedding' || binding?.capability === 'rerank';
+  const isSearchBinding = resolvedCapability === 'embedding' || resolvedCapability === 'rerank';
+  const targetCapabilityKey = resolvedCapability && resolvedVariant && !isSearchBinding
+    ? `${resolvedCapability}:${resolvedVariant}`
+    : null;
 
   let section: FamilyModelSettingsSection = isSearchBinding ? 'search' : 'capabilities';
   let sectionLabel = isSearchBinding ? '智能搜索' : '功能设置';
 
-  if (field.startsWith('price_rates') || field.startsWith('price_draft') || issue.code.includes('price')) {
-    section = 'prices';
-    sectionLabel = '模型价格';
+  if (field.startsWith('price_rates') || field.startsWith('price_draft') || field.startsWith('fx_rates') || issue.code.includes('price')) {
+    section = isSearchBinding ? 'search' : 'capabilities';
+    sectionLabel = isSearchBinding ? '智能搜索' : '功能设置';
   } else if (
     issue.code.startsWith('family_search_')
     || issue.code === 'family_model_embedding_dimensions_required'
@@ -94,7 +109,7 @@ function describeValidationIssue(
       detail = '请为智能搜索填写有效的向量维度。';
       break;
     case 'family_model_price_incomplete':
-      detail = '价格信息不完整或格式有误，请检查单价、币种与汇率。';
+      detail = '价格信息不完整或格式有误，请检查模型下的单价、币种与汇率。';
       break;
     case 'family_search_profile_locked':
       detail = '当前搜索配置已锁定，如需更改请前往智能搜索通过更换模型流程操作。';
@@ -106,8 +121,8 @@ function describeValidationIssue(
       detail = '草稿配置项存在不完整或冲突，请检查后重试。';
       break;
     default:
-      if (field.startsWith('price_')) {
-        detail = '价格配置格式有误，请检查单价、币种与汇率。';
+      if (field.startsWith('price_') || field.startsWith('fx_rates')) {
+        detail = '价格配置格式有误，请检查模型下的单价、币种与汇率。';
       } else if (bindingPrefix) {
         detail = '配置项格式或依赖不完整，请核对服务与模型参数。';
       }
@@ -119,6 +134,7 @@ function describeValidationIssue(
     message: `${bindingPrefix}${detail}`,
     section,
     sectionLabel,
+    capabilityKey: section === 'capabilities' ? targetCapabilityKey : null,
   };
 }
 
@@ -164,27 +180,40 @@ function priceStatusForBinding(
     return { label: '未启用', detail: '启用后计算费用', tone: 'disabled' };
   }
 
-  const expectedMeters = FAMILY_MODEL_REQUIRED_METERS[binding.capability];
+  const expectedMeters = requiredMetersForBinding(binding);
   const bindingRates = rates.filter((candidate) => (
     candidate.capability === binding.capability
     && candidate.variant_key === binding.variant_key
     && expectedMeters.includes(candidate.meter)
   ));
-  const invalidCount = bindingRates.filter((rate) => validateMoneyInput(rate.unit_price)).length;
+  const invalidCount = bindingRates.filter((rate) => (
+    validateNullableMoneyInput(rate.unit_price, isCachedFallbackMeter(rate))
+  )).length;
   if (invalidCount > 0) {
     return { label: '价格需要调整', detail: `${invalidCount} 项格式有误`, tone: 'partial' };
   }
+
+  if (isBindingPriced(binding, rates)) {
+    if (binding.capability === 'llm') {
+      const cached = bindingRates.find((rate) => rate.meter === 'cached_input_tokens');
+      if (!cached || cached.unit_price === null) {
+        return { label: '价格已填写', detail: '缓存同输入价', tone: 'ready' };
+      }
+      if (cached.unit_price === '0' || /^0\.0+$/.test(cached.unit_price)) {
+        return { label: '价格已填写', detail: '缓存免费', tone: 'ready' };
+      }
+      return { label: '价格已填写', detail: '3/3 项', tone: 'ready' };
+    }
+    return { label: '价格已填写', detail: `${expectedMeters.length}/${expectedMeters.length} 项`, tone: 'ready' };
+  }
+
   const positiveCount = expectedMeters.filter((meter) => {
     const rate = bindingRates.find((candidate) => candidate.meter === meter);
-    if (!rate) return false;
+    if (!rate || rate.unit_price === null) return false;
     const value = Number(rate.unit_price);
     return Number.isFinite(value) && value > 0;
   }).length;
   const detail = `${positiveCount}/${expectedMeters.length} 项`;
-
-  if (positiveCount === expectedMeters.length) {
-    return { label: '价格已填写', detail, tone: 'ready' };
-  }
   if (positiveCount === 0) {
     return { label: '按 0 元计入费用', detail, tone: 'zero' };
   }
@@ -215,6 +244,14 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
   const pricedBindings = useMemo(
     () => enabledBindings.filter((binding) => priceStatusForBinding(binding, props.draft.price_rates).tone === 'ready'),
     [enabledBindings, props.draft.price_rates],
+  );
+  const usesUsdPricing = useMemo(
+    () => props.draft.price_rates.some((rate) => rate.source_currency.trim().toUpperCase() === 'USD'),
+    [props.draft.price_rates],
+  );
+  const sharedUsdFx = useMemo(
+    () => resolveFamilyFxRate(props.draft.fx_rates, 'USD'),
+    [props.draft.fx_rates],
   );
 
   const validationStatus = props.validation
@@ -279,7 +316,10 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
               const validationBindings = props.serverDraft.payload.bindings.length > 0
                 ? props.serverDraft.payload.bindings
                 : props.draft.bindings;
-              const described = describeValidationIssue(issue, validationBindings, index);
+              const validationRates = props.serverDraft.payload.price_rates.length > 0
+                ? props.serverDraft.payload.price_rates
+                : props.draft.price_rates;
+              const described = describeValidationIssue(issue, validationBindings, validationRates, index);
               return (
                 <li key={described.key} className="family-model-settings-validation-issue">
                   <span>{described.message}</span>
@@ -287,7 +327,13 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
                     <button
                       type="button"
                       className="tertiary-button family-model-settings-validation-action"
-                      onClick={() => props.onSelectSection?.(described.section)}
+                      onClick={() => {
+                        if (described.capabilityKey) {
+                          props.onSelectSection?.(described.section, described.capabilityKey);
+                        } else {
+                          props.onSelectSection?.(described.section);
+                        }
+                      }}
                     >
                       前往修改
                     </button>
@@ -330,7 +376,10 @@ export function ConfigurationCheck(props: ConfigurationCheckProps) {
               </span>
               <h3 id="family-model-settings-review-capabilities">功能与价格</h3>
             </div>
-            <span>{enabledBindings.length} 项启用</span>
+            <span>
+              {enabledBindings.length} 项启用
+              {usesUsdPricing ? ` · 家庭共用汇率 1 USD = ${sharedUsdFx} CNY` : ''}
+            </span>
           </div>
           <div className="family-model-settings-review-list">
             {props.draft.bindings.map((binding) => {

@@ -5,6 +5,8 @@ import type {
   ModelUsageMeter,
 } from '../../api/types/modelUsage';
 
+export const TOTAL_FAMILY_MODEL_CAPABILITIES = 6;
+
 export const FAMILY_MODEL_CAPABILITY_OPTIONS: Record<FamilyModelCapability, {
   label: string;
   description: string;
@@ -17,6 +19,17 @@ export const FAMILY_MODEL_CAPABILITY_OPTIONS: Record<FamilyModelCapability, {
   rerank: { label: '搜索排序', description: '调整家庭搜索结果的先后顺序。' },
 };
 
+export const FAMILY_MODEL_SLOT_SHORT_TITLES: Record<string, string> = {
+  'llm:primary': '主用对话',
+  'llm:fast': '快速对话',
+  'image_generation:text': '文生图',
+  'image_generation:reference': '参考图生图',
+  'stt:default': '语音识别',
+  'tts:default': '语音播报',
+  'embedding:search': '向量检索',
+  'rerank:search': '结果精排',
+};
+
 export const FAMILY_MODEL_ADAPTER_OPTIONS: ReadonlyArray<{
   value: FamilyModelAdapterKind;
   label: string;
@@ -27,14 +40,15 @@ export const FAMILY_MODEL_ADAPTER_OPTIONS: ReadonlyArray<{
 ];
 
 export const FAMILY_MODEL_METER_LABELS: Partial<Record<ModelUsageMeter, string>> = {
-  uncached_input_tokens: '未缓存输入 Token',
-  cached_input_tokens: '缓存输入 Token',
-  output_tokens: '输出 Token',
+  uncached_input_tokens: '输入价格',
+  cached_input_tokens: '缓存输入',
+  output_tokens: '输出价格',
   generated_images: '生成图片',
-  audio_input_seconds: '音频输入秒数',
-  tts_characters: '语音合成字符',
-  embedding_tokens: '智能搜索用量（Token）',
-  input_tokens: '输入 Token',
+  audio_input_seconds: '音频输入',
+  tts_characters: '语音合成',
+  embedding_tokens: '向量检索',
+  input_tokens: '精排输入',
+  rerank_requests: '精排请求',
 };
 
 export const FAMILY_MODEL_VARIANT_LABELS: Record<string, string> = {
@@ -46,12 +60,45 @@ export const FAMILY_MODEL_VARIANT_LABELS: Record<string, string> = {
   default: '默认',
 };
 
+export const STT_LANGUAGE_PRESETS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: '', label: '自动识别' },
+  { value: 'zh', label: '普通话' },
+  { value: 'yue', label: '粤语' },
+  { value: 'en', label: '英语' },
+];
+
+export const EMBEDDING_DIMENSION_PRESETS: readonly number[] = [512, 768, 1024, 1536];
+
+export const OPENAI_IMAGE_API_STYLE_OPTIONS: ReadonlyArray<{
+  value: 'auto' | 'gpt_image' | 'legacy_openai';
+  label: string;
+  description: string;
+}> = [
+  { value: 'auto', label: '自动识别（推荐）', description: '按模型名称自动切换 GPT Image 与传统 OpenAI 接口。' },
+  { value: 'gpt_image', label: 'GPT Image 风格', description: '传递 output_format 与 image[] 参数。' },
+  { value: 'legacy_openai', label: '传统 OpenAI / DALL-E / Flux', description: '传递 response_format=b64_json 与单图 image 参数。' },
+];
+
+export const RERANK_ENDPOINT_PATH_OPTIONS: ReadonlyArray<{
+  value: '/rerank' | '/reranks';
+  label: string;
+  description: string;
+}> = [
+  { value: '/rerank', label: '/rerank（默认）', description: 'SiliconFlow、Jina、Cohere 兼容默认路径。' },
+  { value: '/reranks', label: '/reranks', description: '部分中转网关使用的复数路径。' },
+];
+
 export function familyModelVariantLabel(variantKey: string): string {
   return FAMILY_MODEL_VARIANT_LABELS[variantKey] ?? variantKey;
 }
 
 export function familyModelCapabilityLabel(capability: FamilyModelCapability): string {
   return FAMILY_MODEL_CAPABILITY_OPTIONS[capability].label;
+}
+
+export function familyModelSlotShortTitle(capability: FamilyModelCapability, variantKey: string): string {
+  return FAMILY_MODEL_SLOT_SHORT_TITLES[`${capability}:${variantKey}`]
+    ?? `${familyModelCapabilityLabel(capability)} · ${familyModelVariantLabel(variantKey)}`;
 }
 
 export function profileSupportsCapability(
