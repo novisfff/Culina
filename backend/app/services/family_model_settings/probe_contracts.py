@@ -194,6 +194,37 @@ def _resource(value: object) -> bool:
     return parsed.scheme in {'https', 'http'} and bool(parsed.hostname)
 
 
+def inspect_embedding_probe_dimensions(
+    binding: ResolvedCapabilityBinding,
+    response: ProviderResponse,
+) -> int | None:
+    """Return actual vector dimension count from an embedding probe response, or None if invalid."""
+    try:
+        body = response.json()
+    except Exception:
+        return None
+    if not isinstance(body, dict) or body.get('error') or body.get('code'):
+        return None
+    if binding.adapter_kind == 'dashscope':
+        output = body.get('output')
+        items = output.get('embeddings') if isinstance(output, dict) else None
+    else:
+        items = body.get('data')
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return None
+    vector = items[0].get('embedding')
+    if not isinstance(vector, list) or not vector:
+        return None
+    if not all(
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        for value in vector
+    ):
+        return None
+    return len(vector)
+
+
 def probe_response_detail(binding: ResolvedCapabilityBinding, response: ProviderResponse, transport: Any = None) -> str:
     """Raise on a malformed/empty result even if the provider returned HTTP 200."""
     capability = binding.capability

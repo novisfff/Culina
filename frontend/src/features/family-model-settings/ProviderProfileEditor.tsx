@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type {
   FamilyModelAdapterKind,
   FamilyModelAuthMode,
+  FamilyModelDashScopeRegion,
   FamilyModelProviderConnectionCheckResult,
   FamilyModelProviderProfile,
   FamilyModelProviderProfileCreate,
@@ -10,6 +11,9 @@ import type {
 } from '../../api/types/modelUsage';
 import { ConfirmDialog, DropdownSelect, WorkspaceModal, WorkspaceOverlayFrame } from '../../components/ui-kit';
 import {
+  DASHSCOPE_REGION_PRESETS,
+  deriveDashScopeWebSocketUrl,
+  describeDashScopeRegion,
   FAMILY_MODEL_ADAPTER_OPTIONS,
 } from './familyModelSettingsOptions';
 
@@ -46,7 +50,9 @@ type CreateForm = {
   displayName: string;
   adapterKind: FamilyModelAdapterKind;
   authMode: FamilyModelAuthMode;
+  dashscopeRegion: FamilyModelDashScopeRegion;
   apiBaseUrl: string;
+  websocketBaseUrl: string;
   apiKey: string;
 };
 
@@ -54,7 +60,9 @@ const INITIAL_CREATE_FORM: CreateForm = {
   displayName: '',
   adapterKind: 'openai_compatible_http',
   authMode: 'api_key',
+  dashscopeRegion: 'cn-beijing',
   apiBaseUrl: '',
+  websocketBaseUrl: '',
   apiKey: '',
 };
 
@@ -70,7 +78,10 @@ const AUTH_MODE_OPTIONS = [
 
 function ProfileScopeSummary(props: { profile: FamilyModelProviderProfile }) {
   const adapterOption = FAMILY_MODEL_ADAPTER_OPTIONS.find((option) => option.value === props.profile.adapter_kind);
-  const adapterLabel = adapterOption?.label ?? props.profile.adapter_kind;
+  const baseAdapterLabel = adapterOption?.label ?? props.profile.adapter_kind;
+  const adapterLabel = props.profile.adapter_kind === 'dashscope'
+    ? `${baseAdapterLabel} · ${describeDashScopeRegion(props.profile.api_base_url)}`
+    : baseAdapterLabel;
 
   return (
     <div className="family-model-settings-provider-scope">
@@ -141,14 +152,28 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const isCustomDashscope = createForm.adapterKind === 'dashscope' && createForm.dashscopeRegion === 'custom';
+    const customWs = createForm.websocketBaseUrl.trim();
     const input: CreateInput = {
       display_name: createForm.displayName.trim(),
       adapter_kind: createForm.adapterKind,
-      auth_mode: createForm.authMode,
-      ...(createForm.apiBaseUrl.trim() ? { api_base_url: createForm.apiBaseUrl.trim() } : {}),
-      websocket_base_url: null,
+      auth_mode: createForm.adapterKind === 'dashscope' ? 'api_key' : createForm.authMode,
+      ...(createForm.adapterKind === 'dashscope'
+        ? {
+          dashscope_region: createForm.dashscopeRegion,
+          ...(isCustomDashscope && createForm.apiBaseUrl.trim()
+            ? { api_base_url: createForm.apiBaseUrl.trim() }
+            : {}),
+          ...(customWs ? { websocket_base_url: customWs } : {}),
+        }
+        : {
+          ...(createForm.apiBaseUrl.trim() ? { api_base_url: createForm.apiBaseUrl.trim() } : {}),
+          websocket_base_url: null,
+        }),
       options: {},
-      ...(createForm.authMode === 'api_key' ? { api_key: createForm.apiKey } : {}),
+      ...(createForm.authMode === 'api_key' || createForm.adapterKind === 'dashscope'
+        ? { api_key: createForm.apiKey }
+        : {}),
     };
     try {
       const result = await props.onCreate(input);
@@ -462,11 +487,104 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
           </div>
 
           {isDashScope ? (
-            <div className="family-model-settings-form-section family-model-settings-provider-key-only">
-              <label className="family-model-settings-field">
-                <span>API 密钥</span>
-                <input type="password" autoComplete="new-password" value={createForm.apiKey} disabled={props.busy} placeholder="输入 API 密钥" onChange={(event) => setCreateForm((current) => ({ ...current, apiKey: event.target.value }))} required />
-              </label>
+            <div className="family-model-settings-form-section family-model-settings-provider-dashscope">
+              <div className="family-model-settings-field">
+                <span>接入区域</span>
+                <div className="family-model-settings-segmented" role="group" aria-label="百炼接入区域">
+                  {DASHSCOPE_REGION_PRESETS.map((preset) => {
+                    const active = createForm.dashscopeRegion === preset.value;
+                    return (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        className={`family-model-settings-segment-btn ${active ? 'is-active' : ''}`}
+                        aria-pressed={active}
+                        disabled={props.busy}
+                        onClick={() => setCreateForm((current) => {
+                          const isOfficialPresetUrl = DASHSCOPE_REGION_PRESETS.some(
+                            (item) => item.value !== 'custom' && item.apiBaseUrl === current.apiBaseUrl,
+                          );
+                          return {
+                            ...current,
+                            dashscopeRegion: preset.value,
+                            apiBaseUrl: preset.value === 'custom'
+                              ? (isOfficialPresetUrl ? '' : current.apiBaseUrl)
+                              : preset.apiBaseUrl,
+                            websocketBaseUrl: '',
+                          };
+                        })}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="family-model-settings-form-grid">
+                <label className="family-model-settings-field">
+                  <span>API 地址</span>
+                  <input
+                    aria-label="API 地址"
+                    type="url"
+                    value={createForm.dashscopeRegion === 'custom'
+                      ? createForm.apiBaseUrl
+                      : (DASHSCOPE_REGION_PRESETS.find((item) => item.value === createForm.dashscopeRegion)?.apiBaseUrl ?? '')}
+                    readOnly={createForm.dashscopeRegion !== 'custom'}
+                    disabled={props.busy}
+                    placeholder="https://your-dashscope-proxy.example/api/v1"
+                    required={createForm.dashscopeRegion === 'custom'}
+                    onChange={(event) => setCreateForm((current) => ({ ...current, apiBaseUrl: event.target.value }))}
+                  />
+                  <small>
+                    {createForm.dashscopeRegion === 'custom'
+                      ? '请填写兼容阿里云百炼协议的 HTTPS 地址。'
+                      : '已按所选官方区域自动锁定接口地址。'}
+                  </small>
+                </label>
+
+                <label className="family-model-settings-field">
+                  <span>API 密钥</span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={createForm.apiKey}
+                    disabled={props.busy}
+                    placeholder="输入 API 密钥"
+                    onChange={(event) => setCreateForm((current) => ({ ...current, apiKey: event.target.value }))}
+                    required
+                  />
+                </label>
+              </div>
+
+              <details className="family-model-settings-binding-advanced">
+                <summary>
+                  <span>实时语音 WebSocket 地址</span>
+                  <span className="family-model-settings-advanced-summary-note">默认随接口地址自动推导</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                    <path d="m9 5 7 7-7 7" />
+                  </svg>
+                </summary>
+                <div className="family-model-settings-advanced-fields">
+                  <label className="family-model-settings-field">
+                    <span>WebSocket 地址</span>
+                    <input
+                      aria-label="WebSocket 地址"
+                      type="url"
+                      value={createForm.websocketBaseUrl || (
+                        createForm.dashscopeRegion === 'custom'
+                          ? deriveDashScopeWebSocketUrl(createForm.apiBaseUrl)
+                          : (DASHSCOPE_REGION_PRESETS.find((item) => item.value === createForm.dashscopeRegion)?.websocketBaseUrl ?? '')
+                      )}
+                      readOnly={createForm.dashscopeRegion !== 'custom'}
+                      disabled={props.busy}
+                      placeholder="wss://your-dashscope-proxy.example/api-ws/v1"
+                      onChange={(event) => setCreateForm((current) => ({ ...current, websocketBaseUrl: event.target.value }))}
+                    />
+                    <small>用于 CosyVoice 语音合成；留空将按上方 API 地址自动推导。</small>
+                  </label>
+                </div>
+              </details>
             </div>
           ) : (
             <div className="family-model-settings-form-section">

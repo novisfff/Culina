@@ -74,7 +74,6 @@ from app.services.family_model_settings.deletion import (
 )
 from app.services.family_model_settings.adapter_registry import (
     DASHSCOPE_API_BASE_URL,
-    DASHSCOPE_WEBSOCKET_BASE_URL,
 )
 from app.services.family_model_settings.drafts import (
     SaveConfigDraftCommand,
@@ -579,11 +578,7 @@ def create_provider_profile_view(
                 adapter_kind=payload.adapter_kind,
                 auth_mode=payload.auth_mode,
                 api_base_url=payload.api_base_url or DASHSCOPE_API_BASE_URL,
-                websocket_base_url=payload.websocket_base_url or (
-                    DASHSCOPE_WEBSOCKET_BASE_URL
-                    if payload.adapter_kind == "dashscope"
-                    else None
-                ),
+                websocket_base_url=payload.websocket_base_url,
                 options=payload.options.model_dump(mode="json", exclude_none=True),
                 api_key=(
                     payload.api_key.get_secret_value() if payload.api_key is not None else None
@@ -842,6 +837,7 @@ def capability_test_view(
                 provider_profile_id=payload.provider_profile_id,
                 requested_model=payload.requested_model,
                 dimensions=payload.dimensions,
+                send_dimensions=payload.send_dimensions,
             ),
             dependencies=dependencies,
         )
@@ -853,6 +849,7 @@ def capability_test_view(
             detail=result.detail,
             checked_at=result.checked_at,
             detected_reasoning_profile=result.detected_reasoning_profile,
+            detected_embedding_dimensions=result.detected_embedding_dimensions,
             updated_draft_version_number=result.updated_draft_version_number,
         )
     except FamilyModelSettingsError as exc:

@@ -317,6 +317,21 @@ export function CapabilitySlotEditor(props: CapabilitySlotEditorProps) {
                   : '尚未探测思考档位；请点击右侧“测试功能”自动识别并保存。'}
               </span>
             ) : null}
+            {binding.capability === 'embedding'
+              && !embeddingLocked
+              && capabilityTest?.detectedEmbeddingDimensions
+              && capabilityTest.detectedEmbeddingDimensions !== binding.dimensions ? (
+                <button
+                  type="button"
+                  className="tertiary-button family-model-settings-adopt-dim-btn"
+                  disabled={props.busy}
+                  onClick={() => props.onPatchBinding(bindingIndex, binding, {
+                    dimensions: capabilityTest.detectedEmbeddingDimensions,
+                  })}
+                >
+                  采用实测维度（{capabilityTest.detectedEmbeddingDimensions} 维）
+                </button>
+              ) : null}
             {capabilityTest?.checkedAt ? (
               <span className="family-model-settings-save-note">
                 最近测试：{formatDateTime(capabilityTest.checkedAt)}
@@ -353,7 +368,9 @@ export function CapabilitySlotEditor(props: CapabilitySlotEditorProps) {
                   ? '用量受限，重试'
                   : capabilityTest?.status === 'failed' || capabilityTest?.status === 'request-error'
                     ? '测试失败，重试'
-                    : '测试功能'}
+                    : binding.capability === 'embedding'
+                      ? '探测实测维度'
+                      : '测试功能'}
           </button>
         </div>
       </section>

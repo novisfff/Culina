@@ -113,6 +113,11 @@ export type FamilyModelAdapterKind =
   | 'openai_compatible_http'
   | 'dashscope';
 
+export type FamilyModelDashScopeRegion =
+  | 'cn-beijing'
+  | 'intl-singapore'
+  | 'custom';
+
 export type FamilyModelAuthMode = 'api_key' | 'no_auth';
 export type FamilyModelProviderStatus = 'active' | 'disabled' | 'archived';
 
@@ -151,6 +156,7 @@ export interface FamilyModelProviderProfileCreate {
   display_name: string;
   adapter_kind: FamilyModelAdapterKind;
   auth_mode: FamilyModelAuthMode;
+  dashscope_region?: FamilyModelDashScopeRegion;
   api_base_url?: string;
   websocket_base_url?: string | null;
   options?: FamilyModelProviderScopeOptions;
@@ -392,16 +398,18 @@ export interface FamilyModelCapabilityTestPayload {
   confirm_billable: boolean;
   base_draft_version_number: number;
   idempotency_key: string;
-  /** Optional unsaved binding values used by the search replacement probe. */
+  /** Optional unsaved binding values used by the search probe or replacement flow. */
   provider_profile_id?: string;
   requested_model?: string;
   dimensions?: number;
+  send_dimensions?: boolean;
 }
 
 export interface FamilyModelCapabilityTestOverride {
   provider_profile_id?: string;
   requested_model?: string;
   dimensions?: number;
+  send_dimensions?: boolean;
 }
 
 export interface FamilyModelCapabilityTestResult {
@@ -412,6 +420,7 @@ export interface FamilyModelCapabilityTestResult {
   detail: string;
   checked_at: string;
   detected_reasoning_profile?: FamilyModelLlmReasoningProfile | null;
+  detected_embedding_dimensions?: number | null;
   updated_draft_version_number?: number | null;
 }
 

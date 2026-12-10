@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
+from urllib.parse import urlsplit, urlunsplit
 
 from app.services.family_model_settings.errors import FamilyModelProviderProtocolUnsupported
 from app.services.family_model_settings.types import (
@@ -77,6 +78,51 @@ _HTTP_BILLING_SCHEMES: Mapping[FamilyModelCapability, tuple[str, ...]] = Mapping
 )
 DASHSCOPE_API_BASE_URL = "https://dashscope.aliyuncs.com/api/v1"
 DASHSCOPE_WEBSOCKET_BASE_URL = "wss://dashscope.aliyuncs.com/api-ws/v1"
+DASHSCOPE_INTL_API_BASE_URL = "https://dashscope-intl.aliyuncs.com/api/v1"
+DASHSCOPE_INTL_WEBSOCKET_BASE_URL = "wss://dashscope-intl.aliyuncs.com/api-ws/v1"
+
+DashScopeRegion = Literal["cn-beijing", "intl-singapore", "custom"]
+
+DASHSCOPE_REGION_ENDPOINTS: Mapping[str, tuple[str, str]] = MappingProxyType(
+    {
+        "cn-beijing": (DASHSCOPE_API_BASE_URL, DASHSCOPE_WEBSOCKET_BASE_URL),
+        "intl-singapore": (DASHSCOPE_INTL_API_BASE_URL, DASHSCOPE_INTL_WEBSOCKET_BASE_URL),
+    }
+)
+
+
+def derive_dashscope_websocket_url(api_base_url: str) -> str:
+    """Derive a DashScope inference WebSocket base URL from an HTTP(S) API base URL."""
+
+    parsed = urlsplit(api_base_url.strip())
+    ws_scheme = "ws" if parsed.scheme.lower() == "http" else "wss"
+    base_path = parsed.path.rstrip("/")
+    if not base_path or base_path == "/api/v1":
+        ws_path = "/api-ws/v1"
+    elif base_path.endswith("/api/v1"):
+        ws_path = f"{base_path[:-len('/api/v1')]}/api-ws/v1"
+    elif base_path.endswith("/compatible-mode/v1"):
+        ws_path = f"{base_path[:-len('/compatible-mode/v1')]}/api-ws/v1"
+    elif base_path.endswith("/api-ws/v1"):
+        ws_path = base_path
+    else:
+        ws_path = f"{base_path}/api-ws/v1"
+    return urlunsplit((ws_scheme, parsed.netloc, ws_path, "", ""))
+
+
+def derive_dashscope_compatible_url(api_base_url: str, suffix: str = "") -> str:
+    """Map DashScope native `/api/v1` (or prefixed `.../api/v1`) base paths to `.../compatible-mode/v1` while preserving authorized origin."""
+
+    parsed = urlsplit(api_base_url.strip())
+    base_path = parsed.path.rstrip("/")
+    if not base_path or base_path == "/api/v1":
+        base_path = "/compatible-mode/v1"
+    elif base_path.endswith("/api/v1"):
+        base_path = f"{base_path[:-len('/api/v1')]}/compatible-mode/v1"
+    clean_suffix = suffix.lstrip("/")
+    path = f"{base_path}/{clean_suffix}" if clean_suffix else base_path
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
 
 _ADAPTERS: Mapping[FamilyModelAdapterKind, AdapterDefinition] = MappingProxyType(
     {
@@ -101,10 +147,12 @@ _ADAPTERS: Mapping[FamilyModelAdapterKind, AdapterDefinition] = MappingProxyType
             media_host_policy="dashscope_declared_hosts",
             declared_media_hosts=frozenset({
                 "dashscope.aliyuncs.com",
+                "dashscope-intl.aliyuncs.com",
                 "dashscope-result-bj.oss-cn-beijing.aliyuncs.com",
                 "dashscope-result-sh.oss-cn-shanghai.aliyuncs.com",
                 "dashscope-result-wlcb.oss-cn-wulanchabu.aliyuncs.com",
                 "dashscope-result-sz.oss-cn-shenzhen.aliyuncs.com",
+                "dashscope-result-sg.oss-ap-southeast-1.aliyuncs.com",
                 "dashscope-0484.oss-accelerate.aliyuncs.com",
             }),
         ),
