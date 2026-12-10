@@ -175,23 +175,26 @@ describe('ModelUsageWorkspace', () => {
     Object.values(modelUsageApi).forEach((mock) => mock.mockReset());
   });
 
-  it('lets owners switch between family and personal usage with request count and simple mode summary', async () => {
+  it('lets owners switch between family and personal usage with the 4-card KPI strip', async () => {
     resolveOwner();
     const user = userEvent.setup();
     renderWorkspace();
 
     expect(await screen.findByRole('heading', { name: '家庭模型用量' })).toBeVisible();
-    const summary = screen.getByRole('region', { name: '7 月已计入费用' });
-    expect(within(summary).getByText('家庭使用概览')).toBeVisible();
-    expect(within(summary).getByText('简单记账')).toBeVisible();
-    expect(within(summary).getByText('5 次')).toBeVisible();
+    const summary = screen.getByRole('region', { name: '7 月用量概览' });
+    expect(within(summary).getByText('7 月费用')).toBeVisible();
+    expect(within(summary).getByText('¥1.50')).toBeVisible();
+    expect(within(summary).getByText('调用总次数')).toBeVisible();
+    expect(within(summary).getByText('5')).toBeVisible();
     expect(screen.queryByRole('button', { name: '预算设置' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '我的' }));
 
     expect(await screen.findByRole('heading', { name: '我的模型用量' })).toBeVisible();
-    expect(screen.getByText('个人使用概览')).toBeVisible();
-    expect(screen.queryByText('家庭使用概览')).not.toBeInTheDocument();
+    const personalSummary = screen.getByRole('region', { name: '7 月用量概览' });
+    expect(within(personalSummary).getByText('3')).toBeVisible();
+    expect(screen.queryByRole('tab', { name: '按模型' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '按成员' })).not.toBeInTheDocument();
   });
 
   it('opens request records with the currently selected month and personal scope', async () => {
@@ -225,7 +228,7 @@ describe('ModelUsageWorkspace', () => {
     }
   });
 
-  it('labels the date trend separately from the selector that controls the breakdown list', async () => {
+  it('labels the trend panel separately from the horizontal tabs that control the breakdown list', async () => {
     resolveOwner();
     modelUsageApi.getFamilyModelUsageBreakdown.mockImplementation((_period: string, groupBy: string) =>
       Promise.resolve(groupBy === 'daily_capability_cost' ? dailyBreakdown('family') : breakdown('family')),
@@ -234,18 +237,18 @@ describe('ModelUsageWorkspace', () => {
 
     expect(await screen.findByRole('heading', { name: '每日费用趋势' })).toBeVisible();
     expect(screen.getByText('近 30 天')).toBeVisible();
-    expect(screen.getByRole('heading', { name: '费用明细' })).toBeVisible();
-    expect(screen.getByLabelText('查看方式')).toBeVisible();
-    expect(screen.queryByText('统计维度')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '使用明细' })).toBeVisible();
+    expect(screen.getByRole('tablist', { name: '查看方式' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: '按功能' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('orders summary before charts and the breakdown ledger', async () => {
     resolveOwner();
     renderWorkspace();
 
-    const summary = (await screen.findByText('7 月已计入费用')).closest('section');
-    const insights = screen.getByRole('heading', { name: '费用趋势与用量构成' }).closest('section');
-    const details = screen.getByRole('heading', { name: '费用明细' }).closest('section');
+    const summary = (await screen.findByRole('region', { name: '7 月用量概览' }));
+    const insights = screen.getByRole('heading', { name: '趋势与构成' }).closest('section');
+    const details = screen.getByRole('heading', { name: '使用明细' }).closest('section');
 
     const sections = [summary, insights, details];
     expect(sections.every(Boolean)).toBe(true);
@@ -256,20 +259,53 @@ describe('ModelUsageWorkspace', () => {
     });
   });
 
-  it('presents the fee breakdown as a scannable ledger section with request counts', async () => {
+  it('presents the usage breakdown as a scannable ledger section with request counts', async () => {
     resolveOwner();
     renderWorkspace();
 
-    const heading = await screen.findByRole('heading', { name: '费用明细' });
+    const heading = await screen.findByRole('heading', { name: '使用明细' });
     const section = heading.closest('section');
 
     expect(section).toHaveClass('model-usage-breakdown-ledger');
-    const table = within(section as HTMLElement).getByRole('table', { name: '费用明细' });
+    const table = within(section as HTMLElement).getByRole('table', { name: '使用明细' });
     expect(table).toHaveClass('model-usage-breakdown-table');
     expect(within(table).getByRole('columnheader', { name: '功能' })).toBeVisible();
     expect(within(table).getByRole('columnheader', { name: '请求次数' })).toBeVisible();
     expect(within(table).getByRole('columnheader', { name: '已计入费用' })).toBeVisible();
     expect(within(table).getByRole('columnheader', { name: '定价状态' })).toBeVisible();
+  });
+
+  it('auto-switches charts to request count mode when recorded cost is zero and lets users toggle back', async () => {
+    resolveOwner();
+    modelUsageApi.getFamilyModelUsageOverview.mockResolvedValue(familyOverview({
+      request_count: 1727,
+      known_priced_cost_cny: '0.000000000000',
+      total_cost_cny: '0.000000000000',
+    }));
+    modelUsageApi.getFamilyModelUsageBreakdown.mockImplementation((_period: string, groupBy: string) =>
+      Promise.resolve(
+        groupBy === 'daily_capability_cost'
+          ? {
+              ...dailyBreakdown('family'),
+              items: [{ ...dailyBreakdown('family').items[0], request_count: 116, known_priced_cost_cny: '0.000000000000' }],
+            }
+          : {
+              ...breakdown('family'),
+              items: [{ ...breakdown('family').items[0], request_count: 1727, known_priced_cost_cny: '0.000000000000' }],
+            },
+      ),
+    );
+    const user = userEvent.setup();
+    renderWorkspace({ initialPeriod: '2026-07' });
+
+    expect(await screen.findByRole('heading', { name: '每日调用趋势' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '功能调用分布' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '按次数' })).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(screen.getByRole('button', { name: '按费用' }));
+    expect(await screen.findByRole('heading', { name: '每日费用趋势' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '切换查看调用次数趋势' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '查看调用次数占比' })).toBeVisible();
   });
 
   it('requests overview, selected breakdown and daily trend for the selected historical month', async () => {
@@ -286,7 +322,7 @@ describe('ModelUsageWorkspace', () => {
     expect(modelUsageApi.getFamilyModelUsageBreakdown).toHaveBeenCalledWith('2026-06', 'daily_capability_cost');
   });
 
-  it('keeps unambiguous meter totals visible in the phone insight view', async () => {
+  it('keeps unambiguous meter totals visible in the phone KPI strip and meter tab', async () => {
     resolveOwner();
     modelUsageApi.getFamilyModelUsageOverview.mockResolvedValue(familyOverview({
       known_priced_cost_cny: '0.000000000000',
@@ -297,16 +333,19 @@ describe('ModelUsageWorkspace', () => {
       ...breakdown('family'),
       items: [],
     });
+    const user = userEvent.setup();
     renderWorkspace({ isPhoneViewport: true });
 
-    const meterPanel = (await screen.findByRole('heading', { name: '用量明细' })).closest('article');
-    expect(meterPanel).not.toBeNull();
-    expect(within(meterPanel as HTMLElement).getByText('生成图片')).toBeVisible();
-    expect(within(meterPanel as HTMLElement).getByText('2')).toBeVisible();
+    const summary = await screen.findByRole('region', { name: '7 月用量概览' });
+    expect(within(summary).getByText('多媒体与搜索')).toBeVisible();
+    expect(within(summary).getByText('2')).toBeVisible();
     expect(screen.getByRole('button', { name: '返回家庭页' })).toBeVisible();
+
+    await user.click(screen.getByRole('tab', { name: '按计量单位' }));
+    expect(await screen.findByText('生成图片')).toBeVisible();
   });
 
-  it('shows concise unpriced counts right inside the summary card', async () => {
+  it('shows concise unpriced counts right inside the summary section and notice banner', async () => {
     resolveOwner();
     modelUsageApi.getFamilyModelUsageOverview.mockResolvedValue(familyOverview({
       known_priced_cost_cny: '12.345000000000',
@@ -315,12 +354,12 @@ describe('ModelUsageWorkspace', () => {
     }));
     renderWorkspace();
 
-    const summary = await screen.findByRole('region', { name: '7 月已计入费用' });
+    const summary = await screen.findByRole('region', { name: '7 月用量概览' });
     expect(within(summary).getByText('¥12.35')).toBeVisible();
     expect(within(summary).getByText('另有 1 次请求尚未定价')).toBeVisible();
   });
 
-  it('shows provider, model and request count in model breakdowns', async () => {
+  it('shows provider, model and request count in model breakdowns via tabs', async () => {
     resolveOwner();
     modelUsageApi.getFamilyModelUsageBreakdown.mockImplementation((period: string, groupBy: string) => {
       if (groupBy === 'provider_model') {
@@ -344,10 +383,9 @@ describe('ModelUsageWorkspace', () => {
 
     await screen.findByRole('heading', { name: '家庭模型用量' });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '查看方式' }));
-    await user.click(screen.getByRole('option', { name: '按模型服务 / 模型' }));
+    await user.click(screen.getByRole('tab', { name: '按模型' }));
 
-    const table = await screen.findByRole('table', { name: '费用明细' });
+    const table = await screen.findByRole('table', { name: '使用明细' });
     expect(within(table).getByRole('columnheader', { name: '模型服务' })).toBeVisible();
     expect(within(table).getByRole('columnheader', { name: '请求次数' })).toBeVisible();
     expect(within(table).getByText('gpt-4.1-mini')).toBeVisible();

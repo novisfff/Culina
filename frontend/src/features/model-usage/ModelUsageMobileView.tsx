@@ -12,16 +12,16 @@ import type { ModelUsageWorkspaceViewProps } from './modelUsageWorkspaceViewMode
 function CompactHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'scope' | 'period' | 'actions' | 'onBack' | 'onOpenRequestLogs'>) {
   return (
     <header className="model-usage-mobile-header">
-      <div className="model-usage-mobile-title-row">
-        <button className="model-usage-mobile-back" type="button" aria-label="返回家庭页" onClick={props.onBack}>
-          <DashboardIcon name="arrow-left" />
-        </button>
-        <div>
+      <div className="model-usage-mobile-topbar">
+        <div className="model-usage-mobile-title-row">
+          <button className="model-usage-mobile-back" type="button" aria-label="返回家庭页" onClick={props.onBack}>
+            <DashboardIcon name="arrow-left" />
+          </button>
           <h1>{props.scope === 'family' ? '家庭模型用量' : '我的模型用量'}</h1>
         </div>
-      </div>
-      <div className="model-usage-page-actions">
-        <button className="secondary-button" type="button" onClick={props.onOpenRequestLogs}>请求记录</button>
+        <div className="model-usage-page-actions">
+          <button className="secondary-button" type="button" onClick={props.onOpenRequestLogs}>请求记录</button>
+        </div>
       </div>
       <div className="model-usage-mobile-controls">
         {props.isOwner ? (
@@ -65,6 +65,8 @@ export function ModelUsageMobileView(props: ModelUsageWorkspaceViewProps) {
   }
 
   const { overview, breakdown } = props.model;
+  const dailyTrendItems = props.model.dailyTrend?.items ?? [];
+  const capabilityItems = props.model.capabilityBreakdown?.items ?? [];
   return (
     <main className="model-usage-workspace model-usage-ledger model-usage-mobile" aria-busy={props.model.isRefreshing || undefined}>
       <CompactHeader {...props} />
@@ -76,6 +78,9 @@ export function ModelUsageMobileView(props: ModelUsageWorkspaceViewProps) {
       ) : null}
       <ModelUsageSummary
         overview={overview}
+        dailyTrendItems={dailyTrendItems}
+        capabilityItems={capabilityItems}
+        isPhoneViewport
         onOpenPriceSettings={props.isOwner ? props.onOpenPriceSettings : undefined}
       />
       {props.model.state === 'empty' ? (
@@ -85,12 +90,14 @@ export function ModelUsageMobileView(props: ModelUsageWorkspaceViewProps) {
           <ModelUsageInsights
             overview={overview}
             trendWindow={props.trendWindow}
-            dailyTrendItems={props.model.dailyTrend?.items ?? []}
-            capabilityItems={props.model.capabilityBreakdown?.items ?? []}
+            dailyTrendItems={dailyTrendItems}
+            capabilityItems={capabilityItems}
             isDailyTrendLoading={props.model.isDailyTrendLoading}
             isCapabilityBreakdownLoading={props.model.isCapabilityBreakdownLoading}
+            isPhoneViewport
           />
           <ModelUsageBreakdown
+            overview={overview}
             groupBy={props.groupBy}
             scope={props.scope}
             isOwner={props.isOwner}
