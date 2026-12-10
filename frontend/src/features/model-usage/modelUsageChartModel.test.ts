@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { ModelUsageBreakdownItem, ModelUsageMeterTotal } from '../../api/types';
 import {
   buildCapabilityCostDistribution,
+  buildCapabilityRequestDistribution,
+  buildModelUsageKpiSummary,
   buildModelUsageMeterGroups,
   buildModelUsageTrendPoints,
   buildModelUsageTrendWindow,
+  formatCompactModelUsageCount,
 } from './modelUsageChartModel';
 
 function capabilityItem(
@@ -145,9 +148,58 @@ describe('model usage rolling trend', () => {
     ], window);
 
     expect(points).toHaveLength(30);
-    expect(points[0]).toMatchObject({ date: '2026-07-25', hasRecord: true });
+    expect(points[0]).toMatchObject({ date: '2026-07-25', requestCount: 2, hasRecord: true });
     expect(points[0]?.amount).toBe(2_000_000_000_000n);
-    expect(points[1]).toMatchObject({ date: '2026-07-26', amount: 0n, hasRecord: false });
-    expect(points.at(-1)).toMatchObject({ date: '2026-08-23', amount: 0n, hasRecord: true });
+    expect(points[1]).toMatchObject({ date: '2026-07-26', amount: 0n, requestCount: 0, hasRecord: false });
+    expect(points.at(-1)).toMatchObject({ date: '2026-08-23', amount: 0n, requestCount: 1, hasRecord: true });
+  });
+});
+
+describe('count distribution and KPI summary helpers', () => {
+  it('ranks zero-cost capabilities by request count with stable shares', () => {
+    const result = buildCapabilityRequestDistribution([
+      capabilityItem('embedding', '0.000000000000', { request_count: 25 }),
+      capabilityItem('llm', '0.000000000000', { request_count: 75 }),
+    ]);
+
+    expect(result.totalRequests).toBe(100);
+    expect(result.entries.map((entry) => entry.capability)).toEqual(['llm', 'embedding']);
+    expect(result.entries.map((entry) => entry.sharePercent)).toEqual([75, 25]);
+  });
+
+  it('defaults zero-cost months to count mode and summarizes tokens, cache rate and multimedia output', () => {
+    const kpi = buildModelUsageKpiSummary({
+      overview: {
+        family_id: 'family-1',
+        scope: 'family',
+        period: '2026-12',
+        source: 'raw',
+        usage_mode: 'simple',
+        request_count: 1727,
+        known_priced_cost_cny: '0.000000000000',
+        pricing_complete: true,
+        unpriced_event_count: 0,
+        meter_totals: [
+          { meter: 'total_tokens', quantity: '4825400' },
+          { meter: 'input_tokens', quantity: '3681200' },
+          { meter: 'output_tokens', quantity: '1144200' },
+          { meter: 'cached_input_tokens', quantity: '1546000' },
+          { meter: 'generated_images', quantity: '18' },
+          { meter: 'embedding_tokens', quantity: '612800' },
+        ],
+      },
+      dailyTrendItems: [
+        capabilityItem('llm', '0', { local_day: '2026-12-01', request_count: 100 }),
+        capabilityItem('llm', '0', { local_day: '2026-12-02', request_count: 200 }),
+      ],
+      capabilityItems: [capabilityItem('llm', '0', { request_count: 1727 })],
+    });
+
+    expect(kpi.hasRecordedCost).toBe(false);
+    expect(kpi.defaultMetric).toBe('count');
+    expect(kpi.activeDaysInPeriod).toBe(2);
+    expect(kpi.cacheHitPercent).toBe(42);
+    expect(formatCompactModelUsageCount(kpi.totalTokens)).toBe('482.5 万');
+    expect(kpi.secondary).toMatchObject({ label: '多媒体与搜索', value: '18', unit: '张图' });
   });
 });

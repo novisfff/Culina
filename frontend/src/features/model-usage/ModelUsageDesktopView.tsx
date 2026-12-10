@@ -13,33 +13,26 @@ function UsageHeader(props: Pick<ModelUsageWorkspaceViewProps, 'isOwner' | 'scop
   const title = props.scope === 'family' ? '家庭模型用量' : '我的模型用量';
   return (
     <header className="model-usage-header">
-      <div className="model-usage-header-top-bar">
+      <div className="model-usage-header-left">
         <button className="model-usage-back" type="button" onClick={props.onBack}>
           <DashboardIcon name="arrow-left" />
           <span>返回家庭</span>
         </button>
+        <h1>{title}</h1>
+      </div>
+      <div className="model-usage-header-controls">
+        {props.isOwner ? (
+          <div className="model-usage-scope-toggle" aria-label="用量范围">
+            <button type="button" aria-pressed={props.scope === 'family'} onClick={() => props.actions.setScope('family')}>家庭</button>
+            <button type="button" aria-pressed={props.scope === 'me'} onClick={() => props.actions.setScope('me')}>我的</button>
+          </div>
+        ) : null}
+        <ModelUsagePeriodSelector
+          period={props.period}
+          onChange={props.actions.setPeriod}
+        />
         <div className="model-usage-page-actions">
           <button type="button" className="secondary-button" onClick={props.onOpenRequestLogs}>请求记录</button>
-        </div>
-      </div>
-      <div className="model-usage-header-main-row">
-        <div className="model-usage-header-copy">
-          <h1>{title}</h1>
-          <p className="model-usage-subhead">
-            {props.scope === 'family' ? '查看家庭费用与使用明细。' : '查看自己的模型费用与使用明细。'}
-          </p>
-        </div>
-        <div className="model-usage-header-controls">
-          {props.isOwner ? (
-            <div className="model-usage-scope-toggle" aria-label="用量范围">
-              <button type="button" aria-pressed={props.scope === 'family'} onClick={() => props.actions.setScope('family')}>家庭</button>
-              <button type="button" aria-pressed={props.scope === 'me'} onClick={() => props.actions.setScope('me')}>我的</button>
-            </div>
-          ) : null}
-          <ModelUsagePeriodSelector
-            period={props.period}
-            onChange={props.actions.setPeriod}
-          />
         </div>
       </div>
     </header>
@@ -72,6 +65,8 @@ export function ModelUsageDesktopView(props: ModelUsageWorkspaceViewProps) {
   }
 
   const { overview, breakdown } = props.model;
+  const dailyTrendItems = props.model.dailyTrend?.items ?? [];
+  const capabilityItems = props.model.capabilityBreakdown?.items ?? [];
   return (
     <main className="model-usage-workspace model-usage-ledger model-usage-desktop" aria-busy={props.model.isRefreshing || undefined}>
       <UsageHeader {...props} />
@@ -83,6 +78,8 @@ export function ModelUsageDesktopView(props: ModelUsageWorkspaceViewProps) {
       ) : null}
       <ModelUsageSummary
         overview={overview}
+        dailyTrendItems={dailyTrendItems}
+        capabilityItems={capabilityItems}
         onOpenPriceSettings={props.isOwner ? props.onOpenPriceSettings : undefined}
       />
       {props.model.state === 'empty' ? (
@@ -92,12 +89,13 @@ export function ModelUsageDesktopView(props: ModelUsageWorkspaceViewProps) {
           <ModelUsageInsights
             overview={overview}
             trendWindow={props.trendWindow}
-            dailyTrendItems={props.model.dailyTrend?.items ?? []}
-            capabilityItems={props.model.capabilityBreakdown?.items ?? []}
+            dailyTrendItems={dailyTrendItems}
+            capabilityItems={capabilityItems}
             isDailyTrendLoading={props.model.isDailyTrendLoading}
             isCapabilityBreakdownLoading={props.model.isCapabilityBreakdownLoading}
           />
           <ModelUsageBreakdown
+            overview={overview}
             groupBy={props.groupBy}
             scope={props.scope}
             isOwner={props.isOwner}

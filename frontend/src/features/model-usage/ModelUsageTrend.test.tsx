@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ModelUsageBreakdownItem } from '../../api/types';
 import { ModelUsageTrend } from './ModelUsageTrend';
 
@@ -47,21 +47,45 @@ describe('ModelUsageTrend', () => {
     expect(axisLabels).toEqual(['¥1.50', '¥0.75', '¥0']);
   });
 
-  it('keeps all 30 days available without a horizontal scroll track', () => {
-    const { container } = render(
+  it('keeps all 30 days plotted without a horizontal scroll track and supports count mode', () => {
+    const { container, rerender } = render(
       <ModelUsageTrend
         window={{ startDate: '2026-07-25', endDate: '2026-08-23', periods: ['2026-07', '2026-08'] }}
         items={[dailyItem('2026-07-25', '1.000000000000')]}
       />,
     );
     expect(screen.queryByText('左右滑动查看全部 30 天')).not.toBeInTheDocument();
-    expect(container.querySelectorAll('.model-usage-trend-val-badge')).toHaveLength(1);
-    fireEvent.click(screen.getByText('查看每日费用'));
-    const table = screen.getByRole('table', { name: '每日费用明细' });
-    expect(table).toBeVisible();
-    expect(table.querySelectorAll('tbody tr')).toHaveLength(30);
-    expect(screen.getByText('7 月 25 日')).toBeVisible();
-    expect(screen.getByText('8 月 23 日')).toBeVisible();
+    expect(container.querySelectorAll('[data-trend-date]')).toHaveLength(30);
+    expect(screen.getByText('7/25')).toBeVisible();
+    expect(screen.getByText('8/23')).toBeVisible();
+
+    rerender(
+      <ModelUsageTrend
+        metric="count"
+        window={{ startDate: '2026-07-25', endDate: '2026-08-23', periods: ['2026-07', '2026-08'] }}
+        items={[
+          { ...dailyItem('2026-08-22', '0'), request_count: 14 },
+          { ...dailyItem('2026-08-23', '0'), request_count: 42 },
+        ]}
+      />,
+    );
+    expect(screen.getByRole('img', { name: '最近 30 天每日模型调用趋势' })).toHaveAccessibleDescription(/峰值出现在 8 月 23 日/);
+    expect(screen.getByText('42 次')).toBeVisible();
+  });
+
+  it('offers a direct switch button to count trend when cost is zero but requests exist', () => {
+    const onSwitchMetric = vi.fn();
+    render(
+      <ModelUsageTrend
+        metric="cost"
+        window={{ startDate: '2026-07-25', endDate: '2026-08-23', periods: ['2026-07', '2026-08'] }}
+        items={[{ ...dailyItem('2026-08-23', '0'), request_count: 12 }]}
+        onSwitchMetric={onSwitchMetric}
+      />,
+    );
+    expect(screen.getByText('这 30 天已计入费用为 ¥0.00')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '切换查看调用次数趋势' }));
+    expect(onSwitchMetric).toHaveBeenCalledWith('count');
   });
 
   it.each([
