@@ -167,6 +167,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         wire_messages: list[dict[str, Any]],
         model_tools: list[dict[str, Any]],
         request: SingleTurnRequest,
+        effective_stream: bool,
         effective_temperature: float | None,
         effective_enable_thinking: bool | None,
         effective_reasoning_effort: str | None,
@@ -180,9 +181,16 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
         payload: dict[str, Any] = {
             "model": self.model_name,
             "messages": wire_messages,
-            token_cap_key: output_cap,
         }
-        if self.capabilities.supports_prompt_cache and request.prompt_cache_options:
+        if output_cap is not None:
+            payload[token_cap_key] = output_cap
+        # DashScope compatible-mode uses implicit server-side prefix caching and
+        # does not accept OpenAI-only prompt_cache_key / prompt_cache_retention.
+        if (
+            self.capabilities.supports_prompt_cache
+            and self.protocol != "dashscope_chat"
+            and request.prompt_cache_options
+        ):
             payload.update(prompt_cache_api_params(request.prompt_cache_options))
         if effective_temperature is not None:
             payload["temperature"] = effective_temperature
@@ -190,7 +198,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             payload["enable_thinking"] = effective_enable_thinking
         if effective_reasoning_effort is not None:
             payload["reasoning_effort"] = effective_reasoning_effort
-        if request.stream:
+        if effective_stream:
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
         if model_tools:
@@ -300,12 +308,13 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             request.temperature,
             reasoning_active=reasoning_active,
         )
+        effective_stream = bool(request.stream and self.capabilities.supports_streaming)
         extra_trace: dict[str, Any] = {}
         if effective_enable_thinking is not None:
             extra_trace["enableThinking"] = effective_enable_thinking
         if effective_reasoning_effort is not None:
             extra_trace["reasoningEffort"] = effective_reasoning_effort
-        if request.stream:
+        if effective_stream:
             extra_trace["streamOptions"] = {"includeUsage": True}
         trace_options = self._build_trace_options(
             request=request,
@@ -329,6 +338,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             wire_messages=wire_messages,
             model_tools=model_tools,
             request=request,
+            effective_stream=effective_stream,
             effective_temperature=effective_temp,
             effective_enable_thinking=effective_enable_thinking,
             effective_reasoning_effort=effective_reasoning_effort,
@@ -341,7 +351,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
                 payload=payload,
                 guard_checked_for_first_attempt=True,
             )
-            if not request.stream:
+            if not effective_stream:
                 result = self._parse_non_streaming_response(upstream, name_map=name_map)
                 if result.reasoning_text:
                     yield ModelStreamEvent(kind="reasoning_delta", text=result.reasoning_text)
@@ -353,7 +363,7 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             self._fail_trace_exchange(
                 exchange,
                 exc,
-                is_stream=request.stream,
+                is_stream=effective_stream,
                 completed=completed,
                 response_message={},
             )
@@ -384,10 +394,10 @@ class OpenAIChatSingleTurnProvider(SingleTurnModelProvider):
             coerce_empty_usage_to_none=True,
             response_tool_calls=(
                 [{"id": call.id, "name": call.model_name, "args": call.args} for call in result.tool_calls]
-                if request.stream
+                if effective_stream
                 else None
             ),
-            stream_chunks=result.chunks if request.stream else None,
+            stream_chunks=result.chunks if effective_stream else None,
         )
         completed = True
         yield ModelStreamEvent(kind="turn_completed", result=result)

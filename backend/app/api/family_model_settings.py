@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -275,11 +276,29 @@ def serialize_owner_model_prices(db: Session, *, family_id: str) -> FamilyModelP
         )
         for version in list_family_price_history(db, family_id=family_id)
     ]
+    active_fx_rates: dict[str, Decimal] = {}
+    if settings.active_price_version_id is not None:
+        from app.repos.model_usage.catalog import get_family_price_version
+
+        active_version = get_family_price_version(
+            db,
+            family_id=family_id,
+            price_version_id=settings.active_price_version_id,
+        )
+        if active_version is not None and isinstance(active_version.fx_rates_json, dict):
+            for currency, raw_fx in active_version.fx_rates_json.items():
+                try:
+                    parsed_fx = Decimal(str(raw_fx))
+                except (InvalidOperation, TypeError, ValueError):
+                    continue
+                if parsed_fx.is_finite() and parsed_fx > 0:
+                    active_fx_rates[str(currency).strip().upper()] = parsed_fx
     draft = load_family_price_draft(db, family_id=family_id)
     return FamilyModelPricesOut(
         active_config_revision_id=settings.active_config_revision_id,
         active_price_version_id=settings.active_price_version_id,
         current_rates=current_rates,
+        fx_rates=active_fx_rates,
         history=history,
         draft=_price_draft_out(draft) if draft is not None else None,
     )
@@ -491,6 +510,7 @@ def save_prices_draft_view(
                 idempotency_key=payload.idempotency_key,
                 base_price_version_id=payload.base_price_version_id,
                 rates=payload.rates,
+                fx_rates=payload.fx_rates,
                 change_note=payload.change_note,
             ),
             cipher=cipher,
@@ -525,6 +545,7 @@ def publish_prices_view(
                 confirm_checksum=payload.confirm_checksum,
                 change_note=payload.change_note,
                 rates=payload.rates,
+                fx_rates=payload.fx_rates,
             ),
             cipher=cipher,
         )

@@ -263,18 +263,21 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
         request_input: list[dict[str, Any]],
         model_tools: list[dict[str, Any]],
         request: SingleTurnRequest,
+        effective_stream: bool,
         effective_temperature: float | None,
         effective_effort: str | None,
         reasoning_active: bool,
         include_encrypted: bool,
     ) -> dict[str, Any]:
+        output_cap = self._resolve_output_cap(request.max_output_tokens)
         payload: dict[str, Any] = {
             "model": self.model_name,
             "input": request_input,
-            "max_output_tokens": self._resolve_output_cap(request.max_output_tokens),
             "store": False,
         }
-        if request.stream:
+        if output_cap is not None:
+            payload["max_output_tokens"] = output_cap
+        if effective_stream:
             payload["stream"] = True
         if effective_temperature is not None:
             payload["temperature"] = effective_temperature
@@ -463,7 +466,8 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             if reasoning_active
             else "none"
         )
-        trace_mode = request.trace_mode or ("responses_stream" if request.stream else "responses")
+        effective_stream = bool(request.stream and self.capabilities.supports_streaming)
+        trace_mode = request.trace_mode or ("responses_stream" if effective_stream else "responses")
         extra_trace: dict[str, Any] = {}
         if effective_effort is not None:
             extra_trace["reasoningEffort"] = effective_effort
@@ -491,6 +495,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             request_input=request_input,
             model_tools=model_tools,
             request=request,
+            effective_stream=effective_stream,
             effective_temperature=effective_temp,
             effective_effort=effective_effort,
             reasoning_active=reasoning_active,
@@ -547,7 +552,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
                 payload=payload,
                 guard_checked_for_first_attempt=True,
             )
-            if not request.stream:
+            if not effective_stream:
                 yield from self._consume_non_streaming_response(
                     upstream,
                     streamed_text_chunks=streamed_text_chunks,
@@ -575,7 +580,7 @@ class OpenAIResponsesSingleTurnProvider(SingleTurnModelProvider):
             self._fail_trace_exchange(
                 exchange,
                 exc,
-                is_stream=request.stream,
+                is_stream=effective_stream,
                 completed=completed,
                 response_message=completed_response,
             )

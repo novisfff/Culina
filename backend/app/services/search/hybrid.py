@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 from collections import Counter
@@ -729,6 +730,15 @@ def _semantic_recall(
         }
         if usage_snapshot is not None:
             embedding_kwargs["usage_snapshot"] = usage_snapshot
+        try:
+            sig = inspect.signature(embedding_client.embed_text)
+            if "text_type" in sig.parameters or any(
+                param.kind is inspect.Parameter.VAR_KEYWORD
+                for param in sig.parameters.values()
+            ):
+                embedding_kwargs["text_type"] = "query"
+        except (TypeError, ValueError):
+            pass
         query_embedding = embedding_client.embed_text(recall_query, **embedding_kwargs)  # type: ignore[arg-type]
         return _search_vectors(
             vector_store=vector_store,

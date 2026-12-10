@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+import math
 from typing import Annotated, Literal, TypeAlias
 
 from pydantic import (
@@ -29,8 +30,37 @@ from app.services.family_model_settings.reasoning_profile import (
 
 # Application defaults and input guard, not a claim about every provider model.
 DEFAULT_LLM_OUTPUT_TOKENS = 32768
-MAX_LLM_OUTPUT_TOKENS = 131072
+MAX_LLM_OUTPUT_TOKENS = 524288
+DEFAULT_LLM_CONTEXT_WINDOW_TOKENS = 128000
+MIN_LLM_CONTEXT_WINDOW_TOKENS = 4096
+MAX_LLM_CONTEXT_WINDOW_TOKENS = 10_000_000
 DEFAULT_RERANK_CANDIDATES = 50
+DEFAULT_USD_TO_CNY_FX = Decimal("7.25")
+_MAX_FX_RATES = 16
+
+
+def _normalize_fx_rates_map(value: object) -> object:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        return value
+    if len(value) > _MAX_FX_RATES:
+        raise ValueError("family_model_fx_rates_too_many")
+    normalized: dict[str, Decimal] = {}
+    for raw_currency, raw_rate in value.items():
+        if not isinstance(raw_currency, str):
+            raise ValueError("family_model_fx_currency_invalid")
+        currency = raw_currency.strip().upper()
+        if not (3 <= len(currency) <= 8) or not currency.isalpha():
+            raise ValueError("family_model_fx_currency_invalid")
+        try:
+            rate = Decimal(str(raw_rate))
+        except Exception as exc:
+            raise ValueError("family_model_fx_rate_invalid") from exc
+        if not rate.is_finite() or rate <= 0:
+            raise ValueError("family_model_fx_rate_invalid")
+        normalized[currency] = rate
+    return normalized
 
 
 FamilyModelCapability = Literal[
@@ -243,15 +273,31 @@ class LlmBindingDraft(_StrictModel):
     provider_profile_id: str | None = None
     requested_model: str = Field(default="", max_length=160)
     billing_scheme_key: Literal["llm-split-v1"] = "llm-split-v1"
-    max_output_tokens: int = Field(ge=1, le=MAX_LLM_OUTPUT_TOKENS)
+    context_window_tokens: int = Field(
+        default=DEFAULT_LLM_CONTEXT_WINDOW_TOKENS,
+        ge=MIN_LLM_CONTEXT_WINDOW_TOKENS,
+        le=MAX_LLM_CONTEXT_WINDOW_TOKENS,
+    )
+    max_input_tokens: int | None = Field(
+        default=None,
+        ge=1024,
+        le=MAX_LLM_CONTEXT_WINDOW_TOKENS,
+    )
+    max_output_tokens: int | None = Field(default=None, ge=1, le=MAX_LLM_OUTPUT_TOKENS)
     supports_vision: bool = False
     supports_reasoning_effort: bool = False
     reasoning_profile: LlmReasoningProfile | None = None
     prompt_cache_enabled: bool = True
+    supports_streaming: bool = True
     runtime_protocol: Literal["chat_completions", "responses"] = "chat_completions"
 
     @model_validator(mode="after")
-    def _drop_stale_reasoning_profile(self) -> LlmBindingDraft:
+    def _validate_limits_and_reasoning_profile(self) -> LlmBindingDraft:
+        if (
+            self.max_input_tokens is not None
+            and self.max_input_tokens > self.context_window_tokens
+        ):
+            raise ValueError("family_model_max_input_exceeds_context")
         if not self.supports_reasoning_effort:
             self.reasoning_profile = None
             return self
@@ -274,8 +320,19 @@ class ImageGenerationBindingDraft(_StrictModel):
     provider_profile_id: str | None = None
     requested_model: str = Field(default="", max_length=160)
     billing_scheme_key: Literal["image-count-v1"] = "image-count-v1"
-    image_size: Literal["1024x1024", "1024x1536", "1536x1024"] = "1024x1024"
-    response_format: Literal["b64_json", "url"] = "b64_json"
+    openai_image_api_style: Literal["auto", "gpt_image", "legacy_openai"] = "auto"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_unused_fields(cls, value: object) -> object:
+        if isinstance(value, dict) and (
+            "image_size" in value or "response_format" in value
+        ):
+            cleaned = dict(value)
+            cleaned.pop("image_size", None)
+            cleaned.pop("response_format", None)
+            return cleaned
+        return value
 
 
 class SttBindingDraft(_StrictModel):
@@ -287,6 +344,13 @@ class SttBindingDraft(_StrictModel):
     billing_scheme_key: Literal["stt-seconds-v1"] = "stt-seconds-v1"
     language_hint: str | None = Field(default=None, max_length=32)
     hotwords: list[str] = Field(default_factory=list, max_length=32)
+
+    @field_validator("language_hint", mode="before")
+    @classmethod
+    def _strip_language_hint(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @field_validator("hotwords")
     @classmethod
@@ -307,7 +371,19 @@ class TtsBindingDraft(_StrictModel):
     requested_model: str = Field(default="", max_length=160)
     billing_scheme_key: Literal["tts-characters-v1"] = "tts-characters-v1"
     voice: str | None = Field(default=None, max_length=80)
-    output_format: Literal["mp3", "wav", "ogg", "flac", "mp4"] = "mp3"
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    output_format: Literal["mp3", "opus", "wav", "flac"] = "mp3"
+
+    @field_validator("speed", mode="before")
+    @classmethod
+    def _validate_speed(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("family_model_tts_speed_invalid")
+        if isinstance(value, (int, float)):
+            if not math.isfinite(float(value)):
+                raise ValueError("family_model_tts_speed_invalid")
+            return round(float(value), 2)
+        return value
 
 
 class EmbeddingBindingDraft(_StrictModel):
@@ -318,6 +394,7 @@ class EmbeddingBindingDraft(_StrictModel):
     requested_model: str = Field(default="", max_length=160)
     billing_scheme_key: Literal["embedding-token-v1"] = "embedding-token-v1"
     dimensions: int = Field(ge=1, le=65536)
+    send_dimensions: bool = True
 
 
 class RerankBindingDraft(_StrictModel):
@@ -326,9 +403,18 @@ class RerankBindingDraft(_StrictModel):
     enabled: bool
     provider_profile_id: str | None = None
     requested_model: str = Field(default="", max_length=160)
-    billing_scheme_key: Literal["rerank-token-v1"] = "rerank-token-v1"
+    billing_scheme_key: Literal["rerank-token-v1", "rerank-request-v1"] = "rerank-token-v1"
     top_n: int = Field(default=DEFAULT_RERANK_CANDIDATES, ge=1, le=200)
-    instruction: str | None = Field(default=None, max_length=500)
+    rerank_endpoint_path: Literal["/rerank", "/reranks"] = "/rerank"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_instruction(cls, value: object) -> object:
+        if isinstance(value, dict) and "instruction" in value:
+            cleaned = dict(value)
+            cleaned.pop("instruction", None)
+            return cleaned
+        return value
 
 
 FamilyModelBindingDraft: TypeAlias = Annotated[
@@ -347,9 +433,9 @@ class FamilyModelPriceRateRequest(_StrictModel):
     variant_key: str = Field(min_length=1, max_length=120)
     meter: ModelUsageMeter
     unit_quantity: Decimal = Field(gt=0, max_digits=30, decimal_places=6)
-    unit_price: Decimal = Field(ge=0, max_digits=30, decimal_places=12)
+    unit_price: Decimal | None = Field(default=None, ge=0, max_digits=30, decimal_places=12)
     source_currency: str = Field(min_length=3, max_length=8)
-    fx_to_cny: Decimal = Field(gt=0, max_digits=30, decimal_places=12)
+    fx_to_cny: Decimal | None = Field(default=None, gt=0, max_digits=30, decimal_places=12)
     reported_model_aliases: list[str] = Field(default_factory=list, max_length=32)
 
     @field_validator("source_currency", mode="before")
@@ -367,13 +453,30 @@ class FamilyModelPriceRateRequest(_StrictModel):
             raise ValueError("family_model_reported_model_alias_duplicate")
         return normalized
 
+    @model_validator(mode="after")
+    def _validate_price_and_currency_defaults(self) -> FamilyModelPriceRateRequest:
+        if self.unit_price is None and not (
+            self.capability == "llm"
+            and self.meter is ModelUsageMeter.CACHED_INPUT_TOKENS
+        ):
+            raise ValueError("family_model_price_required")
+        if self.source_currency == "CNY" and self.fx_to_cny is None:
+            self.fx_to_cny = Decimal("1")
+        return self
+
 
 class FamilyModelPriceDraftPayload(_StrictModel):
     """A non-secret price-only draft kept beside, not inside, config edits."""
 
     base_price_version_id: str | None = None
     rates: list[FamilyModelPriceRateRequest] = Field(default_factory=list, max_length=256)
+    fx_rates: dict[str, Decimal] = Field(default_factory=dict)
     change_note: str = Field(default="", max_length=255)
+
+    @field_validator("fx_rates", mode="before")
+    @classmethod
+    def _validate_fx_rates(cls, value: object) -> object:
+        return _normalize_fx_rates_map(value)
 
     @model_validator(mode="after")
     def _validate_unique_rate_identities(self) -> FamilyModelPriceDraftPayload:
@@ -391,8 +494,14 @@ class FamilyModelConfigDraftPayload(_StrictModel):
     search_profile_id: str | None = None
     bindings: list[FamilyModelBindingDraft] = Field(default_factory=list, max_length=16)
     price_rates: list[FamilyModelPriceRateRequest] = Field(default_factory=list, max_length=256)
+    fx_rates: dict[str, Decimal] = Field(default_factory=dict)
     price_draft: FamilyModelPriceDraftPayload | None = None
     change_note: str = Field(default="", max_length=255)
+
+    @field_validator("fx_rates", mode="before")
+    @classmethod
+    def _validate_fx_rates(cls, value: object) -> object:
+        return _normalize_fx_rates_map(value)
 
     @model_validator(mode="after")
     def _validate_unique_identities(self) -> FamilyModelConfigDraftPayload:
@@ -616,10 +725,10 @@ class FamilyModelPriceRateOut(BaseModel):
     billing_model: str
     billing_scheme_key: str
     unit_quantity: Decimal
-    unit_price: Decimal
+    unit_price: Decimal | None = None
     source_currency: str
     fx_to_cny: Decimal
-    unit_price_cny: Decimal
+    unit_price_cny: Decimal | None = None
     reported_model_aliases: list[str] = Field(default_factory=list)
 
 
@@ -627,6 +736,7 @@ class FamilyModelPricesDraftOut(BaseModel):
     base_price_version_id: str | None = None
     draft_version_number: int
     rates: list[FamilyModelPriceRateRequest] = Field(default_factory=list)
+    fx_rates: dict[str, Decimal] = Field(default_factory=dict)
     change_note: str = ""
     updated_at: datetime | None = None
 
@@ -648,6 +758,7 @@ class FamilyModelPricesOut(BaseModel):
     active_config_revision_id: str | None = None
     active_price_version_id: str | None = None
     current_rates: list[FamilyModelPriceRateOut] = Field(default_factory=list)
+    fx_rates: dict[str, Decimal] = Field(default_factory=dict)
     history: list[FamilyModelPriceVersionSummaryOut] = Field(default_factory=list)
     draft: FamilyModelPricesDraftOut | None = None
 
@@ -659,6 +770,12 @@ class PublishFamilyModelPricesRequest(_StrictModel):
     confirm_checksum: str = Field(pattern=r"^[0-9a-f]{64}$")
     change_note: str = Field(min_length=1, max_length=255)
     rates: list[FamilyModelPriceRateRequest] = Field(min_length=1, max_length=256)
+    fx_rates: dict[str, Decimal] = Field(default_factory=dict)
+
+    @field_validator("fx_rates", mode="before")
+    @classmethod
+    def _validate_publish_fx_rates(cls, value: object) -> object:
+        return _normalize_fx_rates_map(value)
 
     @field_validator("idempotency_key", "confirm_checksum", "change_note", mode="before")
     @classmethod

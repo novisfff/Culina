@@ -13,6 +13,7 @@ from app.services.ai_contracts.image_requests import (
     ImageGenerationRequest,
     format_openai_size as _format_openai_size,
     normalize_image_generation_request,
+    uses_legacy_openai_image_style as _uses_legacy_openai_image_style,
 )
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.multipart import provider_multipart_form
@@ -637,6 +638,12 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
 
 
 class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
+    def _legacy_style(self) -> bool:
+        return _uses_legacy_openai_image_style(
+            self.binding.requested_model,
+            self.binding.options.get("openai_image_api_style"),
+        )
+
     def generate_from_text(
         self,
         request: ImageGenerationRequest,
@@ -644,13 +651,16 @@ class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
         normalized = _normalize_request(request)
         prompt = build_ai_image_prompt(normalized)
         output_format = _normalize_openai_output_format(normalized.output_format)
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.binding.requested_model,
             "prompt": prompt,
             "size": _format_openai_size(normalized.size),
             "n": 1,
-            "output_format": output_format,
         }
+        if self._legacy_style():
+            payload["response_format"] = "b64_json"
+        else:
+            payload["output_format"] = output_format
         return self._post_json_image(
             endpoint=OPENAI_IMAGE_GENERATIONS_ENDPOINT,
             payload=payload,
@@ -671,19 +681,23 @@ class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
             mime_type = _guess_reference_mime_type(normalized.reference_filename)
         except ValueError as exc:
             raise ImageGenerationProviderRejected("image_reference_invalid") from exc
-        payload = {
+        legacy_style = self._legacy_style()
+        payload: dict[str, Any] = {
             "model": self.binding.requested_model,
             "prompt": prompt,
             "size": _format_openai_size(normalized.size),
             "n": 1,
-            "output_format": output_format,
         }
+        if legacy_style:
+            payload["response_format"] = "b64_json"
+        else:
+            payload["output_format"] = output_format
         multipart = provider_multipart_form(
             {key: str(value) for key, value in payload.items()},
             filename=normalized.reference_filename or "reference.png",
             payload=normalized.reference_image_bytes,
             media_type=mime_type,
-            file_field="image[]",
+            file_field="image" if legacy_style else "image[]",
         )
         return self._post_json_image(
             endpoint=OPENAI_IMAGE_EDITS_ENDPOINT,

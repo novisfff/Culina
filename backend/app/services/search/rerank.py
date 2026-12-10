@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.enums import (
     ModelUsageMeasurementStatus,
     ModelUsageMeter,
+    ModelUsageMeterRole,
     ModelUsageQuantitySource,
 )
 from app.core.utils import utcnow
@@ -197,29 +198,57 @@ class OpenAICompatibleRerankClient:
             provider_tokens = _optional_provider_total_tokens(response)
             if provider_tokens is not None:
                 token_count = provider_tokens
-                measurement_status = ModelUsageMeasurementStatus.EXACT
+                token_measurement_status = ModelUsageMeasurementStatus.EXACT
                 quantity_source = ModelUsageQuantitySource.PROVIDER
-                estimation_reason = None
+                token_estimation_reason = None
             else:
                 token_count = estimate_rerank_input_tokens(
                     query=query,
                     documents=documents,
                     instruct=self.instruct,
                 )
-                measurement_status = ModelUsageMeasurementStatus.ESTIMATED
+                token_measurement_status = ModelUsageMeasurementStatus.ESTIMATED
                 quantity_source = ModelUsageQuantitySource.ESTIMATED
-                estimation_reason = "provider_usage_missing"
+                token_estimation_reason = "provider_usage_missing"
+            if self.binding.billing_scheme_key == "rerank-request-v1":
+                meters = (
+                    simple_meter(
+                        ModelUsageMeter.RERANK_REQUESTS,
+                        1,
+                        role=ModelUsageMeterRole.BILLABLE,
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                    simple_meter(
+                        ModelUsageMeter.INPUT_TOKENS,
+                        token_count,
+                        role=ModelUsageMeterRole.INFORMATIONAL,
+                        source=quantity_source,
+                    ),
+                )
+                measurement_status = ModelUsageMeasurementStatus.EXACT
+                estimation_reason = None
+            else:
+                meters = (
+                    simple_meter(
+                        ModelUsageMeter.INPUT_TOKENS,
+                        token_count,
+                        role=ModelUsageMeterRole.BILLABLE,
+                        source=quantity_source,
+                    ),
+                    simple_meter(
+                        ModelUsageMeter.RERANK_REQUESTS,
+                        1,
+                        role=ModelUsageMeterRole.INFORMATIONAL,
+                        source=ModelUsageQuantitySource.SERVER_MEASURED,
+                    ),
+                )
+                measurement_status = token_measurement_status
+                estimation_reason = token_estimation_reason
             record_simple_usage(
                 build_simple_usage_record_for_binding(
                     binding=self.binding,
                     attribution=attribution,
-                    meters=(
-                        simple_meter(
-                            ModelUsageMeter.INPUT_TOKENS,
-                            token_count,
-                            source=quantity_source,
-                        ),
-                    ),
+                    meters=meters,
                     measurement_status=measurement_status,
                     reported_model=self.model,
                     provider_request_id=_provider_request_id(response),
@@ -261,10 +290,16 @@ class OpenAICompatibleRerankClient:
         if self.instruct:
             payload["instruct"] = self.instruct
         if self._endpoint_name() == "services/rerank/text-rerank/text-rerank":
+            parameters: dict[str, object] = {
+                "top_n": min(top_n, len(documents)),
+                "return_documents": False,
+            }
+            if self.instruct and self.model.strip().lower().startswith("qwen3-rerank"):
+                parameters["instruct"] = self.instruct
             payload = {
                 "model": self.model,
                 "input": {"query": query, "documents": documents},
-                "parameters": {"top_n": min(top_n, len(documents)), "return_documents": False},
+                "parameters": parameters,
             }
         if self.binding is not None:
             if self._family_transport is None or self.resolve_dispatch_credential is None:
@@ -323,6 +358,12 @@ class OpenAICompatibleRerankClient:
     def _endpoint_name(self) -> str:
         if self.binding is not None and self.binding.adapter_kind == "dashscope":
             return "services/rerank/text-rerank/text-rerank"
+        if self.binding is not None:
+            configured_path = self.binding.options.get("rerank_endpoint_path")
+            if isinstance(configured_path, str):
+                normalized = configured_path.strip().lstrip("/")
+                if normalized in {"rerank", "reranks"}:
+                    return normalized
         if self.provider == "dashscope":
             return "reranks"
         return "rerank"

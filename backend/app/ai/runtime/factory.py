@@ -30,14 +30,28 @@ class FamilyChatProviderSelection:
     primary_binding: ResolvedCapabilityBinding | None = None
     fast_binding: ResolvedCapabilityBinding | None = None
 
-    def provider_for_tier(self, tier: LLMTier = "primary") -> BaseChatProvider:
+    def provider_for_tier(
+        self,
+        tier: LLMTier = "primary",
+        *,
+        requires_vision: bool = False,
+    ) -> BaseChatProvider:
         if tier == "fast" and self.fast is not None:
-            return self.fast
+            if not requires_vision or bool(getattr(self.fast, "supports_vision", False)):
+                return self.fast
         return self.primary
 
-    def binding_for_tier(self, tier: LLMTier = "primary") -> ResolvedCapabilityBinding | None:
+    def binding_for_tier(
+        self,
+        tier: LLMTier = "primary",
+        *,
+        requires_vision: bool = False,
+    ) -> ResolvedCapabilityBinding | None:
         if tier == "fast" and self.fast_binding is not None:
-            return self.fast_binding
+            if not requires_vision or bool(
+                self.fast_binding.options.get("supports_vision", False)
+            ):
+                return self.fast_binding
         return self.primary_binding
 
 

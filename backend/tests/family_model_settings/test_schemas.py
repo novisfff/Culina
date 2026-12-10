@@ -151,8 +151,8 @@ def test_draft_rejects_duplicate_capability_variant_identities() -> None:
         )
 
 
-@pytest.mark.parametrize('budget', [32768, 40960, 65536, 131072])
-def test_llm_output_budget_supports_large_outputs(budget):
+@pytest.mark.parametrize('budget', [32768, 40960, 65536, 131072, 393216, 524288, None])
+def test_llm_output_budget_supports_large_outputs_and_blank_default(budget):
     payload = FamilyModelConfigDraftPayload.model_validate({'bindings': [{
         'capability': 'llm', 'variant_key': 'primary', 'enabled': False, 'max_output_tokens': budget,
     }]})
@@ -162,8 +162,106 @@ def test_llm_output_budget_supports_large_outputs(budget):
 def test_llm_output_budget_rejects_values_beyond_application_limit():
     with pytest.raises(ValidationError):
         FamilyModelConfigDraftPayload.model_validate({'bindings': [{
-            'capability': 'llm', 'variant_key': 'primary', 'enabled': False, 'max_output_tokens': 131073,
+            'capability': 'llm', 'variant_key': 'primary', 'enabled': False, 'max_output_tokens': 524289,
         }]})
+
+
+def test_llm_context_window_and_max_input_validation():
+    payload = FamilyModelConfigDraftPayload.model_validate({'bindings': [{
+        'capability': 'llm',
+        'variant_key': 'primary',
+        'enabled': False,
+        'context_window_tokens': 1048576,
+        'max_input_tokens': 128000,
+        'max_output_tokens': 32768,
+        'supports_streaming': False,
+    }]})
+    binding = payload.bindings[0]
+    assert binding.context_window_tokens == 1048576
+    assert binding.max_input_tokens == 128000
+    assert binding.supports_streaming is False
+
+    with pytest.raises(ValidationError):
+        FamilyModelConfigDraftPayload.model_validate({'bindings': [{
+            'capability': 'llm',
+            'variant_key': 'primary',
+            'enabled': False,
+            'context_window_tokens': 32768,
+            'max_input_tokens': 65536,
+        }]})
+
+
+def test_legacy_dead_fields_stripped_while_unknown_fields_still_forbidden():
+    payload = FamilyModelConfigDraftPayload.model_validate({
+        'bindings': [
+            {
+                'capability': 'image_generation',
+                'variant_key': 'text',
+                'enabled': False,
+                'image_size': '1024x1024',
+                'response_format': 'b64_json',
+                'openai_image_api_style': 'legacy_openai',
+            },
+            {
+                'capability': 'rerank',
+                'variant_key': 'search',
+                'enabled': False,
+                'instruction': 'legacy unused',
+                'billing_scheme_key': 'rerank-request-v1',
+                'rerank_endpoint_path': '/reranks',
+            },
+        ]
+    })
+    dumped_image = payload.bindings[0].model_dump(mode='json')
+    assert 'image_size' not in dumped_image
+    assert 'response_format' not in dumped_image
+    assert dumped_image['openai_image_api_style'] == 'legacy_openai'
+
+    dumped_rerank = payload.bindings[1].model_dump(mode='json')
+    assert 'instruction' not in dumped_rerank
+    assert dumped_rerank['billing_scheme_key'] == 'rerank-request-v1'
+    assert dumped_rerank['rerank_endpoint_path'] == '/reranks'
+
+    with pytest.raises(ValidationError):
+        FamilyModelConfigDraftPayload.model_validate({'bindings': [{
+            'capability': 'image_generation',
+            'variant_key': 'text',
+            'enabled': False,
+            'totally_unknown': True,
+        }]})
+
+
+def test_price_rate_allows_null_cached_input_only_for_llm():
+    payload = FamilyModelConfigDraftPayload.model_validate({
+        'fx_rates': {'usd': '7.25'},
+        'price_rates': [
+            {
+                'capability': 'llm',
+                'variant_key': 'primary',
+                'meter': 'cached_input_tokens',
+                'unit_quantity': '1000000',
+                'unit_price': None,
+                'source_currency': 'usd',
+            }
+        ],
+    })
+    assert payload.fx_rates == {'USD': __import__('decimal').Decimal('7.25')}
+    assert payload.price_rates[0].unit_price is None
+    assert payload.price_rates[0].fx_to_cny is None
+
+    with pytest.raises(ValidationError):
+        FamilyModelConfigDraftPayload.model_validate({
+            'price_rates': [
+                {
+                    'capability': 'llm',
+                    'variant_key': 'primary',
+                    'meter': 'output_tokens',
+                    'unit_quantity': '1000000',
+                    'unit_price': None,
+                    'source_currency': 'CNY',
+                }
+            ]
+        })
 
 
 def test_llm_binding_schema_accepts_fast_variant_and_rejects_unknown():

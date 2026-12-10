@@ -345,13 +345,15 @@ def _normalized_replacement_rates(
         raise FamilyModelDraftInvalid("family_search_replacement_price_invalid")
     if {rate.meter for rate in rates} != _EMBEDDING_RATE_METERS:
         raise FamilyModelDraftInvalid("family_search_replacement_price_invalid")
+    if any(rate.unit_price is None or rate.fx_to_cny is None for rate in rates):
+        raise FamilyModelDraftInvalid("family_search_replacement_price_invalid")
     return tuple(
         SearchReplacementRate(
             meter=rate.meter,
             unit_quantity=rate.unit_quantity,
-            unit_price=rate.unit_price,
+            unit_price=rate.unit_price,  # type: ignore[arg-type]
             source_currency=rate.source_currency,
-            fx_to_cny=rate.fx_to_cny,
+            fx_to_cny=rate.fx_to_cny,  # type: ignore[arg-type]
             reported_model_aliases=tuple(rate.reported_model_aliases),
         )
         for rate in sorted(rates, key=lambda value: value.meter.value)

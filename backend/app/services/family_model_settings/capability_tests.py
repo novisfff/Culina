@@ -257,18 +257,37 @@ def _openai_http_probe_request(binding: ResolvedCapabilityBinding) -> tuple[str,
         language = binding.options.get("language_hint")
         if language and language != "auto":
             fields["language"] = str(language)
+        hotwords = binding.options.get("hotwords")
+        if isinstance(hotwords, (list, tuple)) and hotwords:
+            fields["prompt"] = "、".join(str(word) for word in hotwords if str(word).strip())
         return "audio/transcriptions", fields
     if binding.capability == "tts":
-        return "audio/speech", {
+        tts_payload: dict[str, object] = {
             "model": binding.requested_model,
             "voice": binding.options.get("voice") or "alloy",
             "response_format": binding.options.get("output_format") or "mp3",
             "input": "能力测试。",
         }
+        speed = binding.options.get("speed")
+        if isinstance(speed, (int, float)) and not isinstance(speed, bool) and float(speed) != 1.0:
+            tts_payload["speed"] = round(float(speed), 2)
+        return "audio/speech", tts_payload
     if binding.capability == "embedding":
-        return "embeddings", {"model": binding.requested_model, "input": ["能力测试"], "dimensions": binding.options["dimensions"]}
+        emb_payload: dict[str, object] = {
+            "model": binding.requested_model,
+            "input": ["能力测试"],
+        }
+        if binding.options.get("send_dimensions", True) is not False:
+            emb_payload["dimensions"] = binding.options["dimensions"]
+        return "embeddings", emb_payload
     if binding.capability == "rerank":
-        return "rerank", {
+        raw_path = binding.options.get("rerank_endpoint_path")
+        suffix = (
+            raw_path.strip().lstrip("/")
+            if isinstance(raw_path, str) and raw_path.strip().lstrip("/") in {"rerank", "reranks"}
+            else "rerank"
+        )
+        return suffix, {
             "model": binding.requested_model,
             "query": "番茄",
             "documents": ["番茄"],
@@ -297,6 +316,13 @@ def _dashscope_probe_request(binding: ResolvedCapabilityBinding) -> tuple[str, d
         if is_cosyvoice_model(model):
             # CosyVoice is selected by the runner before HTTP construction.
             raise FamilyModelProviderProtocolUnsupported()
+        parameters: dict[str, object] = {
+            "format": tts_output_format(model, binding.options.get("output_format")),
+            "sample_rate": 24000,
+        }
+        speed = binding.options.get("speed")
+        if isinstance(speed, (int, float)) and not isinstance(speed, bool) and float(speed) != 1.0:
+            parameters["rate"] = round(float(speed), 2)
         return "services/aigc/multimodal-generation/generation", {
             "model": model,
             "input": {
@@ -304,13 +330,16 @@ def _dashscope_probe_request(binding: ResolvedCapabilityBinding) -> tuple[str, d
                 "voice": binding.options.get("voice") or "Cherry",
                 "language_type": "Chinese",
             },
-            "parameters": {"format": tts_output_format(model, binding.options.get("output_format")), "sample_rate": 24000},
+            "parameters": parameters,
         }
     if binding.capability == "embedding":
+        emb_parameters: dict[str, object] = {"text_type": "query"}
+        if binding.options.get("send_dimensions", True) is not False:
+            emb_parameters["dimension"] = binding.options["dimensions"]
         return "services/embeddings/text-embedding/text-embedding", {
             "model": model,
             "input": {"texts": ["能力测试"]},
-            "parameters": {"text_type": "query", "dimension": binding.options["dimensions"]},
+            "parameters": emb_parameters,
         }
     if binding.capability == "rerank":
         return "services/rerank/text-rerank/text-rerank", {
@@ -333,7 +362,17 @@ def _http_probe_request(binding: ResolvedCapabilityBinding) -> tuple[str, dict[s
 
 def _estimate(binding: ResolvedCapabilityBinding) -> UsageEstimate:
     if binding.capability == "llm":
-        return estimate_llm(input_tokens=1024 if binding.options.get("supports_vision") else 256, cached_input_tokens=0, max_output_tokens=int(binding.options.get("max_output_tokens", 256)))
+        raw_cap = binding.options.get("max_output_tokens")
+        output_cap = (
+            int(raw_cap)
+            if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0
+            else 256
+        )
+        return estimate_llm(
+            input_tokens=1024 if binding.options.get("supports_vision") else 256,
+            cached_input_tokens=0,
+            max_output_tokens=output_cap,
+        )
     if binding.capability == "image_generation":
         return estimate_image_generation(image_count=1)
     if binding.capability == "stt":
@@ -343,7 +382,10 @@ def _estimate(binding: ResolvedCapabilityBinding) -> UsageEstimate:
     if binding.capability == "embedding":
         return estimate_embedding(token_count=4)
     if binding.capability == "rerank":
-        return estimate_rerank(input_tokens=4)
+        return estimate_rerank(
+            input_tokens=4,
+            billing_scheme_key=binding.billing_scheme_key,
+        )
     raise FamilyModelProviderProtocolUnsupported()
 
 
@@ -659,10 +701,17 @@ def _run_http_probe(
     transport: ProviderTransport,
 ) -> ProviderResponse:
     if binding.adapter_kind == 'dashscope' and binding.capability == 'tts' and is_cosyvoice_model(binding.requested_model):
+        raw_speed = binding.options.get('speed')
+        speed = (
+            round(float(raw_speed), 2)
+            if isinstance(raw_speed, (int, float)) and not isinstance(raw_speed, bool)
+            else 1.0
+        )
         return cosyvoice.synthesize(
             binding, transport=transport, headers=_headers(binding, credential),
             text='能力测试。', voice=binding.options.get('voice'),
             output_format=binding.options.get('output_format') or 'mp3',
+            speed=speed,
             timeout_seconds=20, max_audio_bytes=512 * 1024,
         )
     suffix, payload = _http_probe_request(binding)
@@ -677,11 +726,16 @@ def _run_http_probe(
         return transport.request("POST", url, headers=headers, body=body)
     if (binding.capability == "image_generation" and binding.variant_key == "reference"
             and binding.adapter_kind == "openai_compatible_http"):
+        from app.ai.images.generation import _uses_legacy_openai_image_style
         from app.services.family_model_settings.probe_contracts import REFERENCE_IMAGE
+        legacy = _uses_legacy_openai_image_style(
+            binding.requested_model,
+            binding.options.get("openai_image_api_style"),
+        )
         body, content_type = provider_multipart_form(
             {key: str(value) for key, value in payload.items()},
             filename="capability-reference.png", payload=base64.b64decode(REFERENCE_IMAGE.split(",", 1)[1]),
-            media_type="image/png", file_field="image[]",
+            media_type="image/png", file_field="image" if legacy else "image[]",
         )
         headers["Content-Type"] = content_type
         return transport.request("POST", url, headers=headers, body=body)

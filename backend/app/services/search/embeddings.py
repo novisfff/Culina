@@ -5,7 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from time import perf_counter
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Literal, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -254,6 +254,7 @@ class EmbeddingClient(Protocol):
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
         ...
 
@@ -264,6 +265,7 @@ class EmbeddingClient(Protocol):
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
         ...
 
@@ -280,8 +282,9 @@ class DisabledEmbeddingClient:
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
-        del text, attribution, attempt_key, usage_snapshot
+        del text, attribution, attempt_key, usage_snapshot, text_type
         raise EmbeddingUnavailableError(
             "search embedding provider disabled",
             request_sent=False,
@@ -295,8 +298,9 @@ class DisabledEmbeddingClient:
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
-        del texts, attribution, attempt_key, usage_snapshot
+        del texts, attribution, attempt_key, usage_snapshot, text_type
         raise EmbeddingUnavailableError(
             "search embedding provider disabled",
             request_sent=False,
@@ -340,12 +344,14 @@ class OpenAICompatibleEmbeddingClient:
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
         result = self.embed_batch(
             [text],
             attribution=attribution,
             attempt_key=attempt_key,
             usage_snapshot=usage_snapshot,
+            text_type=text_type,
         )
         if len(result.vectors) != 1:
             raise EmbeddingUnavailableError(
@@ -365,8 +371,9 @@ class OpenAICompatibleEmbeddingClient:
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
-        del attempt_key, usage_snapshot
+        del attempt_key, usage_snapshot, text_type
         if not texts:
             return MeteredEmbeddingResult(vectors=[], usage_event_id=None)
         if any(not isinstance(text, str) for text in texts):
@@ -508,12 +515,14 @@ class FamilyOpenAICompatibleEmbeddingClient:
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
         result = self.embed_batch(
             [text],
             attribution=attribution,
             attempt_key=attempt_key,
             usage_snapshot=usage_snapshot,
+            text_type=text_type,
         )
         if len(result.vectors) != 1:
             raise EmbeddingUnavailableError(
@@ -533,6 +542,7 @@ class FamilyOpenAICompatibleEmbeddingClient:
         attribution: UsageAttribution,
         attempt_key: str,
         usage_snapshot: EmbeddingUsageSnapshot | None = None,
+        text_type: Literal["document", "query"] = "document",
     ) -> MeteredEmbeddingResult:
         if not texts:
             return MeteredEmbeddingResult(vectors=[], usage_event_id=None)
@@ -559,7 +569,7 @@ class FamilyOpenAICompatibleEmbeddingClient:
                 "POST",
                 _embedding_endpoint_url(self.binding),
                 headers=headers,
-                json=_embedding_payload(self.binding, texts),
+                json=_embedding_payload(self.binding, texts, text_type=text_type),
             )
             if not 200 <= response.status_code < 300:
                 provider_error_code, provider_error_message = _provider_error_fields(
@@ -734,15 +744,21 @@ def _embedding_endpoint_url(binding: ResolvedSearchProfile) -> str:
 def _embedding_payload(
     binding: ResolvedSearchProfile,
     texts: list[str],
+    *,
+    text_type: Literal["document", "query"] = "document",
 ) -> dict[str, object]:
+    resolved_text_type = "query" if text_type == "query" else "document"
     if binding.adapter_kind == "dashscope":
+        parameters: dict[str, object] = {"text_type": resolved_text_type}
+        if binding.send_dimensions and binding.dimensions > 0:
+            parameters["dimension"] = binding.dimensions
         return {
             "model": binding.embedding_model,
             "input": {"texts": texts},
-            "parameters": {"text_type": "document", "dimension": binding.dimensions},
+            "parameters": parameters,
         }
     payload: dict[str, object] = {"model": binding.embedding_model, "input": texts}
-    if binding.dimensions > 0:
+    if binding.send_dimensions and binding.dimensions > 0:
         payload["dimensions"] = binding.dimensions
     return payload
 

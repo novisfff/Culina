@@ -126,19 +126,28 @@ class UserMessagePreparer:
         else:
             resolved_thinking_tier = normalize_thinking_tier(conv_context.get("thinking_tier"))
 
+        attachment_assets = self._load_attachment_assets(family_id=family_id, attachments=attachments or [])
+        user_attachment_summaries = attachment_summaries(attachment_assets)
+        requires_vision = bool(attachment_assets)
+
         selected_tier = (
             "fast"
             if (profile.key == "recipe_cook_page" or resolved_thinking_tier == "fast")
             else "primary"
         )
-        selected_provider = (
-            selection.provider_for_tier(selected_tier)
-            if hasattr(selection, "provider_for_tier")
-            else selection.primary
-        )
-
-        attachment_assets = self._load_attachment_assets(family_id=family_id, attachments=attachments or [])
-        user_attachment_summaries = attachment_summaries(attachment_assets)
+        if hasattr(selection, "provider_for_tier"):
+            if requires_vision:
+                try:
+                    selected_provider = selection.provider_for_tier(
+                        selected_tier,
+                        requires_vision=True,
+                    )
+                except TypeError:
+                    selected_provider = selection.provider_for_tier(selected_tier)
+            else:
+                selected_provider = selection.provider_for_tier(selected_tier)
+        else:
+            selected_provider = selection.primary
         try:
             user_message = self._create_user_message(
                 family_id=family_id,
