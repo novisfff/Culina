@@ -789,10 +789,17 @@ def _normalize_meal_log_create_payload(
             )
     elif supplied_plan_version is not None:
         raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
+    participant_user_ids = [
+        str(item).strip()
+        for item in payload.get("participantUserIds") or payload.get("participant_user_ids") or []
+        if str(item).strip()
+    ]
+    if not participant_user_ids and user_id and str(user_id).strip():
+        participant_user_ids = [str(user_id).strip()]
     return jsonable_encoder({
         "date": date.fromisoformat(str(payload.get("date"))).isoformat(),
         "mealType": MealType(str(payload.get("mealType"))).value,
-        "participantUserIds": [str(item) for item in payload.get("participantUserIds") or payload.get("participant_user_ids") or [] if str(item).strip()],
+        "participantUserIds": participant_user_ids,
         "foods": normalized_foods,
         "notes": str(payload.get("notes") or ""),
         "mood": str(payload.get("mood") or ""),

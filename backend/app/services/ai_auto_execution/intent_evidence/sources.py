@@ -471,6 +471,17 @@ def _artifact_facts(artifact: dict[str, Any]) -> tuple[dict[str, int | str | Non
                 )
             ),
         )
+    for index, item in enumerate(payload.get("items") or []):
+        if not isinstance(item, dict):
+            continue
+        item_target_id = item.get("targetId")
+        if item_target_id:
+            add(
+                item_target_id,
+                item,
+                path_prefix=f"items[{index}]",
+                identity_path=f"items[{index}].targetId",
+            )
     return versions, values
 
 def _allowlisted_facts(record: dict[str, Any], *, entity_id: str) -> dict[str, Any]:

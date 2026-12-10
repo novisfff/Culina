@@ -25,7 +25,7 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 
 - `query`：按问题选择 `inventory.read` 的最小视图。“有什么库存”传 `view="available"`，“快过期”传 `view="expiring"`，“已过期”传 `view="expired"`，“需要补货”传 `view="low_stock"`，泛化概览才传 `view="summary"`；通过工具返回 `inventory_summary` 卡片，不自造卡片。
 - `restock` / 统一入库：按九步合同解析来源行，解决全部 blocker 后调用一次 `inventory.create_intake_draft`。
-- `consume`：可省略 `inventoryItemId`，由后端按到期日、采购日和创建时间扣减；用户指定批次时必须使用真实批次 ID。
+- `consume`：仅用于非用餐的盘点调整、原料零散消耗或单独损耗核销（可省略 `inventoryItemId`，由后端按到期日、采购日和创建时间扣减；用户指定批次时必须使用真实批次 ID）。**禁止**把「今晚吃两份」「买了 5 份今晚吃 2 份」这类即将用餐或吃一顿成品/速食的请求拆成 `inventory_operation(consume)` 提前裸扣库存——未吃应交给 `meal_plan` 安排，已吃应交给 `meal_log(deductStock=true)` 联动扣减。
 - `dispose`：必须绑定真实 `inventoryItemId` 并说明原因；未给数量时默认所选批次全部剩余量。
 - 消耗/销毁的 `operations[].action` 只能是 `consume`、`dispose`；库存增加一律使用 `inventory_intake`，不再用 `inventory_operation.restock` 处理新入库。
 
@@ -74,8 +74,7 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 ## Handoff
 
 - `missing_ingredient`：目标 Ingredient 不存在且属于旧式单项库存操作时，typed `continuation` 指向 `ingredient_profile`，草稿类型 `ingredient_profile`，审批后恢复 `inventory_analysis`，state 使用 `inventory_missing_ingredient.v1`。
-- `missing_intake_target` / `missing_intake_food_target`：统一入库过程中缺失 Ingredient 或 ready-like Food 时，state 使用 `inventory_intake_missing_target.v1`；profile 只创建缺失资料草稿，审批成功后恢复本 Skill 继续入库编排。
-- 图片或小票包含多个缺失目标时，每次只补建一个；审批成功后恢复统一入库编排，不能直接入库。
+- `missing_intake_target` / `missing_intake_food_target`：当统一入库仅缺 1~2 个明确档案且用户同时要入库（及可选安排餐食，如「买了 5 份空刻意面，今晚吃 2 份」），若缺少存放位置等单点参数，优先通过**一次** `human.request_input` 合并问清，再联合 `food_profile` / `ingredient_profile`（及 `meal_plan`）使用 `stageInChangeset=true` + `tempRefKey` + `dependsOnRefs` + `$ref:<key>` + `changeset.submit` 打包成 **1 张组合方案单**一次确认；仅当图片或小票包含多条复杂缺失目标或需逐项消歧时，使用 `inventory_intake_missing_target.v1` 串行 handoff（每次补建一个，审批后恢复本 Skill 继续入库编排）。
 - 缺失目标 handoff 时完整保留 `inventory_intake_missing_target.v1`；profile 审批成功后只恢复 `inventory_analysis`，替换 `currentMissingSourceLineId` 对应的新目标，再重读当前实体后继续入库，不自动生成 Draft。
 - `save_unit_conversion`：用户明确要求“保存副单位/以后都按这个算”时，typed `continuation` 指向 `ingredient_profile`，state 使用 `inventory_unit_conversion.v1`；保存审批成功后恢复库存任务。
 - 对保存副单位请求，本 Skill 只能说明需要进入食材档案流程，并通过声明的 handoff 交给 `ingredient_profile`，不能调用未授权工具。

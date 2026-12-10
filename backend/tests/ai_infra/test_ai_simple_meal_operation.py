@@ -523,3 +523,29 @@ class AISimpleMealOperationTest(AIAgentInfraTestCase):
                 }
             ),
         )
+
+    def test_normalize_meal_log_defaults_empty_participants_to_actor_for_ledger_and_policy(self) -> None:
+        from app.services.ai_contracts.draft_validation import normalize_meal_log_draft
+
+        with self.SessionLocal() as db:
+            raw_payload = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": "2026-12-10",
+                    "mealType": "dinner",
+                    "foods": [{"foodId": "food-tomato", "servings": 1}],
+                },
+            }
+            normalized = normalize_meal_log_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload=raw_payload,
+                phase="proposal",
+            )
+            self.assertEqual(normalized["payload"]["participantUserIds"], [self.user.id])
+            receipt = self._execute(db, payload=normalized, key="default-actor-participant")
+            self.assertEqual(receipt.revert_adapter_key, "meal_log.simple_create.v1")
+            self.assertIsNotNone(receipt.revert_context)

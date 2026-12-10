@@ -2888,3 +2888,110 @@ def test_pr2_round2_scope_a_regressions(monkeypatch: pytest.MonkeyPatch) -> None
             trusted_sources={},
         )
         assert v.reason_codes != (), f"Expected fail-closed rejection for {msg!r} ({expected_action})"
+
+
+def test_meal_plan_follow_up_phrases_accept_imperatives_and_reject_completed_or_questions() -> None:
+    today_iso = today_for_family("family-ai").isoformat()
+    trusted_food = trusted_sources_from_tool_output(
+        tool_name="food.search",
+        tool_call_id="call-food-pasta",
+        output={
+            "items": [
+                {
+                    "id": "food-pasta",
+                    "name": "空刻意面",
+                    "rowVersion": 3,
+                }
+            ]
+        },
+        family_id="family-ai",
+    )
+    accepted_messages = (
+        ("还要加到今天的晚餐安排里", "还要加到今天的晚餐安排里", "今天", "晚餐"),
+        ("把空刻意面放到今晚菜单", "把空刻意面放到今晚菜单", "今晚", "今晚"),
+        ("空刻意面加到今天晚餐安排里", "空刻意面加到今天晚餐安排里", "今天", "晚餐"),
+    )
+    for msg, action_quote, date_quote, meal_quote in accepted_messages:
+        validation = validate_intent_evidence(
+            evidence=_evidence(
+                clarity="explicit_context_resolved",
+                quotes=[
+                    {"fields": ["operations[0].action"], "text": action_quote},
+                    {"fields": ["operations[0].payload.date"], "text": date_quote},
+                    {"fields": ["operations[0].payload.mealType"], "text": meal_quote},
+                ],
+                sources=[
+                    {
+                        "fields": ["operations[0].payload.foodId"],
+                        "kind": "tool_result",
+                        "referenceId": "call-food-pasta",
+                        "entityId": "food-pasta",
+                        "rowVersion": 3,
+                    }
+                ],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("operations[0].action", "meal_plan.simple_create", "explicit_action"),
+                CriticalEvidenceRequirement("operations[0].payload.date", today_iso, "date"),
+                CriticalEvidenceRequirement("operations[0].payload.mealType", "dinner", "meal_type"),
+                CriticalEvidenceRequirement("operations[0].payload.foodId", "food-pasta", "entity_id"),
+            ),
+            trusted_sources=trusted_food,
+            draft_type="meal_plan",
+        )
+        assert validation.reason_codes == (), f"Expected auto-exec acceptance for {msg!r}, got {validation.reason_codes}"
+
+    rejected_messages = (
+        "空刻意面加到今晚安排里了",
+        "昨天加到今天的安排里了",
+        "还要加到今天的晚餐安排里吗？",
+        "不要加到今天的晚餐安排里",
+    )
+    for msg in rejected_messages:
+        validation = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["operations[0].action"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("operations[0].action", "meal_plan.simple_create", "explicit_action"),
+            ),
+            trusted_sources=trusted_food,
+            draft_type="meal_plan",
+        )
+        assert validation.reason_codes != (), f"Expected fail-closed rejection for {msg!r}"
+
+
+def test_inventory_intake_artifact_extracts_path_scoped_item_target_id() -> None:
+    sources = trusted_sources_from_tool_output(
+        tool_name="workspace.read_artifact",
+        tool_call_id="call-read-intake",
+        output={
+            "artifact": {
+                "kind": "draft",
+                "id": "ai-draft-intake-1",
+                "version": 1,
+                "draftType": "inventory_intake",
+                "payload": {
+                    "draftType": "inventory_intake",
+                    "items": [
+                        {
+                            "lineId": "line-1",
+                            "targetKind": "food",
+                            "targetId": "food-pasta",
+                            "title": "空刻意面",
+                            "enteredQuantity": 5,
+                            "enteredUnit": "份",
+                        }
+                    ],
+                },
+            }
+        },
+        family_id="family-ai",
+    )
+    assert "ai-draft-intake-1" in sources
+    trusted = sources["ai-draft-intake-1"]
+    assert trusted.entity_versions.get("food-pasta") == 1
+    assert trusted.entity_values["food-pasta"]["items[0].targetId"] == "food-pasta"
+    assert "items[1].targetId" not in trusted.entity_values["food-pasta"]
