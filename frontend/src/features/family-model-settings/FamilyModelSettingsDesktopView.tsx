@@ -3,17 +3,16 @@ import { SettingsSaveStatus } from './SettingsSaveStatus';
 import type { FamilyModelSettingsSection } from './useFamilyModelSettingsState';
 import type { FamilyModelSettingsSurfaceProps } from './familyModelSettingsViewTypes';
 import { CapabilityBindingEditor } from './CapabilityBindingEditor';
-import { ModelPriceEditor } from './ModelPriceEditor';
 import { ProviderProfileEditor } from './ProviderProfileEditor';
 import { ConfigurationCheck } from './ConfigurationCheck';
 import { SearchProfilePanel } from './SearchProfilePanel';
+import { findFamilyModelBinding, formatBindingPriceChip } from './familyModelSettingsModel';
 
 const SECTIONS: ReadonlyArray<{ id: FamilyModelSettingsSection; label: string; description: string }> = [
   { id: 'overview', label: '服务概览', description: '查看当前配置状态' },
   { id: 'providers', label: '模型服务', description: '管理连接地址与密钥' },
-  { id: 'capabilities', label: '功能设置', description: '配置对话、图片与语音' },
-  { id: 'prices', label: '模型价格', description: '设置用量估算价格' },
-  { id: 'search', label: '智能搜索', description: '管理家庭内容的搜索方式' },
+  { id: 'capabilities', label: '功能设置', description: '配置模型参数与单价' },
+  { id: 'search', label: '智能搜索', description: '管理向量检索与精排' },
   { id: 'review', label: '配置检查', description: '查看配置是否完整' },
 ];
 
@@ -21,14 +20,14 @@ function renderSectionIcon(id: FamilyModelSettingsSection): ReactNode {
   switch (id) {
     case 'overview':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="3" y="3" width="18" height="18" rx="3" />
           <path d="M3 9h18M9 21V9" />
         </svg>
       );
     case 'providers':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect x="3" y="4" width="18" height="6" rx="2" />
           <rect x="3" y="14" width="18" height="6" rx="2" />
           <circle cx="7" cy="7" r="1" fill="currentColor" />
@@ -38,28 +37,21 @@ function renderSectionIcon(id: FamilyModelSettingsSection): ReactNode {
       );
     case 'capabilities':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 2l2.4 5.6L20 10l-5.6 2.4L12 18l-2.4-5.6L4 10l5.6-2.4L12 2Z" />
           <path d="M18.5 15.5l1 2 2 1-2 1-1 2-1-2-2-1 2-1 1-2Z" />
         </svg>
       );
-    case 'prices':
-      return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
-          <circle cx="7" cy="7" r="1.5" fill="currentColor" />
-        </svg>
-      );
     case 'search':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7.5" />
           <line x1="21" y1="21" x2="16.5" y2="16.5" />
         </svg>
       );
     case 'review':
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
           <path d="m9 12 2 2 4-4" />
         </svg>
@@ -67,8 +59,85 @@ function renderSectionIcon(id: FamilyModelSettingsSection): ReactNode {
   }
 }
 
-function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onSelectSection'>) {
-  const { overview } = props;
+function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'draft' | 'onSelectSection'>) {
+  const { overview, draft } = props;
+  const llmPrimary = findFamilyModelBinding(draft.bindings, 'llm', 'primary');
+  const llmFast = findFamilyModelBinding(draft.bindings, 'llm', 'fast');
+  const imgText = findFamilyModelBinding(draft.bindings, 'image_generation', 'text');
+  const stt = findFamilyModelBinding(draft.bindings, 'stt', 'default');
+  const tts = findFamilyModelBinding(draft.bindings, 'tts', 'default');
+  const embedding = findFamilyModelBinding(draft.bindings, 'embedding', 'search');
+  const rerank = findFamilyModelBinding(draft.bindings, 'rerank', 'search');
+
+  const quickCards: ReadonlyArray<{
+    id: string;
+    title: string;
+    subtitle: string;
+    meta: string;
+    enabled: boolean;
+    section: FamilyModelSettingsSection;
+    capabilityKey?: string;
+  }> = [
+    {
+      id: 'llm',
+      title: '对话助手',
+      subtitle: llmPrimary?.enabled
+        ? `${llmPrimary.requested_model || '待填模型'}${llmFast?.enabled && llmFast.requested_model ? ` · 快速 ${llmFast.requested_model}` : ''}`
+        : '未启用',
+      meta: llmPrimary ? formatBindingPriceChip(llmPrimary, draft.price_rates) : '未启用',
+      enabled: Boolean(llmPrimary?.enabled),
+      section: 'capabilities',
+      capabilityKey: 'llm:primary',
+    },
+    {
+      id: 'image_generation',
+      title: '图片生成',
+      subtitle: imgText?.enabled ? (imgText.requested_model || '待填模型') : '未启用',
+      meta: imgText ? formatBindingPriceChip(imgText, draft.price_rates) : '未启用',
+      enabled: Boolean(imgText?.enabled),
+      section: 'capabilities',
+      capabilityKey: 'image_generation:text',
+    },
+    {
+      id: 'stt',
+      title: '语音识别',
+      subtitle: stt?.enabled ? (stt.requested_model || '待填模型') : '未启用',
+      meta: stt ? formatBindingPriceChip(stt, draft.price_rates) : '未启用',
+      enabled: Boolean(stt?.enabled),
+      section: 'capabilities',
+      capabilityKey: 'stt:default',
+    },
+    {
+      id: 'tts',
+      title: '语音播报',
+      subtitle: tts?.enabled ? (tts.requested_model || '待填模型') : '未启用',
+      meta: tts ? formatBindingPriceChip(tts, draft.price_rates) : '未启用',
+      enabled: Boolean(tts?.enabled),
+      section: 'capabilities',
+      capabilityKey: 'tts:default',
+    },
+    {
+      id: 'embedding',
+      title: '向量检索',
+      subtitle: embedding?.enabled && embedding.capability === 'embedding'
+        ? `${embedding.requested_model || '待填模型'} · ${embedding.dimensions} 维`
+        : '未启用',
+      meta: embedding ? formatBindingPriceChip(embedding, draft.price_rates) : '未启用',
+      enabled: Boolean(embedding?.enabled),
+      section: 'search',
+    },
+    {
+      id: 'rerank',
+      title: '结果精排',
+      subtitle: rerank?.enabled && rerank.capability === 'rerank'
+        ? `${rerank.requested_model || '待填模型'} · Top ${rerank.top_n}`
+        : '可选，未启用',
+      meta: rerank ? formatBindingPriceChip(rerank, draft.price_rates) : '未启用',
+      enabled: Boolean(rerank?.enabled),
+      section: 'search',
+    },
+  ];
+
   return (
     <section className="family-model-settings-overview" aria-labelledby="family-model-settings-overview-title">
       <div className="family-model-settings-overview-primary">
@@ -94,11 +163,11 @@ function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onS
         <div className="family-model-settings-steps-header">
           <div className="family-model-settings-steps-header-title">
             <h3>配置引导</h3>
-            <p>添加模型服务并选择需要的功能即可使用；价格和配置是否完整可随时查看。</p>
+            <p>添加模型服务并配置所需能力即可使用；单价已整合到每个模型下方，随时可补充。</p>
           </div>
           <span className="family-model-settings-steps-badge">自动保存</span>
         </div>
-        <ol className="family-model-settings-setup-steps" aria-label="家庭 AI 服务配置进度">
+        <ol className="family-model-settings-setup-steps family-model-settings-setup-steps-three" aria-label="家庭 AI 服务配置进度">
           {overview.steps.map((step) => (
             <li key={step.id} className={`is-${step.status}`}>
               <button type="button" onClick={() => props.onSelectSection(step.id)}>
@@ -115,7 +184,7 @@ function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onS
                   <span className={`family-model-settings-step-state is-${step.status}`}>
                     {step.status === 'complete'
                       ? '已完成'
-                      : step.id === 'prices' || step.id === 'review'
+                      : step.id === 'review'
                         ? '可选'
                         : step.status === 'current'
                           ? '下一步'
@@ -129,7 +198,7 @@ function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onS
                 <div className="family-model-settings-step-card-footer" aria-hidden="true">
                   <span>{step.status === 'complete'
                     ? '查看配置'
-                    : step.id === 'prices' || step.id === 'review'
+                    : step.id === 'review'
                       ? '查看详情'
                       : step.status === 'current'
                         ? '立即开始'
@@ -172,7 +241,7 @@ function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onS
             </div>
             <div className="family-model-settings-metric-tile-content">
               <span>已启用功能</span>
-              <strong>{overview.enabledCapabilityCount} <small>/ 7 类</small></strong>
+              <strong>{overview.enabledCapabilityCount} <small>/ {overview.totalCapabilityCount} 类</small></strong>
             </div>
             <span className={`family-model-settings-metric-tile-badge ${overview.enabledCapabilityCount > 0 ? 'is-ready' : 'is-pending'}`}>
               {overview.enabledCapabilityCount > 0 ? '已开启' : '未开启'}
@@ -198,6 +267,32 @@ function Overview(props: Pick<FamilyModelSettingsSurfaceProps, 'overview' | 'onS
             </span>
           </article>
         </div>
+
+        <div className="family-model-settings-quick-capabilities" aria-label="全部 6 类能力直达">
+          <div className="family-model-settings-steps-header">
+            <div className="family-model-settings-steps-header-title">
+              <h3>全部 6 类能力</h3>
+              <p>点击直达对应模型参数与内联计价。</p>
+            </div>
+          </div>
+          <div className="family-model-settings-quick-cap-grid">
+            {quickCards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                className={`family-model-settings-quick-cap-card ${card.enabled ? 'is-enabled' : ''}`}
+                onClick={() => props.onSelectSection(card.section, card.capabilityKey)}
+              >
+                <div className="family-model-settings-quick-cap-top">
+                  <strong>{card.title}</strong>
+                  <span className="family-model-settings-slot-price-chip">{card.meta}</span>
+                </div>
+                <small>{card.subtitle}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <p className="family-model-settings-overview-summary sr-only">
           {overview.providerCount} 个服务 · {overview.enabledCapabilityCount} 类已启用功能 · {overview.pricedCapabilityCount}/{overview.enabledCapabilityCount} 类已填写价格
         </p>
@@ -236,7 +331,7 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
               </div>
               <div>
                 <h1 id="family-model-settings-title">家庭 AI 服务</h1>
-                {props.state.section === 'overview' ? <p className="family-model-settings-page-head-desc">由家庭主理人统一管理服务、密钥、模型和价格。</p> : null}
+                {props.state.section === 'overview' ? <p className="family-model-settings-page-head-desc">由家庭主理人统一管理服务、密钥、模型规格与单价估算。</p> : null}
               </div>
             </div>
           </div>
@@ -266,7 +361,7 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
           </div>
         </nav>
 
-        {props.state.section === 'overview' ? <Overview overview={props.overview} onSelectSection={props.onSelectSection} /> : null}
+        {props.state.section === 'overview' ? <Overview overview={props.overview} draft={props.draft} onSelectSection={props.onSelectSection} /> : null}
         {props.state.section === 'providers' ? (
           <ProviderProfileEditor
             profiles={props.settings.provider_profiles}
@@ -288,12 +383,13 @@ export function FamilyModelSettingsDesktopView(props: FamilyModelSettingsSurface
             profiles={props.settings.provider_profiles}
             busy={busy}
             testBusy={busy}
+            selectedCapabilityKey={props.state.selectedCapabilityKey}
+            onSelectCapability={props.onSelectCapability}
             onDraftChange={props.onDraftChange}
             onDiscoverModels={props.onDiscoverModels}
             onTestCapability={props.onTestCapability}
           />
         ) : null}
-        {props.state.section === 'prices' ? <ModelPriceEditor draft={props.draft} busy={busy} onDraftChange={props.onDraftChange} /> : null}
         {props.state.section === 'search' ? <SearchProfilePanel {...props} /> : null}
         {props.state.section === 'review' ? <ConfigurationCheck {...props} /> : null}
       </section>

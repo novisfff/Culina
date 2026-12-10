@@ -4,9 +4,13 @@ export type FamilyModelSettingsSection =
   | 'overview'
   | 'providers'
   | 'capabilities'
-  | 'prices'
   | 'search'
   | 'review';
+
+export type FamilyModelSettingsMobileTaskEntry = {
+  section: FamilyModelSettingsSection;
+  capabilityKey: string | null;
+};
 
 export type FamilyModelSettingsOverlay =
   | { kind: 'provider'; profileId: string | null }
@@ -26,15 +30,19 @@ export type FamilyModelSettingsBusyAction =
 export type FamilyModelSettingsState = {
   section: FamilyModelSettingsSection;
   selectedProfileId: string | null;
+  selectedCapabilityKey: string;
+  mobileCapabilityKey: string | null;
   overlay: FamilyModelSettingsOverlay;
   dirty: boolean;
   busyAction: FamilyModelSettingsBusyAction | null;
-  mobileTaskStack: FamilyModelSettingsSection[];
+  mobileTaskStack: FamilyModelSettingsMobileTaskEntry[];
 };
 
 export const initialFamilyModelSettingsState: FamilyModelSettingsState = {
   section: 'overview',
   selectedProfileId: null,
+  selectedCapabilityKey: 'llm:primary',
+  mobileCapabilityKey: null,
   overlay: null,
   dirty: false,
   busyAction: null,
@@ -42,14 +50,15 @@ export const initialFamilyModelSettingsState: FamilyModelSettingsState = {
 };
 
 export type FamilyModelSettingsStateAction =
-  | { type: 'select-section'; section: FamilyModelSettingsSection }
+  | { type: 'select-section'; section: FamilyModelSettingsSection; capabilityKey?: string | null }
   | { type: 'select-profile'; profileId: string | null }
+  | { type: 'select-capability'; capabilityKey: string }
   | { type: 'open-overlay'; overlay: Exclude<FamilyModelSettingsOverlay, null> }
   | { type: 'close-overlay' }
   | { type: 'mark-dirty'; dirty?: boolean }
   | { type: 'busy'; action: FamilyModelSettingsBusyAction }
   | { type: 'settled' }
-  | { type: 'push-mobile-task'; section: FamilyModelSettingsSection }
+  | { type: 'push-mobile-task'; section: FamilyModelSettingsSection; capabilityKey?: string | null }
   | { type: 'pop-mobile-task' }
   | { type: 'reset'; section?: FamilyModelSettingsSection };
 
@@ -62,14 +71,36 @@ export function reduceFamilyModelSettingsState(
   action: FamilyModelSettingsStateAction,
 ): FamilyModelSettingsState {
   switch (action.type) {
-    case 'select-section':
-      return isBlocked(state) || state.section === action.section
-        ? state
-        : { ...state, section: action.section, overlay: null };
+    case 'select-section': {
+      if (isBlocked(state)) return state;
+      const nextCapabilityKey = action.capabilityKey ?? state.selectedCapabilityKey;
+      const nextMobileCapabilityKey = action.section === 'capabilities'
+        ? (action.capabilityKey ?? null)
+        : null;
+      if (
+        state.section === action.section
+        && state.selectedCapabilityKey === nextCapabilityKey
+        && state.mobileCapabilityKey === nextMobileCapabilityKey
+        && state.overlay === null
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        section: action.section,
+        selectedCapabilityKey: nextCapabilityKey,
+        mobileCapabilityKey: nextMobileCapabilityKey,
+        overlay: null,
+      };
+    }
     case 'select-profile':
       return isBlocked(state) || state.selectedProfileId === action.profileId
         ? state
         : { ...state, selectedProfileId: action.profileId };
+    case 'select-capability':
+      return isBlocked(state) || state.selectedCapabilityKey === action.capabilityKey
+        ? state
+        : { ...state, selectedCapabilityKey: action.capabilityKey };
     case 'open-overlay':
       return isBlocked(state) ? state : { ...state, overlay: action.overlay };
     case 'close-overlay':
@@ -80,20 +111,29 @@ export function reduceFamilyModelSettingsState(
       return state.busyAction !== null ? state : { ...state, busyAction: action.action };
     case 'settled':
       return state.busyAction === null ? state : { ...state, busyAction: null };
-    case 'push-mobile-task':
-      return isBlocked(state)
-        ? state
-        : {
-          ...state,
-          section: action.section,
-          mobileTaskStack: [...state.mobileTaskStack, state.section],
-        };
-    case 'pop-mobile-task': {
-      if (isBlocked(state) || state.mobileTaskStack.length === 0) return state;
-      const previous = state.mobileTaskStack.at(-1) as FamilyModelSettingsSection;
+    case 'push-mobile-task': {
+      if (isBlocked(state)) return state;
+      const nextMobileCapabilityKey = action.section === 'capabilities'
+        ? (action.capabilityKey ?? null)
+        : null;
       return {
         ...state,
-        section: previous,
+        section: action.section,
+        selectedCapabilityKey: action.capabilityKey ?? state.selectedCapabilityKey,
+        mobileCapabilityKey: nextMobileCapabilityKey,
+        mobileTaskStack: [
+          ...state.mobileTaskStack,
+          { section: state.section, capabilityKey: state.mobileCapabilityKey },
+        ],
+      };
+    }
+    case 'pop-mobile-task': {
+      if (isBlocked(state) || state.mobileTaskStack.length === 0) return state;
+      const previous = state.mobileTaskStack.at(-1) as FamilyModelSettingsMobileTaskEntry;
+      return {
+        ...state,
+        section: previous.section,
+        mobileCapabilityKey: previous.capabilityKey,
         mobileTaskStack: state.mobileTaskStack.slice(0, -1),
       };
     }
@@ -115,11 +155,14 @@ export function useFamilyModelSettingsState() {
   return {
     state,
     actions: {
-      selectSection: useCallback((section: FamilyModelSettingsSection) => {
-        dispatch({ type: 'select-section', section });
+      selectSection: useCallback((section: FamilyModelSettingsSection, capabilityKey?: string | null) => {
+        dispatch({ type: 'select-section', section, capabilityKey });
       }, []),
       selectProfile: useCallback((profileId: string | null) => {
         dispatch({ type: 'select-profile', profileId });
+      }, []),
+      selectCapability: useCallback((capabilityKey: string) => {
+        dispatch({ type: 'select-capability', capabilityKey });
       }, []),
       openOverlay: useCallback((overlay: Exclude<FamilyModelSettingsOverlay, null>) => {
         dispatch({ type: 'open-overlay', overlay });
@@ -136,8 +179,8 @@ export function useFamilyModelSettingsState() {
       settle: useCallback(() => {
         dispatch({ type: 'settled' });
       }, []),
-      pushMobileTask: useCallback((section: FamilyModelSettingsSection) => {
-        dispatch({ type: 'push-mobile-task', section });
+      pushMobileTask: useCallback((section: FamilyModelSettingsSection, capabilityKey?: string | null) => {
+        dispatch({ type: 'push-mobile-task', section, capabilityKey });
       }, []),
       popMobileTask: useCallback(() => {
         dispatch({ type: 'pop-mobile-task' });

@@ -15,7 +15,12 @@ import {
   WorkspaceOverlayFrame,
 } from '../../components/ui-kit';
 import { CapabilityBindingEditor } from './CapabilityBindingEditor';
-import { safeFamilyModelSettingsError, type FamilyModelSettingsDraft } from './familyModelSettingsModel';
+import { InlineModelPricingCard } from './InlineModelPricingCard';
+import {
+  normalizeFamilyModelPriceRates,
+  safeFamilyModelSettingsError,
+  type FamilyModelSettingsDraft,
+} from './familyModelSettingsModel';
 import type { FamilyModelSettingsSurfaceProps } from './familyModelSettingsViewTypes';
 import { FAMILY_MODEL_ADAPTER_OPTIONS, profileSupportsCapability } from './familyModelSettingsOptions';
 
@@ -64,7 +69,7 @@ function replaceBinding(
   };
 }
 
-function bindingEqual(left: FamilyModelBindingDraft, right: FamilyModelBindingDraft): boolean {
+function valueEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
@@ -77,6 +82,7 @@ function embeddingReady(binding: FamilyModelEmbeddingBindingDraft): boolean {
 
 export function SearchProfilePanel(props: SearchProfilePanelProps) {
   const [pendingEmbedding, setPendingEmbedding] = useState<FamilyModelEmbeddingBindingDraft | null>(null);
+  const [pendingEmbeddingRates, setPendingEmbeddingRates] = useState<FamilyModelPriceRate[] | null>(null);
   const [initialConfirmOpen, setInitialConfirmOpen] = useState(false);
   const [replacementEditorOpen, setReplacementEditorOpen] = useState(false);
   const [providerProfileId, setProviderProfileId] = useState('');
@@ -114,25 +120,32 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
       cancelled = true;
     };
   }, [props.onDiscoverModels, providerProfileId, replacementEditorOpen]);
+
   const embeddingProfiles = useMemo(
     () => props.settings.provider_profiles.filter((profile) => profileSupportsCapability(profile, 'embedding')),
     [props.settings.provider_profiles],
   );
-  const workingDraft = useMemo(
-    () => pendingEmbedding ? replaceBinding(props.draft, pendingEmbedding) : props.draft,
-    [pendingEmbedding, props.draft],
-  );
+
+  const workingDraft = useMemo(() => {
+    if (!pendingEmbedding && !pendingEmbeddingRates) return props.draft;
+    const withBinding = pendingEmbedding ? replaceBinding(props.draft, pendingEmbedding) : props.draft;
+    const mergedRates = pendingEmbeddingRates
+      ? [
+        ...withBinding.price_rates.filter((rate) => rate.capability !== 'embedding'),
+        ...pendingEmbeddingRates,
+      ]
+      : withBinding.price_rates;
+    return {
+      ...withBinding,
+      price_rates: normalizeFamilyModelPriceRates(withBinding.bindings, mergedRates, withBinding.fx_rates),
+    };
+  }, [pendingEmbedding, pendingEmbeddingRates, props.draft]);
+
   const embedding = findEmbedding(workingDraft);
   const replacementActionBusy = props.busyAction !== null || replacementLaunchPending;
   const busy = replacementActionBusy || replacementTest?.status === 'running';
   const activeSearchProfileId = props.settings.active_search_profile_id ?? null;
-  // The active pointer is authoritative after an asynchronous replacement.
-  // The persisted form value is only a pending/initial hint and must not
-  // overwrite the model currently used by runtime search.
   const configuredSearchProfileId = activeSearchProfileId ?? props.draft.search_profile_id;
-  // Keep the response visible immediately after the mutation resolves. The
-  // replacement query is intentionally refreshed in the background, so the
-  // page should not go blank between the mutation response and that refresh.
   const replacement = startedReplacement
     && props.searchReplacement?.profile_id !== startedReplacement.profile_id
     ? startedReplacement
@@ -158,12 +171,27 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
     const nextEmbedding = findEmbedding(nextDraft);
     const currentRerank = workingDraft.bindings.find((binding) => binding.capability === 'rerank');
     const nextRerank = nextDraft.bindings.find((binding) => binding.capability === 'rerank');
+    const currentEmbeddingRates = workingDraft.price_rates.filter((rate) => rate.capability === 'embedding');
+    const nextEmbeddingRates = nextDraft.price_rates.filter((rate) => rate.capability === 'embedding');
+    const currentOtherRates = workingDraft.price_rates.filter((rate) => rate.capability !== 'embedding');
+    const nextOtherRates = nextDraft.price_rates.filter((rate) => rate.capability !== 'embedding');
+    const fxChanged = !valueEqual(workingDraft.fx_rates, nextDraft.fx_rates);
 
-    if (!bindingEqual(currentEmbedding, nextEmbedding)) {
-      const serverEmbedding = findEmbedding(props.draft);
-      setPendingEmbedding(bindingEqual(serverEmbedding, nextEmbedding) ? null : nextEmbedding);
+    if (!activeSearchProfileId) {
+      if (!valueEqual(currentEmbedding, nextEmbedding)) {
+        const serverEmbedding = findEmbedding(props.draft);
+        setPendingEmbedding(valueEqual(serverEmbedding, nextEmbedding) ? null : nextEmbedding);
+      }
+      if (!valueEqual(currentEmbeddingRates, nextEmbeddingRates)) {
+        setPendingEmbeddingRates(nextEmbeddingRates);
+      }
     }
-    if (currentRerank && nextRerank && !bindingEqual(currentRerank, nextRerank)) {
+
+    const rerankChanged = Boolean(currentRerank && nextRerank && !valueEqual(currentRerank, nextRerank));
+    const otherRatesChanged = !valueEqual(currentOtherRates, nextOtherRates);
+    const activeEmbeddingRatesChanged = Boolean(activeSearchProfileId && !valueEqual(currentEmbeddingRates, nextEmbeddingRates));
+
+    if (rerankChanged || otherRatesChanged || activeEmbeddingRatesChanged || fxChanged) {
       props.onDraftChange(replaceBinding(nextDraft, findEmbedding(props.draft)));
     }
   }
@@ -172,6 +200,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
     try {
       await props.onConfirmInitialSearchIndex(workingDraft);
       setPendingEmbedding(null);
+      setPendingEmbeddingRates(null);
       setInitialConfirmOpen(false);
     } catch {
       // The workspace keeps the safe server error visible and the staged identity intact.
@@ -248,10 +277,6 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
 
   async function startReplacement() {
     if (!preview || replacementLaunchPending) return;
-    // Keep the confirmation form mounted while the request is in flight. If
-    // the server rejects the request (password/version/checksum), closing it
-    // optimistically and reopening from catch produces a visible flash and
-    // makes the failure look like an unexplained state reset.
     setReplacementLaunchPending(true);
     try {
       const result = await props.actions.createSearchReplacement({
@@ -276,8 +301,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
       setReplacementEditorOpen(false);
       setPreview(null);
     } catch {
-      // Keep the form and entered values in place; the workspace exposes the
-      // server error and the user can correct/retry without a visual reset.
+      // Keep the form and entered values in place; the workspace exposes the server error.
     } finally {
       setReplacementLaunchPending(false);
     }
@@ -309,7 +333,6 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
         base_settings_version_number: props.settings.version_number,
       });
     } catch {
-      // Preserve the operation state until the server settles it.
       setStartedReplacement(previousStarted);
       setSubmittedTarget(previousSubmitted);
       setDismissedReplacementId(null);
@@ -322,7 +345,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
       <div className="family-model-settings-section-head">
         <div>
           <h2 id="family-model-search-title">智能搜索</h2>
-          <p>首次启用或更换模型时，系统会先准备搜索数据；已有搜索在完成前保持可用。</p>
+          <p>首次启用或更换向量模型时，系统会先准备搜索数据；已有搜索在完成前保持可用。</p>
         </div>
       </div>
 
@@ -384,7 +407,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
         </section>
       ) : null}
 
-      {activeSearchProfileId ? (
+      {activeSearchProfileId && activeEmbedding ? (
         <>
           <section className="family-model-settings-search-current" aria-labelledby="family-model-search-current-title">
             <div className="family-model-settings-search-section-head">
@@ -397,8 +420,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
             </div>
             <div className="family-model-settings-search-current-grid">
               <div><span>模型服务</span><strong>{activeProvider?.display_name ?? '当前服务'}</strong></div>
-              <div><span>模型名称</span><strong>{activeEmbedding?.requested_model || '未填写'}</strong></div>
-              <div><span>模型维度</span><strong>{activeEmbedding?.dimensions || '—'}</strong></div>
+              <div><span>模型名称</span><strong>{activeEmbedding.requested_model || '未填写'}</strong></div>
+              <div><span>模型维度</span><strong>{activeEmbedding.dimensions || '—'}</strong></div>
             </div>
             <div className="family-model-settings-search-current-foot">
               <span>更换模型后会重新生成全部搜索数据，完成前仍使用当前配置。</span>
@@ -414,6 +437,15 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
               </button>
             </div>
           </section>
+
+          <InlineModelPricingCard
+            draft={props.draft}
+            binding={activeEmbedding}
+            disabled={busy}
+            onDraftChange={handleSearchDraftChange}
+            title="向量模型计价"
+          />
+
           {replacementIsCandidate && replacement ? (
             <section className="family-model-settings-search-replacing" aria-labelledby="family-model-search-replacing-title">
               <div className="family-model-settings-search-section-head">
@@ -443,12 +475,13 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
               </div>
             </section>
           ) : null}
+
           <section className="family-model-settings-search-sort" aria-labelledby="family-model-search-sort-title">
             <div className="family-model-settings-search-section-head">
               <div>
                 <span className="family-model-settings-search-eyebrow">可选配置</span>
-                <h3 id="family-model-search-sort-title">搜索模型</h3>
-                <p>当前模型已生效；搜索排序只影响结果展示顺序，不会触发向量重建。</p>
+                <h3 id="family-model-search-sort-title">结果精排</h3>
+                <p>搜索排序只影响结果展示顺序，不会触发向量重建。</p>
               </div>
             </div>
             <CapabilityBindingEditor
@@ -456,7 +489,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
               profiles={props.settings.provider_profiles}
               busy={busy}
               scope="search"
-              onlyCapabilities={['embedding', 'rerank']}
+              onlyCapabilities={['rerank']}
               embedded
               onDraftChange={handleSearchDraftChange}
               onDiscoverModels={props.onDiscoverModels}
@@ -470,7 +503,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
             <div>
               <span className="family-model-settings-search-eyebrow">开始配置</span>
               <h3 id="family-model-search-capabilities-title">搜索模型</h3>
-              <p>先配置一个模型，确认后才会建立家庭搜索数据。</p>
+              <p>先配置一个向量模型，确认后才会建立家庭搜索数据。</p>
             </div>
           </div>
           <CapabilityBindingEditor
@@ -568,25 +601,29 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                   </div>
                   <label className="family-model-settings-field">
                     <span>模型维度</span>
-                    <input aria-label="模型维度" type="number" min="1" max="65536" step="1" value={dimensions} disabled={busy} onChange={(event) => { setDimensions(event.target.value); setPreview(null); setReplacementTest(null); }} />
+                    <input
+                      aria-label="模型维度"
+                      type="number"
+                      min="1"
+                      max="65536"
+                      step="1"
+                      value={dimensions}
+                      disabled={busy}
+                      onChange={(event) => { setDimensions(event.target.value); setPreview(null); setReplacementTest(null); }}
+                    />
                     <small>按新模型支持的维度填写，测试通过后再重建搜索数据。</small>
                   </label>
                 </div>
                 {rates.length === 0 ? (
                   <div className="family-model-settings-search-price-hint" role="status">
-                    <span>更换搜索模型前，请先在「模型价格」中为智能搜索配置计费项（免费模型可填 0）。</span>
-                    {props.onSelectSection ? (
-                      <button
-                        type="button"
-                        className="tertiary-button"
-                        onClick={() => {
-                          closeReplacementEditor();
-                          props.onSelectSection?.('prices');
-                        }}
-                      >
-                        前往配置价格
-                      </button>
-                    ) : null}
+                    <span>更换搜索模型前，请先在「向量模型计价」中为智能搜索配置单价（免费模型可填 0）。</span>
+                    <button
+                      type="button"
+                      className="tertiary-button"
+                      onClick={closeReplacementEditor}
+                    >
+                      返回填写价格
+                    </button>
                   </div>
                 ) : null}
                 <div className={`family-model-settings-replacement-test ${replacementTest ? `is-${replacementTest.status}` : ''}`}>
@@ -603,7 +640,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                       : replacementTest?.status === 'succeeded'
                         ? '测试成功'
                         : replacementTest?.status
-                        ? '重新测试'
+                          ? '重新测试'
                           : '测试模型'}
                   </button>
                   {replacementTest && replacementTest.status !== 'running' && replacementTest.status !== 'succeeded' ? (

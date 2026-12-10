@@ -17,7 +17,7 @@ import {
 } from './familyModelSettingsModel';
 import { ProviderProfileEditor } from './ProviderProfileEditor';
 import { ConfigurationCheck } from './ConfigurationCheck';
-import { ModelPriceEditor } from './ModelPriceEditor';
+import { InlineModelPricingCard } from './InlineModelPricingCard';
 import { SearchProfilePanel } from './SearchProfilePanel';
 
 const profile: FamilyModelProviderProfile = {
@@ -401,10 +401,10 @@ describe('Family model settings editors', () => {
       />,
     );
 
-    const heading = screen.getByRole('heading', { name: '智能搜索 · 默认' });
-    const card = heading.closest('article');
+    const heading = screen.getByRole('heading', { name: '向量检索' });
+    const card = heading.closest('[data-slot-key="embedding:search"]') as HTMLElement | null;
     if (!card) throw new Error('Expected the Embedding editor card.');
-    expect(within(card).getByText('搜索设置已生效。更换模型服务、模型或维度时，需要重新生成搜索数据。')).toBeVisible();
+    expect(within(card).getByText(/搜索设置已生效/)).toBeVisible();
     expect(within(card).getByRole('checkbox', { name: '已启用' })).toBeDisabled();
     expect(within(card).getByRole('button', { name: '模型服务' })).toBeDisabled();
     expect(within(card).getByLabelText('模型名称')).toBeDisabled();
@@ -412,7 +412,7 @@ describe('Family model settings editors', () => {
     expect(within(card).getByRole('button', { name: '测试功能' })).toBeDisabled();
   });
 
-  it('groups capabilities by task and expands one configuration at a time', async () => {
+  it('groups capabilities into a Master-Detail workbench and edits one slot at a time', async () => {
     const user = userEvent.setup();
     render(
       <CapabilityBindingEditor
@@ -425,27 +425,29 @@ describe('Family model settings editors', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: '对话与图片理解' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: '语音' })).toBeVisible();
-    expect(screen.queryByRole('heading', { name: '搜索' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: '智能搜索 · 默认' })).not.toBeInTheDocument();
+    expect(screen.getByText('对话助手')).toBeVisible();
+    expect(screen.getByText('图片生成')).toBeVisible();
+    expect(screen.getByText('语音交互')).toBeVisible();
+    expect(screen.queryByRole('heading', { name: '向量检索' })).not.toBeInTheDocument();
+    expect(screen.getAllByLabelText('模型名称')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: /语音播报/ }));
+    expect(screen.getByRole('heading', { name: '语音播报' })).toBeVisible();
     expect(screen.getAllByLabelText('模型名称')).toHaveLength(1);
   });
 
-  it('keeps the configured model visible when its editor is collapsed', async () => {
+  it('keeps the configured model visible in the Master slot list while switching slots', async () => {
     const user = userEvent.setup();
     const draft = createEmptyFamilyModelDraft();
     draft.bindings[0] = { ...draft.bindings[0], enabled: true, provider_profile_id: profile.id, requested_model: 'kitchen-chat' };
     render(<CapabilityBindingEditor draft={draft} profiles={[profile]} busy={false}
       onDraftChange={vi.fn()} onDiscoverModels={vi.fn().mockResolvedValue({ status: 'not_supported', models: [] })}
       onTestCapability={vi.fn()} />);
-    const summary = screen.getByRole('button', { name: /对话与图片理解 · 主用/ });
-    await user.click(summary);
-    expect(summary).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByLabelText('模型名称')).not.toBeInTheDocument();
-    expect(within(summary).getByText('kitchen-chat')).toBeVisible();
-    expect(within(summary).getByText('家庭主服务')).toBeVisible();
-    await user.click(summary);
+    const primarySlot = screen.getByRole('button', { name: /主用对话/ });
+    expect(within(primarySlot).getByText('kitchen-chat')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /文生图/ }));
+    expect(within(primarySlot).getByText('kitchen-chat')).toBeVisible();
+    await user.click(primarySlot);
     expect(screen.getByLabelText('模型名称')).toHaveValue('kitchen-chat');
   });
 
@@ -518,8 +520,8 @@ describe('Family model settings editors', () => {
     );
 
     expect(screen.getByRole('heading', { name: '智能搜索' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: '智能搜索 · 默认' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: '搜索排序 · 默认' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '向量检索' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '结果精排' })).toBeVisible();
   });
 
   it('shows the unconfigured state when the API omits a null active search profile', () => {
@@ -564,12 +566,12 @@ describe('Family model settings editors', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: /智能搜索 · 默认/ })).toHaveAttribute('aria-expanded', 'true');
-    const embeddingCard = screen.getByRole('heading', { name: '智能搜索 · 默认' }).closest('article');
-    if (!embeddingCard) throw new Error('Expected the Embedding editor card.');
-    await user.click(within(embeddingCard).getByRole('checkbox', { name: '未启用' }));
-    await chooseDropdown(user, '模型服务', /家庭主服务/);
-    await user.type(screen.getByLabelText('模型名称'), 'text-embedding-3-small');
+    const embeddingSlot = screen.getByRole('heading', { name: '向量检索' }).closest('[data-slot-key="embedding:search"]') as HTMLElement | null;
+    if (!embeddingSlot) throw new Error('Expected the Embedding editor card.');
+    await user.click(within(embeddingSlot).getByRole('checkbox', { name: '未启用' }));
+    await user.click(within(embeddingSlot).getByRole('button', { name: '模型服务' }));
+    await user.click(screen.getByRole('option', { name: /家庭主服务/ }));
+    await user.type(within(embeddingSlot).getByLabelText('模型名称'), 'text-embedding-3-small');
     await user.click(screen.getByRole('button', { name: '确认搜索模型' }));
 
     expect(screen.getByRole('dialog', { name: '确认开启智能搜索' })).toBeVisible();
@@ -1103,8 +1105,8 @@ describe('Family model settings editors', () => {
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: /图片生成 · 文字生成/ }));
-    expect(screen.getByText('图片尺寸跟随用途自动选择，生成结果由系统统一保存。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /文生图/ }));
+    expect(screen.getByText(/图片尺寸跟随用途自动选择/)).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: /竖版/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '返回格式' })).not.toBeInTheDocument();
     expect(onDraftChange).not.toHaveBeenCalled();
@@ -1138,59 +1140,87 @@ describe('Family model settings editors', () => {
     expect(await screen.findByText('此服务不支持自动读取模型列表，请手动输入模型名称。')).toBeVisible();
   });
 
-  it('groups one model billing items into one expanded price card', () => {
-    const draft = createEmptyFamilyModelDraft();
-    draft.bindings[0] = { ...draft.bindings[0], enabled: true, provider_profile_id: profile.id, requested_model: 'chat-model' };
-    draft.price_rates = [
-      { capability: 'llm', variant_key: 'primary', meter: 'uncached_input_tokens', unit_quantity: '1000000', unit_price: '1', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
-      { capability: 'llm', variant_key: 'primary', meter: 'cached_input_tokens', unit_quantity: '1000000', unit_price: '0.5', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
-      { capability: 'llm', variant_key: 'primary', meter: 'output_tokens', unit_quantity: '1000000', unit_price: '2', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
-    ];
-    render(<ModelPriceEditor draft={draft} busy={false} onDraftChange={vi.fn()} />);
-
-    expect(screen.getByRole('heading', { name: '对话与生成' })).toBeVisible();
-    expect(screen.getByRole('button', { name: /对话与图片理解.*chat-model.*3 个计费项/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('未缓存输入 Token 单价')).toHaveValue('1');
-    expect(screen.getByLabelText('缓存输入 Token 单价')).toHaveValue('0.5');
-    expect(screen.getByLabelText('输出 Token 单价')).toHaveValue('2');
-    expect(screen.getAllByText('CNY / 100 万 Token')).toHaveLength(3);
-    expect(screen.queryByText('计价数量')).not.toBeInTheDocument();
-  });
-
-  it('keeps only one model price card expanded while preserving validation markers', async () => {
+  it('renders inline flat LLM pricing with blank cache fallback, live estimate, and shared USD FX sync', async () => {
     const user = userEvent.setup();
-    const draft = createEmptyFamilyModelDraft();
-    draft.bindings = draft.bindings.map((binding) => {
-      if (binding.capability === 'llm' && binding.variant_key === 'primary') {
-        return { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'chat-model' };
-      }
-      if (binding.capability === 'image_generation' && binding.variant_key === 'text') {
-        return { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'image-model' };
-      }
-      return binding;
-    });
-    draft.price_rates = [
-      { capability: 'llm', variant_key: 'primary', meter: 'uncached_input_tokens', unit_quantity: '1000000', unit_price: '1', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
-      { capability: 'llm', variant_key: 'primary', meter: 'cached_input_tokens', unit_quantity: '1000000', unit_price: '0.5', source_currency: 'C', fx_to_cny: '1', reported_model_aliases: [] },
-      { capability: 'llm', variant_key: 'primary', meter: 'output_tokens', unit_quantity: '1000000', unit_price: '2', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
-      { capability: 'image_generation', variant_key: 'text', meter: 'generated_images', unit_quantity: '1', unit_price: '0.2', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
-    ];
-    render(<ModelPriceEditor draft={draft} busy={false} onDraftChange={vi.fn()} />);
+    function Harness() {
+      const [draft, setDraft] = useState(() => {
+        const base = createEmptyFamilyModelDraft();
+        base.bindings[0] = { ...base.bindings[0], enabled: true, provider_profile_id: profile.id, requested_model: 'chat-model' };
+        base.bindings[2] = { ...base.bindings[2], enabled: true, provider_profile_id: profile.id, requested_model: 'img-model' };
+        base.price_rates = [
+          { capability: 'llm', variant_key: 'primary', meter: 'uncached_input_tokens', unit_quantity: '1000000', unit_price: '0.44', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
+          { capability: 'llm', variant_key: 'primary', meter: 'cached_input_tokens', unit_quantity: '1000000', unit_price: null, source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
+          { capability: 'llm', variant_key: 'primary', meter: 'output_tokens', unit_quantity: '1000000', unit_price: '2.64', source_currency: 'CNY', fx_to_cny: '1', reported_model_aliases: [] },
+          { capability: 'image_generation', variant_key: 'text', meter: 'generated_images', unit_quantity: '1', unit_price: '0.04', source_currency: 'USD', fx_to_cny: '7.25', reported_model_aliases: [] },
+        ];
+        base.fx_rates = { USD: '7.25' };
+        return base;
+      });
+      return (
+        <>
+          <InlineModelPricingCard draft={draft} binding={draft.bindings[0]} disabled={false} onDraftChange={setDraft} />
+          <output data-testid="img-fx">{draft.price_rates.find((rate) => rate.capability === 'image_generation')?.fx_to_cny}</output>
+          <output data-testid="cached-price">{String(draft.price_rates.find((rate) => rate.meter === 'cached_input_tokens')?.unit_price)}</output>
+        </>
+      );
+    }
+    render(<Harness />);
 
-    const llmTrigger = screen.getByRole('button', { name: /对话与图片理解.*chat-model/ });
-    const llmCard = llmTrigger.closest('article');
-    if (!llmCard) throw new Error('Expected the invalid model price card.');
-    expect(within(llmCard).getByText('待修正')).toBeVisible();
+    expect(screen.getByLabelText('输入价格 单价')).toHaveValue('0.44');
+    expect(screen.getByLabelText('缓存输入 单价')).toHaveValue('');
+    expect(screen.getByLabelText('输出价格 单价')).toHaveValue('2.64');
+    expect(screen.getByText(/参考单次（20K 输入 \/ 2K 输出）约/)).toBeVisible();
+    expect(screen.queryByText('计价数量')).not.toBeInTheDocument();
 
-    const imageTrigger = screen.getByRole('button', { name: /图片生成.*image-model/ });
-    await user.click(imageTrigger);
-    expect(imageTrigger).toHaveAttribute('aria-expanded', 'true');
-    expect(llmTrigger).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByLabelText('生成图片 单价')).toHaveValue('0.2');
-    expect(screen.queryByLabelText('未缓存输入 Token 单价')).not.toBeInTheDocument();
+    // Switch to USD and edit shared family FX rate — syncs to all USD models.
+    await user.click(screen.getByRole('button', { name: '$ 美元' }));
+    const fxInput = screen.getByLabelText('家庭共用汇率');
+    expect(fxInput).toHaveValue('7.25');
+    await user.clear(fxInput);
+    await user.type(fxInput, '7.35');
+    await user.tab();
+    expect(screen.getByTestId('img-fx')).toHaveTextContent('7.35');
+
+    // Explicit 0 in cached input stays '0' (free); clearing returns null (fallback).
+    const cachedInput = screen.getByLabelText('缓存输入 单价');
+    await user.type(cachedInput, '0');
+    expect(screen.getByTestId('cached-price')).toHaveTextContent('0');
+    await user.clear(cachedInput);
+    expect(screen.getByTestId('cached-price')).toHaveTextContent('null');
   });
 
-  it('shows automatic zero prices without exposing quantity inputs or completion actions', () => {
+  it('switches rerank inline billing between per-million tokens and per-thousand requests', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [draft, setDraft] = useState(() => {
+        const base = createEmptyFamilyModelDraft();
+        base.bindings = base.bindings.map((binding) => (
+          binding.capability === 'rerank'
+            ? { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'gte-rerank-v2' }
+            : binding
+        ));
+        base.price_rates = normalizeFamilyModelPriceRates(base.bindings, []);
+        return base;
+      });
+      const rerankBinding = draft.bindings.find((binding) => binding.capability === 'rerank')!;
+      return (
+        <>
+          <InlineModelPricingCard draft={draft} binding={rerankBinding} disabled={false} onDraftChange={setDraft} title="精排模型计价" />
+          <output data-testid="rerank-scheme">{rerankBinding.billing_scheme_key}</output>
+          <output data-testid="rerank-meter">{draft.price_rates.find((rate) => rate.capability === 'rerank')?.meter}</output>
+        </>
+      );
+    }
+    render(<Harness />);
+
+    expect(screen.getByTestId('rerank-scheme')).toHaveTextContent('rerank-token-v1');
+    expect(screen.getByTestId('rerank-meter')).toHaveTextContent('input_tokens');
+    await user.click(screen.getByRole('button', { name: '按千次请求' }));
+    expect(screen.getByTestId('rerank-scheme')).toHaveTextContent('rerank-request-v1');
+    expect(screen.getByTestId('rerank-meter')).toHaveTextContent('rerank_requests');
+  });
+
+  it('shows automatic zero defaults and blank cache fallback on newly enabled LLM without quantity inputs', () => {
     function Harness() {
       const [draft, setDraft] = useState(() => {
         const empty = createEmptyFamilyModelDraft();
@@ -1198,16 +1228,14 @@ describe('Family model settings editors', () => {
         empty.price_rates = normalizeFamilyModelPriceRates(empty.bindings, []);
         return empty;
       });
-      return <ModelPriceEditor draft={draft} busy={false} onDraftChange={setDraft} />;
+      return <InlineModelPricingCard draft={draft} binding={draft.bindings[0]} disabled={false} onDraftChange={setDraft} />;
     }
     render(<Harness />);
 
-    expect(screen.getByRole('button', { name: /对话与图片理解.*3 个计费项/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('未缓存输入 Token 单价')).toHaveValue('0');
-    expect(screen.getByLabelText('缓存输入 Token 单价')).toHaveValue('0');
-    expect(screen.getByLabelText('输出 Token 单价')).toHaveValue('0');
+    expect(screen.getByLabelText('输入价格 单价')).toHaveValue('0');
+    expect(screen.getByLabelText('缓存输入 单价')).toHaveValue('');
+    expect(screen.getByLabelText('输出价格 单价')).toHaveValue('0');
     expect(screen.queryByText('计价数量')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /补齐计费项|计费项已完整/ })).not.toBeInTheDocument();
   });
 
   it('summarizes readiness first and shows price coverage beside each model', () => {
@@ -1367,7 +1395,7 @@ describe('Family model settings editors', () => {
     await user.click(buttons[0]);
     expect(onSelectSection).toHaveBeenCalledWith('providers');
     await user.click(buttons[2]);
-    expect(onSelectSection).toHaveBeenCalledWith('capabilities');
+    expect(onSelectSection).toHaveBeenCalledWith('capabilities', 'llm:primary');
     await user.click(buttons[3]);
     expect(onSelectSection).toHaveBeenCalledWith('search');
   });
@@ -1438,9 +1466,9 @@ describe('Family model settings editors', () => {
 
     const { unmount } = render(<Wrapper initialDraft={emptyRatesDraft} />);
     await user.click(screen.getByRole('button', { name: '更换搜索模型' }));
-    expect(screen.getByText(/请先在「模型价格」中为智能搜索配置计费项/)).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '前往配置价格' }));
-    expect(onSelectSection).toHaveBeenCalledWith('prices');
+    expect(screen.getByText(/请先在「向量模型计价」中为智能搜索配置单价/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '返回填写价格' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     unmount();
 
     render(<Wrapper initialDraft={pricedDraft} />);
@@ -1480,7 +1508,7 @@ it('offers a bounded audio preview from the completed speech test', async () => 
   expect(testCapability).toHaveBeenCalledWith('tts', 'default', true);
 });
 
-it('exposes named keyboard-operable vision and cache switches with descriptions', async () => {
+it('exposes named keyboard-operable vision pill and advanced streaming/cache switches with descriptions', async () => {
   const user = userEvent.setup();
   function Editor() {
     const [draft, setDraft] = useState(createEmptyFamilyModelDraft());
@@ -1488,12 +1516,14 @@ it('exposes named keyboard-operable vision and cache switches with descriptions'
       onDiscoverModels={vi.fn().mockResolvedValue({ status: 'not_supported', models: [] })} onTestCapability={vi.fn()} />;
   }
   render(<Editor />);
-  const vision = screen.getByRole('checkbox', { name: '图片理解' });
-  expect(vision).not.toBeChecked();
+  const vision = screen.getByRole('button', { name: '图片理解' });
+  expect(vision).toHaveAttribute('aria-pressed', 'false');
   vision.focus();
   await user.keyboard(' ');
-  expect(vision).toBeChecked();
+  expect(vision).toHaveAttribute('aria-pressed', 'true');
   await user.click(screen.getByText('高级设置', { exact: true }));
+  const streaming = screen.getByRole('checkbox', { name: '支持增量文本输出' });
+  expect(streaming).toBeChecked();
   const cache = screen.getByRole('checkbox', { name: '提示词缓存' });
   expect(cache).toBeChecked();
   expect(cache).toHaveAccessibleDescription('发送缓存标识，是否命中由服务决定。');
@@ -1545,7 +1575,6 @@ it('configures and probes llm:fast independently from llm:primary and shows fall
           onDiscoverModels={vi.fn().mockResolvedValue({ status: 'ready', models: ['qwen-turbo'] })}
           onTestCapability={onTestCapability}
         />
-        <ModelPriceEditor draft={draftState} busy={false} onDraftChange={setDraftState} />
         <ConfigurationCheck
           settings={{ ...settings, provider_profiles: [profile, dashscopeProfile] }}
           serverDraft={{
@@ -1571,27 +1600,27 @@ it('configures and probes llm:fast independently from llm:primary and shows fall
   // Disabled llm:fast explains auto-fallback in ConfigurationCheck
   expect(screen.getByText('未启用（将自动回落主用模型）')).toBeVisible();
 
-  // Expand 「快速模型（可选）」 card
-  await user.click(screen.getByRole('button', { name: '对话与图片理解 · 快速' }));
+  // Select 「快速对话」 in Master-Detail sidebar
+  await user.click(screen.getByRole('button', { name: /快速对话/ }));
   expect(screen.getByText(/未启用时，做菜页快捷问答与跨轮对话摘要会自动回落到主用模型/)).toBeVisible();
 
   // Enable llm:fast, select DashScope (different adapter/protocol from OpenAI Responses primary)
-  const fastCard = screen.getByRole('button', { name: '对话与图片理解 · 快速' }).closest('article') as HTMLElement;
-  await user.click(within(fastCard).getByRole('checkbox', { name: '未启用' }));
+  const fastSlot = screen.getByRole('heading', { name: '快速对话' }).closest('[data-slot-key="llm:fast"]') as HTMLElement;
+  await user.click(within(fastSlot).getByRole('checkbox', { name: '未启用' }));
   await chooseDropdown(user, '模型服务', /DashScope 轻量服务/);
-  const modelCombo = within(fastCard).getByRole('combobox', { name: '模型名称' });
+  const modelCombo = within(fastSlot).getByRole('combobox', { name: '模型名称' });
   await user.clear(modelCombo);
   await user.type(modelCombo, 'qwen-turbo');
 
   // No protocol mismatch error despite primary using OpenAI Responses
-  expect(within(fastCard).queryByText(/请求协议需要与主用模型一致/)).not.toBeInTheDocument();
-  expect(within(fastCard).getByText(/快速模型可独立选择服务商与请求协议/)).toBeVisible();
+  expect(within(fastSlot).queryByText(/请求协议需要与主用模型一致/)).not.toBeInTheDocument();
+  expect(within(fastSlot).getByText(/快速模型可独立选择服务商与请求协议/)).toBeVisible();
 
   // Probe llm:fast directly
-  await user.click(within(fastCard).getByRole('button', { name: '测试功能' }));
+  await user.click(within(fastSlot).getByRole('button', { name: '测试功能' }));
   expect(onTestCapability).toHaveBeenCalledWith('llm', 'fast', true);
-  expect(await within(fastCard).findByText('工具调用协议通过；未测试图片理解或最大回复长度。')).toBeVisible();
-  expect(within(fastCard).getByRole('button', { name: '测试成功' })).toBeEnabled();
+  expect(await within(fastSlot).findByText('工具调用协议通过；未测试图片理解或最大回复长度。')).toBeVisible();
+  expect(within(fastSlot).getByRole('button', { name: '测试成功' })).toBeEnabled();
 });
 
 it('resolves server validation binding indices against serverDraft order rather than reordered local draft', async () => {
@@ -1645,7 +1674,7 @@ it('resolves server validation binding indices against serverDraft order rather 
   expect(onSelectSection).toHaveBeenNthCalledWith(1, 'search');
 
   await user.click(within(issues[1]).getByRole('button', { name: '前往修改' }));
-  expect(onSelectSection).toHaveBeenNthCalledWith(2, 'capabilities');
+  expect(onSelectSection).toHaveBeenNthCalledWith(2, 'capabilities', 'llm:primary');
 });
 
 it('toggles supports_reasoning_effort, renders persisted reasoning profile summary, and clears it when model changes', async () => {
@@ -1705,17 +1734,17 @@ it('toggles supports_reasoning_effort, renders persisted reasoning profile summa
   }
 
   render(<Harness />);
-  const primaryCard = screen.getByRole('button', { name: '对话与图片理解 · 主用' }).closest('article') as HTMLElement;
-  expect(within(primaryCard).getByText(/已探测思考档位：关闭思考 \/ medium \/ high（支持展示思考过程）/)).toBeVisible();
+  const primarySlot = screen.getByRole('heading', { name: '主用对话' }).closest('[data-slot-key="llm:primary"]') as HTMLElement;
+  expect(within(primarySlot).getByText(/已探测思考档位：关闭思考 \/ medium \/ high（支持展示思考过程）/)).toBeVisible();
 
-  const toggle = within(primaryCard).getByLabelText(/思考强度调节/);
-  expect(toggle).toBeChecked();
+  const toggle = within(primarySlot).getByRole('button', { name: '思考强度调节' });
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
   // Changing the model clears stale persisted reasoning profile until re-tested.
-  const modelCombo = within(primaryCard).getByRole('combobox', { name: '模型名称' });
+  const modelCombo = within(primarySlot).getByRole('combobox', { name: '模型名称' });
   await user.clear(modelCombo);
   await user.type(modelCombo, 'gpt-6-mini');
-  expect(within(primaryCard).getByText(/尚未探测思考档位；请点击右侧“测试功能”自动识别并保存/)).toBeVisible();
+  expect(within(primarySlot).getByText(/尚未探测思考档位；请点击右侧“测试功能”自动识别并保存/)).toBeVisible();
 });
 
 it('omits unset fast_effort instead of displaying phantom 默认 in persisted reasoning profile summary', () => {
@@ -1762,7 +1791,7 @@ it('omits unset fast_effort instead of displaying phantom 默认 in persisted re
       onTestCapability={vi.fn()}
     />,
   );
-  const primaryCard = screen.getByRole('button', { name: '对话与图片理解 · 主用' }).closest('article') as HTMLElement;
-  expect(within(primaryCard).getByText(/已探测思考档位：medium \/ high（支持展示思考过程）/)).toBeVisible();
-  expect(within(primaryCard).queryByText(/默认 \/ medium/)).not.toBeInTheDocument();
+  const primarySlot = screen.getByRole('heading', { name: '主用对话' }).closest('[data-slot-key="llm:primary"]') as HTMLElement;
+  expect(within(primarySlot).getByText(/已探测思考档位：medium \/ high（支持展示思考过程）/)).toBeVisible();
+  expect(within(primarySlot).queryByText(/默认 \/ medium/)).not.toBeInTheDocument();
 });

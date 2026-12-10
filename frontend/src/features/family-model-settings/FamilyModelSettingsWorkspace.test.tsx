@@ -122,7 +122,7 @@ describe('FamilyModelSettingsWorkspace', () => {
     fireEvent.change(input, { target: { value: 'model-v2' } });
     await waitFor(() => expect(familyModelSettingsApi.saveDraft).toHaveBeenCalledTimes(1));
     expect(input).toBeEnabled();
-    expect(screen.getByRole('button', { name: /模型价格/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /配置检查/ })).toBeEnabled();
     fireEvent.change(input, { target: { value: 'model-v3' } });
     await act(async () => finishFirst({ ...configured, draft_version_number: 5, payload: vi.mocked(familyModelSettingsApi.saveDraft).mock.calls[0][0] }));
     expect(input).toHaveValue('model-v3');
@@ -154,7 +154,7 @@ describe('FamilyModelSettingsWorkspace', () => {
     await user.click(await screen.findByRole('button', { name: /功能设置/ }));
     await user.click(await screen.findByRole('button', { name: '测试功能' }));
     await screen.findByRole('button', { name: '测试成功' });
-    await user.click(screen.getByRole('button', { name: /模型价格/ }));
+    await user.click(screen.getByRole('button', { name: /配置检查/ }));
     await user.click(screen.getByRole('button', { name: /功能设置/ }));
     expect(await screen.findByText('测试通过')).toBeVisible();
     expect(familyModelSettingsApi.testCapability).toHaveBeenCalledTimes(1);
@@ -318,7 +318,7 @@ describe('FamilyModelSettingsWorkspace', () => {
     );
 
     expect(await screen.findByText('配置已生效')).toBeVisible();
-    expect(screen.getByText('当前家庭正在使用这份配置，后续修改也会自动保存并生效。')).toBeVisible();
+    expect(screen.getByText('当前家庭正在使用这份配置，单价随每个模型维护，修改会自动保存并生效。')).toBeVisible();
   });
 
   it('fails safely without mounting Owner settings queries for a Member', () => {
@@ -544,7 +544,7 @@ describe('FamilyModelSettingsWorkspace', () => {
     await user.click(screen.getByRole('button', { name: '前往修改' }));
     expect(await screen.findByRole('heading', { name: '模型服务' })).toBeVisible();
 
-    await user.click(screen.getByRole('button', { name: '返回服务概览' }));
+    await user.click(screen.getByRole('button', { name: '返回配置检查' }));
     expect(await screen.findByRole('heading', { name: '配置检查' })).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: '返回服务概览' }));
@@ -584,24 +584,27 @@ describe('FamilyModelSettingsWorkspace', () => {
     );
 
     await user.click(await screen.findByRole('button', { name: '功能设置' }));
-    const fastToggleButton = await screen.findByRole('button', { name: '对话与图片理解 · 快速' });
-    await user.click(fastToggleButton);
+    const fastSlotRow = await screen.findByRole('button', { name: /快速对话/ });
+    await user.click(fastSlotRow);
 
-    const fastCard = fastToggleButton.closest('article') as HTMLElement;
-    await user.click(within(fastCard).getByRole('checkbox', { name: '未启用' }));
-    await user.click(within(fastCard).getByRole('button', { name: '模型服务' }));
+    await user.click(await screen.findByRole('checkbox', { name: '未启用' }));
+    await user.click(screen.getByRole('button', { name: '模型服务' }));
     await user.click(screen.getByRole('option', { name: /家庭主服务/ }));
-    const modelInput = within(fastCard).getByRole('combobox', { name: '模型名称' });
+    const modelInput = screen.getByRole('combobox', { name: '模型名称' });
     fireEvent.change(modelInput, { target: { value: 'model-v2' } });
 
-    await user.click(within(fastCard).getByRole('button', { name: '测试功能' }));
+    await user.click(screen.getByRole('button', { name: '测试功能' }));
     await waitFor(() => expect(familyModelSettingsApi.testCapability).toHaveBeenCalledWith(
       'llm',
       expect.objectContaining({ variant_key: 'fast', confirm_billable: true }),
     ));
-    expect(await within(fastCard).findByRole('button', { name: '测试成功' })).toBeEnabled();
-    expect(within(fastCard).getByText('测试通过')).toBeVisible();
-    expect(within(fastCard).queryByText('需重新测试')).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '测试成功' })).toBeEnabled();
+    expect(screen.getByText('测试通过')).toBeVisible();
+    expect(screen.queryByText('需重新测试')).not.toBeInTheDocument();
+
+    // Level 3 -> Level 2 back navigation returns to the 6-slot list
+    await user.click(screen.getByRole('button', { name: '返回功能设置' }));
+    expect(await screen.findByRole('button', { name: /主用对话/ })).toBeVisible();
   });
 
   it.each([false, true])(
@@ -693,14 +696,20 @@ describe('FamilyModelSettingsWorkspace', () => {
         await user.click(screen.getByRole('button', { name: /功能设置/ }));
       }
 
-      const textCard = (await screen.findByRole('button', { name: '图片生成 · 文字生成' })).closest('article') as HTMLElement;
-      const refCard = screen.getByRole('button', { name: '图片生成 · 参考图' }).closest('article') as HTMLElement;
-      expect(within(textCard).getByText('家庭主服务')).toBeVisible();
-      expect(within(textCard).getByText('gpt-image-2')).toBeVisible();
-      expect(within(textCard).queryByText('deepseek')).not.toBeInTheDocument();
-      expect(within(refCard).getByText('家庭主服务')).toBeVisible();
-      expect(within(refCard).getByText('gpt-image-2')).toBeVisible();
-      expect(within(refCard).queryByText('deepseek')).not.toBeInTheDocument();
+      await user.click(await screen.findByRole('button', { name: /文生图/ }));
+      const textSlot = (await screen.findByRole('heading', { name: '文生图' })).closest('[data-slot-key="image_generation:text"]') as HTMLElement;
+      expect(within(textSlot).getByRole('button', { name: '模型服务' })).toHaveTextContent('家庭主服务');
+      expect(within(textSlot).getByRole('combobox', { name: '模型名称' })).toHaveValue('gpt-image-2');
+      expect(within(textSlot).getByRole('button', { name: '模型服务' })).not.toHaveTextContent('deepseek');
+
+      if (isPhoneViewport) {
+        await user.click(screen.getByRole('button', { name: '返回功能设置' }));
+      }
+      await user.click(await screen.findByRole('button', { name: /参考图生图/ }));
+      const refSlot = (await screen.findByRole('heading', { name: '参考图生图' })).closest('[data-slot-key="image_generation:reference"]') as HTMLElement;
+      expect(within(refSlot).getByRole('button', { name: '模型服务' })).toHaveTextContent('家庭主服务');
+      expect(within(refSlot).getByRole('combobox', { name: '模型名称' })).toHaveValue('gpt-image-2');
+      expect(within(refSlot).getByRole('button', { name: '模型服务' })).not.toHaveTextContent('deepseek');
     },
   );
 });

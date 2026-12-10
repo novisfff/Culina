@@ -1,13 +1,19 @@
 import type { FamilyModelCapability, FamilyModelSettings } from '../../api/types/modelUsage';
 import type { FamilyModelSettingsDraft } from './familyModelSettingsModel';
-import { FAMILY_MODEL_REQUIRED_METERS, validateFamilyModelPriceRates, validateMoneyInput } from './familyModelSettingsModel';
-import { profileSupportsCapability } from './familyModelSettingsOptions';
+import {
+  isBindingPriced,
+  validateFamilyModelPriceRates,
+} from './familyModelSettingsModel';
+import {
+  profileSupportsCapability,
+  TOTAL_FAMILY_MODEL_CAPABILITIES,
+} from './familyModelSettingsOptions';
 import type { FamilyModelSettingsSection } from './useFamilyModelSettingsState';
 
 export type FamilyModelSetupStepStatus = 'complete' | 'current' | 'upcoming';
 
 export type FamilyModelSetupStep = {
-  id: 'providers' | 'capabilities' | 'prices' | 'review';
+  id: 'providers' | 'capabilities' | 'review';
   number: number;
   label: string;
   description: string;
@@ -23,8 +29,11 @@ export type FamilyModelConfigurationStatus = {
 export type FamilyModelSettingsOverview = {
   title: string;
   providerCount: number;
+  totalCapabilityCount: number;
   enabledCapabilityCount: number;
   pricedCapabilityCount: number;
+  enabledSlotCount: number;
+  pricedSlotCount: number;
   configurationStatus: FamilyModelConfigurationStatus;
   steps: FamilyModelSetupStep[];
   primarySection: FamilyModelSettingsSection;
@@ -39,9 +48,8 @@ export type DeriveFamilyModelSettingsOverviewInput = {
 
 const STEP_CONTENT: Array<Pick<FamilyModelSetupStep, 'id' | 'number' | 'label' | 'description'>> = [
   { id: 'providers', number: 1, label: '添加模型服务', description: '保存服务地址与密钥' },
-  { id: 'capabilities', number: 2, label: '选择功能', description: '选择每类功能使用的模型' },
-  { id: 'prices', number: 3, label: '设置价格（可选）', description: '未填写的计费项按 0 元计入费用' },
-  { id: 'review', number: 4, label: '配置检查', description: '检查配置是否完整，并查看提醒' },
+  { id: 'capabilities', number: 2, label: '配置功能与单价', description: '选择模型并按需填写每项单价' },
+  { id: 'review', number: 3, label: '配置检查', description: '核对配置是否完整并查看提醒' },
 ];
 
 function enabledCapabilitySet(draft: FamilyModelSettingsDraft): Set<FamilyModelCapability> {
@@ -52,21 +60,8 @@ function pricedCapabilityCount(draft: FamilyModelSettingsDraft, enabled: Set<Fam
   let count = 0;
   for (const capability of enabled) {
     const bindings = draft.bindings.filter((binding) => binding.enabled && binding.capability === capability);
-    const allMetersPriced = bindings.every((binding) => (
-      FAMILY_MODEL_REQUIRED_METERS[binding.capability].every((meter) => {
-        const rate = draft.price_rates.find((candidate) => (
-          candidate.capability === binding.capability
-          && candidate.variant_key === binding.variant_key
-          && candidate.meter === meter
-        ));
-        return Boolean(
-          rate
-          && !validateMoneyInput(rate.unit_price)
-          && Number(rate.unit_price) > 0,
-        );
-      })
-    ));
-    if (bindings.length > 0 && allMetersPriced) count += 1;
+    const allPriced = bindings.length > 0 && bindings.every((binding) => isBindingPriced(binding, draft.price_rates));
+    if (allPriced) count += 1;
   }
   return count;
 }
@@ -95,7 +90,7 @@ function configurationStatusFor(
   return {
     kind: 'active',
     label: '配置已生效',
-    description: '当前家庭正在使用这份配置，后续修改也会自动保存并生效。',
+    description: '当前家庭正在使用这份配置，单价随每个模型维护，修改会自动保存并生效。',
   };
 }
 
@@ -110,6 +105,7 @@ export function deriveFamilyModelSettingsOverview(
   const enabled = enabledCapabilitySet(input.draft);
   const enabledCapabilityCount = enabled.size;
   const pricedCount = pricedCapabilityCount(input.draft, enabled);
+  const pricedSlotCount = enabledBindings.filter((binding) => isBindingPriced(binding, input.draft.price_rates)).length;
   const capabilitiesReady = enabledBindings.length > 0 && enabledBindings.every((binding) => {
     const profile = input.settings.provider_profiles.find((candidate) => candidate.id === binding.provider_profile_id);
     return Boolean(
@@ -118,8 +114,12 @@ export function deriveFamilyModelSettingsOverview(
       && profileSupportsCapability(profile, binding.capability),
     );
   });
-  const pricingReady = capabilitiesReady
-    && validateFamilyModelPriceRates(input.draft.bindings, input.draft.price_rates).valid;
+  const priceValidation = validateFamilyModelPriceRates(
+    input.draft.bindings,
+    input.draft.price_rates,
+    input.draft.fx_rates,
+  );
+  const pricingReady = capabilitiesReady && priceValidation.valid;
 
   let primarySection: FamilyModelSettingsSection = 'providers';
   let primaryLabel = providerCount > 0 ? '启用可用的 AI 服务' : '添加第一个 AI 服务';
@@ -127,8 +127,14 @@ export function deriveFamilyModelSettingsOverview(
     primarySection = 'capabilities';
     primaryLabel = '选择需要的功能';
   } else if (usableProviderCount > 0 && !pricingReady) {
-    primarySection = 'prices';
-    primaryLabel = '设置模型价格（可选）';
+    const firstInvalidRateKey = Object.keys(priceValidation.errors).find((key) => key.startsWith('price_rates.'));
+    const rateIndex = firstInvalidRateKey ? Number(firstInvalidRateKey.split('.')[1]) : -1;
+    const invalidRate = Number.isInteger(rateIndex) && rateIndex >= 0
+      ? input.draft.price_rates[rateIndex]
+      : undefined;
+    const isSearchRate = invalidRate?.capability === 'embedding' || invalidRate?.capability === 'rerank';
+    primarySection = isSearchRate ? 'search' : 'capabilities';
+    primaryLabel = '修正模型价格';
   } else if (usableProviderCount > 0 && pricingReady) {
     primarySection = 'review';
     primaryLabel = input.settings.active_config_revision_id && input.settings.active_price_version_id && !input.dirty
@@ -138,8 +144,7 @@ export function deriveFamilyModelSettingsOverview(
 
   const completed = {
     providers: usableProviderCount > 0,
-    capabilities: capabilitiesReady,
-    prices: pricingReady,
+    capabilities: capabilitiesReady && pricingReady,
     review: Boolean(input.settings.active_config_revision_id && input.settings.active_price_version_id) && !input.dirty,
   } satisfies Record<FamilyModelSetupStep['id'], boolean>;
 
@@ -150,8 +155,11 @@ export function deriveFamilyModelSettingsOverview(
         ? '继续配置家庭 AI 服务'
         : '还没有配置服务',
     providerCount,
+    totalCapabilityCount: TOTAL_FAMILY_MODEL_CAPABILITIES,
     enabledCapabilityCount,
     pricedCapabilityCount: pricedCount,
+    enabledSlotCount: enabledBindings.length,
+    pricedSlotCount,
     configurationStatus: configurationStatusFor(input.settings, input.dirty),
     steps: STEP_CONTENT.map((step) => ({
       ...step,

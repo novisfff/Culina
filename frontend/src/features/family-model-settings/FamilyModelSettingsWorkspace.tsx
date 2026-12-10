@@ -11,6 +11,7 @@ import type {
 import {
   createEmptyFamilyModelDraft,
   createFamilyModelSettingsDraft,
+  normalizeFamilyModelFxRates,
   normalizeFamilyModelPriceRates,
   type FamilyModelSettingsDraft,
 } from './familyModelSettingsModel';
@@ -38,10 +39,12 @@ function localDraftFromServerDraft(source: FamilyModelConfigDraft | null): Famil
   // A newly bootstrapped family has a persisted empty server draft. The local
   // form still needs all controlled capability rows before its first save.
   const empty = createEmptyFamilyModelDraft();
+  const fxRates = normalizeFamilyModelFxRates(source.payload.fx_rates, source.payload.price_rates);
   return {
     ...empty,
     base_config_revision_id: source.payload.base_config_revision_id,
     search_profile_id: source.payload.search_profile_id,
+    fx_rates: fxRates,
     price_rates: source.payload.price_rates.map((rate) => ({
       ...rate,
       reported_model_aliases: [...rate.reported_model_aliases],
@@ -49,6 +52,7 @@ function localDraftFromServerDraft(source: FamilyModelConfigDraft | null): Famil
     price_draft: source.payload.price_draft
       ? {
         ...source.payload.price_draft,
+        fx_rates: source.payload.price_draft.fx_rates ? { ...source.payload.price_draft.fx_rates } : undefined,
         rates: source.payload.price_draft.rates.map((rate) => ({
           ...rate,
           reported_model_aliases: [...rate.reported_model_aliases],
@@ -132,9 +136,11 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
   const busy = busyAction !== null;
 
   const setLocalDraft = useCallback((next: FamilyModelSettingsDraft) => {
+    const fxRates = normalizeFamilyModelFxRates(next.fx_rates, next.price_rates);
     draftRef.current = {
       ...next,
-      price_rates: normalizeFamilyModelPriceRates(next.bindings, next.price_rates),
+      fx_rates: fxRates,
+      price_rates: normalizeFamilyModelPriceRates(next.bindings, next.price_rates, fxRates),
     };
     editVersionRef.current += 1;
     dirtyRef.current = true;
@@ -150,9 +156,11 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
     // The autosave effect and explicit actions share one in-flight receipt.
     if (savingRef.current) return savingRef.current;
     const editVersion = editVersionRef.current;
+    const fxRates = normalizeFamilyModelFxRates(nextDraft.fx_rates, nextDraft.price_rates);
     const normalizedDraft = {
       ...nextDraft,
-      price_rates: normalizeFamilyModelPriceRates(nextDraft.bindings, nextDraft.price_rates),
+      fx_rates: fxRates,
+      price_rates: normalizeFamilyModelPriceRates(nextDraft.bindings, nextDraft.price_rates, fxRates),
     };
     setSaveFailed(false);
     const request = mutationState.actions.saveDraft(normalizedDraft, options).then((saved) => {
@@ -452,6 +460,9 @@ function FamilyModelSettingsWorkspaceContent(props: FamilyModelSettingsWorkspace
     onBack: requestBack,
     onSelectSection: state.actions.selectSection,
     onSelectProfile: state.actions.selectProfile,
+    onSelectCapability: props.isPhoneViewport
+      ? (capabilityKey: string) => state.actions.pushMobileTask('capabilities', capabilityKey)
+      : state.actions.selectCapability,
     onPushMobileTask: state.actions.pushMobileTask,
     onPopMobileTask: state.actions.popMobileTask,
     onDraftChange: setLocalDraft,

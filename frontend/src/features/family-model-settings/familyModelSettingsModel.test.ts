@@ -18,6 +18,7 @@ const embeddingBinding: FamilyModelBindingDraft = {
   requested_model: 'text-embedding-3-small',
   billing_scheme_key: 'embedding-token-v1',
   dimensions: 1536,
+  send_dimensions: true,
 };
 
 const embeddingRate: FamilyModelPriceRate = {
@@ -223,8 +224,88 @@ it('uses equal output budgets for new primary and fast models without replacing 
   const draft = createEmptyFamilyModelDraft();
   expect(draft.bindings.filter((binding) => binding.capability === 'llm').map((binding) => binding.max_output_tokens))
     .toEqual([32768, 32768]);
-  expect(draft.bindings.find((binding) => binding.capability === 'rerank')).toMatchObject({ top_n: 50 });
+  expect(draft.bindings.find((binding) => binding.capability === 'rerank')).toMatchObject({
+    top_n: 50,
+    rerank_endpoint_path: '/rerank',
+  });
   const saved = { ...draft, bindings: draft.bindings.map((binding) => binding.capability === 'llm'
     ? { ...binding, max_output_tokens: 40960 } : binding) };
   expect(createFamilyModelSettingsDraft(saved).bindings[0]).toMatchObject({ max_output_tokens: 40960 });
+});
+
+it('supports nullable llm cached input fallback, shared fx_rates, rerank request billing, and strips legacy dead fields', () => {
+  const draft = createEmptyFamilyModelDraft();
+  draft.bindings = draft.bindings.map((binding) => {
+    if (binding.capability === 'llm' && binding.variant_key === 'primary') {
+      return {
+        ...binding,
+        enabled: true,
+        provider_profile_id: 'profile-1',
+        requested_model: 'gpt-5',
+        context_window_tokens: 256000,
+        max_input_tokens: 200000,
+        max_output_tokens: null,
+        supports_streaming: false,
+      };
+    }
+    if (binding.capability === 'rerank') {
+      return {
+        ...binding,
+        enabled: true,
+        provider_profile_id: 'profile-1',
+        requested_model: 'rerank-v3',
+        billing_scheme_key: 'rerank-request-v1',
+        rerank_endpoint_path: '/reranks',
+      };
+    }
+    return binding;
+  });
+
+  const normalizedRates = normalizeFamilyModelPriceRates(draft.bindings, [
+    {
+      capability: 'llm',
+      variant_key: 'primary',
+      meter: 'uncached_input_tokens',
+      unit_quantity: '1000000',
+      unit_price: '0.44',
+      source_currency: 'USD',
+      fx_to_cny: null,
+      reported_model_aliases: [],
+    },
+    {
+      capability: 'llm',
+      variant_key: 'primary',
+      meter: 'output_tokens',
+      unit_quantity: '1000000',
+      unit_price: '2.64',
+      source_currency: 'USD',
+      fx_to_cny: null,
+      reported_model_aliases: [],
+    },
+  ], { USD: '7.25' });
+
+  const cached = normalizedRates.find((rate) => rate.meter === 'cached_input_tokens');
+  expect(cached).toMatchObject({
+    unit_price: null,
+    source_currency: 'USD',
+    fx_to_cny: '7.25',
+  });
+  const rerankRate = normalizedRates.find((rate) => rate.capability === 'rerank');
+  expect(rerankRate).toMatchObject({
+    meter: 'rerank_requests',
+    unit_quantity: '1000',
+  });
+  expect(validateFamilyModelPriceRates(draft.bindings, normalizedRates, { USD: '7.25' }).valid).toBe(true);
+
+  const payload = toSaveDraftPayload({
+    ...draft,
+    price_rates: normalizedRates,
+    fx_rates: { USD: '7.25' },
+  }, 'save-route-a-1');
+  expect(payload.fx_rates).toEqual({ USD: '7.25' });
+  const imageText = payload.bindings.find((binding) => binding.capability === 'image_generation' && binding.variant_key === 'text')!;
+  expect('image_size' in imageText).toBe(false);
+  expect('response_format' in imageText).toBe(false);
+  const rerankPayload = payload.bindings.find((binding) => binding.capability === 'rerank')!;
+  expect('instruction' in rerankPayload).toBe(false);
 });
