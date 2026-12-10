@@ -380,12 +380,15 @@ describe('AppNotificationCenter', () => {
   });
 
   it('formats relative notification timestamps, detects expandable items, and collects only succeeded ids', () => {
-    const now = Date.parse('2026-12-10T10:00:00+08:00');
-    expect(formatAppNotificationTime('2026-12-10T09:59:40+08:00', now)).toBe('刚刚');
-    expect(formatAppNotificationTime('2026-12-10T09:45:00+08:00', now)).toBe('15 分钟前');
-    expect(formatAppNotificationTime('2026-12-10T07:00:00+08:00', now)).toBe('3 小时前');
-    expect(formatAppNotificationTime('2026-12-09T18:05:00+08:00', now)).toBe('昨天 18:05');
-    expect(formatAppNotificationTime('2026-12-05T12:00:00+08:00', now)).toBe('12月5日');
+    const nowDate = new Date(2026, 11, 10, 10, 0, 0);
+    const now = nowDate.getTime();
+    const iso = (y: number, m: number, d: number, hh: number, mm: number, ss = 0) =>
+      new Date(y, m - 1, d, hh, mm, ss).toISOString();
+    expect(formatAppNotificationTime(iso(2026, 12, 10, 9, 59, 40), now)).toBe('刚刚');
+    expect(formatAppNotificationTime(iso(2026, 12, 10, 9, 45, 0), now)).toBe('15 分钟前');
+    expect(formatAppNotificationTime(iso(2026, 12, 10, 7, 0, 0), now)).toBe('3 小时前');
+    expect(formatAppNotificationTime(iso(2026, 12, 9, 18, 5, 0), now)).toBe('昨天 18:05');
+    expect(formatAppNotificationTime(iso(2026, 12, 5, 12, 0, 0), now)).toBe('12月5日');
     expect(formatAppNotificationTime(null, now)).toBe('');
 
     const items = [
