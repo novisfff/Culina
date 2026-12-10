@@ -861,10 +861,12 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
             operation = db.get(AIOperation, result.operation_id)
             assert operation is not None
             self.assertEqual(operation.error_code, "idempotency_key_reused")
-            self.assertEqual(
-                operation.result_json,
-                {"failure": {"recovery_hint": "请重新生成新的草稿后再提交"}},
-            )
+            assert isinstance(operation.result_json, dict)
+            failure_json = operation.result_json.get("failure")
+            assert isinstance(failure_json, dict)
+            self.assertEqual(failure_json.get("recovery_hint"), "请重新生成新的草稿后再提交")
+            self.assertIs(failure_json.get("can_retry_original"), False)
+            self.assertIsInstance(failure_json.get("failure_summary"), dict)
             self.assertEqual(
                 result.result_part["card"]["data"]["errorCode"],
                 "idempotency_key_reused",
@@ -873,6 +875,7 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
                 result.result_part["card"]["data"]["recoveryHint"],
                 "请重新生成新的草稿后再提交",
             )
+            self.assertIs(result.result_part["card"]["data"]["canRetryOriginal"], False)
 
     def test_policy_retry_rechecks_original_actor_membership_target_and_attempt(self) -> None:
         scenarios = ("actor", "membership", "target", "attempt")
@@ -1179,3 +1182,127 @@ class AIDraftCommitCoordinatorTestCase(AIAgentInfraTestCase):
                 )
                 self.assertEqual(db.get(AIOperation, "operation-concurrent-retry").status, "completed")
             engine.dispose()
+
+    def test_manual_validation_error_surfaces_safe_message_terminates_without_retry_and_scrubs_unsafe_text(self) -> None:
+        from app.services.inventory_intake import InventoryIntakeValidationError
+
+        with self.SessionLocal() as db:
+            service, draft, approval = self._create_ai_approval_for_test(
+                db,
+                draft_type="food_profile",
+                payload=self._favorite_payload(db),
+                suffix="manual-safe-validation",
+            )
+            original_approval_id = approval.id
+            with patch(
+                "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+                side_effect=InventoryIntakeValidationError(
+                    "存放位置不能为空",
+                    code="invalid_storage_location",
+                    field_errors=[{"itemIndex": 0, "field": "storageLocation", "message": "存放位置不能为空"}],
+                ),
+            ):
+                result = self._approve_ai_approval_for_test(service, draft=draft, approval=approval)
+
+            self.assertEqual(result["operation"]["status"], "failed")
+            self.assertEqual(result["operation"]["error_code"], "draft_commit_validation_failed")
+            self.assertEqual(result["operation"]["error_message"], "存放位置不能为空")
+            self.assertEqual(result["draft"]["status"], "execution_failed")
+            self.assertEqual(result["approval"]["id"], original_approval_id)
+            self.assertEqual(result["approval"]["status"], "approved")
+            self.assertFalse(result["approval"]["approval_type"].endswith(".retry"))
+            self.assertEqual(
+                db.scalar(
+                    select(func.count()).select_from(AIApprovalRequest).where(
+                        AIApprovalRequest.draft_id == draft.id,
+                        AIApprovalRequest.approval_type.like("%.retry"),
+                    )
+                ),
+                0,
+            )
+            card = result["result_part"]["card"]
+            self.assertEqual(card["title"], "保存未完成")
+            self.assertEqual(card["data"]["errorCode"], "draft_commit_validation_failed")
+            self.assertEqual(card["data"]["execution_explanation"], "存放位置不能为空")
+            self.assertIs(card["data"]["canRetryOriginal"], False)
+            self.assertEqual(card["data"]["failureSummary"]["errorMessage"], "存放位置不能为空")
+
+            # Unsafe SQL/ASCII ValueError must never leak to public explanation or card
+            service_unsafe, draft_unsafe, approval_unsafe = self._create_ai_approval_for_test(
+                db,
+                draft_type="food_profile",
+                payload=self._favorite_payload(db),
+                suffix="manual-unsafe-validation",
+            )
+            with patch(
+                "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+                side_effect=ValueError("SELECT * FROM users WHERE secret='abc'"),
+            ):
+                unsafe_result = self._approve_ai_approval_for_test(
+                    service_unsafe,
+                    draft=draft_unsafe,
+                    approval=approval_unsafe,
+                )
+
+            self.assertEqual(unsafe_result["operation"]["error_code"], "draft_commit_validation_failed")
+            self.assertEqual(unsafe_result["draft"]["status"], "execution_failed")
+            self.assertNotIn("SELECT", unsafe_result["result_part"]["card"]["data"]["execution_explanation"])
+            self.assertNotIn("secret", unsafe_result["result_part"]["card"]["data"]["execution_explanation"])
+            self.assertEqual(
+                unsafe_result["result_part"]["card"]["data"]["execution_explanation"],
+                "操作未能完成，请稍后重新生成草稿",
+            )
+
+    def test_manual_retry_cap_terminates_to_execution_failed_after_two_retries(self) -> None:
+        with self.SessionLocal() as db:
+            service, draft, approval = self._create_ai_approval_for_test(
+                db,
+                draft_type="food_profile",
+                payload=self._favorite_payload(db),
+                suffix="manual-retry-cap",
+            )
+            with patch(
+                "app.services.ai_operations.commit_coordinator.execute_ai_operation_draft",
+                side_effect=RuntimeError("transient execution failure"),
+            ):
+                # Attempt 1 (original approval) -> creates retry #1
+                first = self._approve_ai_approval_for_test(service, draft=draft, approval=approval)
+                self.assertEqual(first["draft"]["status"], "pending_retry")
+                self.assertEqual(first["approval"]["status"], "pending")
+                self.assertTrue(first["approval"]["approval_type"].endswith(".retry"))
+                self.assertIs(first["result_part"]["card"]["data"]["canRetryOriginal"], True)
+
+                # Attempt 2 (retry #1) -> creates retry #2
+                retry1 = db.get(AIApprovalRequest, first["approval"]["id"])
+                refreshed_draft = db.get(AITaskDraft, draft.id)
+                assert retry1 is not None and refreshed_draft is not None
+                second = self._approve_ai_approval_for_test(service, draft=refreshed_draft, approval=retry1)
+                self.assertEqual(second["draft"]["status"], "pending_retry")
+                self.assertEqual(second["approval"]["status"], "pending")
+                self.assertTrue(second["approval"]["approval_type"].endswith(".retry"))
+                self.assertIs(second["result_part"]["card"]["data"]["canRetryOriginal"], True)
+
+                # Attempt 3 (retry #2, cap reached = 2 retries already issued) -> terminates to execution_failed
+                retry2 = db.get(AIApprovalRequest, second["approval"]["id"])
+                refreshed_draft = db.get(AITaskDraft, draft.id)
+                assert retry2 is not None and refreshed_draft is not None
+                third = self._approve_ai_approval_for_test(service, draft=refreshed_draft, approval=retry2)
+                self.assertEqual(third["draft"]["status"], "execution_failed")
+                self.assertEqual(third["approval"]["id"], retry2.id)
+                self.assertEqual(third["approval"]["status"], "approved")
+                self.assertIs(third["result_part"]["card"]["data"]["canRetryOriginal"], False)
+
+            total_retries = db.scalar(
+                select(func.count()).select_from(AIApprovalRequest).where(
+                    AIApprovalRequest.draft_id == draft.id,
+                    AIApprovalRequest.approval_type.like("%.retry"),
+                )
+            )
+            self.assertEqual(total_retries, 2)
+            pending_retries = db.scalar(
+                select(func.count()).select_from(AIApprovalRequest).where(
+                    AIApprovalRequest.draft_id == draft.id,
+                    AIApprovalRequest.status == "pending",
+                )
+            )
+            self.assertEqual(pending_retries, 0)

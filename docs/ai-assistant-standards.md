@@ -347,9 +347,9 @@ Orchestrator 根据已注入 Skill 的 `approval_policy` 创建 Tool 作用域�
 - `catalog_default` 授权来源、action key、catalog 和 policy 的版本快照；
 - `policy_key`、`policy_version`、reason codes、operation idempotency key 与结果。
 
-同一 Draft/version 不得切换人工/策略语义，也不得提交不同 payload。审批失败或 stale `expectedRowVersion` 冲突时，应返回结构化 `currentValue` 和 `recoveryHint`；不要静默重建草稿、覆盖原审批事实或自动改写用户提交值。
+同一 Draft/version 不得切换人工/策略语义，也不得提交不同 payload。人工确认提交命中确定性校验失败（`draft_commit_validation_failed`）或不可降级领域/版本冲突（`draft_commit_domain_conflict` 等）时，直接落库为终态 `execution_failed`，**不创建** `.retry` 审批卡，也不自动推进下一草稿，而是在同一 `operation_result` 卡片原位返回安全可读失败原因、结构化 `failureSummary`（含 `currentValue` 与 `recoveryHint`）和 `canRetryOriginal=false`，解锁对话输入框并由用户显式点击「让 AI 修正并重新生成」触发新一轮对话；不得静默重建草稿、覆盖原审批事实或自动改写用户提交值。
 
-连接级临时数据库失败可以把原 Draft 标记为 `pending_retry`。`pending_retry 不重新调用模型`：重试入口在任何 prompt/provider replay 前拦截，重新锁定同一 Run、同一 Draft、同一 payload hash、同一 Operation 和当前授权/目标，只恢复原领域提交；人工路径则只恢复唯一的 `.retry` 审批。重试按动作并发语义复核：完整实体更新仍要求版本一致，显式 set/field patch 会锁定并重读最新目标；若授权、操作者、目标或幂等事实已变化，必须拒绝重试。
+只有临时/可恢复提交失败（`draft_commit_transient_database_error`、`draft_commit_failed` 等连接级或短暂执行失败）才允许把原 Draft 标记为 `pending_retry` 并生成 `.retry` 审批（单 Draft/version 人工重试上限为 2 次，超限后同样收口为 `execution_failed`）。`pending_retry 不重新调用模型`：重试入口在任何 prompt/provider replay 前拦截，重新锁定同一 Run、同一 Draft、同一 payload hash、同一 Operation 和当前授权/目标，只恢复原领域提交；人工路径则只恢复唯一的 `.retry` 审批。重试按动作并发语义复核：完整实体更新仍要求版本一致，显式 set/field patch 会锁定并重读最新目标；若授权、操作者、目标或幂等事实已变化，必须拒绝重试。
 
 ### 8.2 意图清晰度与逐值证据
 
@@ -391,7 +391,7 @@ Orchestrator 根据已注入 Skill 的 `approval_policy` 创建 Tool 作用域�
 
 ### 8.4 公开结果、时间与缓存
 
-正式结果只公开安全投影。顶层 public fields 固定为：`draft_id`、`operation_id`、`result_status`、`execution_mode`、`operation_status`、`execution_explanation`、`revert_availability`、`revertible_until`、`revert_blocked_code`、`server_now`、`entities`、`cache_scopes`。每个 entity 只允许 `id`、`label`、`operation`、`operationLabel`、`updatedAt`。完整业务 payload、intent 原文、authorization snapshot、内部错误、revert context 和内部 artifact 不得进入公开卡片；失败只使用稳定安全文案。
+正式结果只公开安全投影。顶层 public fields 固定为：`draft_id`、`operation_id`、`result_status`、`execution_mode`、`operation_status`、`execution_explanation`、`revert_availability`、`revertible_until`、`revert_blocked_code`、`server_now`、`entities`、`cache_scopes`；结果卡在失败态额外允许安全白名单字段 `errorCode`、`recoveryHint`、`failureSummary`（仅含安全 `errorMessage`、`recoveryHint`、`failedOperationIds` 及逐项白名单 `failedOperationSummaries` / `currentValue`）、`canRetryOriginal` 与 `draftTitle`。每个 entity 只允许 `id`、`label`、`operation`、`operationLabel`、`updatedAt`。完整业务 payload、intent 原文、authorization snapshot、SQL/堆栈等内部错误、revert context 和内部 artifact 不得进入公开卡片；校验错误经白名单安全清洗后展示，未知或包含敏感/内部片段的错误一律回退稳定安全文案。
 
 结果卡 ID 固定为 `operation-result:{draft_id}`，message part 固定为 `operation-result-part:{draft_id}`，artifact 固定为 `ai_operation_result:{draft_id}`；审批、自动执行、失败、永久阻塞和撤销都原位替换同一 Draft-keyed 结果，不追加第二张卡。
 

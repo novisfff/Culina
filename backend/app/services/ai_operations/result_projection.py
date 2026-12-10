@@ -21,6 +21,10 @@ from app.services.ai_contracts.result_hydration import (
     as_utc as _as_utc,
     hydrate_operation_result_server_now,
 )
+from app.services.ai_contracts.errors import (
+    DOMAIN_VALIDATION_ERROR_CODE,
+    is_safe_validation_display_message,
+)
 from app.services.ai_contracts.status import normalize_draft_status, normalize_operation_status
 
 
@@ -127,10 +131,17 @@ def _project_persisted_operation(
     if raw_status == "failed":
         result_status = "failed"
         operation_status = "failed"
-        explanation = SAFE_FAILURE_EXPLANATIONS.get(
-            str(operation.error_code or ""),
-            DEFAULT_FAILURE_EXPLANATION,
-        )
+        error_code_str = str(operation.error_code or "")
+        if (
+            error_code_str == DOMAIN_VALIDATION_ERROR_CODE
+            and is_safe_validation_display_message(operation.error_message)
+        ):
+            explanation = str(operation.error_message).strip()
+        else:
+            explanation = SAFE_FAILURE_EXPLANATIONS.get(
+                error_code_str,
+                DEFAULT_FAILURE_EXPLANATION,
+            )
         availability: RevertAvailability = "unsupported"
     elif raw_status == "reverted":
         result_status = "reverted"
@@ -205,6 +216,48 @@ def serialize_ai_operation_result_projection(
     return {field: encoded[field] for field in PUBLIC_RESULT_FIELDS}
 
 
+def _sanitize_public_failure_summary(failure_summary: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(failure_summary, dict):
+        return None
+    sanitized: dict[str, Any] = {}
+    error_message = str(failure_summary.get("errorMessage") or "").strip()
+    if error_message:
+        sanitized["errorMessage"] = error_message
+    recovery_hint = str(failure_summary.get("recoveryHint") or "").strip()
+    if recovery_hint:
+        sanitized["recoveryHint"] = recovery_hint
+    failed_ids = failure_summary.get("failedOperationIds")
+    if isinstance(failed_ids, list):
+        clean_ids = [str(item).strip() for item in failed_ids if str(item or "").strip()][:10]
+        if clean_ids:
+            sanitized["failedOperationIds"] = clean_ids
+    raw_summaries = failure_summary.get("failedOperationSummaries")
+    if isinstance(raw_summaries, list):
+        clean_summaries: list[dict[str, Any]] = []
+        for entry in raw_summaries[:10]:
+            if not isinstance(entry, dict):
+                continue
+            item: dict[str, Any] = {}
+            for key in ("operationId", "action", "targetId", "summary", "recoveryHint"):
+                val = entry.get(key)
+                if isinstance(val, str) and val.strip():
+                    item[key] = val.strip()
+            raw_current = entry.get("currentValue")
+            if isinstance(raw_current, dict):
+                clean_current: dict[str, Any] = {}
+                for ckey in ("id", "label", "summary", "status", "updatedAt"):
+                    cval = raw_current.get(ckey)
+                    if isinstance(cval, str) and cval.strip():
+                        clean_current[ckey] = cval.strip()
+                if clean_current:
+                    item["currentValue"] = clean_current
+            if item:
+                clean_summaries.append(item)
+        if clean_summaries:
+            sanitized["failedOperationSummaries"] = clean_summaries
+    return sanitized or None
+
+
 def build_operation_result_card(
     projection: AIOperationResultProjection,
     *,
@@ -214,6 +267,9 @@ def build_operation_result_card(
     workspace_hint: str | None = None,
     error_code: str | None = None,
     recovery_hint: str | None = None,
+    failure_summary: dict[str, Any] | None = None,
+    can_retry_original: bool | None = None,
+    draft_title: str | None = None,
 ) -> dict[str, Any]:
     count = len(projection.entities)
     if projection.result_status == "no_change":
@@ -239,6 +295,14 @@ def build_operation_result_card(
         data["errorCode"] = error_code
     if recovery_hint:
         data["recoveryHint"] = recovery_hint
+    if projection.result_status == "failed":
+        clean_failure_summary = _sanitize_public_failure_summary(failure_summary)
+        if clean_failure_summary:
+            data["failureSummary"] = clean_failure_summary
+        if can_retry_original is not None:
+            data["canRetryOriginal"] = bool(can_retry_original)
+        if draft_title and draft_title.strip():
+            data["draftTitle"] = draft_title.strip()
     return {
         "id": f"operation-result:{projection.draft_id}",
         "type": "operation_result",

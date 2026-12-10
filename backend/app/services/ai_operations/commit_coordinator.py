@@ -72,6 +72,8 @@ from app.services.ai_operations.commit_recovery import (
     DOMAIN_CONFLICT_ERROR_MESSAGE,
     DOMAIN_FAILURE_ERROR_CODE,
     DOMAIN_FAILURE_ERROR_MESSAGE,
+    DOMAIN_VALIDATION_ERROR_CODE,
+    MAX_MANUAL_COMMIT_RETRIES,
     NON_DEGRADABLE_CONFLICT_CODES,
     NON_DEGRADABLE_CONFLICT_RECOVERY_HINT,
     OUTER_TRANSACTION_ABORT_CODES,
@@ -82,11 +84,14 @@ from app.services.ai_operations.commit_recovery import (
     _database_error_may_have_aborted_outer_transaction,
     _is_retryable_database_failure,
     _matches_error_codes_or_markers,
+    can_offer_manual_commit_retry,
+    extract_safe_validation_error,
     recover_retryable_database_failure,
     recover_terminal_database_failure,
     relock_after_full_rollback,
     safe_failure_message,
 )
+from app.services.ai_operations.recovery import build_failure_summary
 from app.services.ai_operations.executor import execute_ai_operation_draft
 from app.services.ai_operations.highlights import classify_approval_highlight
 from app.services.ai_operations.registry import draft_operation_registry
@@ -789,14 +794,15 @@ class DraftCommitCoordinator:
                     recovery_hint=NON_DEGRADABLE_CONFLICT_RECOVERY_HINT,
                     persist_message_result=persist_message_result,
                 )
+            safe_message, safe_field_errors = extract_safe_validation_error(exc)
             if (
                 degrade_recoverable_conflicts
                 and request.execution_mode == "policy_auto"
                 and not is_retry
             ):
                 raise PolicyCommitDegradedError(
-                    error_code=DOMAIN_FAILURE_ERROR_CODE,
-                    safe_error_message=DOMAIN_FAILURE_ERROR_MESSAGE,
+                    error_code=DOMAIN_VALIDATION_ERROR_CODE,
+                    safe_error_message=safe_message,
                     degrade_reason_code="policy_commit_validation_degraded",
                 ) from exc
             return cls._persist_failed_execution(
@@ -805,8 +811,9 @@ class DraftCommitCoordinator:
                 operation=operation,
                 draft=draft,
                 receipt=receipt,
-                error_code=DOMAIN_FAILURE_ERROR_CODE,
-                error_message=DOMAIN_FAILURE_ERROR_MESSAGE,
+                error_code=DOMAIN_VALIDATION_ERROR_CODE,
+                error_message=safe_message,
+                field_errors=safe_field_errors,
                 persist_message_result=persist_message_result,
             )
         except Exception:
@@ -843,14 +850,39 @@ class DraftCommitCoordinator:
         error_code: str,
         error_message: str,
         recovery_hint: str | None = None,
+        field_errors: list[dict[str, str]] | None = None,
         persist_message_result: bool = True,
     ) -> DraftCommitResult:
-        operation.status = "failed"
-        operation.result_json = (
-            {"failure": {"recovery_hint": recovery_hint}}
-            if recovery_hint is not None
-            else None
+        can_retry_manual = (
+            request.execution_mode == "manual_approval"
+            and can_offer_manual_commit_retry(
+                db,
+                family_id=request.family_id,
+                draft_id=draft.id,
+                draft_version=draft.version,
+                error_code=error_code,
+            )
         )
+        failure_summary = build_failure_summary(
+            db,
+            family_id=request.family_id,
+            draft_type=draft.draft_type,
+            payload=dict(request.committed_payload),
+            error_message=error_message,
+            error_code=error_code,
+            recovery_hint=recovery_hint,
+            field_errors=field_errors,
+        )
+        failure_payload: dict[str, Any] = {
+            "can_retry_original": bool(can_retry_manual),
+            "failure_summary": failure_summary,
+        }
+        if recovery_hint is not None:
+            failure_payload["recovery_hint"] = recovery_hint
+        if field_errors:
+            failure_payload["field_errors"] = list(field_errors)
+        operation.status = "failed"
+        operation.result_json = {"failure": failure_payload}
         operation.business_entity_ids = []
         operation.error_code = error_code
         operation.error_message = error_message
@@ -859,7 +891,7 @@ class DraftCommitCoordinator:
         operation.revert_adapter_key = None
         operation.revert_context_json = None
         operation.revertible_until = None
-        draft.status = DRAFT_PENDING_RETRY if request.execution_mode == "manual_approval" else DRAFT_EXECUTION_FAILED
+        draft.status = DRAFT_PENDING_RETRY if can_retry_manual else DRAFT_EXECUTION_FAILED
         draft.payload = dict(request.committed_payload)
         draft.payload_hash = derive_draft_payload_hash(request.committed_payload)
         draft.updated_by = request.actor_user_id

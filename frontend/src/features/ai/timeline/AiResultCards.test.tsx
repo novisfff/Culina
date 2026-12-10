@@ -1197,4 +1197,94 @@ describe('AI query result cards', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.textContent).toContain('不足 1 分钟可撤销（至 11:00）');
   });
+
+  it('renders manual failed operation details and triggers AI fix prompt when original draft cannot be retried', async () => {
+    vi.setSystemTime(new Date('2026-08-24T15:00:00+08:00'));
+    const onPromptAction = vi.fn();
+    const user = userEvent.setup();
+    const failedCard: AiResultCard = {
+      id: 'operation-card-failed-1',
+      type: 'operation_result',
+      title: '保存未完成',
+      data: {
+        ...operationProjection({
+          execution_mode: 'manual_approval',
+          result_status: 'failed',
+          operation_status: 'failed',
+          execution_explanation: '存放位置不能为空',
+          revert_availability: 'unsupported',
+          revertible_until: null,
+          entities: [],
+        }),
+        errorCode: 'draft_commit_validation_failed',
+        recoveryHint: '请先补充存放位置，再重新生成入库草稿。',
+        canRetryOriginal: false,
+        draftTitle: '确认加入库存',
+        failureSummary: {
+          errorMessage: '存放位置不能为空',
+          recoveryHint: '请先补充存放位置，再重新生成入库草稿。',
+          failedOperationIds: ['op-1'],
+          failedOperationSummaries: [
+            {
+              operationId: 'op-1',
+              action: 'direct_stock',
+              summary: '空刻意面：存放位置不能为空',
+              currentValue: {
+                id: 'food-pasta',
+                label: '空刻意面',
+                summary: '默认存放位置为空',
+              },
+              recoveryHint: '请补充存放位置（如冷藏、冷冻或常温）',
+            },
+          ],
+        },
+      } as unknown as AiResultCard['data'],
+    };
+
+    const view = await renderCard(failedCard, undefined, undefined, onPromptAction);
+    expect(view.textContent).toContain('保存未完成');
+    expect(view.textContent).toContain('存放位置不能为空');
+    expect(view.textContent).toContain('空刻意面：存放位置不能为空');
+    expect(view.textContent).toContain('最新状态：空刻意面 · 默认存放位置为空');
+    expect(view.textContent).toContain('请补充存放位置（如冷藏、冷冻或常温）');
+    expect(view.textContent).toContain('请先补充存放位置，再重新生成加入库存草稿。');
+
+    const fixButton = view.querySelector<HTMLButtonElement>('.ai-operation-fix-button');
+    expect(fixButton).not.toBeNull();
+    expect(fixButton?.textContent).toBe('让 AI 修正并重新生成');
+    await user.click(fixButton!);
+    expect(onPromptAction).toHaveBeenCalledTimes(1);
+    const sentPrompt = onPromptAction.mock.calls[0]?.[0] as string;
+    expect(sentPrompt).toContain('确认加入库存');
+    expect(sentPrompt).toContain('存放位置不能为空');
+    expect(sentPrompt).toContain('空刻意面');
+  });
+
+  it('hides the AI regenerate button when the failed operation can still retry the original draft', async () => {
+    vi.setSystemTime(new Date('2026-08-24T15:00:00+08:00'));
+    const onPromptAction = vi.fn();
+    const retryableFailedCard: AiResultCard = {
+      id: 'operation-card-retryable-1',
+      type: 'operation_result',
+      title: '保存未完成',
+      data: {
+        ...operationProjection({
+          execution_mode: 'manual_approval',
+          result_status: 'failed',
+          operation_status: 'failed',
+          execution_explanation: '数据库暂时繁忙，请重试原确认草稿',
+          revert_availability: 'unsupported',
+          revertible_until: null,
+          entities: [],
+        }),
+        errorCode: 'draft_commit_transient_database_error',
+        canRetryOriginal: true,
+        draftTitle: '确认加入库存',
+      } as unknown as AiResultCard['data'],
+    };
+
+    const view = await renderCard(retryableFailedCard, undefined, undefined, onPromptAction);
+    expect(view.textContent).toContain('保存未完成');
+    expect(view.querySelector('.ai-operation-fix-button')).toBeNull();
+  });
 });

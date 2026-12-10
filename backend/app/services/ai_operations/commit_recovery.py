@@ -9,7 +9,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -21,9 +21,16 @@ from app.repos.meal_log_record_operations import (
     RECORD_OPERATION_REVERTED_CODE,
 )
 from app.services.ai_auto_execution.policy_types import DraftCommitRequest, DraftCommitResult
-from app.services.ai_contracts.errors import AIConflictError, AutoExecutionBlockRequired
+from app.services.ai_contracts.errors import (
+    AIConflictError,
+    AutoExecutionBlockRequired,
+    DOMAIN_VALIDATION_ERROR_CODE,
+    extract_safe_validation_error,
+    is_safe_validation_display_message,
+    sanitize_safe_validation_message,
+)
 from app.services.ai_contracts.occ import is_database_lock_conflict
-from app.services.ai_contracts.status import DRAFT_PENDING_RETRY, is_operation_completed
+from app.services.ai_contracts.status import DRAFT_EXECUTION_FAILED, DRAFT_PENDING_RETRY, is_operation_completed
 from app.services.ai_operations.commit_projection import (
     apply_operation_request_audit,
     derive_draft_operation_idempotency_key,
@@ -48,10 +55,25 @@ DATABASE_FAILURE_ERROR_CODE = "draft_commit_database_error"
 DATABASE_FAILURE_ERROR_MESSAGE = "数据库写入失败，请稍后重试"
 DOMAIN_CONFLICT_ERROR_MESSAGE = "目标状态已变化，请刷新后重新生成草稿"
 DOMAIN_FAILURE_ERROR_MESSAGE = "操作未能完成，请稍后重新生成草稿"
+MAX_MANUAL_COMMIT_RETRIES = 2
+RETRYABLE_COMMIT_ERROR_CODES = frozenset(
+    {
+        TRANSIENT_DATABASE_ERROR_CODE,
+        DATABASE_FAILURE_ERROR_CODE,
+        DOMAIN_FAILURE_ERROR_CODE,
+    }
+)
 NON_DEGRADABLE_CONFLICT_CODES = frozenset(
     {
         IDEMPOTENCY_KEY_REUSED_CODE,
         RECORD_OPERATION_REVERTED_CODE,
+    }
+)
+NON_RETRYABLE_COMMIT_ERROR_CODES = frozenset(
+    {
+        DOMAIN_VALIDATION_ERROR_CODE,
+        DOMAIN_CONFLICT_ERROR_CODE,
+        *NON_DEGRADABLE_CONFLICT_CODES,
     }
 )
 NON_DEGRADABLE_CONFLICT_RECOVERY_HINT = "请重新生成新的草稿后再提交"
@@ -154,6 +176,51 @@ class PolicyCommitDegradedError(Exception):
         self.degrade_reason_code = degrade_reason_code
         self.recovery_hint = recovery_hint
         super().__init__(safe_error_message)
+
+
+def is_retryable_commit_error_code(error_code: str | None) -> bool:
+    return str(error_code or "").strip() in RETRYABLE_COMMIT_ERROR_CODES
+
+
+def count_manual_retry_approvals(
+    db: Session,
+    *,
+    family_id: str,
+    draft_id: str,
+    draft_version: int,
+) -> int:
+    count = db.scalar(
+        select(func.count())
+        .select_from(AIApprovalRequest)
+        .where(
+            AIApprovalRequest.family_id == family_id,
+            AIApprovalRequest.draft_id == draft_id,
+            AIApprovalRequest.draft_version == draft_version,
+            AIApprovalRequest.approval_type.like("%.retry"),
+        )
+    )
+    return int(count or 0)
+
+
+def can_offer_manual_commit_retry(
+    db: Session,
+    *,
+    family_id: str,
+    draft_id: str,
+    draft_version: int,
+    error_code: str | None,
+) -> bool:
+    if not is_retryable_commit_error_code(error_code):
+        return False
+    return (
+        count_manual_retry_approvals(
+            db,
+            family_id=family_id,
+            draft_id=draft_id,
+            draft_version=draft_version,
+        )
+        < MAX_MANUAL_COMMIT_RETRIES
+    )
 
 
 def safe_failure_message(error_code: str | None) -> str:
@@ -292,9 +359,20 @@ def recover_retryable_database_failure(
         operation.error_message = TRANSIENT_DATABASE_ERROR_MESSAGE
         operation.failed_at = utcnow()
         operation.completed_at = None
-        operation.result_json = None
+        can_retry = (
+            can_offer_manual_commit_retry(
+                db,
+                family_id=request.family_id,
+                draft_id=locked_draft.id,
+                draft_version=locked_draft.version,
+                error_code=TRANSIENT_DATABASE_ERROR_CODE,
+            )
+            if request.execution_mode == "manual_approval"
+            else True
+        )
+        operation.result_json = {"failure": {"can_retry_original": can_retry}}
         operation.business_entity_ids = []
-        locked_draft.status = DRAFT_PENDING_RETRY
+        locked_draft.status = DRAFT_PENDING_RETRY if can_retry else DRAFT_EXECUTION_FAILED
         locked_draft.payload = dict(request.committed_payload)
         locked_draft.payload_hash = derive_draft_payload_hash(request.committed_payload)
         locked_draft.updated_by = request.actor_user_id

@@ -61,6 +61,7 @@ def build_approval_outcome_tape_content(
     approval_payload = serialized.get("approval") if isinstance(serialized.get("approval"), dict) else {}
     draft_payload = serialized.get("draft") if isinstance(serialized.get("draft"), dict) else {}
     changeset_payload = serialized.get("changeset") if isinstance(serialized.get("changeset"), dict) else None
+    operation_payload = serialized.get("operation") if isinstance(serialized.get("operation"), dict) else {}
     recorded_decision = str(
         decision_override or approval_payload.get("decision") or approval_payload.get("status") or "approved"
     )
@@ -72,6 +73,14 @@ def build_approval_outcome_tape_content(
         "decision": recorded_decision,
         "draftType": recorded_draft_type,
     }
+    if recorded_decision == "failed":
+        error_code = str(operation_payload.get("error_code") or "").strip()
+        error_message = str(operation_payload.get("error_message") or "").strip() or "写入未能完成"
+        if error_code:
+            tape_content["errorCode"] = error_code
+        tape_content["errorMessage"] = error_message
+        tape_content["text"] = f"草稿 {recorded_draft_type or '操作'} 写入失败：{error_message}"
+        return tape_content
     if changeset_payload is not None:
         cs_items = changeset_payload.get("items") if isinstance(changeset_payload.get("items"), list) else []
         child_types: list[str] = []
@@ -345,6 +354,19 @@ class ApprovalResumeHandler:
             run.status = "failed"
             if conversation is not None:
                 conversation.last_run_status = "failed"
+            append_tape_entry(
+                self.runner.db,
+                family_id=state["family_id"],
+                run_id=state["run_id"],
+                conversation_id=state["conversation_id"],
+                step_index=int((run.execution_state or {}).get("currentStepIndex") or 0),
+                entry_type="approval_outcome",
+                role="user",
+                content_json=build_approval_outcome_tape_content(
+                    serialized,
+                    decision_override="failed",
+                ),
+            )
             self.runner.db.flush()
             return approval_failed_state_patch(
                 serialized=serialized,
@@ -603,6 +625,20 @@ class ApprovalResumeHandler:
             run.status = "failed"
         if conversation is not None:
             conversation.last_run_status = "failed"
+        append_tape_entry(
+            self.runner.db,
+            family_id=state["family_id"],
+            run_id=state["run_id"],
+            conversation_id=state["conversation_id"],
+            step_index=int((run.execution_state or {}).get("currentStepIndex") or 0) if run is not None else 0,
+            entry_type="approval_outcome",
+            role="user",
+            content_json=build_approval_outcome_tape_content(
+                serialized,
+                decision_override="failed",
+                approval_id_override=pending.id,
+            ),
+        )
         self.runner.db.flush()
         return approval_failed_state_patch(
             serialized=serialized,

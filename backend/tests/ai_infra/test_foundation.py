@@ -809,6 +809,8 @@ class AIFoundationTestCase(AIAgentInfraTestCase):
                 ),
                 {
                     "status": "failed",
+                    "pending_approval_id": "",
+                    "pending_human_input": {},
                     "last_decision": serialized,
                     "error": "草稿写入失败",
                     "run_artifacts": [*run_artifacts, *approval_artifacts],

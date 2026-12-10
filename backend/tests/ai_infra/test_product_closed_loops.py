@@ -924,7 +924,11 @@ class AIProductClosedLoopsTestCase(AIAgentInfraTestCase):
                 load_food_stock_summary(db, family_id=self.family.id, food=food, today=date.today()).total_quantity,
                 Decimal("0"),
             )
-            self.assertEqual(result["draft"]["status"], "pending_retry")
+            self.assertEqual(result["draft"]["status"], "execution_failed")
+            self.assertEqual(result["operation"]["error_code"], "draft_commit_validation_failed")
+            self.assertEqual(result["operation"]["error_message"], "当前最多只能处理 0盒")
+            self.assertEqual(result["approval"]["status"], "approved")
+            self.assertFalse(result["approval"]["approval_type"].endswith(".retry"))
 
     def test_recipe_shortage_card_preserves_quantitative_and_presence_ids(self) -> None:
         from app.ai.tools.catalog.recipe import recipe_preview_cook

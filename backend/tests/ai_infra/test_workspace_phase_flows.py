@@ -487,12 +487,35 @@ class AIWorkspacePhaseFlowsTestCase(AIAgentInfraTestCase):
                 self.assertIsNotNone(operation)
                 assert operation is not None
                 self.assertEqual(operation.status, "failed")
+                self.assertEqual(operation.error_code, "draft_commit_domain_conflict")
+                draft_row = db.get(AITaskDraft, approval["draft_id"])
+                assert draft_row is not None
+                self.assertEqual(draft_row.status, "execution_failed")
                 pending_approvals = list(db.scalars(select(AIApprovalRequest).where(
                     AIApprovalRequest.conversation_id == data["conversation_id"],
                     AIApprovalRequest.status == "pending",
                 )))
-                self.assertEqual(len(pending_approvals), 1)
-                self.assertTrue(pending_approvals[0].approval_type.endswith(".retry"))
+                self.assertEqual(pending_approvals, [])
+                self.assertEqual(checkpoint_state.get("pending_approval_id"), "")
+                from app.models.domain import AIRunTapeEntry
+
+                tape_entries = list(
+                    db.scalars(
+                        select(AIRunTapeEntry).where(
+                            AIRunTapeEntry.conversation_id == data["conversation_id"],
+                            AIRunTapeEntry.entry_type == "approval_outcome",
+                        )
+                    )
+                )
+                self.assertTrue(
+                    any(
+                        isinstance(entry.content_json, dict)
+                        and entry.content_json.get("decision") == "failed"
+                        and entry.content_json.get("approvalId") == approval["id"]
+                        and entry.content_json.get("errorCode") == "draft_commit_domain_conflict"
+                        for entry in tape_entries
+                    )
+                )
 
         def test_ai_workspace_phase2_routes_meal_plan_without_mode_and_records_tools(self) -> None:
             response = self.client.post("/api/ai/chat", json={"message": "用快过期食材安排三天晚餐"})

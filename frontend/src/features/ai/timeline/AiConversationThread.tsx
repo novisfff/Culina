@@ -769,6 +769,25 @@ export const MessageBubble = memo(function MessageBubble({
                 ? { index: approvalIndex, total: totalApprovals, isQueuedLocked }
                 : undefined;
               const shouldRenderQueueBar = showApprovalQueueBar && part.id === firstApprovalPartId;
+              const hasFailedOperationResult = message.parts.some((candidate) => {
+                if (candidate.type !== 'result_card' || candidate.card?.type !== 'operation_result') return false;
+                const data = candidate.card.data as Record<string, unknown>;
+                if (data.result_status !== 'failed') return false;
+                const candidateDraftId = typeof data.draft_id === 'string'
+                  ? data.draft_id
+                  : (typeof data.draftId === 'string' ? data.draftId : '');
+                return Boolean(candidateDraftId && candidateDraftId === part.approval?.draft_id);
+              });
+              const hasPendingRetryForSameDraft = approvalParts.some(
+                (candidate) =>
+                  candidate.approval.id !== part.approval?.id
+                  && candidate.approval.draft_id === part.approval?.draft_id
+                  && candidate.approval.status === 'pending',
+              );
+              const approvalExecutionFailed =
+                part.approval.status === 'approved'
+                && hasFailedOperationResult
+                && !hasPendingRetryForSameDraft;
               return (
                 <Fragment key={item.key}>
                   {shouldRenderQueueBar ? (
@@ -813,6 +832,7 @@ export const MessageBubble = memo(function MessageBubble({
                         approval={part.approval}
                         resourceOptionLoader={resourceOptionLoader}
                         onDecision={onApprovalDecision}
+                        executionFailed={approvalExecutionFailed}
                         isLatest={isLatestAssistant}
                         canSubmit={canSubmitApproval || !isPendingApproval}
                         submitDisabledReason={submitDisabledReason}

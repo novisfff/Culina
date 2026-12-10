@@ -587,6 +587,7 @@ export function ApprovalPanel({
   canSubmit = true,
   submitDisabledReason,
   queuePosition,
+  executionFailed = false,
 }: {
   approval: AiApprovalRequest;
   foods?: Food[];
@@ -597,6 +598,7 @@ export function ApprovalPanel({
   canSubmit?: boolean;
   submitDisabledReason?: string;
   queuePosition?: AiApprovalQueuePosition;
+  executionFailed?: boolean;
 }) {
   const [structuredDraft, setStructuredDraft] = useState<Record<string, unknown>>(() => cloneDraftRecord(getApprovalDraft(approval)));
   const [changesetBundle, setChangesetBundle] = useState<AiChangesetBundle | null>(() => (
@@ -1018,12 +1020,17 @@ export function ApprovalPanel({
   const ingredientProfileBriefPartClasses = ['part-name', 'part-action', 'part-category', 'part-unit'];
   const headingTitleId = useId();
   const headingInstructionId = useId();
+  const isApprovedButFailed = currentApproval.status === 'approved' && executionFailed;
   const statusBadgeClass = isQueuedLocked
     ? 'status-queued'
-    : `status-${currentApproval.status}`;
+    : isApprovedButFailed
+      ? 'status-failed'
+      : `status-${currentApproval.status}`;
   const statusBadgeLabel = isQueuedLocked
     ? '排队中'
-    : (readonly ? approvalStatusText(currentApproval.status) : '待确认');
+    : isApprovedButFailed
+      ? '已确认 · 未写入'
+      : (readonly ? approvalStatusText(currentApproval.status) : '待确认');
   const headInstructionText = isQueuedLocked && !isExpanded && submitDisabledReason
     ? submitDisabledReason
     : approvalInstruction;

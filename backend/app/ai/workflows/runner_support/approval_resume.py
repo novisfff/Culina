@@ -179,10 +179,14 @@ def approval_failed_state_patch(
     run_artifacts: list[dict[str, Any]],
     approval_artifacts: list[dict[str, Any]],
 ) -> dict[str, Any]:
+    operation = serialized.get("operation") if isinstance(serialized.get("operation"), dict) else {}
+    error_message = str(operation.get("error_message") or "").strip() or "草稿写入失败"
     return {
         "status": "failed",
+        "pending_approval_id": "",
+        "pending_human_input": {},
         "last_decision": serialized,
-        "error": "草稿写入失败",
+        "error": error_message,
         "run_artifacts": [*run_artifacts, *approval_artifacts],
     }
 

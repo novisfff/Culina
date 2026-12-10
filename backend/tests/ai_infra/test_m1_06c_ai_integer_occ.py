@@ -930,8 +930,10 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
             )
             result = self._approve_ai_approval_for_test(service, draft=draft, approval=approval)
             self.assertEqual(result["operation"]["error_code"], "draft_commit_domain_conflict")
-            self.assertEqual(result["draft"]["status"], "pending_retry")
-            self.assertTrue(result["approval"]["approval_type"].endswith(".retry"))
+            self.assertEqual(result["draft"]["status"], "execution_failed")
+            self.assertEqual(result["approval"]["status"], "approved")
+            self.assertFalse(result["approval"]["approval_type"].endswith(".retry"))
+            self.assertIs(result["result_part"]["card"]["data"]["canRetryOriginal"], False)
 
             # 2. StaleDataError inside update_meal_composition maps to domain conflict, NOT database error
             service2, draft2, approval2 = self._create_ai_approval_for_test(
@@ -957,7 +959,9 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
             ):
                 result2 = self._approve_ai_approval_for_test(service2, draft=draft2, approval=approval2)
             self.assertEqual(result2["operation"]["error_code"], "draft_commit_domain_conflict")
-            self.assertEqual(result2["draft"]["status"], "pending_retry")
+            self.assertEqual(result2["draft"]["status"], "execution_failed")
+            self.assertFalse(result2["approval"]["approval_type"].endswith(".retry"))
+            self.assertIs(result2["result_part"]["card"]["data"]["canRetryOriginal"], False)
 
             # 3. Stale ingredient_profile.transition_tracking_mode through real approval -> commit_coordinator
             service3, draft3, approval3 = self._create_ai_approval_for_test(
@@ -992,7 +996,9 @@ class M106CAIIntegerOCCTestCase(AIAgentInfraTestCase):
             )
             result3 = self._approve_ai_approval_for_test(service3, draft=draft3, approval=approval3)
             self.assertEqual(result3["operation"]["error_code"], "draft_commit_domain_conflict")
-            self.assertEqual(result3["draft"]["status"], "pending_retry")
+            self.assertEqual(result3["draft"]["status"], "execution_failed")
+            self.assertFalse(result3["approval"]["approval_type"].endswith(".retry"))
+            self.assertIs(result3["result_part"]["card"]["data"]["canRetryOriginal"], False)
 
     def test_shopping_list_multi_op_same_target_succeeds_and_delete_then_update_fails_closed(self) -> None:
         with self.SessionLocal() as db:
