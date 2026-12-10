@@ -474,7 +474,33 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
             self.assertEqual(float(intake_norm["items"][0]["actualQuantity"]), 12.0)
             self.assertEqual(intake_norm["items"][0]["actualUnit"], "个")
 
-            ignored_only = normalize_inventory_intake_draft(
+            # Ignored-only drafts without any executable item are rejected at proposal time so AI
+            # never emits an un-approvable card; family_business_date alias normalizes to family_today.
+            with self.assertRaisesRegex(ValueError, "至少需要一项可执行"):
+                normalize_inventory_intake_draft(
+                    DraftNormalizeContext(
+                        db=db,
+                        draft_type="inventory_intake",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conv-pr3",
+                        payload={
+                            "sourceType": "receipt_text",
+                            "intakeDate": date.today().isoformat(),
+                            "intakeDateSource": "family_business_date",
+                            "ignoredItems": [
+                                {
+                                    "sourceLineId": "src-bag-1",
+                                    "sourceText": "垃圾袋 1卷",
+                                    "displayName": "垃圾袋",
+                                    "reasonCode": "non_inventory_item",
+                                    "reason": "非食品不入库",
+                                }
+                            ],
+                        },
+                    )
+                )
+            with_alias = normalize_inventory_intake_draft(
                 DraftNormalizeContext(
                     db=db,
                     draft_type="inventory_intake",
@@ -485,6 +511,19 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                         "sourceType": "receipt_text",
                         "intakeDate": date.today().isoformat(),
                         "intakeDateSource": "family_business_date",
+                        "items": [
+                            {
+                                "lineId": "line-milk-1",
+                                "sourceLineId": "src-milk-1",
+                                "sourceText": "盒装鲜奶 1盒",
+                                "sourceKind": "direct",
+                                "action": "stock_only",
+                                "targetKind": "food",
+                                "targetId": food.id,
+                                "enteredQuantity": 1,
+                                "enteredUnit": "盒",
+                            }
+                        ],
                         "ignoredItems": [
                             {
                                 "sourceLineId": "src-bag-1",
@@ -497,9 +536,9 @@ class PR3SchemaClarityTestCase(AIAgentInfraTestCase):
                     },
                 )
             )
-            self.assertEqual(ignored_only["intakeDateSource"], "family_today")
-            self.assertEqual(ignored_only["items"], [])
-            self.assertEqual(len(ignored_only["ignoredItems"]), 1)
+            self.assertEqual(with_alias["intakeDateSource"], "family_today")
+            self.assertEqual(with_alias["items"][0]["storageLocation"], "冷藏")
+            self.assertEqual(len(with_alias["ignoredItems"]), 1)
 
             # 4. meal_log minimal foods=[{foodId}] & numeric stockQuantity + meal_plan optional title.
             ml_norm = normalize_meal_log_draft(

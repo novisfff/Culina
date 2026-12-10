@@ -26,7 +26,7 @@ description: 查询、创建、更新或收藏当前家庭的食物资料，适�
 - 收藏和取消收藏使用 `action=set_favorite`，payload 只提供 `favorite=true/false`，不要混入 Food 资料更新字段。
 - `type` 只能是 `selfMade`、`takeout`、`diningOut`、`readyMade`、`instant`、`packaged`；手动资料优先使用后五类，`selfMade` 只用于真实菜谱关联。
 - `suitable_meal_types` 只能是 `breakfast`、`lunch`、`dinner`、`snack`；`rating` 为 1 到 5 的整数，价格不能为负，`default_low_stock_threshold` 必须大于 0。
-- `default_storage` 只用于成品、速食、包装食品的默认存放位置，优先 `冷藏`、`冷冻`、`常温`；保存位置不明确时留空或追问，不默认常温。
+- `default_storage` 只用于成品、速食、包装食品的默认存放位置，优先 `冷藏`、`冷冻`、`常温`；在 `inventory_intake_missing_target.v1` 补建待入库食物档案或用户/包装信息已明确保存方式时尽量同步填写，保存位置不明确时留空或追问，不默认常温。
 - 涉及成品实际库存数量、到期日期或盘点变更时，说明库存统一在库存流程管理，不把 `stock_quantity`、`expiry_date` 等库存批次字段写入食物资料草稿。
 
 ## 前置条件

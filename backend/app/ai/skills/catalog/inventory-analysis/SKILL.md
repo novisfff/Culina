@@ -51,6 +51,8 @@ description: 查询家庭库存概览、可用库存、临期、过期和低库�
 - 明确赠送/非采购输入一律直接入库，即使存在同名 pending 项。
 - 来源未知且存在合理 pending 项时，请求用户选择“关联采购清单”还是“直接入库”。
 - exact Ingredient/Food 的入库动作若缺少可靠数量，必须在创建 Draft 前补齐。
+- 食材与成品/速食/包装食物入库均要求具备有效 `storageLocation`（如 `冷藏`、`冷冻`、`常温`）；当目标档案未设置默认存放位置且无现有活跃库存批次时，不得留空调用 `inventory.create_intake_draft`，应先根据明确证据补齐或通过 `human.request_input` 向用户确认。
+- 手动保质期食材（`defaultExpiryMode=manual_date`）必须在创建 Draft 前补齐 `expiryDate`；若全部行均为 `skip` 或仅剩忽略项，直接用文字说明结果，不生成无法执行的 `inventory_intake` 草稿。
 - 日期优先级：用户明确日期 > 小票日期 > 家庭业务日；冲突时通过 `human.request_input` 询问。
 - `convert_once`、`fulfill_without_stock`、`skip` 必须在每次暂停后保留，避免重复提问。
 - 忽略行是只读说明，不是待确认项；用户文案必须区分“采购清单关联”“直接入库”“已忽略”。

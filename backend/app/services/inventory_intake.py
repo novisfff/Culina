@@ -631,6 +631,506 @@ def _line_identity_metadata(*, line_id: str, source_kind: str) -> dict[str, Any]
     }
 
 
+def _validate_and_prepare_intake_items(
+    *,
+    request: InventoryIntakeRequest,
+    shopping_items: dict[str, ShoppingListItem],
+    ingredients: dict[str, Ingredient],
+    foods: dict[str, Food],
+    states_by_ingredient_id: dict[str, IngredientInventoryState],
+    food_batches_by_food_id: dict[str, list[InventoryItem]],
+    check_versions: bool = True,
+) -> list[_PreparedIntakeItem]:
+    shopping_ids = [item.shopping_item_id for item in request.items if item.shopping_item_id is not None]
+    if len(shopping_ids) != len(set(shopping_ids)):
+        _raise_validation("请求中包含重复的采购项", code="duplicate_request_item", field="items")
+
+    prepared: list[_PreparedIntakeItem] = []
+    seen_food_targets: dict[str, str] = {}
+    seen_presence_targets: dict[str, str] = {}
+
+    for item in request.items:
+        shopping: ShoppingListItem | None = None
+        is_free_text = False
+        shopping_before_snapshot: dict[str, object] | None = None
+
+        if item.source_kind == "shopping_item":
+            assert item.shopping_item_id is not None
+            assert item.expected_shopping_item_row_version is not None
+            shopping = shopping_items.get(item.shopping_item_id)
+            if shopping is None:
+                _raise_validation(
+                    "采购项不存在或不属于当前家庭",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="shopping_item_id",
+                )
+            assert shopping is not None
+            if check_versions:
+                require_expected_version(
+                    shopping,
+                    item.expected_shopping_item_row_version,
+                    entity_type="shopping_list_item",
+                    entity_id=shopping.id,
+                )
+                if shopping.done:
+                    raise InventoryConflictError(
+                        "采购项已被其他成员完成，请刷新后重试",
+                        code="stale_version",
+                        conflicts=[
+                            {
+                                "entity_type": "shopping_list_item",
+                                "entity_id": shopping.id,
+                                "expected_row_version": item.expected_shopping_item_row_version,
+                                "current_row_version": shopping.row_version,
+                                "reason": "already_completed",
+                            }
+                        ],
+                    )
+            is_free_text = shopping.ingredient_id is None and shopping.food_id is None
+            shopping_before_snapshot = snapshot_shopping_item(shopping)
+
+        prepared_item = _PreparedIntakeItem(
+            request_item=item,
+            shopping=shopping,
+            is_free_text_shopping=is_free_text,
+            shopping_before_snapshot=shopping_before_snapshot,
+        )
+
+        if item.action == "fulfill_without_stock":
+            prepared.append(prepared_item)
+            continue
+
+        if item.target_kind == "exact_ingredient":
+            assert item.target_id is not None
+            assert item.actual_quantity is not None
+            assert item.unit is not None
+            assert item.inventory_status is not None
+            assert item.expected_ingredient_row_version is not None
+            ingredient = ingredients.get(item.target_id)
+            if ingredient is None:
+                _raise_validation(
+                    "食材不存在或不属于当前家庭",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            assert ingredient is not None
+            if not tracks_quantity(ingredient):
+                _raise_validation(
+                    "精确采购目标必须是计量食材",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_kind",
+                )
+            if (
+                item.source_kind == "shopping_item"
+                and shopping is not None
+                and not is_free_text
+                and shopping.ingredient_id != ingredient.id
+            ):
+                _raise_validation(
+                    "采购项目标与提交目标不一致",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            if check_versions:
+                require_expected_version(
+                    ingredient,
+                    item.expected_ingredient_row_version,
+                    entity_type="ingredient",
+                    entity_id=ingredient.id,
+                )
+            if not (item.storage_location or "").strip():
+                _raise_validation(
+                    "存放位置不能为空",
+                    code="invalid_storage_location",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="storage_location",
+                )
+            _ensure_manual_expiry(
+                ingredient=ingredient,
+                expiry_date=item.expiry_date,
+                line_id=item.line_id,
+                shopping_item_id=item.shopping_item_id,
+            )
+            if item.expiry_date is not None and item.expiry_date < request.intake_date:
+                _raise_validation(
+                    "到期日不能早于采购日",
+                    code="invalid_date_range",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="expiry_date",
+                )
+            planned_unit = _resolve_exact_ingredient_planned_unit(
+                ingredient=ingredient,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
+            )
+            try:
+                convert_actual_to_planned_unit(
+                    ingredient=ingredient,
+                    actual_quantity=item.actual_quantity,
+                    actual_unit=item.unit,
+                    planned_unit=planned_unit,
+                )
+            except InventoryIntakeValidationError as exc:
+                if not exc.field_errors:
+                    raise
+                for field_error in exc.field_errors:
+                    field_error["line_id"] = item.line_id
+                    if item.shopping_item_id is not None:
+                        field_error["shopping_item_id"] = item.shopping_item_id
+                raise
+            prepared_item.ingredient = ingredient
+            prepared_item.ingredient_before_version = ingredient.row_version
+
+        elif item.target_kind == "presence_ingredient":
+            assert item.target_id is not None
+            assert item.expected_ingredient_row_version is not None
+            assert item.resulting_availability_level is not None
+            assert item.inventory_status is not None
+            ingredient = ingredients.get(item.target_id)
+            if ingredient is None:
+                _raise_validation(
+                    "食材不存在或不属于当前家庭",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            assert ingredient is not None
+            if tracks_quantity(ingredient):
+                _raise_validation(
+                    "非精确采购目标必须是不计量食材",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_kind",
+                )
+            if (
+                item.source_kind == "shopping_item"
+                and shopping is not None
+                and not is_free_text
+                and shopping.ingredient_id != ingredient.id
+            ):
+                _raise_validation(
+                    "采购项目标与提交目标不一致",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            prior_presence = seen_presence_targets.get(ingredient.id)
+            if prior_presence is not None:
+                _raise_validation(
+                    "请求中包含重复的非精确食材目标",
+                    code="duplicate_request_item",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            seen_presence_targets[ingredient.id] = item.line_id
+            if check_versions:
+                require_expected_version(
+                    ingredient,
+                    item.expected_ingredient_row_version,
+                    entity_type="ingredient",
+                    entity_id=ingredient.id,
+                )
+            if not (item.storage_location or "").strip():
+                _raise_validation(
+                    "存放位置不能为空",
+                    code="invalid_storage_location",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="storage_location",
+                )
+            if item.resulting_availability_level is InventoryAvailabilityLevel.ABSENT:
+                _raise_validation(
+                    "采购入库不能将食材标记为没有",
+                    code="invalid_availability_level",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="resulting_availability_level",
+                )
+            _ensure_manual_expiry(
+                ingredient=ingredient,
+                expiry_date=item.expiry_date,
+                line_id=item.line_id,
+                shopping_item_id=item.shopping_item_id,
+            )
+            if item.expiry_date is not None and item.expiry_date < request.intake_date:
+                _raise_validation(
+                    "到期日不能早于采购日",
+                    code="invalid_date_range",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="expiry_date",
+                )
+            state = states_by_ingredient_id.get(ingredient.id)
+            if item.state_id is not None:
+                if state is None or state.id != item.state_id:
+                    _raise_validation(
+                        "库存状态不存在或不属于当前食材",
+                        code="invalid_target",
+                        line_id=item.line_id,
+                        shopping_item_id=item.shopping_item_id,
+                        field="state_id",
+                    )
+                assert state is not None
+                if item.expected_state_row_version is None:
+                    _raise_validation(
+                        "更新库存状态时必须提供 expected_state_row_version",
+                        code="invalid_target",
+                        line_id=item.line_id,
+                        shopping_item_id=item.shopping_item_id,
+                        field="expected_state_row_version",
+                    )
+                if check_versions:
+                    require_expected_version(
+                        state,
+                        item.expected_state_row_version,
+                        entity_type="ingredient_inventory_state",
+                        entity_id=state.id,
+                    )
+            prepared_item.ingredient = ingredient
+            prepared_item.state = state
+            prepared_item.ingredient_before_version = ingredient.row_version
+            if state is not None:
+                prepared_item.state_before_snapshot = snapshot_inventory_state(state)
+
+        elif item.target_kind == "food":
+            assert item.target_id is not None
+            assert item.actual_quantity is not None
+            assert item.unit is not None
+            assert item.expected_food_row_version is not None
+            food = foods.get(item.target_id)
+            if food is None:
+                _raise_validation(
+                    "食物不存在或不属于当前家庭",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            assert food is not None
+            if not is_food_stock_managed(food) or food.type not in READY_LIKE_FOOD_TYPES:
+                _raise_validation(
+                    "只有成品、速食或包装食品可以采购入库",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            if (
+                item.source_kind == "shopping_item"
+                and shopping is not None
+                and not is_free_text
+                and shopping.food_id != food.id
+            ):
+                _raise_validation(
+                    "采购项目标与提交目标不一致",
+                    code="invalid_target",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            prior_food = seen_food_targets.get(food.id)
+            if prior_food is not None:
+                _raise_validation(
+                    "请求中包含重复的食物目标",
+                    code="duplicate_request_item",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="target_id",
+                )
+            seen_food_targets[food.id] = item.line_id
+            if check_versions:
+                require_expected_version(
+                    food,
+                    item.expected_food_row_version,
+                    entity_type="food",
+                    entity_id=food.id,
+                )
+            if not (item.storage_location or "").strip():
+                _raise_validation(
+                    "存放位置不能为空",
+                    code="invalid_storage_location",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="storage_location",
+                )
+            if item.expiry_date is not None and item.expiry_date < request.intake_date:
+                _raise_validation(
+                    "到期日不能早于采购日",
+                    code="invalid_date_range",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="expiry_date",
+                )
+            try:
+                validate_food_stock_quantity_precision(item.actual_quantity)
+            except ValueError as exc:
+                _raise_validation(
+                    str(exc),
+                    code="invalid_quantity",
+                    line_id=item.line_id,
+                    shopping_item_id=item.shopping_item_id,
+                    field="actual_quantity",
+                )
+            food_summary = summarize_food_from_batches(
+                food,
+                food_batches_by_food_id.get(food.id, []),
+                today=request.intake_date,
+            )
+            has_active_stock = food_summary.active_batch_count > 0
+            canonical_unit = food_canonical_unit(food)
+            actual_unit = normalize_unit_label(item.unit) or canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
+            is_free_text_placeholder = _is_unmatched_free_text_placeholder_for_food(
+                food=food,
+                shopping=shopping,
+                is_free_text_shopping=prepared_item.is_free_text_shopping,
+            )
+            planned_unit = (
+                actual_unit
+                if item.source_kind != "shopping_item" or (is_free_text_placeholder and not canonical_unit)
+                else _resolve_food_planned_unit(
+                    food=food,
+                    shopping=shopping,
+                    is_free_text_shopping=prepared_item.is_free_text_shopping,
+                )
+            )
+            try:
+                convert_food_actual_to_planned_unit(
+                    food=food,
+                    actual_quantity=item.actual_quantity,
+                    actual_unit=actual_unit,
+                    planned_unit=planned_unit,
+                    has_active_stock=has_active_stock,
+                )
+            except InventoryIntakeValidationError as exc:
+                if not exc.field_errors:
+                    raise
+                for field_error in exc.field_errors:
+                    field_error["line_id"] = item.line_id
+                    if item.shopping_item_id is not None:
+                        field_error["shopping_item_id"] = item.shopping_item_id
+                raise
+            prepared_item.food = food
+            prepared_item.food_before_version = int(food.row_version)
+            prepared_item.food_has_active_stock = has_active_stock
+        else:
+            _raise_validation(
+                "不支持的入库动作",
+                code="invalid_target",
+                line_id=item.line_id,
+                shopping_item_id=item.shopping_item_id,
+            )
+
+        prepared.append(prepared_item)
+
+    return prepared
+
+
+def preflight_validate_inventory_intake(
+    db: Session,
+    *,
+    family_id: str,
+    request: InventoryIntakeRequest,
+    check_versions: bool = False,
+) -> None:
+    """Read-only write-readiness validation sharing domain rules with apply_inventory_intake."""
+    (
+        shopping_ids,
+        ingredient_ids,
+        food_ids,
+        state_ingredient_ids,
+        optional_state_ingredient_ids,
+    ) = _resolve_target_ids(request)
+
+    shopping_items: dict[str, ShoppingListItem] = {}
+    if shopping_ids:
+        unique_shopping_ids = sorted(set(shopping_ids))
+        rows = list(
+            db.scalars(
+                select(ShoppingListItem).where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.id.in_(unique_shopping_ids),
+                )
+            )
+        )
+        shopping_items = {row.id: row for row in rows}
+
+    ingredients: dict[str, Ingredient] = {}
+    if ingredient_ids:
+        unique_ingredient_ids = sorted(set(ingredient_ids))
+        rows = list(
+            db.scalars(
+                select(Ingredient).where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.id.in_(unique_ingredient_ids),
+                )
+            )
+        )
+        ingredients = {row.id: row for row in rows}
+
+    foods: dict[str, Food] = {}
+    food_batches_by_food_id: dict[str, list[InventoryItem]] = {food_id: [] for food_id in food_ids}
+    if food_ids:
+        unique_food_ids = sorted(set(food_ids))
+        rows = list(
+            db.scalars(
+                select(Food).where(
+                    Food.family_id == family_id,
+                    Food.id.in_(unique_food_ids),
+                )
+            )
+        )
+        foods = {row.id: row for row in rows}
+        batch_rows = list(
+            db.scalars(
+                select(InventoryItem).where(
+                    InventoryItem.family_id == family_id,
+                    InventoryItem.target_type == "food",
+                    InventoryItem.food_id.in_(unique_food_ids),
+                )
+            )
+        )
+        for batch in batch_rows:
+            if batch.food_id is not None:
+                food_batches_by_food_id.setdefault(batch.food_id, []).append(batch)
+
+    states_by_ingredient_id: dict[str, IngredientInventoryState] = {}
+    all_state_ingredient_ids = sorted(set(state_ingredient_ids) | set(optional_state_ingredient_ids))
+    if all_state_ingredient_ids:
+        state_rows = list(
+            db.scalars(
+                select(IngredientInventoryState).where(
+                    IngredientInventoryState.family_id == family_id,
+                    IngredientInventoryState.ingredient_id.in_(all_state_ingredient_ids),
+                )
+            )
+        )
+        states_by_ingredient_id = {row.ingredient_id: row for row in state_rows}
+
+    _validate_and_prepare_intake_items(
+        request=request,
+        shopping_items=shopping_items,
+        ingredients=ingredients,
+        foods=foods,
+        states_by_ingredient_id=states_by_ingredient_id,
+        food_batches_by_food_id=food_batches_by_food_id,
+        check_versions=check_versions,
+    )
+
+
 def apply_inventory_intake(
     db: Session,
     *,
@@ -727,375 +1227,15 @@ def apply_inventory_intake(
             if batch.food_id is not None:
                 food_batches_by_food_id.setdefault(batch.food_id, []).append(batch)
 
-    prepared: list[_PreparedIntakeItem] = []
-    seen_food_targets: dict[str, str] = {}
-    seen_presence_targets: dict[str, str] = {}
-
-    for item in request.items:
-        shopping: ShoppingListItem | None = None
-        is_free_text = False
-        shopping_before_snapshot: dict[str, object] | None = None
-
-        if item.source_kind == "shopping_item":
-            assert item.shopping_item_id is not None
-            assert item.expected_shopping_item_row_version is not None
-            shopping = locked.shopping_items.get(item.shopping_item_id)
-            if shopping is None:
-                _raise_validation(
-                    "采购项不存在或不属于当前家庭",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="shopping_item_id",
-                )
-            assert shopping is not None
-            require_expected_version(
-                shopping,
-                item.expected_shopping_item_row_version,
-                entity_type="shopping_list_item",
-                entity_id=shopping.id,
-            )
-            if shopping.done:
-                raise InventoryConflictError(
-                    "采购项已被其他成员完成，请刷新后重试",
-                    code="stale_version",
-                    conflicts=[
-                        {
-                            "entity_type": "shopping_list_item",
-                            "entity_id": shopping.id,
-                            "expected_row_version": item.expected_shopping_item_row_version,
-                            "current_row_version": shopping.row_version,
-                            "reason": "already_completed",
-                        }
-                    ],
-                )
-            is_free_text = shopping.ingredient_id is None and shopping.food_id is None
-            shopping_before_snapshot = snapshot_shopping_item(shopping)
-
-        prepared_item = _PreparedIntakeItem(
-            request_item=item,
-            shopping=shopping,
-            is_free_text_shopping=is_free_text,
-            shopping_before_snapshot=shopping_before_snapshot,
-        )
-
-        if item.action == "fulfill_without_stock":
-            prepared.append(prepared_item)
-            continue
-
-        if item.target_kind == "exact_ingredient":
-            assert item.target_id is not None
-            assert item.actual_quantity is not None
-            assert item.unit is not None
-            assert item.inventory_status is not None
-            assert item.expected_ingredient_row_version is not None
-            ingredient = locked.ingredients.get(item.target_id)
-            if ingredient is None:
-                _raise_validation(
-                    "食材不存在或不属于当前家庭",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            assert ingredient is not None
-            if not tracks_quantity(ingredient):
-                _raise_validation(
-                    "精确采购目标必须是计量食材",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_kind",
-                )
-            if (
-                item.source_kind == "shopping_item"
-                and shopping is not None
-                and not is_free_text
-                and shopping.ingredient_id != ingredient.id
-            ):
-                _raise_validation(
-                    "采购项目标与提交目标不一致",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            require_expected_version(
-                ingredient,
-                item.expected_ingredient_row_version,
-                entity_type="ingredient",
-                entity_id=ingredient.id,
-            )
-            _ensure_manual_expiry(
-                ingredient=ingredient,
-                expiry_date=item.expiry_date,
-                line_id=item.line_id,
-                shopping_item_id=item.shopping_item_id,
-            )
-            if item.expiry_date is not None and item.expiry_date < request.intake_date:
-                _raise_validation(
-                    "到期日不能早于采购日",
-                    code="invalid_date_range",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="expiry_date",
-                )
-            planned_unit = _resolve_exact_ingredient_planned_unit(
-                ingredient=ingredient,
-                shopping=shopping,
-                is_free_text_shopping=prepared_item.is_free_text_shopping,
-            )
-            try:
-                convert_actual_to_planned_unit(
-                    ingredient=ingredient,
-                    actual_quantity=item.actual_quantity,
-                    actual_unit=item.unit,
-                    planned_unit=planned_unit,
-                )
-            except InventoryIntakeValidationError as exc:
-                if not exc.field_errors:
-                    raise
-                for field_error in exc.field_errors:
-                    field_error["line_id"] = item.line_id
-                    if item.shopping_item_id is not None:
-                        field_error["shopping_item_id"] = item.shopping_item_id
-                raise
-            prepared_item.ingredient = ingredient
-            prepared_item.ingredient_before_version = ingredient.row_version
-
-        elif item.target_kind == "presence_ingredient":
-            assert item.target_id is not None
-            assert item.expected_ingredient_row_version is not None
-            assert item.resulting_availability_level is not None
-            assert item.inventory_status is not None
-            ingredient = locked.ingredients.get(item.target_id)
-            if ingredient is None:
-                _raise_validation(
-                    "食材不存在或不属于当前家庭",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            assert ingredient is not None
-            if tracks_quantity(ingredient):
-                _raise_validation(
-                    "非精确采购目标必须是不计量食材",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_kind",
-                )
-            if (
-                item.source_kind == "shopping_item"
-                and shopping is not None
-                and not is_free_text
-                and shopping.ingredient_id != ingredient.id
-            ):
-                _raise_validation(
-                    "采购项目标与提交目标不一致",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            prior_presence = seen_presence_targets.get(ingredient.id)
-            if prior_presence is not None:
-                _raise_validation(
-                    "请求中包含重复的非精确食材目标",
-                    code="duplicate_request_item",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            seen_presence_targets[ingredient.id] = item.line_id
-            require_expected_version(
-                ingredient,
-                item.expected_ingredient_row_version,
-                entity_type="ingredient",
-                entity_id=ingredient.id,
-            )
-            if item.resulting_availability_level is InventoryAvailabilityLevel.ABSENT:
-                _raise_validation(
-                    "采购入库不能将食材标记为没有",
-                    code="invalid_availability_level",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="resulting_availability_level",
-                )
-            _ensure_manual_expiry(
-                ingredient=ingredient,
-                expiry_date=item.expiry_date,
-                line_id=item.line_id,
-                shopping_item_id=item.shopping_item_id,
-            )
-            if item.expiry_date is not None and item.expiry_date < request.intake_date:
-                _raise_validation(
-                    "到期日不能早于采购日",
-                    code="invalid_date_range",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="expiry_date",
-                )
-            state = locked.states_by_ingredient_id.get(ingredient.id)
-            if item.state_id is not None:
-                if state is None or state.id != item.state_id:
-                    _raise_validation(
-                        "库存状态不存在或不属于当前食材",
-                        code="invalid_target",
-                        line_id=item.line_id,
-                        shopping_item_id=item.shopping_item_id,
-                        field="state_id",
-                    )
-                assert state is not None
-                if item.expected_state_row_version is None:
-                    _raise_validation(
-                        "更新库存状态时必须提供 expected_state_row_version",
-                        code="invalid_target",
-                        line_id=item.line_id,
-                        shopping_item_id=item.shopping_item_id,
-                        field="expected_state_row_version",
-                    )
-                require_expected_version(
-                    state,
-                    item.expected_state_row_version,
-                    entity_type="ingredient_inventory_state",
-                    entity_id=state.id,
-                )
-            prepared_item.ingredient = ingredient
-            prepared_item.state = state
-            prepared_item.ingredient_before_version = ingredient.row_version
-            if state is not None:
-                prepared_item.state_before_snapshot = snapshot_inventory_state(state)
-
-        elif item.target_kind == "food":
-            assert item.target_id is not None
-            assert item.actual_quantity is not None
-            assert item.unit is not None
-            assert item.expected_food_row_version is not None
-            food = locked.foods.get(item.target_id)
-            if food is None:
-                _raise_validation(
-                    "食物不存在或不属于当前家庭",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            assert food is not None
-            if not is_food_stock_managed(food) or food.type not in READY_LIKE_FOOD_TYPES:
-                _raise_validation(
-                    "只有成品、速食或包装食品可以采购入库",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            if (
-                item.source_kind == "shopping_item"
-                and shopping is not None
-                and not is_free_text
-                and shopping.food_id != food.id
-            ):
-                _raise_validation(
-                    "采购项目标与提交目标不一致",
-                    code="invalid_target",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            prior_food = seen_food_targets.get(food.id)
-            if prior_food is not None:
-                _raise_validation(
-                    "请求中包含重复的食物目标",
-                    code="duplicate_request_item",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="target_id",
-                )
-            seen_food_targets[food.id] = item.line_id
-            require_expected_version(
-                food,
-                item.expected_food_row_version,
-                entity_type="food",
-                entity_id=food.id,
-            )
-            if not (item.storage_location or "").strip():
-                _raise_validation(
-                    "存放位置不能为空",
-                    code="invalid_storage_location",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="storage_location",
-                )
-            if item.expiry_date is not None and item.expiry_date < request.intake_date:
-                _raise_validation(
-                    "到期日不能早于采购日",
-                    code="invalid_date_range",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="expiry_date",
-                )
-            try:
-                validate_food_stock_quantity_precision(item.actual_quantity)
-            except ValueError as exc:
-                _raise_validation(
-                    str(exc),
-                    code="invalid_quantity",
-                    line_id=item.line_id,
-                    shopping_item_id=item.shopping_item_id,
-                    field="actual_quantity",
-                )
-            food_summary = summarize_food_from_batches(
-                food,
-                food_batches_by_food_id.get(food.id, []),
-                today=request.intake_date,
-            )
-            has_active_stock = food_summary.active_batch_count > 0
-            canonical_unit = food_canonical_unit(food)
-            actual_unit = normalize_unit_label(item.unit) or canonical_unit or FREE_TEXT_PLACEHOLDER_UNIT
-            is_free_text_placeholder = _is_unmatched_free_text_placeholder_for_food(
-                food=food,
-                shopping=shopping,
-                is_free_text_shopping=prepared_item.is_free_text_shopping,
-            )
-            planned_unit = (
-                actual_unit
-                if item.source_kind != "shopping_item" or (is_free_text_placeholder and not canonical_unit)
-                else _resolve_food_planned_unit(
-                    food=food,
-                    shopping=shopping,
-                    is_free_text_shopping=prepared_item.is_free_text_shopping,
-                )
-            )
-            try:
-                convert_food_actual_to_planned_unit(
-                    food=food,
-                    actual_quantity=item.actual_quantity,
-                    actual_unit=actual_unit,
-                    planned_unit=planned_unit,
-                    has_active_stock=has_active_stock,
-                )
-            except InventoryIntakeValidationError as exc:
-                if not exc.field_errors:
-                    raise
-                for field_error in exc.field_errors:
-                    field_error["line_id"] = item.line_id
-                    if item.shopping_item_id is not None:
-                        field_error["shopping_item_id"] = item.shopping_item_id
-                raise
-            prepared_item.food = food
-            prepared_item.food_before_version = int(food.row_version)
-            prepared_item.food_has_active_stock = has_active_stock
-        else:
-            _raise_validation(
-                "不支持的入库动作",
-                code="invalid_target",
-                line_id=item.line_id,
-                shopping_item_id=item.shopping_item_id,
-            )
-
-        prepared.append(prepared_item)
+    prepared = _validate_and_prepare_intake_items(
+        request=request,
+        shopping_items=locked.shopping_items,
+        ingredients=locked.ingredients,
+        foods=locked.foods,
+        states_by_ingredient_id=locked.states_by_ingredient_id,
+        food_batches_by_food_id=food_batches_by_food_id,
+        check_versions=True,
+    )
 
     item_results: list[InventoryIntakeItemResult] = []
     sequence = 1
