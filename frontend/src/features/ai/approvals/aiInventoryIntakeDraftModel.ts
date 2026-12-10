@@ -282,6 +282,16 @@ function addDaysIso(isoDate: string, days: number): string | null {
   return `${year}-${month}-${day}`;
 }
 
+function requiresManualExpiry(item: InventoryIntakeDraftItem): boolean {
+  if (!isStockAction(item.action)) return false;
+  if (item.targetKind !== 'exact_ingredient' && item.targetKind !== 'presence_ingredient') return false;
+  const before = isDraftRecord(item.before) ? item.before : null;
+  const ingredient = before && isDraftRecord(before.ingredient) ? before.ingredient : null;
+  if (!ingredient) return false;
+  const mode = asText(ingredient.defaultExpiryMode || ingredient.default_expiry_mode).toLowerCase();
+  return mode === 'manual_date';
+}
+
 function ingredientDefaultExpiryDays(item: InventoryIntakeDraftItem): number | null {
   const before = isDraftRecord(item.before) ? item.before : null;
   const ingredient = before && isDraftRecord(before.ingredient) ? before.ingredient : null;
@@ -476,13 +486,16 @@ export function validateInventoryIntakeDraftForSubmit(draft: Record<string, unkn
 
     if (
       isStockAction(item.action)
-      && (item.targetKind === 'exact_ingredient' || item.targetKind === 'presence_ingredient')
+      && (item.targetKind === 'exact_ingredient' || item.targetKind === 'presence_ingredient' || item.targetKind === 'food')
       && !asText(item.storageLocation)
     ) {
       return `请填写「${title}」的存放位置`;
     }
 
     const expiry = asText(item.expiryDate);
+    if (requiresManualExpiry(item) && !expiry) {
+      return `请填写「${title}」的到期日`;
+    }
     if (expiry) {
       if (!isIsoDateText(expiry)) {
         return `「${title}」的到期日格式不正确`;
@@ -520,10 +533,15 @@ export function inventoryIntakeNeedsAttention(item: InventoryIntakeDraftItem, in
   if (isStockAction(item.action) && item.targetKind === 'presence_ingredient') {
     if (!PRESENCE_LEVELS.has(asText(item.resultingAvailabilityLevel))) return true;
   }
-  if (isStockAction(item.action) && (item.targetKind === 'exact_ingredient' || item.targetKind === 'presence_ingredient') && !asText(item.storageLocation)) {
+  if (
+    isStockAction(item.action)
+    && (item.targetKind === 'exact_ingredient' || item.targetKind === 'presence_ingredient' || item.targetKind === 'food')
+    && !asText(item.storageLocation)
+  ) {
     return true;
   }
   const expiry = asText(item.expiryDate);
+  if (requiresManualExpiry(item) && !expiry) return true;
   if (expiry && (!isIsoDateText(expiry) || (isIsoDateText(intakeDate) && expiry < intakeDate))) return true;
   return false;
 }

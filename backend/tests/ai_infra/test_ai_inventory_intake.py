@@ -491,8 +491,9 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
             self.assertTrue(fulfill_row["impact"]["fulfillsShopping"])
             self.assertFalse(fulfill_row["impact"]["stocksInventory"])
 
-            # Action may also change to skip.
-            skip_submitted = {
+            # Action may also change to skip when another executable row remains;
+            # skipping every row is rejected before commit.
+            skip_all_submitted = {
                 **draft,
                 "items": [
                     {
@@ -502,7 +503,68 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                     }
                 ],
             }
-            validate_inventory_intake_approval_value(draft, skip_submitted)
+            validate_inventory_intake_approval_value(draft, skip_all_submitted)
+            with self.assertRaisesRegex(ValueError, "skip|跳过|至少|可执行"):
+                normalize_ai_draft_payload(
+                    db,
+                    draft_type="inventory_intake",
+                    family_id=self.family.id,
+                    user_id=self.user.id,
+                    conversation_id="conversation-inventory-intake",
+                    payload=skip_all_submitted,
+                    phase="approval",
+                )
+
+            food = self._ready_food(db, food_id="food-ready-skip-editable")
+            two_row_draft = self._executor(db).call(
+                "inventory.create_intake_draft",
+                {
+                    "draft": self._base_draft(
+                        items=[
+                            {
+                                "lineId": "line-1",
+                                "sourceLineId": "receipt-1",
+                                "sourceText": "番茄 2个",
+                                "sourceKind": "shopping_item",
+                                "action": "stock_and_fulfill",
+                                "shoppingItemId": item.id,
+                                "targetKind": "exact_ingredient",
+                                "targetId": ingredient.id,
+                                "enteredQuantity": "2",
+                                "enteredUnit": "个",
+                                "inventoryStatus": "fresh",
+                                "storageLocation": "冷藏",
+                                "notes": "",
+                            },
+                            {
+                                "lineId": "line-2",
+                                "sourceLineId": "receipt-2",
+                                "sourceText": "卤牛肉 1份",
+                                "sourceKind": "direct",
+                                "action": "stock_only",
+                                "targetKind": "food",
+                                "targetId": food.id,
+                                "enteredQuantity": "1",
+                                "enteredUnit": "份",
+                                "storageLocation": "冷藏",
+                                "notes": "",
+                            },
+                        ]
+                    )
+                },
+            )["draft"]
+            skip_submitted = {
+                **two_row_draft,
+                "items": [
+                    {
+                        **two_row_draft["items"][0],
+                        "action": "skip",
+                        "notes": "本次跳过",
+                    },
+                    two_row_draft["items"][1],
+                ],
+            }
+            validate_inventory_intake_approval_value(two_row_draft, skip_submitted)
             skip_payload = normalize_ai_draft_payload(
                 db,
                 draft_type="inventory_intake",
@@ -514,7 +576,7 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
             )
             skip_row = skip_payload["items"][0]
             self.assertEqual(skip_row["action"], "skip")
-            self.assertEqual(skip_row["targetKind"], draft["items"][0]["targetKind"])
+            self.assertEqual(skip_row["targetKind"], two_row_draft["items"][0]["targetKind"])
             self.assertTrue(skip_row["impact"]["skips"])
 
     def test_approval_rejects_source_identity_target_version_and_before_changes(self) -> None:
@@ -699,23 +761,23 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
 
     def test_executor_rejects_all_skip(self) -> None:
         with self.SessionLocal() as db:
-            draft = self._executor(db).call(
-                "inventory.create_intake_draft",
-                {
-                    "draft": self._base_draft(
-                        items=[
-                            {
-                                "lineId": "line-1",
-                                "sourceLineId": "receipt-1",
-                                "sourceText": "跳过",
-                                "sourceKind": "direct",
-                                "action": "skip",
-                                "targetKind": "none",
-                            }
-                        ]
-                    )
-                },
-            )["draft"]
+            all_skip_draft = self._base_draft(
+                items=[
+                    {
+                        "lineId": "line-1",
+                        "sourceLineId": "receipt-1",
+                        "sourceText": "跳过",
+                        "sourceKind": "direct",
+                        "action": "skip",
+                        "targetKind": "none",
+                    }
+                ]
+            )
+            with self.assertRaisesRegex(ValueError, "skip|跳过|至少|可执行"):
+                self._executor(db).call(
+                    "inventory.create_intake_draft",
+                    {"draft": all_skip_draft},
+                )
             with self.assertRaisesRegex(ValueError, "skip|跳过|至少|可执行"):
                 execute_inventory_intake_draft(
                     DraftExecuteContext(
@@ -723,7 +785,10 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                         draft_type="inventory_intake",
                         family_id=self.family.id,
                         user_id=self.user.id,
-                        payload=draft,
+                        payload={
+                            **all_skip_draft,
+                            "clientRequestId": "ai-inventory-intake-all-skip",
+                        },
                         operation_idempotency_key="ai-approval-inventory-intake-all-skip",
                         conversation_id="conversation-inventory-intake",
                     )
@@ -1407,13 +1472,13 @@ class AIInventoryIntakeTestCase(AIAgentInfraTestCase):
                             {
                                 "lineId": "line-extra",
                                 "sourceLineId": "extra-milk",
-                                "sourceText": "盒装牛奶 1盒",
+                                "sourceText": "盒装牛奶 1份",
                                 "sourceKind": "direct",
                                 "action": "stock_only",
                                 "targetKind": "food",
                                 "targetId": food.id,
                                 "enteredQuantity": "1",
-                                "enteredUnit": "盒",
+                                "enteredUnit": "份",
                                 "storageLocation": "冷藏",
                             }
                         ],

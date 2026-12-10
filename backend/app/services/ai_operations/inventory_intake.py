@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.enums import (
@@ -27,7 +28,11 @@ from app.services.food_inventory import (
     food_canonical_unit,
     load_food_stock_summary,
 )
-from app.services.inventory_intake import apply_inventory_intake
+from app.services.inventory_intake import (
+    InventoryIntakeValidationError,
+    apply_inventory_intake,
+    preflight_validate_inventory_intake,
+)
 from app.services.inventory_overview import is_ready_like_food
 
 
@@ -378,6 +383,49 @@ def _map_executable_service_item(item: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def _run_intake_write_readiness_preflight(
+    db,
+    *,
+    family_id: str,
+    intake_date: date,
+    client_request_id: str,
+    executable_items: list[dict[str, Any]],
+) -> None:
+    title_by_line_id = {
+        str(item.get("lineId") or ""): str(item.get("title") or item.get("sourceText") or "").strip()
+        for item in executable_items
+        if str(item.get("lineId") or "").strip()
+    }
+    try:
+        request_items = [_map_executable_service_item(item) for item in executable_items]
+        request = InventoryIntakeRequest.model_validate(
+            {
+                "client_request_id": client_request_id,
+                "intake_date": intake_date.isoformat(),
+                "items": request_items,
+            }
+        )
+        preflight_validate_inventory_intake(
+            db,
+            family_id=family_id,
+            request=request,
+            check_versions=False,
+        )
+    except InventoryIntakeValidationError as exc:
+        message = (exc.message or str(exc) or "入库草稿校验未通过").strip()
+        first_error = exc.field_errors[0] if exc.field_errors else None
+        line_id = str(first_error.get("line_id") or "") if isinstance(first_error, dict) else ""
+        title = title_by_line_id.get(line_id, "")
+        if title and title not in message:
+            raise ValueError(f"「{title}」{message}") from exc
+        raise ValueError(message) from exc
+    except ValidationError as exc:
+        first_detail = exc.errors()[0] if exc.errors() else {}
+        raw_msg = str(first_detail.get("msg") or "入库草稿字段不完整或格式不正确")
+        cleaned_msg = raw_msg.removeprefix("Value error, ").strip() or "入库草稿字段不完整或格式不正确"
+        raise ValueError(cleaned_msg) from exc
+
+
 def _build_summary(items: list[dict[str, Any]], ignored_items: list[dict[str, Any]]) -> dict[str, Any]:
     skip_count = sum(1 for item in items if item.get("action") == "skip")
     executable_count = len(items) - skip_count
@@ -477,7 +525,9 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
         if len(shopping_by_id) != len(set(shopping_ids)):
             raise ValueError("采购项不存在或不属于当前家庭")
 
-    require_complete = context.phase == "approval"
+    # Both proposal and approval phases enforce commit-ready completeness for executable rows
+    # so AI-generated drafts are directly committable before reaching user approval.
+    require_complete = True
     is_approval = context.phase == "approval"
     normalized_items: list[dict[str, Any]] = []
 
@@ -617,11 +667,6 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
                 "storageLocation": str(raw_item.get("storageLocation") or "").strip() or None,
             }
         )
-        if require_complete and target_kind in {"exact_ingredient", "presence_ingredient"} and not record["storageLocation"]:
-            raise ValueError("存放位置不能为空")
-        if require_complete and target_kind == "food" and not record["storageLocation"]:
-            # food may use existing storage; still require for approval clarity when missing
-            pass
 
         ingredient: Ingredient | None = None
         if target_kind in {"exact_ingredient", "presence_ingredient"}:
@@ -641,6 +686,13 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
                 record["title"] = ingredient.name
             record["expectedIngredientRowVersion"] = ingredient.row_version
             record["before"]["ingredient"] = _ingredient_before(ingredient)
+            is_deferred_ing_hydration = (
+                is_approval
+                and raw_item.get("before") in (None, {})
+                and raw_item.get("expectedIngredientRowVersion") is None
+            )
+            if (not is_approval or is_deferred_ing_hydration) and not record.get("storageLocation"):
+                record["storageLocation"] = str(ingredient.default_storage or "").strip() or None
             resolved_expiry = _default_expiry_for_ingredient(
                 ingredient,
                 intake_date=intake_date,
@@ -673,12 +725,27 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
                 }:
                     raise ValueError("入库后的可用状态不正确")
                 record["resultingAvailabilityLevel"] = availability
-                if require_complete and not record["storageLocation"]:
-                    raise ValueError(f"食材 {ingredient.name} 的存放位置不能为空")
+                if not record.get("storageLocation"):
+                    if is_approval:
+                        raise ValueError(f"食材「{ingredient.name}」的存放位置不能为空")
+                    raise ValueError(
+                        f"食材「{ingredient.name}」缺少存放位置（档案未设置默认存放位置），请补充 storageLocation（如 冷藏/冷冻/常温）或先向用户确认存放位置"
+                    )
+                if record["inventoryStatus"] not in {
+                    InventoryStatus.FRESH.value,
+                    InventoryStatus.OPENED.value,
+                    InventoryStatus.FROZEN.value,
+                    InventoryStatus.EXPIRING.value,
+                }:
+                    raise ValueError("库存状态不正确")
             else:
-                if require_complete and not record["storageLocation"]:
-                    raise ValueError(f"食材 {ingredient.name} 的存放位置不能为空")
-                if require_complete and record["inventoryStatus"] not in {
+                if not record.get("storageLocation"):
+                    if is_approval:
+                        raise ValueError(f"食材「{ingredient.name}」的存放位置不能为空")
+                    raise ValueError(
+                        f"食材「{ingredient.name}」缺少存放位置（档案未设置默认存放位置），请补充 storageLocation（如 冷藏/冷冻/常温）或先向用户确认存放位置"
+                    )
+                if record["inventoryStatus"] not in {
                     InventoryStatus.FRESH.value,
                     InventoryStatus.OPENED.value,
                     InventoryStatus.FROZEN.value,
@@ -710,9 +777,21 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
             record["before"]["food"] = _food_before(food, stock_summary=stock_summary)
             # food inventory_status is not used by service
             record["inventoryStatus"] = None
-            if not record.get("storageLocation"):
+            is_deferred_food_hydration = (
+                is_approval
+                and raw_item.get("before") in (None, {})
+                and raw_item.get("expectedFoodRowVersion") is None
+            )
+            if (not is_approval or is_deferred_food_hydration) and not record.get("storageLocation"):
                 record["storageLocation"] = (
-                    stock_summary.primary_storage_location or food_canonical_storage(food)
+                    str(stock_summary.primary_storage_location or food_canonical_storage(food) or "").strip()
+                    or None
+                )
+            if not record.get("storageLocation"):
+                if is_approval:
+                    raise ValueError(f"食物「{food.name}」的存放位置不能为空")
+                raise ValueError(
+                    f"食物「{food.name}」缺少存放位置（档案未设置默认存放位置），请补充 storageLocation（如 冷藏/冷冻/常温）或先向用户确认存放位置"
                 )
         else:
             raise ValueError("入库目标类型不正确")
@@ -803,12 +882,22 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
             if record.get("expiryDate") and date.fromisoformat(str(record["expiryDate"])) < intake_date:
                 raise ValueError("保质期不能早于入库日期")
             explicit_storage = str(raw_item.get("storageLocation") or "").strip() or None
-            if target_kind == "food":
-                record["storageLocation"] = explicit_storage or record.get("storageLocation")
-            else:
-                record["storageLocation"] = explicit_storage
-                if target_kind in {"exact_ingredient", "presence_ingredient"} and not record["storageLocation"]:
-                    raise ValueError("存放位置不能为空")
+            can_inherit_deferred_storage = raw_item.get("before") in (None, {}) and (
+                (target_kind == "food" and raw_item.get("expectedFoodRowVersion") is None)
+                or (
+                    target_kind in {"exact_ingredient", "presence_ingredient"}
+                    and raw_item.get("expectedIngredientRowVersion") is None
+                )
+            )
+            record["storageLocation"] = explicit_storage or (
+                record.get("storageLocation") if can_inherit_deferred_storage else None
+            )
+            if target_kind in {"exact_ingredient", "presence_ingredient", "food"} and not record["storageLocation"]:
+                target_label = "食物" if target_kind == "food" else "食材"
+                item_label = str(record.get("title") or "").strip()
+                if item_label:
+                    raise ValueError(f"{target_label}「{item_label}」的存放位置不能为空")
+                raise ValueError("存放位置不能为空")
             record["notes"] = str(raw_item.get("notes") or "").strip()
             record["impact"] = _item_impact(
                 action=action,
@@ -829,6 +918,17 @@ def normalize_inventory_intake_draft(context: DraftNormalizeContext) -> dict[str
         source_reference = payload.get("sourceReference")
         ignored_items = payload.get("ignoredItems") if isinstance(payload.get("ignoredItems"), list) else ignored_items
         client_request_id = str(payload.get("clientRequestId") or client_request_id)
+
+    executable_items = [item for item in normalized_items if str(item.get("action") or "") != "skip"]
+    if not executable_items:
+        raise ValueError("入库草稿至少需要一项可执行的入库或采购完成项，不能全部跳过或仅包含已忽略项")
+    _run_intake_write_readiness_preflight(
+        context.db,
+        family_id=context.family_id,
+        intake_date=intake_date,
+        client_request_id=client_request_id,
+        executable_items=executable_items,
+    )
 
     return jsonable_encoder(
         {

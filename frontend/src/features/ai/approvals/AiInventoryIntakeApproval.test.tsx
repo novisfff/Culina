@@ -195,6 +195,28 @@ describe('AiInventoryIntakeApproval', () => {
     expect(node.querySelector('input[aria-label="牛奶实际数量"]')).not.toBeNull();
   });
 
+  it('marks a food row missing storageLocation as needing attention and expands it automatically', async () => {
+    const draftMissingFoodStorage = baseDraft({
+      items: [
+        {
+          ...baseDraft().items[1],
+          title: '空刻意面',
+          enteredQuantity: '5',
+          enteredUnit: '份',
+          storageLocation: '',
+        },
+      ],
+      ignoredItems: [],
+    });
+    const { container: node } = await renderApproval(draftMissingFoodStorage);
+    const toggle = Array.from(node.querySelectorAll('button[aria-expanded]'))
+      .find((button) => button.textContent?.includes('空刻意面')) as HTMLButtonElement;
+    expect(toggle?.textContent).toContain('需要补充');
+    expect(toggle?.textContent).not.toContain('已就绪');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(node.querySelector('[role="note"][aria-label="还需要补充"]')).not.toBeNull();
+  });
+
   it('patches quantity through onChange while preserving protected identity', async () => {
     const onChange = vi.fn();
     const { container: node } = await renderApproval(baseDraft(), onChange);

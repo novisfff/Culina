@@ -5,6 +5,7 @@ import {
   inventoryIntakeActionOptions,
   inventoryIntakeDraftFromRecord,
   inventoryIntakeItemSummary,
+  inventoryIntakeNeedsAttention,
   patchInventoryIntakeDate,
   patchInventoryIntakeItem,
   validateInventoryIntakeDraftForSubmit,
@@ -333,6 +334,30 @@ describe('aiInventoryIntakeDraftModel', () => {
     }));
     expect(validateInventoryIntakeDraftForSubmit(noStorage as unknown as Record<string, unknown>))
       .toBe('请填写「鸡蛋」的存放位置');
+    expect(inventoryIntakeNeedsAttention(noStorage.items[0], noStorage.intakeDate)).toBe(true);
+
+    const foodNoStorage = inventoryIntakeDraftFromRecord(baseDraft({
+      items: [directFood({ title: '空刻意面', storageLocation: '' })],
+    }));
+    expect(validateInventoryIntakeDraftForSubmit(foodNoStorage as unknown as Record<string, unknown>))
+      .toBe('请填写「空刻意面」的存放位置');
+    expect(inventoryIntakeNeedsAttention(foodNoStorage.items[0], foodNoStorage.intakeDate)).toBe(true);
+
+    const manualExpiryMissing = inventoryIntakeDraftFromRecord(baseDraft({
+      items: [shoppingExact({
+        title: '鲜牛奶',
+        expiryDate: null,
+        before: {
+          ingredient: {
+            id: 'ingredient-milk',
+            defaultExpiryMode: 'manual_date',
+          },
+        },
+      })],
+    }));
+    expect(validateInventoryIntakeDraftForSubmit(manualExpiryMissing as unknown as Record<string, unknown>))
+      .toBe('请填写「鲜牛奶」的到期日');
+    expect(inventoryIntakeNeedsAttention(manualExpiryMissing.items[0], manualExpiryMissing.intakeDate)).toBe(true);
 
     const badExpiry = inventoryIntakeDraftFromRecord(baseDraft({
       items: [shoppingExact({ expiryDate: '2026-07-20' })],
