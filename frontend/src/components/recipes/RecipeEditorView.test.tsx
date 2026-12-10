@@ -230,10 +230,10 @@ describe('RecipeEditorView ingredient picker', () => {
     expect(getIngredients).toHaveBeenCalledWith({ q: '西红柿', limit: 20, offset: 0 });
     expect(getIngredients).toHaveBeenCalledTimes(2);
     await waitForAssertion(() => {
-      expect(container?.textContent).toContain('秋葵');
+      expect(document.querySelector('.ui-searchable-resource-select-list')?.textContent).toContain('秋葵');
     });
 
-    const option = Array.from(container?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])
+    const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
       .find((button) => button.textContent?.includes('秋葵'));
     await act(async () => {
       option?.click();
@@ -256,10 +256,10 @@ describe('RecipeEditorView ingredient picker', () => {
     });
 
     await waitForAssertion(() => {
-      expect(container?.textContent).toContain('食材 20');
+      expect(document.querySelector('.ui-searchable-resource-select-list')?.textContent).toContain('食材 20');
     });
 
-    const list = container?.querySelector<HTMLDivElement>('.ui-searchable-resource-select-list');
+    const list = document.querySelector<HTMLDivElement>('.ui-searchable-resource-select-list');
     expect(list).not.toBeNull();
     Object.defineProperty(list, 'scrollHeight', { value: 200, configurable: true });
     Object.defineProperty(list, 'clientHeight', { value: 100, configurable: true });
@@ -272,7 +272,7 @@ describe('RecipeEditorView ingredient picker', () => {
 
     await waitForAssertion(() => {
       expect(getIngredients).toHaveBeenCalledWith({ q: '', limit: 20, offset: 20 });
-      expect(container?.textContent).toContain('下一页食材');
+      expect(document.querySelector('.ui-searchable-resource-select-list')?.textContent).toContain('下一页食材');
     });
   });
 

@@ -57,6 +57,9 @@ export function QuantityUnitField({
             value={unit}
             options={unitOptions}
             triggerFieldKey={unitFieldKey}
+            menuAlign="end"
+            menuMinWidth={168}
+            menuClassName="ui-quantity-unit-menu"
             disabled={unitDisabled}
             onChange={(value) => onUnitChange(value)}
           />

@@ -293,7 +293,7 @@ describe('MealEnrichmentModal', () => {
     expect(search).not.toBeNull();
     act(() => search?.focus());
     await act(async () => {
-      Array.from(container?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [])
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
         .find((button) => button.textContent?.includes('米饭'))
         ?.click();
     });

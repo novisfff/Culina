@@ -824,6 +824,8 @@
   max-height: min(320px, 60vh);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 6px;
   border: 1px solid rgba(92, 67, 48, 0.12);
   border-radius: 16px;
@@ -832,10 +834,20 @@
     0 12px 36px rgba(84, 55, 35, 0.12),
     0 4px 12px rgba(84, 55, 35, 0.04);
   backdrop-filter: blur(16px);
-  animation: ui-dropdown-menu-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ui-dropdown-menu-enter var(--motion-fast) cubic-bezier(0.16, 1, 0.3, 1) both;
   transform-origin: top center;
   scrollbar-width: thin;
   scrollbar-color: rgba(188, 150, 120, 0.35) transparent;
+}
+
+.ui-dropdown-select-menu.is-portaled {
+  position: fixed;
+  z-index: calc(var(--z-overlay) + 21);
+}
+
+.ui-dropdown-select-menu[data-placement='top'] {
+  transform-origin: bottom center;
+  animation: ui-dropdown-menu-enter-top var(--motion-fast) cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .ui-dropdown-select-menu::-webkit-scrollbar {
@@ -862,6 +874,17 @@
   from {
     opacity: 0;
     transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-dropdown-menu-enter-top {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -1384,6 +1407,7 @@
 }
 
 .workspace-overlay-root {
+  --floating-menu-bottom-inset: 0px;
   position: fixed;
   inset: 0;
   z-index: var(--z-overlay);
@@ -2081,6 +2105,10 @@
   transform-origin: top right;
 }
 
+.ui-dropdown-select-menu.ui-quantity-unit-menu {
+  min-width: 168px;
+}
+
 .ui-quantity-unit-select .ui-dropdown-select-trigger {
   min-height: var(--control-height);
   height: var(--control-height);
@@ -2136,11 +2164,18 @@
   gap: 6px;
   max-height: min(320px, 60vh);
   overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--line-soft);
   border-radius: 14px;
   background: var(--surface, #fff);
   padding: 6px;
   box-shadow: 0 18px 42px rgba(84, 55, 35, 0.16);
+}
+
+.ui-combobox-menu.is-portaled {
+  position: fixed;
+  z-index: calc(var(--z-overlay) + 21);
 }
 
 .ui-combobox-menu button {
@@ -2201,12 +2236,13 @@
   position: relative;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list {
+.ui-searchable-resource-select-list {
   display: grid;
   gap: 6px;
   max-height: min(320px, 60vh);
   overflow: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-gutter: stable;
   border: 1px solid var(--line-soft);
   border-radius: 14px;
@@ -2215,7 +2251,7 @@
   box-shadow: 0 18px 42px rgba(84, 55, 35, 0.16);
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list.is-popover {
+.ui-searchable-resource-select-list.is-popover {
   position: absolute;
   z-index: 70;
   top: calc(100% + 8px);
@@ -2224,11 +2260,16 @@
   width: min(max(100%, 520px), calc(100vw - 72px));
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list.is-inline {
+.ui-searchable-resource-select-list.is-popover.is-portaled {
+  position: fixed;
+  z-index: calc(var(--z-overlay) + 21);
+}
+
+.ui-searchable-resource-select-list.is-inline {
   position: relative;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list button {
+.ui-searchable-resource-select-list button {
   min-height: 44px;
   min-width: 0;
   display: flex;
@@ -2244,18 +2285,18 @@
   transition: background 160ms ease, color 160ms ease;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list button:hover,
-.ui-searchable-resource-select .ui-searchable-resource-select-list button:focus-visible,
-.ui-searchable-resource-select .ui-searchable-resource-select-list button[aria-selected="true"] {
+.ui-searchable-resource-select-list button:hover,
+.ui-searchable-resource-select-list button:focus-visible,
+.ui-searchable-resource-select-list button[aria-selected="true"] {
   background: var(--accent-soft);
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list button:disabled {
+.ui-searchable-resource-select-list button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-option-media {
+.ui-searchable-resource-select-option-media {
   width: 42px;
   height: 42px;
   flex: 0 0 42px;
@@ -2266,38 +2307,38 @@
   background: var(--surface-warm, #fcfaf7);
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-option-media > * {
+.ui-searchable-resource-select-option-media > * {
   width: 100%;
   height: 100%;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-option-copy {
+.ui-searchable-resource-select-option-copy {
   min-width: 0;
   display: grid;
   gap: 2px;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-option-copy strong,
-.ui-searchable-resource-select .ui-searchable-resource-select-option-copy small {
+.ui-searchable-resource-select-option-copy strong,
+.ui-searchable-resource-select-option-copy small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-option-copy strong {
+.ui-searchable-resource-select-option-copy strong {
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.35;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-option-copy small,
-.ui-searchable-resource-select .ui-searchable-resource-select-empty {
+.ui-searchable-resource-select-option-copy small,
+.ui-searchable-resource-select-empty {
   color: var(--text-soft);
   font-size: 0.8125rem;
   line-height: 1.4;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-empty {
+.ui-searchable-resource-select-empty {
   margin: 0;
   padding: 10px;
 }
@@ -2316,7 +2357,7 @@
   line-height: 1.4;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-more {
+.ui-searchable-resource-select-more {
   display: grid;
   place-items: center;
   min-height: 42px;
@@ -2324,7 +2365,7 @@
   padding: 4px 0 2px;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-more button {
+.ui-searchable-resource-select-more button {
   min-height: 36px;
   width: 100%;
   border: 0;
@@ -2335,7 +2376,7 @@
   font-weight: 800;
 }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-more span {
+.ui-searchable-resource-select-more span {
   min-height: 36px;
   display: inline-flex;
   align-items: center;
@@ -2577,15 +2618,15 @@
     font-size: 0.95rem;
   }
 
-.ui-searchable-resource-select .ui-searchable-resource-select-list.is-popover {
+.ui-searchable-resource-select-list.is-popover:not(.is-portaled) {
     width: min(max(100%, 420px), calc(100vw - 48px));
   }
 
-  .ui-searchable-resource-select .ui-searchable-resource-select-list button {
+  .ui-searchable-resource-select-list button {
     min-height: 48px;
   }
 
-  .ui-searchable-resource-select .ui-searchable-resource-select-option-media {
+  .ui-searchable-resource-select-option-media {
     width: 44px;
     height: 44px;
     flex-basis: 44px;

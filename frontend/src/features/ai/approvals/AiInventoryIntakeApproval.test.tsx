@@ -279,12 +279,12 @@ describe('AiInventoryIntakeApproval', () => {
     await act(async () => {
       trigger?.click();
     });
-    const labels = Array.from(actionField?.querySelectorAll<HTMLButtonElement>('.ai-single-select-menu button') ?? [])
+    const labels = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-single-select-menu button'))
       .map((button) => button.textContent?.replace('✓', '').trim());
     expect(labels).toEqual(expect.arrayContaining(['完成购买并加入库存', '只记录已购买，不加入库存', '跳过这项']));
     expect(labels).not.toContain('直接加入库存');
     expect(node.querySelector('select')).toBeNull();
-    const skipOption = Array.from(actionField?.querySelectorAll<HTMLButtonElement>('.ai-single-select-menu button') ?? [])
+    const skipOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-single-select-menu button'))
       .find((button) => button.textContent?.includes('跳过这项'));
     await act(async () => {
       skipOption?.click();

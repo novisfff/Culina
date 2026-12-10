@@ -215,7 +215,7 @@ test('@p0 navigates family surfaces and records a meal that survives refresh', a
   const foodSearch = mealComposer.getByRole('combobox', { name: '搜索食物' });
   await mealComposer.getByRole('radio', { name: '早餐', exact: true }).click();
   await foodSearch.fill('米饭');
-  const searchResults = mealComposer.getByRole('listbox', { name: '食物搜索结果' });
+  const searchResults = page.getByRole('listbox', { name: '食物搜索结果' });
   await expect(searchResults).toBeVisible();
   await searchResults.getByRole('option', { name: /^米饭 / }).click();
   await expect(mealComposer.getByRole('listitem').filter({ hasText: '米饭' })).toBeVisible();

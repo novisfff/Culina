@@ -209,7 +209,7 @@ describe('inventory operation approval', () => {
     await act(async () => toggle?.click());
     const batchTrigger = container.querySelector<HTMLButtonElement>('.ai-inventory-operation-details .ai-single-select-trigger');
     await act(async () => batchTrigger?.click());
-    expect(container.querySelector('.ai-resource-menu')?.textContent).toContain('到期 2026-06-16 · 冷藏 · 剩余 2 个');
+    expect(document.querySelector('.ai-resource-menu')?.textContent).toContain('到期 2026-06-16 · 冷藏 · 剩余 2 个');
   });
 
   it('does not offer automatic scope expansion when the draft fixed one consume batch', async () => {
@@ -274,7 +274,7 @@ describe('inventory operation approval', () => {
     ).find((button) => button.textContent?.includes('到期 2026-06-16'));
     await act(async () => batchTrigger?.click());
 
-    expect(container.querySelector('.ai-resource-menu')?.textContent).not.toContain('自动优先扣减临期库存');
+    expect(document.querySelector('.ai-resource-menu')?.textContent).not.toContain('自动优先扣减临期库存');
   });
 
   it('summarizes inventory impact and uses comboboxes for unit and storage location', async () => {

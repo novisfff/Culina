@@ -115,7 +115,10 @@ describe('SearchableResourceSelect', () => {
       />,
     );
 
-    expect(view.querySelector('.ui-searchable-resource-select-list')?.classList.contains('is-popover')).toBe(true);
+    const list = document.querySelector('.ui-searchable-resource-select-list');
+    expect(list?.classList.contains('is-popover')).toBe(true);
+    expect(list?.classList.contains('is-portaled')).toBe(true);
+    expect(list?.parentElement).toBe(document.body);
   });
 
   it('can keep the search input mounted while the popover list is closed', () => {
@@ -134,7 +137,7 @@ describe('SearchableResourceSelect', () => {
     );
 
     expect(view.querySelector('[role="searchbox"]')).not.toBeNull();
-    expect(view.querySelector('.ui-searchable-resource-select-list')).toBeNull();
+    expect(document.querySelector('.ui-searchable-resource-select-list')).toBeNull();
   });
 
   it('shows a loading status instead of the empty state before initial options arrive', () => {

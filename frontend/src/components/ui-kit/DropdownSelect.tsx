@@ -1,4 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  useFloatingMenuPosition,
+  type FloatingMenuAlign,
+  type FloatingMenuPlacement,
+} from './useFloatingMenuPosition';
 
 export type DropdownSelectOption<T extends string> = {
   value: T;
@@ -22,6 +28,9 @@ export type DropdownSelectProps<T extends string> = {
   /** Optional focus target key attached to the trigger button. */
   triggerFieldKey?: string;
   menuClassName?: string;
+  menuAlign?: FloatingMenuAlign;
+  menuMinWidth?: number;
+  preferPlacement?: FloatingMenuPlacement;
   leadingIcon?: ReactNode;
 };
 
@@ -39,10 +48,14 @@ export function DropdownSelect<T extends string>({
   triggerClassName,
   triggerFieldKey,
   menuClassName,
+  menuAlign = 'start',
+  menuMinWidth = 220,
+  preferPlacement = 'bottom',
   leadingIcon,
 }: DropdownSelectProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const listboxId = useId();
   const selectedOption = options.find((option) => option.value === value);
   const triggerText = selectedOption
@@ -52,28 +65,88 @@ export function DropdownSelect<T extends string>({
     : placeholder;
   const allOptions = clearOption ? [clearOption, ...options] : options;
 
+  const { style: menuStyle, placement } = useFloatingMenuPosition({
+    open: isOpen && !disabled,
+    anchorRef: rootRef,
+    menuRef,
+    minWidth: menuMinWidth,
+    maxHeight: 320,
+    gap: 6,
+    align: menuAlign,
+    preferPlacement,
+    contentKey: allOptions.length,
+    onAnchorHidden: () => setIsOpen(false),
+  });
+
+  useEffect(() => {
+    if (disabled && isOpen) setIsOpen(false);
+  }, [disabled, isOpen]);
+
   useEffect(() => {
     if (!isOpen) return undefined;
 
     function handlePointerDown(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setIsOpen(false);
       }
     }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
         setIsOpen(false);
       }
     }
 
     document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [isOpen]);
+
+  const menuNode = isOpen && !disabled ? (
+    <div
+      ref={menuRef}
+      id={listboxId}
+      className={['ui-dropdown-select-menu', 'is-portaled', menuClassName].filter(Boolean).join(' ')}
+      data-placement={placement}
+      style={menuStyle}
+      role="listbox"
+      aria-label={ariaLabel}
+    >
+      {allOptions.map((option) => {
+        const selected = option.value === value;
+        return (
+          <button
+            key={option.value || '__clear'}
+            type="button"
+            className={['ui-dropdown-select-option', selected ? 'is-selected' : ''].filter(Boolean).join(' ')}
+            role="option"
+            aria-selected={selected}
+            onClick={() => {
+              onChange(option.value);
+              setIsOpen(false);
+            }}
+          >
+            {option.icon ? <span className="ui-dropdown-select-option-icon">{option.icon}</span> : null}
+            <span className="ui-dropdown-select-option-copy">
+              <strong>{option.label}</strong>
+              {option.description ? <small>{option.description}</small> : null}
+            </span>
+            {selected ? (
+              <span className="ui-dropdown-select-option-mark" aria-hidden="true">
+                ✓
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -95,37 +168,7 @@ export function DropdownSelect<T extends string>({
         <span className="ui-dropdown-select-trigger-label">{triggerText}</span>
         <span className="ui-dropdown-select-chevron" aria-hidden="true" />
       </button>
-      {isOpen && (
-        <div id={listboxId} className={['ui-dropdown-select-menu', menuClassName].filter(Boolean).join(' ')} role="listbox" aria-label={ariaLabel}>
-          {allOptions.map((option) => {
-            const selected = option.value === value;
-            return (
-              <button
-                key={option.value || '__clear'}
-                type="button"
-                className={['ui-dropdown-select-option', selected ? 'is-selected' : ''].filter(Boolean).join(' ')}
-                role="option"
-                aria-selected={selected}
-                onClick={() => {
-                  onChange(option.value);
-                  setIsOpen(false);
-                }}
-              >
-                {option.icon ? <span className="ui-dropdown-select-option-icon">{option.icon}</span> : null}
-                <span className="ui-dropdown-select-option-copy">
-                  <strong>{option.label}</strong>
-                  {option.description ? <small>{option.description}</small> : null}
-                </span>
-                {selected ? (
-                  <span className="ui-dropdown-select-option-mark" aria-hidden="true">
-                    ✓
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {menuNode && typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode}
     </div>
   );
 }

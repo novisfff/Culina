@@ -491,7 +491,9 @@ async function chooseSingleSelectOption(field: HTMLElement | undefined | null, o
   await act(async () => {
     trigger?.click();
   });
-  const option = Array.from(field?.querySelectorAll<HTMLButtonElement>('.ai-single-select-menu button') ?? [])
+  const menuId = trigger?.getAttribute('aria-controls');
+  const menu = (menuId ? document.getElementById(menuId) : null) ?? document.querySelector<HTMLElement>('.ai-single-select-menu');
+  const option = Array.from(menu?.querySelectorAll<HTMLButtonElement>('button') ?? [])
     .find((button) => button.textContent?.includes(optionText));
   expect(option).toBeTruthy();
   await act(async () => {
@@ -866,7 +868,7 @@ describe('ApprovalPanel', () => {
       titleInput?.focus();
     });
     await waitForAsync();
-    const milkOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('牛奶'));
+    const milkOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('牛奶'));
     expect(milkOption).toBeTruthy();
     await act(async () => {
       milkOption?.click();
@@ -877,7 +879,7 @@ describe('ApprovalPanel', () => {
       unitInput?.focus();
     });
     changeInput(unitInput as HTMLInputElement, '箱');
-    expect(rendered.container.textContent).toContain('使用自定义：箱');
+    expect(document.querySelector('.ai-combobox-menu')?.textContent).toContain('使用自定义：箱');
     await act(async () => {
       rendered.container.querySelector<HTMLButtonElement>('button.solid-button')?.click();
     });
@@ -1180,7 +1182,7 @@ describe('ApprovalPanel', () => {
     });
     await waitForAsync();
 
-    const saltOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button'))
+    const saltOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button'))
       .find((button) => button.textContent?.includes('食盐'));
     expect(saltOption).toBeTruthy();
     await act(async () => {
@@ -1272,7 +1274,7 @@ describe('ApprovalPanel', () => {
       stepIconTrigger?.click();
     });
     for (const icon of ['pan', 'tomato', 'bowl', 'timer', 'tip', 'plate']) {
-      expect(stepIconField?.querySelector(`.ui-dropdown-select-option-icon .ai-recipe-step-icon-${icon}`)).not.toBeNull();
+      expect(document.querySelector(`.ui-dropdown-select-option-icon .ai-recipe-step-icon-${icon}`)).not.toBeNull();
     }
     await act(async () => {
       stepIconTrigger?.click();
@@ -1286,7 +1288,7 @@ describe('ApprovalPanel', () => {
       ingredientInput?.focus();
     });
     await waitForAsync();
-    const tomatoOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('番茄'));
+    const tomatoOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('番茄'));
     expect(tomatoOption).toBeTruthy();
     await act(async () => {
       tomatoOption?.click();
@@ -1641,7 +1643,7 @@ describe('ApprovalPanel', () => {
     await act(async () => {
       beefUnitInput?.focus();
     });
-    const kgOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-ingredient-unit-menu button')).find((button) => button.textContent?.includes('kg'));
+    const kgOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-ingredient-unit-menu button')).find((button) => button.textContent?.includes('kg'));
     expect(kgOption).toBeTruthy();
     await act(async () => {
       kgOption?.click();
@@ -1657,7 +1659,7 @@ describe('ApprovalPanel', () => {
     expect(rendered.container.textContent).toContain('家常菜 · 自制食物');
     changeInput(foodInput as HTMLInputElement, '牛肉');
     await waitForAsync(240);
-    expect(rendered.container.textContent).toContain('牛肉面');
+    expect(document.querySelector('.ai-draft-resource-list')?.textContent).toContain('牛肉面');
 
     const ingredientInput = Array.from(rendered.container.querySelectorAll<HTMLInputElement>('.ai-resource-field-ingredient input')).find((input) => input.placeholder.includes('继续') || input.placeholder.includes('搜索'));
     expect(ingredientInput).not.toBeNull();
@@ -1667,7 +1669,7 @@ describe('ApprovalPanel', () => {
     await waitForAsync();
     changeInput(ingredientInput as HTMLInputElement, '番茄');
     await waitForAsync(240);
-    expect(rendered.container.textContent).toContain('番茄');
+    expect(document.querySelector('.ai-draft-resource-list')?.textContent).toContain('番茄');
     await act(async () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
     });
@@ -1975,9 +1977,9 @@ describe('ApprovalPanel', () => {
     });
     await waitForAsync();
     expect(loader).toHaveBeenCalledWith('food', { query: '', offset: 0, limit: 6 });
-    expect(rendered.container.querySelectorAll('.ai-resource-field-food .ai-draft-resource-list [role="option"]')).toHaveLength(6);
+    expect(document.querySelectorAll('.ai-draft-resource-list [role="option"]')).toHaveLength(6);
 
-    const menu = rendered.container.querySelector<HTMLElement>('.ai-resource-field-food .ai-draft-resource-list');
+    const menu = document.querySelector<HTMLElement>('.ai-draft-resource-list');
     expect(menu).not.toBeNull();
     Object.defineProperties(menu as HTMLElement, {
       scrollHeight: { configurable: true, value: 300 },
@@ -1989,13 +1991,13 @@ describe('ApprovalPanel', () => {
     });
     await waitForAsync();
     expect(loader).toHaveBeenCalledWith('food', { query: '', offset: 6, limit: 6 });
-    expect(rendered.container.querySelectorAll('.ai-resource-field-food .ai-draft-resource-list [role="option"]')).toHaveLength(12);
+    expect(document.querySelectorAll('.ai-draft-resource-list [role="option"]')).toHaveLength(12);
 
     changeInput(foodInput as HTMLInputElement, '番茄');
     await waitForAsync(240);
     expect(loader).toHaveBeenLastCalledWith('food', { query: '番茄', offset: 0, limit: 6 });
-    expect(rendered.container.querySelectorAll('.ai-resource-field-food .ai-draft-resource-list [role="option"]')).toHaveLength(1);
-    expect(rendered.container.textContent).toContain('番茄烩饭');
+    expect(document.querySelectorAll('.ai-draft-resource-list [role="option"]')).toHaveLength(1);
+    expect(document.querySelector('.ai-draft-resource-list')?.textContent).toContain('番茄烩饭');
     rendered.unmount();
   });
 
@@ -2012,12 +2014,12 @@ describe('ApprovalPanel', () => {
       foodInput?.focus();
     });
     await waitForAsync();
-    expect(rendered.container.querySelector('.ai-resource-field-food [role="listbox"]')).not.toBeNull();
+    expect(document.querySelector('.ai-draft-resource-list[role="listbox"]')).not.toBeNull();
 
     await act(async () => {
       approvalAction?.focus();
     });
-    expect(rendered.container.querySelector('.ai-resource-field-food [role="listbox"]')).toBeNull();
+    expect(document.querySelector('.ai-draft-resource-list[role="listbox"]')).toBeNull();
     expect(foodInput?.value).toBe('番茄炒蛋');
     rendered.unmount();
   });
@@ -2034,12 +2036,12 @@ describe('ApprovalPanel', () => {
       foodInput?.focus();
     });
     await waitForAsync();
-    expect(rendered.container.querySelector('.ai-resource-field-food [role="listbox"]')).not.toBeNull();
+    expect(document.querySelector('.ai-draft-resource-list[role="listbox"]')).not.toBeNull();
 
     await act(async () => {
       foodInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(rendered.container.querySelector('.ai-resource-field-food [role="listbox"]')).toBeNull();
+    expect(document.querySelector('.ai-draft-resource-list[role="listbox"]')).toBeNull();
     expect(foodInput?.value).toBe('番茄炒蛋');
     rendered.unmount();
   });
@@ -2083,7 +2085,7 @@ describe('ApprovalPanel', () => {
       foodInput?.focus();
     });
     await waitForAsync();
-    const noodleOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('牛肉面'));
+    const noodleOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('牛肉面'));
     expect(noodleOption).toBeTruthy();
     await act(async () => {
       noodleOption?.click();
@@ -2204,7 +2206,7 @@ describe('ApprovalPanel', () => {
       foodInput?.focus();
     });
     await waitForAsync();
-    const noodleOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('牛肉面'));
+    const noodleOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-draft-resource-list button')).find((button) => button.textContent?.includes('牛肉面'));
     expect(noodleOption).toBeTruthy();
     await act(async () => {
       noodleOption?.click();
@@ -2324,7 +2326,7 @@ describe('ApprovalPanel', () => {
     await act(async () => {
       mealTrigger?.click();
     });
-    const dinnerOption = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-choice-menu button')).find((button) => button.textContent?.includes('晚餐'));
+    const dinnerOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-choice-menu button')).find((button) => button.textContent?.includes('晚餐'));
     expect(dinnerOption).toBeTruthy();
     await act(async () => {
       dinnerOption?.click();
@@ -2374,7 +2376,7 @@ describe('ApprovalPanel', () => {
     await act(async () => {
       categoryInput?.focus();
     });
-    expect(categoryField?.textContent).toContain('甜品');
+    expect(document.querySelector('.ai-combobox-menu')?.textContent).toContain('甜品');
     changeInput(categoryInput as HTMLInputElement, '甜品');
     const flavorPreset = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-food-profile-tag-presets button'))
       .find((button) => button.textContent?.includes('奶香'));
@@ -2838,7 +2840,7 @@ describe('ApprovalPanel', () => {
     expect(storageInput?.value).toBe('常温');
 
     changeInput(storageInput as HTMLInputElement, '冷');
-    const chilledOption = Array.from(storageField?.querySelectorAll<HTMLButtonElement>('.ai-combobox-menu button') ?? [])
+    const chilledOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-combobox-menu button'))
       .find((button) => button.textContent?.includes('冷藏'));
     expect(chilledOption).toBeTruthy();
     await act(async () => {
@@ -2847,7 +2849,7 @@ describe('ApprovalPanel', () => {
     expect(storageInput?.value).toBe('冷藏');
 
     changeInput(storageInput as HTMLInputElement, '阳台储物柜');
-    expect(storageField?.textContent).toContain('使用自定义：阳台储物柜');
+    expect(document.querySelector('.ai-combobox-menu')?.textContent).toContain('使用自定义：阳台储物柜');
 
     await act(async () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
