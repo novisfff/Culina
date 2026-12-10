@@ -10,6 +10,11 @@ import {
   groupAppNotifications,
   type BackgroundTaskNotification,
 } from './AppShell';
+import {
+  formatAppNotificationTime,
+  getCompletedDismissibleNotificationIds,
+  isExpandableAppNotification,
+} from './appNotificationModel';
 import type { PrimaryTabKey } from './appNavigationModel';
 
 const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -210,18 +215,38 @@ describe('AppNotificationCenter', () => {
     expect(onRetryBackgroundTask).toHaveBeenCalledWith('search-index:job-1');
   });
 
-  it('stacks mobile notification actions so failed titles keep a readable line', () => {
+  it('keeps mobile failed notifications compact inline and expands long error details on tap', () => {
     const view = renderNotificationCenter({
-      items: [failedImageJob({ title: '白切鸡的食物搜索更新' })],
+      items: [
+        failedImageJob({
+          title: '好欢螺柳州螺蛳粉（加辣加臭双倍酸笋腐竹版）的菜谱图片生成',
+          description: '模型服务返回 429 速率受限，当前家庭本月图像生成配额已达上限，请前往家庭模型设置调整额度后再重试',
+        }),
+      ],
       variant: 'mobileIcon',
       onRetryBackgroundTask: vi.fn(),
+      onDismissBackgroundTask: vi.fn(),
     });
 
     click(view.querySelector('.app-notification-trigger'));
 
     const row = document.body.querySelector('.mobile-notification-popover .app-notification-row');
     expect(row).not.toBeNull();
-    expect(row).toHaveClass('is-mobile-stacked');
+    expect(row).not.toHaveClass('is-expanded');
+    expect(row?.textContent).toContain('展开全文');
+
+    const expandButton = row?.querySelector<HTMLButtonElement>('.app-notification-copy-btn');
+    expect(expandButton?.getAttribute('aria-expanded')).toBe('false');
+    click(expandButton ?? null);
+
+    const expandedRow = document.body.querySelector('.mobile-notification-popover .app-notification-row');
+    expect(expandedRow).toHaveClass('is-expanded');
+    expect(expandedRow?.querySelector('.app-notification-expanded-body')).not.toBeNull();
+    expect(expandedRow?.textContent).toContain('收起');
+
+    // Clicking again collapses back to compact row
+    click(expandedRow?.querySelector('.app-notification-expanded-body') ?? null);
+    expect(document.body.querySelector('.mobile-notification-popover .app-notification-row')).not.toHaveClass('is-expanded');
   });
 
   it('closes the popover on Escape and outside click', () => {
@@ -301,6 +326,83 @@ describe('AppNotificationCenter', () => {
       '进行中',
       '最近完成',
     ]);
+  });
+
+  it('hides one-click clear when no normal completed notifications exist and renders mobile backdrop', () => {
+    const view = renderNotificationCenter({
+      items: [
+        job('failed', { notification_id: 'image:fail-1', title: '失败任务' }),
+        job('running', { notification_id: 'image:run-1', title: '运行中任务' }),
+        job('cancelled', { notification_id: 'search-index:cancel-1', task_kind: 'search_index', title: '已取消任务', can_dismiss: true }),
+      ],
+      variant: 'mobileIcon',
+      onDismissBackgroundTask: vi.fn(),
+      onDismissCompletedBackgroundTasks: vi.fn(() => []),
+      onRetryBackgroundTask: vi.fn(),
+    });
+
+    click(view.querySelector('.app-notification-trigger'));
+
+    expect(document.body.querySelector('.app-notification-mobile-backdrop')).not.toBeNull();
+    expect(document.body.querySelector('.app-notification-clear-all')).toBeNull();
+  });
+
+  it('one-click clear only clears succeeded notifications and supports inline undo', () => {
+    const onDismissCompletedBackgroundTasks = vi.fn(() => ['image:ok-1', 'image:ok-2']);
+    const onRestoreDismissedBackgroundTasks = vi.fn();
+
+    const view = renderNotificationCenter({
+      items: [
+        job('failed', { notification_id: 'image:failed-1', title: '失败任务' }),
+        job('running', { notification_id: 'image:running-1', title: '运行任务' }),
+        job('succeeded', { notification_id: 'image:ok-1', title: '完成任务 1' }),
+        job('succeeded', { notification_id: 'image:ok-2', title: '完成任务 2' }),
+      ],
+      onDismissBackgroundTask: vi.fn(),
+      onDismissCompletedBackgroundTasks,
+      onRestoreDismissedBackgroundTasks,
+      onRetryBackgroundTask: vi.fn(),
+    });
+
+    click(view.querySelector('.app-notification-trigger'));
+
+    const clearAllButton = view.querySelector<HTMLButtonElement>('.app-notification-clear-all');
+    expect(clearAllButton?.textContent).toContain('一键清理');
+    expect(clearAllButton?.getAttribute('aria-label')).toBe('一键清理 2 条已完成通知');
+    click(clearAllButton ?? null);
+
+    expect(onDismissCompletedBackgroundTasks).toHaveBeenCalledTimes(1);
+    expect(view.querySelector('.app-notification-undo-bar')?.textContent).toContain('已清理 2 条已完成通知');
+
+    click(view.querySelector('.app-notification-undo-btn'));
+    expect(onRestoreDismissedBackgroundTasks).toHaveBeenCalledWith(['image:ok-1', 'image:ok-2']);
+    expect(view.querySelector('.app-notification-undo-bar')).toBeNull();
+  });
+
+  it('formats relative notification timestamps, detects expandable items, and collects only succeeded ids', () => {
+    const nowDate = new Date(2026, 11, 10, 10, 0, 0);
+    const now = nowDate.getTime();
+    const iso = (y: number, m: number, d: number, hh: number, mm: number, ss = 0) =>
+      new Date(y, m - 1, d, hh, mm, ss).toISOString();
+    expect(formatAppNotificationTime(iso(2026, 12, 10, 9, 59, 40), now)).toBe('刚刚');
+    expect(formatAppNotificationTime(iso(2026, 12, 10, 9, 45, 0), now)).toBe('15 分钟前');
+    expect(formatAppNotificationTime(iso(2026, 12, 10, 7, 0, 0), now)).toBe('3 小时前');
+    expect(formatAppNotificationTime(iso(2026, 12, 9, 18, 5, 0), now)).toBe('昨天 18:05');
+    expect(formatAppNotificationTime(iso(2026, 12, 5, 12, 0, 0), now)).toBe('12月5日');
+    expect(formatAppNotificationTime(null, now)).toBe('');
+
+    const items = [
+      job('running', { notification_id: 'image:run-1' }),
+      job('failed', { notification_id: 'image:fail-1' }),
+      job('cancelled', { notification_id: 'search-index:cancel-1', can_dismiss: true }),
+      ...Array.from({ length: 7 }, (_, i) => job('succeeded', { notification_id: `image:ok-${i}` })),
+    ];
+    expect(getCompletedDismissibleNotificationIds(items)).toHaveLength(7);
+    expect(getCompletedDismissibleNotificationIds(items)).not.toContain('image:fail-1');
+    expect(getCompletedDismissibleNotificationIds(items)).not.toContain('search-index:cancel-1');
+
+    expect(isExpandableAppNotification(job('succeeded', { title: '茶叶的食材搜索更新', description: '搜索和语义理解已更新' }))).toBe(false);
+    expect(isExpandableAppNotification(job('failed', { title: '板栗烧鸡的图片生成', description: '模型服务返回 429 速率受限，当前家庭本月图像生成配额已达上限，请前往设置调整' }))).toBe(true);
   });
 });
 
