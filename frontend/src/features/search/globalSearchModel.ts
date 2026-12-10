@@ -4,6 +4,7 @@ import type { Recipe } from '../../api/types/recipe';
 import type { SearchEntityType, SearchResultItem } from '../../api/types/search';
 import { readJsonStorage, removeStorage, writeJsonStorage } from '../../lib/storage';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS } from '../../lib/ui';
+import { toInlineSummaryText } from '../../lib/noteText';
 
 export type GlobalSearchResultTone = 'ingredient' | 'food' | 'recipe' | 'meal_plan';
 export type GlobalSearchScopeKey = 'all' | SearchEntityType;
@@ -207,7 +208,7 @@ function buildFoodView(item: SearchResultItem): GlobalSearchResultView {
         FOOD_TYPE_LABELS[food.type],
         food.category,
         food.scene_tags?.[0],
-        food.routine_note || food.notes,
+        toInlineSummaryText(food.routine_note || food.notes),
       ]) || '食物信息',
     meta: compactParts(food.suitable_meal_types.slice(0, 2).map((mealType) => MEAL_TYPE_LABELS[mealType])),
     typeLabel: TYPE_LABELS.food,

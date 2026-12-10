@@ -231,4 +231,85 @@ describe('FoodDetailDrawer', () => {
 
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('keeps the sticky header compact and renders long escaped notes in a collapsible body card', () => {
+    const longFood: Food = {
+      ...buildFood(),
+      id: 'food-tofu',
+      name: '家常豆腐',
+      routine_note: '',
+      scene_tags: ['家常下饭'],
+      notes: [
+        '1. 煎豆腐不粘不碎秘诀：空锅大火烤至冒烟且中间发白，多加食用油转锅润透烧冒烟再转中火；逐块下锅防崩油烫伤。',
+        '2. 调味核心：1勺郫县豆瓣酱一定要剁碎成细末并用最小火炒透出红油；2/3平勺白糖不可省。',
+        '3. 勾芡要点：淀粉水必须抄底搅匀，保持大火分两次淋入推炒。',
+        '4. 食用建议：连豆腐带浓芡汁拌大米饭最香。',
+        '来源：抖音博主「村驴」《家常小炒》合集，原视频：https://www.douyin.com/video/7472954108231942',
+      ].join('\\n'),
+    };
+    const view = attachRoot();
+    act(() => {
+      root?.render(
+        <FoodDetailDrawer
+          food={longFood}
+          audienceText="适合全家"
+          cover={null}
+          coverAsset={null}
+          detailMealOptions={[{ value: 'dinner' as MealType, label: '晚餐' }]}
+          expiry={null}
+          factRows={[{ label: '餐别', value: '晚餐' }]}
+          history={[]}
+          inventoryConfirmation={null}
+          isOutsideFood={false}
+          isReadyLikeFood={false}
+          normalizedType="selfMade"
+          recipe={buildRecipe()}
+          relation={{
+            linkedRecipeCard: null,
+            lastMealLog: null,
+            relationFacts: [],
+            shortagePreview: [],
+            summary: '已有菜谱',
+            detail: '所有食材均有库存。',
+          }}
+          status={{ label: '可安排', detail: '适合今天', tone: 'ready' }}
+          usage={{ count: 0, last: null }}
+          getDefaultMealType={() => 'dinner'}
+          getPrimaryFoodActionLabel={() => '记一餐'}
+          getRepurchaseLabel={() => '适合复吃'}
+          getSecondaryFoodActionLabel={() => '编辑食物'}
+          getSceneTags={(food) => food.scene_tags ?? []}
+          onClose={vi.fn()}
+          onOpenPlanDialog={vi.fn()}
+          onStartCook={vi.fn()}
+          onEditRecipe={vi.fn()}
+          onQuickAdd={vi.fn()}
+          onEdit={vi.fn()}
+          resolveAssetUrl={(url) => url}
+          overlayRootClassName="food-workspace-overlay-root"
+        />,
+      );
+    });
+
+    const headerSubtle = view.querySelector<HTMLElement>('.workspace-overlay-titleblock .subtle');
+    expect(headerSubtle?.textContent).toBe('家常下饭 · 适合晚餐');
+    expect(headerSubtle?.textContent).not.toContain('煎豆腐不粘不碎秘诀');
+
+    const notesSection = view.querySelector<HTMLElement>('.food-detail-notes-section');
+    expect(notesSection).not.toBeNull();
+    expect(notesSection?.textContent).not.toContain('\\n');
+    expect(notesSection?.querySelectorAll('.food-detail-note-item')).toHaveLength(4);
+    expect(notesSection?.querySelector<HTMLAnchorElement>('.food-detail-note-link')?.href).toBe(
+      'https://www.douyin.com/video/7472954108231942',
+    );
+
+    const notesBody = notesSection?.querySelector<HTMLElement>('.food-detail-notes-body');
+    const toggle = notesSection?.querySelector<HTMLButtonElement>('.food-detail-notes-toggle');
+    expect(notesBody?.classList.contains('is-collapsed')).toBe(true);
+    expect(toggle?.textContent).toContain('展开全部备注');
+
+    act(() => toggle?.click());
+    expect(notesBody?.classList.contains('is-collapsed')).toBe(false);
+    expect(toggle?.textContent).toContain('收起备注');
+  });
 });

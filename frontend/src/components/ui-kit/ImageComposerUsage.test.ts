@@ -54,4 +54,13 @@ describe('ImageComposer usages', () => {
     expect(recipeStyles).not.toContain('recipe-editor-cover-workspace');
     expect(foodStyles).not.toContain('recipe-editor-cover-preview');
   });
+
+  it('constrains ImageComposer result frames inside their cards without min-height aspect-ratio overflow', () => {
+    const uiKitStyles = readFileSync(resolve(repoRoot, 'src/styles/00-ui-kit.css'), 'utf8');
+    const recipeStyles = readFileSync(resolve(repoRoot, 'src/styles/03-recipe-workspace.css'), 'utf8');
+
+    expect(uiKitStyles).toMatch(/\.image-composer-result-card\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;[^}]*overflow:\s*hidden;/s);
+    expect(uiKitStyles).toMatch(/\.image-composer-result-media,\s*\.image-composer-result-placeholder\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*100%;[^}]*aspect-ratio:\s*4 \/ 3;/s);
+    expect(recipeStyles).toMatch(/\.recipe-editor-cover-card \.image-composer-workspace-inline \.image-composer-result-media,\s*\.recipe-editor-cover-card \.image-composer-workspace-inline \.image-composer-result-placeholder\s*\{[^}]*min-height:\s*0;/s);
+  });
 });

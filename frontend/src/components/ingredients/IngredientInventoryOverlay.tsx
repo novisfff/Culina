@@ -21,6 +21,7 @@ import {
   resolvePurchaseDatePatch,
 } from './IngredientRestockSections';
 import {
+  formatNumericString,
   resolveExpiryDateFromDays,
   type InventoryDrawerFormState,
 } from './ingredientWorkspaceForms';
@@ -56,13 +57,27 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
   });
 
   const inventoryQuantityUnitOptions = useMemo(() => {
-    const currentUnit = props.inventoryForm.unit || props.selectedInventoryIngredient?.default_unit || '个';
+    const defaultUnit = props.selectedInventoryIngredient?.default_unit || '个';
+    const currentUnit = props.inventoryForm.unit || defaultUnit;
+    const conversionByUnit = new Map(props.inventoryUnitOptions.map((option) => [option.unit, option]));
     const units = props.selectedInventoryIngredient
       ? [currentUnit, ...props.inventoryUnitOptions.map((option) => option.unit)]
       : [currentUnit];
     return units
       .filter((unit, index, list) => unit && list.indexOf(unit) === index)
-      .map((unit) => ({ value: unit, label: unit }));
+      .map((unit) => {
+        if (!props.selectedInventoryIngredient) {
+          return { value: unit, label: unit };
+        }
+        if (unit === defaultUnit) {
+          return { value: unit, label: unit, description: '默认单位' };
+        }
+        const conversion = conversionByUnit.get(unit);
+        const description = conversion?.ratio_to_default
+          ? `约 ${formatNumericString(conversion.ratio_to_default)} ${defaultUnit}`
+          : undefined;
+        return { value: unit, label: unit, description };
+      });
   }, [props.inventoryForm.unit, props.inventoryUnitOptions, props.selectedInventoryIngredient]);
 
   return (

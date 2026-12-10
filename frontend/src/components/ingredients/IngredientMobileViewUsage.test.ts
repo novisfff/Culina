@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { buildMobileIngredientCardTags } from './IngredientMobileView';
 
 const sourcePath = resolve(__dirname, 'IngredientMobileView.tsx');
 
@@ -120,6 +121,58 @@ describe('IngredientMobileView shared overlay usage', () => {
     expect(mobileSource).toContain('props.openDestroyExpiredOverlay(group.ingredientId)');
     // Must not gate priority primary action on expiredBatchCount > 0.
     expect(mobileSource).not.toContain('group.expiredBatchCount > 0');
+  });
+
+  it('keeps mobile inventory grid cards equal-height with bottom-aligned actions and deduplicated status tags', () => {
+    const mobileCss = readFileSync(resolve(__dirname, '../../styles/ingredients-responsive.css'), 'utf8');
+    const desktopCss = readFileSync(resolve(__dirname, '../../styles/04-ingredients-workspace.css'), 'utf8');
+
+    expect(mobileCss).toMatch(/\.mobile-ingredient-library-card\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*height:\s*100%;/s);
+    expect(mobileCss).toMatch(/\.mobile-ingredient-library-body\s*\{[^}]*flex:\s*1 1 auto;[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s);
+    expect(mobileCss).toMatch(/\.mobile-ingredient-library-actions\s*\{[^}]*margin-top:\s*auto;/s);
+    expect(desktopCss).toMatch(/\.ingredients-inventory-mixed-grid > \.inventory-ingredient-card \.ingredient-work-card-toggle\s*\{[^}]*align-content:\s*start;/s);
+
+    // Presence-only unstocked ingredient (e.g. 紫草) should not repeat 未确认 twice.
+    expect(
+      buildMobileIngredientCardTags({
+        isArchived: false,
+        statusLabel: '还没有可用库存',
+        inventorySummaryLine: '未确认',
+        confirmationLabel: '尚未确认',
+      }),
+    ).toEqual({
+      statusTag: '无库存',
+      quantityTag: '',
+      confirmationTag: '未确认',
+    });
+
+    // Quantity-tracked unstocked ingredient (e.g. 紫皮大蒜 / 紫苏叶) should not show both 还没有可用库存 and 还没有库存.
+    expect(
+      buildMobileIngredientCardTags({
+        isArchived: false,
+        statusLabel: '还没有可用库存',
+        inventorySummaryLine: '还没有库存',
+        confirmationLabel: '未确认库存',
+      }),
+    ).toEqual({
+      statusTag: '无库存',
+      quantityTag: '',
+      confirmationTag: '未确认',
+    });
+
+    // Stocked ingredient keeps distinct status, quantity, and confirmation tags.
+    expect(
+      buildMobileIngredientCardTags({
+        isArchived: false,
+        statusLabel: '临期',
+        inventorySummaryLine: '2 把',
+        confirmationLabel: '已确认',
+      }),
+    ).toEqual({
+      statusTag: '临期',
+      quantityTag: '2 把',
+      confirmationTag: '已确认',
+    });
   });
 
 });

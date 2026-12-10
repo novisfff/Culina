@@ -1089,6 +1089,7 @@
   .mobile-ingredient-library-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
     gap: 10px;
   }
 
@@ -1109,6 +1110,9 @@
   }
 
   .mobile-ingredient-library-card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
     min-width: 0;
     overflow: hidden;
     border: 1px solid rgba(226, 205, 189, 0.86);
@@ -1148,6 +1152,7 @@
   }
 
   .mobile-ingredient-library-cover {
+    flex: 0 0 auto;
     width: 100%;
     aspect-ratio: 1.46 / 1;
   }
@@ -1176,9 +1181,12 @@
   }
 
   .mobile-ingredient-library-body {
-    display: grid;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
     gap: 7px;
     padding: 10px;
+    min-width: 0;
   }
 
   .mobile-ingredient-library-body h3 {
@@ -1194,6 +1202,12 @@
     line-height: 1.2;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .mobile-ingredient-library-actions {
+    margin-top: auto;
+    padding-top: var(--space-1);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mobile-ingredient-library-actions button {
