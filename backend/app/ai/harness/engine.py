@@ -39,6 +39,7 @@ from app.ai.harness.dispatcher import (
     ToolDispatchResult,
 )
 from app.ai.harness.tape import (
+    OFFLOAD_FORCE_TOKEN_WATERMARK,
     TapeEntrySnapshot,
     append_tape_entries,
     append_tape_entry,
@@ -964,10 +965,22 @@ class AgentLoopEngine:
                 tape_snapshots = load_run_tape_snapshots(db, family_id=self.family_id, run_id=self.run_id)
                 prev_offload_step = int(execution_state.get("offloadedThroughStep") or 0)
                 if self.offloading_enabled:
+                    input_budget = getattr(
+                        getattr(self.provider, "capabilities", None),
+                        "effective_input_budget_tokens",
+                        None,
+                    )
+                    force_watermark = OFFLOAD_FORCE_TOKEN_WATERMARK
+                    if isinstance(input_budget, int) and input_budget > 0:
+                        force_watermark = min(
+                            OFFLOAD_FORCE_TOKEN_WATERMARK,
+                            max(1000, int(input_budget * 0.25)),
+                        )
                     next_offload_step = compute_offload_watermark(
                         tape_snapshots,
                         current_step_index=next_step,
                         previous_offload_through_step=prev_offload_step,
+                        force_token_watermark=force_watermark,
                     )
                     if next_offload_step != prev_offload_step:
                         execution_state["offloadedThroughStep"] = next_offload_step

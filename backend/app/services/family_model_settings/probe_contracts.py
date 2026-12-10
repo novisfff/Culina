@@ -62,7 +62,8 @@ def llm_probe(
     reasoning_summary: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     # A short probe verifies the wire protocol, not the configured maximum length.
-    cap = int(binding.options.get('max_output_tokens', 256))
+    raw_cap = binding.options.get('max_output_tokens')
+    cap = int(raw_cap) if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0 else None
     vision = bool(binding.options.get('supports_vision'))
     if binding.adapter_kind != 'dashscope' and binding.options.get('runtime_protocol') == 'responses':
         content: list[dict[str, Any]] = [{'type': 'input_text', 'text': PROBE_TEXT}]
@@ -73,9 +74,10 @@ def llm_probe(
             'input': [{'role': 'user', 'content': content}],
             'tools': [{'type': 'function', **TOOL}],
             'tool_choice': {'type': 'function', 'name': TOOL['name']},
-            'max_output_tokens': cap,
             'store': False,
         }
+        if cap is not None:
+            payload['max_output_tokens'] = cap
         if reasoning_effort:
             reasoning_obj: dict[str, Any] = {'effort': reasoning_effort}
             if reasoning_summary and reasoning_effort not in {'none', 'no_think'}:
@@ -95,8 +97,9 @@ def llm_probe(
         'messages': [{'role': 'user', 'content': content}],
         'tools': [{'type': 'function', 'function': TOOL}],
         'tool_choice': {'type': 'function', 'function': {'name': TOOL['name']}},
-        token_cap_key: cap,
     }
+    if cap is not None:
+        payload[token_cap_key] = cap
     if enable_thinking is not None:
         payload['enable_thinking'] = enable_thinking
     if reasoning_effort:
@@ -154,6 +157,7 @@ def inspect_llm_probe_reasoning(
 
 
 def image_probe(binding: ResolvedCapabilityBinding) -> tuple[str, dict[str, Any]]:
+    from app.ai.images.generation import _uses_legacy_openai_image_style
     from app.services.ai_contracts.image_requests import STANDARD_IMAGE_SIZE, format_openai_size as _format_openai_size
     reference = binding.variant_key == 'reference'
     prompt = '一颗番茄，白色背景，测试图。'
@@ -163,8 +167,20 @@ def image_probe(binding: ResolvedCapabilityBinding) -> tuple[str, dict[str, Any]
             'model': binding.requested_model, 'input': {'messages': [{'role': 'user', 'content': content}]},
             'parameters': {'n': 1, 'size': STANDARD_IMAGE_SIZE, 'watermark': False},
         }
-    payload = {'model': binding.requested_model, 'prompt': prompt, 'n': 1,
-               'size': _format_openai_size(STANDARD_IMAGE_SIZE), 'output_format': 'png'}
+    legacy = _uses_legacy_openai_image_style(
+        binding.requested_model,
+        binding.options.get('openai_image_api_style'),
+    )
+    payload: dict[str, Any] = {
+        'model': binding.requested_model,
+        'prompt': prompt,
+        'n': 1,
+        'size': _format_openai_size(STANDARD_IMAGE_SIZE),
+    }
+    if legacy:
+        payload['response_format'] = 'b64_json'
+    else:
+        payload['output_format'] = 'png'
     return ('images/edits' if reference else 'images/generations'), payload
 
 

@@ -76,8 +76,22 @@ _PRODUCED_METERS_BY_CAPABILITY: dict[
     ModelUsageCapability.EMBEDDING: frozenset(
         {ModelUsageMeter.EMBEDDING_TOKENS, ModelUsageMeter.REQUEST_UNITS}
     ),
-    ModelUsageCapability.RERANK: frozenset({ModelUsageMeter.INPUT_TOKENS}),
+    ModelUsageCapability.RERANK: frozenset(
+        {ModelUsageMeter.INPUT_TOKENS, ModelUsageMeter.RERANK_REQUESTS}
+    ),
 }
+
+
+def billable_meters_for_binding(
+    capability: ModelUsageCapability,
+    billing_scheme_key: str | None = None,
+) -> frozenset[ModelUsageMeter]:
+    if (
+        capability is ModelUsageCapability.RERANK
+        and billing_scheme_key == "rerank-request-v1"
+    ):
+        return frozenset({ModelUsageMeter.RERANK_REQUESTS})
+    return _BILLABLE_METERS_BY_CAPABILITY[capability]
 
 
 def validate_configured_variant(
@@ -122,7 +136,10 @@ def configured_variant_from_binding(
         # closed even when no provider request is attempted.
         raise PriceManifestError("configured_binding_adapter_unsupported")
 
-    billable = _BILLABLE_METERS_BY_CAPABILITY[binding.capability]
+    billable = billable_meters_for_binding(
+        binding.capability,
+        binding.billing_scheme_key,
+    )
     produced = _PRODUCED_METERS_BY_CAPABILITY[binding.capability]
     return ConfiguredUsageVariant(
         provider=binding.provider_profile_id,

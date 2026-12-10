@@ -98,8 +98,27 @@ def estimate_embedding(*, token_count: int) -> UsageEstimate:
     )
 
 
-def estimate_rerank(*, input_tokens: int) -> UsageEstimate:
+def estimate_rerank(
+    *,
+    input_tokens: int,
+    billing_scheme_key: str = "rerank-token-v1",
+) -> UsageEstimate:
     _positive_integer(input_tokens, field="input_tokens")
+    if billing_scheme_key == "rerank-request-v1":
+        return UsageEstimate(
+            meters=(
+                _quantity(
+                    ModelUsageMeter.RERANK_REQUESTS,
+                    1,
+                    role=ModelUsageMeterRole.BILLABLE,
+                ),
+                _quantity(
+                    ModelUsageMeter.INPUT_TOKENS,
+                    input_tokens,
+                    role=ModelUsageMeterRole.INFORMATIONAL,
+                ),
+            )
+        )
     return UsageEstimate(
         meters=(
             _quantity(

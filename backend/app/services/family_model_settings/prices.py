@@ -3,13 +3,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.enums import ActivityAction, FamilyModelPricePurpose
+from app.core.enums import ActivityAction, FamilyModelPricePurpose, ModelUsageCapability, ModelUsageMeter
 from app.core.utils import create_id, utcnow
 from app.models.family_model_settings import FamilyModelConfigDraft
 from app.models.model_usage import ModelUsagePriceRate, ModelUsagePriceVersion
@@ -55,12 +55,15 @@ class FamilyPriceDraftSnapshot:
     rates: tuple[FamilyModelPriceRateRequest, ...]
     change_note: str
     updated_at: datetime | None
+    fx_rates: Mapping[str, Decimal] = ()  # type: ignore[assignment]
 
     def response_record(self) -> dict[str, object]:
+        fx_map = dict(self.fx_rates) if isinstance(self.fx_rates, Mapping) else {}
         return {
             "base_price_version_id": self.base_price_version_id,
             "draft_version_number": self.draft_version_number,
             "rates": [rate.model_dump(mode="json") for rate in self.rates],
+            "fx_rates": {currency: str(rate) for currency, rate in fx_map.items()},
             "change_note": self.change_note,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -75,6 +78,7 @@ class SaveFamilyPriceDraftCommand:
     base_price_version_id: str | None
     rates: Sequence[FamilyModelPriceRateRequest | Mapping[str, object]]
     change_note: str
+    fx_rates: Mapping[str, Decimal] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +91,7 @@ class PublishFamilyPriceVersionCommand:
     confirm_checksum: str
     change_note: str
     rates: Sequence[FamilyModelPriceRateRequest | Mapping[str, object]]
+    fx_rates: Mapping[str, Decimal] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +138,12 @@ def validate_complete_family_price_rates(
     family_id: str,
     config_revision_id: str,
     rates: Sequence[FamilyModelPriceRateRequest | Mapping[str, object]],
+    fx_rates: Mapping[str, Decimal] | None = None,
 ) -> tuple[ValidatedFamilyPriceRate, ...]:
     """Validate an exact, non-sparse price table for one immutable revision."""
 
     normalized = _normalize_rates(rates)
+    fx_map = dict(fx_rates or {})
     variants = configured_usage_variants(
         db,
         family_id=family_id,
@@ -155,26 +162,64 @@ def validate_complete_family_price_rates(
         if variant is None:
             raise FamilyModelDraftInvalid("family_model_price_incomplete")
         meters = {rate.meter for rate in group}
-        if meters != variant.billable_meters:
+        missing = variant.billable_meters - meters
+        if not meters <= variant.billable_meters:
             raise FamilyModelDraftInvalid("family_model_price_incomplete")
+        if missing and not (
+            variant.capability is ModelUsageCapability.LLM
+            and missing == {ModelUsageMeter.CACHED_INPUT_TOKENS}
+            and ModelUsageMeter.UNCACHED_INPUT_TOKENS in meters
+        ):
+            raise FamilyModelDraftInvalid("family_model_price_incomplete")
+        validated_by_meter: dict[ModelUsageMeter, ValidatedFamilyPriceRate] = {}
         for rate in group:
+            resolved_fx = (
+                rate.fx_to_cny
+                if rate.fx_to_cny is not None
+                else (Decimal("1") if rate.source_currency == "CNY" else fx_map.get(rate.source_currency))
+            )
+            if resolved_fx is None:
+                raise FamilyModelDraftInvalid("family_model_fx_rate_required")
+            unit_price_cny = (
+                (rate.unit_price * resolved_fx).quantize(
+                    CNY_QUANTUM,
+                    rounding=ROUND_HALF_UP,
+                )
+                if rate.unit_price is not None
+                else None
+            )
+            validated_item = ValidatedFamilyPriceRate(
+                capability=variant.capability,
+                variant_key=variant.variant_key,
+                meter=rate.meter,
+                provider=variant.provider,
+                billing_model=variant.billing_model,
+                billing_scheme_key=variant.billing_scheme_key,
+                unit_quantity=rate.unit_quantity,
+                unit_price=rate.unit_price,
+                source_currency=rate.source_currency,
+                fx_to_cny=resolved_fx,
+                unit_price_cny=unit_price_cny,
+                reported_model_aliases=tuple(rate.reported_model_aliases),
+            )
+            validated.append(validated_item)
+            validated_by_meter[rate.meter] = validated_item
+        if missing == {ModelUsageMeter.CACHED_INPUT_TOKENS}:
+            uncached = validated_by_meter[ModelUsageMeter.UNCACHED_INPUT_TOKENS]
             validated.append(
                 ValidatedFamilyPriceRate(
                     capability=variant.capability,
                     variant_key=variant.variant_key,
-                    meter=rate.meter,
+                    meter=ModelUsageMeter.CACHED_INPUT_TOKENS,
                     provider=variant.provider,
                     billing_model=variant.billing_model,
                     billing_scheme_key=variant.billing_scheme_key,
-                    unit_quantity=rate.unit_quantity,
-                    unit_price=rate.unit_price,
-                    source_currency=rate.source_currency,
-                    fx_to_cny=rate.fx_to_cny,
-                    unit_price_cny=(rate.unit_price * rate.fx_to_cny).quantize(
-                        CNY_QUANTUM,
-                        rounding=ROUND_HALF_UP,
-                    ),
-                    reported_model_aliases=tuple(rate.reported_model_aliases),
+                    unit_quantity=uncached.unit_quantity,
+                    unit_price=None,
+                    source_currency=uncached.source_currency,
+                    fx_to_cny=uncached.fx_to_cny,
+                    unit_price_cny=None,
+                    reported_model_aliases=uncached.reported_model_aliases,
                 )
             )
     if set(supplied) != set(by_identity):
@@ -205,6 +250,7 @@ def _draft_snapshot(draft: FamilyModelConfigDraft | None) -> FamilyPriceDraftSna
         base_price_version_id=price_draft.base_price_version_id,
         draft_version_number=draft.draft_version_number,
         rates=tuple(price_draft.rates),
+        fx_rates=dict(price_draft.fx_rates),
         change_note=price_draft.change_note,
         updated_at=draft.updated_at,
     )
@@ -230,6 +276,7 @@ def _snapshot_from_response(response: object) -> FamilyPriceDraftSnapshot:
             {
                 "base_price_version_id": response.get("base_price_version_id"),
                 "rates": response["rates"],
+                "fx_rates": response.get("fx_rates", {}),
                 "change_note": response["change_note"],
             }
         )
@@ -244,6 +291,7 @@ def _snapshot_from_response(response: object) -> FamilyPriceDraftSnapshot:
         base_price_version_id=payload.base_price_version_id,
         draft_version_number=version,
         rates=tuple(payload.rates),
+        fx_rates=dict(payload.fx_rates),
         change_note=payload.change_note,
         updated_at=updated_at,
     )
@@ -259,6 +307,7 @@ def save_family_price_draft(
     price_payload = FamilyModelPriceDraftPayload(
         base_price_version_id=command.base_price_version_id,
         rates=list(normalized_rates),
+        fx_rates=dict(command.fx_rates or {}),
         change_note=command.change_note,
     )
     fingerprint_for_key_id = lambda key_id: operation_request_fingerprint(
@@ -305,6 +354,7 @@ def save_family_price_draft(
         family_id=command.family_id,
         config_revision_id=settings.active_config_revision_id,
         rates=normalized_rates,
+        fx_rates=price_payload.fx_rates,
     )
     draft = get_config_draft(db, family_id=command.family_id, for_update=True)
     current_version = draft.draft_version_number if draft is not None else 0
@@ -400,6 +450,9 @@ def publish_family_price_version(
     """Publish a complete price-only version under the settings lock."""
 
     normalized_rates = _normalize_rates(command.rates)
+    fx_rates_fingerprint = {
+        currency: str(rate) for currency, rate in sorted((command.fx_rates or {}).items())
+    }
     fingerprint_for_key_id = lambda key_id: operation_request_fingerprint(
         cipher.keyring,
         key_id=key_id,
@@ -411,6 +464,7 @@ def publish_family_price_version(
             "confirm_checksum": command.confirm_checksum,
             "change_note": command.change_note,
             "rates": [rate.model_dump(mode="json") for rate in normalized_rates],
+            "fx_rates": fx_rates_fingerprint,
         },
         secret_fields={},
     )
@@ -450,11 +504,13 @@ def publish_family_price_version(
     )
     if base_price is None:
         raise FamilyModelSettingsError("family_model_price_pointer_invalid")
+    fx_rates_map = dict(command.fx_rates or {})
     validated_rates = validate_complete_family_price_rates(
         db,
         family_id=command.family_id,
         config_revision_id=settings.active_config_revision_id,
         rates=normalized_rates,
+        fx_rates=fx_rates_map,
     )
     checksum = price_checksum(validated_rates)
     if checksum != command.confirm_checksum:
@@ -480,6 +536,7 @@ def publish_family_price_version(
         model_aliases_json=_price_aliases(validated_rates),
         fx_rates_json={
             "CNY": "1",
+            **{currency: str(rate) for currency, rate in fx_rates_map.items()},
             **{rate.source_currency: str(rate.fx_to_cny) for rate in validated_rates},
         },
     )

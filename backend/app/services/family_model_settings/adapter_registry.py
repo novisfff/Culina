@@ -72,7 +72,7 @@ _HTTP_BILLING_SCHEMES: Mapping[FamilyModelCapability, tuple[str, ...]] = Mapping
         "stt": ("stt-seconds-v1",),
         "tts": ("tts-characters-v1",),
         "embedding": ("embedding-token-v1",),
-        "rerank": ("rerank-token-v1",),
+        "rerank": ("rerank-token-v1", "rerank-request-v1"),
     }
 )
 DASHSCOPE_API_BASE_URL = "https://dashscope.aliyuncs.com/api/v1"

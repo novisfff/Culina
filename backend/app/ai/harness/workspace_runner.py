@@ -444,7 +444,18 @@ class WorkspaceHarnessRunner(
             subject=run_input.get("subject") if isinstance(run_input.get("subject"), dict) else None,
             thinking_tier=run_input.get("thinkingTier") if isinstance(run_input.get("thinkingTier"), str) else None,
         )
-        selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
+        raw_attachments = run_input.get("attachments")
+        requires_vision = isinstance(raw_attachments, list) and len(raw_attachments) > 0
+        if requires_vision:
+            try:
+                selected_provider = selection.provider_for_tier(
+                    tier,  # type: ignore[arg-type]
+                    requires_vision=True,
+                )
+            except TypeError:
+                selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
+        else:
+            selected_provider = selection.provider_for_tier(tier)  # type: ignore[arg-type]
 
         def check_stream_cancelled() -> None:
             if self._cancel_requested_throttled(run_id):

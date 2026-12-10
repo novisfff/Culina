@@ -89,7 +89,15 @@ class ModelCapabilities:
     supports_strict_tools: bool
     reasoning_mode: ReasoningMode
     max_context_tokens: int
-    max_output_tokens: int
+    max_output_tokens: int | None
+    max_input_tokens: int | None = None
+    supports_streaming: bool = True
+
+    @property
+    def effective_input_budget_tokens(self) -> int:
+        if self.max_input_tokens is not None and self.max_input_tokens > 0:
+            return min(self.max_input_tokens, self.max_context_tokens)
+        return self.max_context_tokens
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,13 +343,36 @@ def infer_model_capabilities(
         resolved_strict_tools = _supports_strict_tools_by_default(protocol, model_name)
 
     resolved_max_context = _positive_int(
-        opts.get("max_context_tokens"),
+        opts.get("context_window_tokens") or opts.get("max_context_tokens"),
         default=_DEFAULT_MAX_CONTEXT_TOKENS,
     )
-    resolved_max_output = _positive_int(
-        max_output_tokens if max_output_tokens is not None else opts.get("max_output_tokens"),
-        default=_DEFAULT_MAX_OUTPUT_TOKENS,
+    raw_max_input = opts.get("max_input_tokens")
+    resolved_max_input = (
+        raw_max_input
+        if isinstance(raw_max_input, int) and not isinstance(raw_max_input, bool) and raw_max_input > 0
+        else None
     )
+    if "supports_streaming" in opts and isinstance(opts["supports_streaming"], bool):
+        resolved_supports_streaming = opts["supports_streaming"]
+    else:
+        resolved_supports_streaming = True
+
+    if max_output_tokens is not None:
+        resolved_max_output: int | None = _positive_int(
+            max_output_tokens,
+            default=_DEFAULT_MAX_OUTPUT_TOKENS,
+        )
+    elif "max_output_tokens" in opts:
+        raw_opt_output = opts.get("max_output_tokens")
+        resolved_max_output = (
+            raw_opt_output
+            if isinstance(raw_opt_output, int)
+            and not isinstance(raw_opt_output, bool)
+            and raw_opt_output > 0
+            else None
+        )
+    else:
+        resolved_max_output = _DEFAULT_MAX_OUTPUT_TOKENS
 
     return ModelCapabilities(
         protocol=protocol,
@@ -352,6 +383,8 @@ def infer_model_capabilities(
         reasoning_mode=resolved_reasoning_mode,
         max_context_tokens=resolved_max_context,
         max_output_tokens=resolved_max_output,
+        max_input_tokens=resolved_max_input,
+        supports_streaming=resolved_supports_streaming,
     )
 
 
@@ -514,22 +547,31 @@ class SingleTurnModelProvider:
         if not resolved_model_name:
             raise ValueError("family_model_llm_model_required")
         configured_output_cap = options.get("max_output_tokens") if binding is not None else None
-        raw_output_cap = (
-            configured_output_cap
-            if max_output_tokens is None and configured_output_cap is not None
-            else (max_output_tokens if max_output_tokens is not None else _DEFAULT_MAX_OUTPUT_TOKENS)
-        )
-        if isinstance(raw_output_cap, bool) or not isinstance(raw_output_cap, int) or raw_output_cap <= 0:
+        raw_output_cap: int | None
+        if max_output_tokens is not None:
+            raw_output_cap = max_output_tokens
+        elif binding is not None:
+            raw_output_cap = configured_output_cap
+        else:
+            raw_output_cap = _DEFAULT_MAX_OUTPUT_TOKENS
+        if raw_output_cap is not None and (
+            isinstance(raw_output_cap, bool)
+            or not isinstance(raw_output_cap, int)
+            or raw_output_cap <= 0
+        ):
             raise ValueError("max_output_tokens must be positive")
         if binding is not None and (transport is None or resolve_dispatch_credential is None):
             raise ValueError("family_model_llm_transport_required")
 
         self.binding = binding
         self.model_name = resolved_model_name
+        capability_options = dict(options)
+        if binding is not None and "max_output_tokens" not in capability_options:
+            capability_options["max_output_tokens"] = None
         self.capabilities = infer_model_capabilities(
             protocol=self.protocol,
             model_name=resolved_model_name,
-            options=options,
+            options=capability_options,
             supports_vision=supports_vision,
             prompt_cache_enabled=prompt_cache_enabled,
             max_output_tokens=raw_output_cap,
@@ -550,15 +592,19 @@ class SingleTurnModelProvider:
             else None
         )
 
-    def _resolve_output_cap(self, override: int | None) -> int:
-        configured = int(self.max_output_tokens)
-        if configured <= 0:
-            raise ModelUsageContractError("llm_output_cap_required")
+    def _resolve_output_cap(self, override: int | None) -> int | None:
+        configured = self.max_output_tokens
+        if configured is not None:
+            configured = int(configured)
+            if configured <= 0:
+                raise ModelUsageContractError("llm_output_cap_required")
         if override is None:
             return configured
         requested = int(override)
         if requested <= 0:
             raise ModelUsageContractError("llm_output_cap_required")
+        if configured is None:
+            return requested
         return min(requested, configured)
 
     def effective_strict_tools(self, strict_tools: bool) -> bool:

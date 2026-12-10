@@ -4,12 +4,21 @@ from collections.abc import Callable, Mapping
 import logging
 from typing import Literal
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
-from app.core.enums import FamilyModelProviderStatus, FamilyModelSecretStatus
-from app.models.family_model_settings import FamilyModelCapabilityBinding, FamilySearchProfile
+from app.core.enums import (
+    FamilyModelProviderStatus,
+    FamilyModelSecretStatus,
+    ModelUsageCapability,
+)
+from app.models.family_model_settings import (
+    FamilyModelCapabilityBinding,
+    FamilyModelConfigRevision,
+    FamilySearchProfile,
+)
 from app.repos.family_model_settings.configurations import (
     get_capability_binding,
     get_config_revision,
@@ -317,6 +326,7 @@ class FamilyModelConfigurationResolver:
         endpoint = self.network_policy.authorize(version.api_base_url, protocol="http")
         if profile.distance != "Cosine":
             raise FamilyModelSettingsError("family_search_profile_invalid")
+        send_dimensions = self._resolve_search_profile_send_dimensions(profile)
         return ResolvedSearchProfile(
             family_id=profile.family_id,
             search_profile_id=profile.id,
@@ -330,7 +340,47 @@ class FamilyModelConfigurationResolver:
             distance="Cosine",
             document_builder_version=profile.document_builder_version,
             qdrant_collection=profile.qdrant_collection,
+            send_dimensions=send_dimensions,
         )
+
+    def _resolve_search_profile_send_dimensions(
+        self,
+        profile: FamilySearchProfile,
+    ) -> bool:
+        from app.repos.family_model_settings.profiles import get_family_model_settings
+
+        settings = get_family_model_settings(self.db, family_id=profile.family_id)
+        revision_ids: list[str] = []
+        if settings is not None and isinstance(settings.active_config_revision_id, str):
+            revision_ids.append(settings.active_config_revision_id)
+        linked_revision_id = self.db.scalar(
+            select(FamilyModelConfigRevision.id)
+            .where(
+                FamilyModelConfigRevision.family_id == profile.family_id,
+                FamilyModelConfigRevision.search_profile_id == profile.id,
+            )
+            .order_by(
+                FamilyModelConfigRevision.version_number.desc(),
+                FamilyModelConfigRevision.id.desc(),
+            )
+            .limit(1)
+        )
+        if isinstance(linked_revision_id, str) and linked_revision_id not in revision_ids:
+            revision_ids.append(linked_revision_id)
+        for revision_id in revision_ids:
+            binding = self.db.scalar(
+                select(FamilyModelCapabilityBinding).where(
+                    FamilyModelCapabilityBinding.family_id == profile.family_id,
+                    FamilyModelCapabilityBinding.config_revision_id == revision_id,
+                    FamilyModelCapabilityBinding.capability == ModelUsageCapability.EMBEDDING,
+                    FamilyModelCapabilityBinding.variant_key == "search",
+                )
+            )
+            if binding is not None and isinstance(binding.options_json, Mapping):
+                raw = binding.options_json.get("send_dimensions")
+                if isinstance(raw, bool):
+                    return raw
+        return True
 
     def resolve_dispatch_credential(
         self,

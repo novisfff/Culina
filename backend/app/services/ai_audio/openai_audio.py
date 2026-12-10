@@ -85,6 +85,8 @@ class OpenAIAudioProvider:
         fields: dict[str, str] = {"model": self.binding.requested_model}
         if language and language != "auto":
             fields["language"] = language
+        if self.config.hotwords:
+            fields["prompt"] = "、".join(self.config.hotwords)
         body, content_type = _multipart_form(
             fields,
             filename=request.filename or "audio.webm",
@@ -157,12 +159,14 @@ class OpenAIAudioProvider:
         text = sanitize_speech_text(request.text)
         voice = request.voice or self.config.voice or "alloy"
         output_format = self.config.output_format or "mp3"
-        payload = {
+        payload: dict[str, object] = {
             "model": self.binding.requested_model,
             "voice": voice,
             "input": text,
             "response_format": output_format,
         }
+        if self.config.speed != 1.0:
+            payload["speed"] = self.config.speed
         dispatched_at = utcnow()
         try:
             response = self._request(

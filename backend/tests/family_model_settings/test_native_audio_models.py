@@ -22,7 +22,7 @@ def audio_payload(profile_id, capability, model, output_format='mp3'):
     }
 
 
-@pytest.mark.parametrize('output_format', ['mp3', 'wav', 'flac', 'ogg', 'mp4'])
+@pytest.mark.parametrize('output_format', ['mp3', 'wav', 'flac', 'opus'])
 def test_cosyvoice_only_publishes_supported_audio_formats(family_model_api: FamilyModelApiContext, output_format):
     profile = family_model_api.create_profile(adapter_kind='dashscope')
     _save_draft(family_model_api, audio_payload(profile['id'], 'tts', 'cosyvoice-v3-plus', output_format))
@@ -30,6 +30,17 @@ def test_cosyvoice_only_publishes_supported_audio_formats(family_model_api: Fami
     assert result.valid == (output_format in {'mp3', 'wav'})
     if not result.valid:
         assert any(issue.code == 'family_model_audio_output_format_unsupported' for issue in result.errors)
+
+
+@pytest.mark.parametrize('legacy_format', ['ogg', 'mp4'])
+def test_tts_rejects_removed_unsupported_audio_formats(family_model_api: FamilyModelApiContext, legacy_format):
+    profile = family_model_api.create_profile(adapter_kind='dashscope')
+    response = family_model_api.client.put(
+        '/api/family/model-settings/draft',
+        json=audio_payload(profile['id'], 'tts', 'cosyvoice-v3-plus', legacy_format)
+        | {'base_draft_version_number': 0, 'idempotency_key': f'legacy-audio-fmt-{legacy_format}'},
+    )
+    assert response.status_code == 422
 
 
 def test_native_tts_capability_api_settles_once_and_replay_never_sends_again(family_model_api, monkeypatch):

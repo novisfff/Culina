@@ -167,6 +167,12 @@ class DashScopeAudioProvider:
         text = sanitize_speech_text(request.text)
         voice = request.voice or self.config.voice or tts_default_voice(self.binding.requested_model)
         output_format = self.config.output_format or "mp3"
+        parameters: dict[str, Any] = {
+            "format": output_format,
+            "sample_rate": _DEFAULT_OUTPUT_SAMPLE_RATE,
+        }
+        if self.config.speed != 1.0:
+            parameters["rate"] = self.config.speed
         payload = {
             "model": self.binding.requested_model,
             "input": {
@@ -174,10 +180,7 @@ class DashScopeAudioProvider:
                 "voice": voice,
                 "language_type": _DEFAULT_TTS_LANGUAGE_TYPE,
             },
-            "parameters": {
-                "format": output_format,
-                "sample_rate": _DEFAULT_OUTPUT_SAMPLE_RATE,
-            },
+            "parameters": parameters,
         }
         dispatched_at = utcnow()
         try:
@@ -287,6 +290,7 @@ class DashScopeAudioProvider:
                     text=payload["input"]["text"],
                     voice=payload["input"]["voice"],
                     output_format=payload["parameters"]["format"],
+                    speed=self.config.speed,
                 )
             else:
                 response = self.dependencies.transport.request(

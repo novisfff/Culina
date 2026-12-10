@@ -37,6 +37,7 @@ from app.repos.family_model_settings.profiles import (
     lock_family_model_settings,
 )
 from app.schemas.family_model_settings import (
+    DEFAULT_LLM_CONTEXT_WINDOW_TOKENS,
     DEFAULT_LLM_OUTPUT_TOKENS,
     DEFAULT_RERANK_CANDIDATES,
     FamilyModelConfigDraftPayload,
@@ -88,19 +89,22 @@ _WRITE_ONLY_DRAFT_KEYS = frozenset(
 _ACTIVE_BINDING_OPTION_FIELDS: Mapping[ModelUsageCapability, frozenset[str]] = {
     ModelUsageCapability.LLM: frozenset(
         {
+            "context_window_tokens",
+            "max_input_tokens",
             "max_output_tokens",
             "supports_vision",
             "supports_reasoning_effort",
             "reasoning_profile",
             "prompt_cache_enabled",
+            "supports_streaming",
             "runtime_protocol",
         }
     ),
-    ModelUsageCapability.IMAGE_GENERATION: frozenset({"image_size", "response_format"}),
+    ModelUsageCapability.IMAGE_GENERATION: frozenset({"openai_image_api_style"}),
     ModelUsageCapability.STT: frozenset({"language_hint", "hotwords"}),
-    ModelUsageCapability.TTS: frozenset({"voice", "output_format"}),
-    ModelUsageCapability.EMBEDDING: frozenset({"dimensions"}),
-    ModelUsageCapability.RERANK: frozenset({"top_n", "instruction"}),
+    ModelUsageCapability.TTS: frozenset({"voice", "speed", "output_format"}),
+    ModelUsageCapability.EMBEDDING: frozenset({"dimensions", "send_dimensions"}),
+    ModelUsageCapability.RERANK: frozenset({"top_n", "rerank_endpoint_path"}),
 }
 
 _ACTIVE_BINDING_VARIANTS: Mapping[ModelUsageCapability, frozenset[str]] = {
@@ -119,6 +123,15 @@ _DEFAULT_BILLING_SCHEMES: Mapping[ModelUsageCapability, str] = {
     ModelUsageCapability.TTS: "tts-characters-v1",
     ModelUsageCapability.EMBEDDING: "embedding-token-v1",
     ModelUsageCapability.RERANK: "rerank-token-v1",
+}
+
+_ALLOWED_BILLING_SCHEMES: Mapping[ModelUsageCapability, frozenset[str]] = {
+    ModelUsageCapability.LLM: frozenset({"llm-split-v1"}),
+    ModelUsageCapability.IMAGE_GENERATION: frozenset({"image-count-v1"}),
+    ModelUsageCapability.STT: frozenset({"stt-seconds-v1"}),
+    ModelUsageCapability.TTS: frozenset({"tts-characters-v1"}),
+    ModelUsageCapability.EMBEDDING: frozenset({"embedding-token-v1"}),
+    ModelUsageCapability.RERANK: frozenset({"rerank-token-v1", "rerank-request-v1"}),
 }
 
 _CURRENCY_RE = re.compile(r"^[A-Z]{3,8}$")
@@ -448,24 +461,27 @@ def _default_binding_record(
     if capability is ModelUsageCapability.LLM:
         record.update(
             {
+                "context_window_tokens": DEFAULT_LLM_CONTEXT_WINDOW_TOKENS,
+                "max_input_tokens": None,
                 "max_output_tokens": DEFAULT_LLM_OUTPUT_TOKENS,
                 "supports_vision": False,
                 "supports_reasoning_effort": False,
                 "reasoning_profile": None,
                 "prompt_cache_enabled": True,
+                "supports_streaming": True,
                 "runtime_protocol": "chat_completions",
             }
         )
     elif capability is ModelUsageCapability.IMAGE_GENERATION:
-        record.update({"image_size": "1024x1024", "response_format": "b64_json"})
+        record.update({"openai_image_api_style": "auto"})
     elif capability is ModelUsageCapability.STT:
         record.update({"language_hint": None, "hotwords": []})
     elif capability is ModelUsageCapability.TTS:
-        record.update({"voice": None, "output_format": "mp3"})
+        record.update({"voice": None, "speed": 1.0, "output_format": "mp3"})
     elif capability is ModelUsageCapability.EMBEDDING:
-        record.update({"dimensions": 1536})
+        record.update({"dimensions": 1536, "send_dimensions": True})
     elif capability is ModelUsageCapability.RERANK:
-        record.update({"top_n": DEFAULT_RERANK_CANDIDATES, "instruction": None})
+        record.update({"top_n": DEFAULT_RERANK_CANDIDATES, "rerank_endpoint_path": "/rerank"})
     return record
 
 
@@ -510,6 +526,10 @@ def _safe_binding_record_from_raw(
         for key, default in defaults.items()
         if key in allowed
     }
+    if capability is ModelUsageCapability.LLM and "max_output_tokens" not in value:
+        # Draft payloads persisted with exclude_none=True omit max_output_tokens
+        # when the Owner intentionally cleared it to follow the model default.
+        record["max_output_tokens"] = None
     malformed = False
 
     raw_enabled = value.get("enabled", defaults["enabled"])
@@ -608,14 +628,28 @@ def _safe_rate_record_from_raw(
     ):
         return None, True
 
+    allow_null_price = (
+        capability is ModelUsageCapability.LLM
+        and meter is ModelUsageMeter.CACHED_INPUT_TOKENS
+    )
+    raw_currency = value.get("source_currency", "CNY")
+    norm_currency = raw_currency.strip().upper() if isinstance(raw_currency, str) else "CNY"
+    raw_unit_price = value.get("unit_price") if "unit_price" in value else (
+        None if allow_null_price else Decimal("0")
+    )
+    raw_fx_to_cny = (
+        value.get("fx_to_cny")
+        if "fx_to_cny" in value
+        else (Decimal("1") if norm_currency == "CNY" else None)
+    )
     record: dict[str, object] = {
         "capability": capability.value,
         "variant_key": variant_key,
         "meter": meter.value,
         "unit_quantity": value.get("unit_quantity", _default_unit_quantity(meter)),
-        "unit_price": value.get("unit_price", Decimal("0")),
-        "source_currency": value.get("source_currency", "CNY"),
-        "fx_to_cny": value.get("fx_to_cny", Decimal("1")),
+        "unit_price": raw_unit_price,
+        "source_currency": raw_currency,
+        "fx_to_cny": raw_fx_to_cny,
         "reported_model_aliases": value.get("reported_model_aliases", []),
     }
     try:
@@ -633,12 +667,20 @@ def _safe_rate_record_from_raw(
         default=_default_unit_quantity(meter),
         positive=True,
     )
-    price = _coerce_decimal(record.get("unit_price"), default=Decimal("0"))
-    fx = _coerce_decimal(record.get("fx_to_cny"), default=Decimal("1"), positive=True)
+    price: Decimal | None = (
+        None
+        if allow_null_price and record.get("unit_price") is None
+        else _coerce_decimal(record.get("unit_price"), default=Decimal("0"))
+    )
     currency = record.get("source_currency")
     currency = currency.strip().upper() if isinstance(currency, str) else "CNY"
     if not _CURRENCY_RE.fullmatch(currency):
         currency = "CNY"
+    fx: Decimal | None = (
+        None
+        if currency != "CNY" and record.get("fx_to_cny") is None
+        else _coerce_decimal(record.get("fx_to_cny"), default=Decimal("1"), positive=True)
+    )
     aliases_value = record.get("reported_model_aliases")
     aliases: list[str] = []
     if isinstance(aliases_value, (list, tuple)):
@@ -652,9 +694,9 @@ def _safe_rate_record_from_raw(
         "variant_key": variant_key,
         "meter": meter.value,
         "unit_quantity": str(quantity),
-        "unit_price": str(price),
+        "unit_price": str(price) if price is not None else None,
         "source_currency": currency,
-        "fx_to_cny": str(fx),
+        "fx_to_cny": str(fx) if fx is not None else None,
         "reported_model_aliases": aliases,
     }
     try:
@@ -764,6 +806,8 @@ def _safe_payload_from_raw(
                     draft_rates.append(record)
             elif raw_draft_rates not in (None, []):
                 append_issue("family_model_draft_invalid", "price_draft.rates")
+            raw_price_draft_fx = raw_price_draft.get("fx_rates")
+            safe_price_draft_fx = _safe_fx_rates_from_raw(raw_price_draft_fx)
             price_draft = {
                 "base_price_version_id": (
                     raw_price_draft.get("base_price_version_id")
@@ -771,6 +815,7 @@ def _safe_payload_from_raw(
                     else None
                 ),
                 "rates": draft_rates,
+                "fx_rates": safe_price_draft_fx,
                 "change_note": (
                     raw_price_draft.get("change_note")[:255]
                     if isinstance(raw_price_draft.get("change_note"), str)
@@ -793,6 +838,7 @@ def _safe_payload_from_raw(
         ),
         "bindings": binding_records,
         "price_rates": rate_records,
+        "fx_rates": _safe_fx_rates_from_raw(cleaned.get("fx_rates")),
         "price_draft": price_draft,
         "change_note": (
             cleaned.get("change_note")[:255]
@@ -858,7 +904,7 @@ def _active_binding_payload(binding: FamilyModelCapabilityBinding) -> dict[str, 
     billing_scheme_key = getattr(binding, "billing_scheme_key", None)
     if (
         isinstance(billing_scheme_key, str)
-        and billing_scheme_key == _DEFAULT_BILLING_SCHEMES[capability]
+        and billing_scheme_key in _ALLOWED_BILLING_SCHEMES[capability]
     ):
         defaults["billing_scheme_key"] = billing_scheme_key
     raw_options = getattr(binding, "options_json", {})
@@ -866,6 +912,8 @@ def _active_binding_payload(binding: FamilyModelCapabilityBinding) -> dict[str, 
         for key in _ACTIVE_BINDING_OPTION_FIELDS[capability]:
             if key in raw_options:
                 defaults[key] = raw_options[key]
+        if capability is ModelUsageCapability.LLM and "max_output_tokens" not in raw_options:
+            defaults["max_output_tokens"] = None
 
     def parse(record: dict[str, object]):
         try:
@@ -914,12 +962,30 @@ def _coerce_decimal(value: object, *, default: Decimal, positive: bool = False) 
     return result
 
 
+def _safe_fx_rates_from_raw(raw: object) -> dict[str, str]:
+    if not isinstance(raw, Mapping):
+        return {}
+    result: dict[str, str] = {}
+    for key, value in list(raw.items())[:16]:
+        if not isinstance(key, str):
+            continue
+        currency = key.strip().upper()
+        if not _CURRENCY_RE.fullmatch(currency):
+            continue
+        parsed = _coerce_decimal(value, default=Decimal("-1"), positive=True)
+        if parsed > 0:
+            result[currency] = str(parsed)
+    return result
+
+
 def _default_unit_quantity(meter: ModelUsageMeter) -> Decimal:
     if meter is ModelUsageMeter.GENERATED_IMAGES:
         return Decimal("1")
     if meter is ModelUsageMeter.AUDIO_INPUT_SECONDS:
         return Decimal("60")
     if meter is ModelUsageMeter.TTS_CHARACTERS:
+        return Decimal("1000")
+    if meter is ModelUsageMeter.RERANK_REQUESTS:
         return Decimal("1000")
     return Decimal("1000000")
 
@@ -944,7 +1010,15 @@ def _active_rate_payload(
         meter = ModelUsageMeter(meter_raw)
     except ValueError:
         return None
-    if meter not in required_meters_for_capability(capability):
+    binding_scheme = (
+        binding.get("billing_scheme_key")
+        if isinstance(binding, Mapping)
+        else getattr(binding, "billing_scheme_key", None)
+    )
+    if meter not in required_meters_for_capability(
+        capability,
+        binding_scheme if isinstance(binding_scheme, str) else None,
+    ):
         return None
 
     quantity = _coerce_decimal(
@@ -952,7 +1026,16 @@ def _active_rate_payload(
         default=_default_unit_quantity(meter),
         positive=True,
     )
-    price = _coerce_decimal(getattr(rate, "unit_price", None), default=Decimal("0"))
+    raw_unit_price = getattr(rate, "unit_price", None)
+    allow_null_price = (
+        capability is ModelUsageCapability.LLM
+        and meter is ModelUsageMeter.CACHED_INPUT_TOKENS
+    )
+    price: Decimal | None = (
+        None
+        if allow_null_price and raw_unit_price is None
+        else _coerce_decimal(raw_unit_price, default=Decimal("0"))
+    )
     fx = _coerce_decimal(getattr(rate, "fx_to_cny", None), default=Decimal("1"), positive=True)
     currency = getattr(rate, "source_currency", None)
     currency = currency.strip().upper() if isinstance(currency, str) else "CNY"
@@ -972,7 +1055,7 @@ def _active_rate_payload(
         "variant_key": variant_key,
         "meter": meter.value,
         "unit_quantity": str(quantity),
-        "unit_price": str(price),
+        "unit_price": str(price) if price is not None else None,
         "source_currency": currency,
         "fx_to_cny": str(fx),
         "reported_model_aliases": aliases,
@@ -1225,12 +1308,18 @@ def _active_runtime_baseline(
             search_profile_id = candidate
             break
 
+    baseline_fx_rates = (
+        _safe_fx_rates_from_raw(getattr(price, "fx_rates_json", None))
+        if price is not None
+        else {}
+    )
     payload = FamilyModelConfigDraftPayload.model_validate(
         {
             "base_config_revision_id": revision.id,
             "search_profile_id": search_profile_id,
             "bindings": normalized_binding_records,
             "price_rates": safe_rate_records,
+            "fx_rates": baseline_fx_rates,
             "change_note": (
                 revision.change_note[:255]
                 if isinstance(revision.change_note, str)
@@ -1336,7 +1425,7 @@ def _baseline_validated_binding(
         # Existing active rows are already immutable/validated.  Their
         # provider objects are intentionally not re-read: a disabled sibling
         # must not block an unrelated capability update.
-        billable_meters=required_meters_for_capability(capability),
+        billable_meters=required_meters_for_capability(capability, billing_scheme_key),
     )
 
 
@@ -1688,6 +1777,11 @@ def _merge_payload_for_storage(
         if existing_payload is not None and existing_payload.change_note
         else baseline_payload.change_note
     )
+    merged_fx_rates = {
+        **baseline_payload.fx_rates,
+        **(existing_payload.fx_rates if existing_payload is not None else {}),
+        **payload.fx_rates,
+    }
     return payload.model_copy(
         update={
             "base_config_revision_id": base_config_revision_id,
@@ -1701,6 +1795,7 @@ def _merge_payload_for_storage(
                 for identity in sorted(merged_rates, key=_identity_sort_key)
                 for rate in merged_rates[identity]
             ],
+            "fx_rates": merged_fx_rates,
             "price_draft": price_draft,
             "change_note": change_note,
         }
@@ -1999,6 +2094,7 @@ def _independent_validation(
                 update={
                     "bindings": [baseline_binding_object],
                     "price_rates": list(candidate_rates),
+                    "fx_rates": {**baseline_payload.fx_rates, **payload.fx_rates},
                 }
             )
             rates, rate_errors = validate_family_model_capability_rates(
@@ -2054,6 +2150,7 @@ def _independent_validation(
                 ),
                 "bindings": [incoming_binding],
                 "price_rates": list(candidate_rates),
+                "fx_rates": {**baseline_payload.fx_rates, **payload.fx_rates},
             }
         )
         binding_is_unchanged = (
@@ -2169,6 +2266,7 @@ def _independent_validation(
                 for identity in sorted(effective_rate_objects, key=_identity_sort_key)
                 for rate in effective_rate_objects[identity]
             ],
+            "fx_rates": {**baseline_payload.fx_rates, **payload.fx_rates},
         }
     )
     merged_bindings = tuple(

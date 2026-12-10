@@ -44,6 +44,7 @@ def synthesize(
     text: str,
     voice: str | None = None,
     output_format: str = 'mp3',
+    speed: float = 1.0,
     timeout_seconds: float = 45,
     max_audio_bytes: int | None = None,
 ) -> ProviderResponse:
@@ -80,13 +81,18 @@ def synthesize(
         return body
 
     try:
+        parameters: dict[str, object] = {
+            'text_type': 'PlainText',
+            'voice': voice or tts_default_voice(binding.requested_model),
+            'format': output_format,
+            'sample_rate': 24000,
+        }
+        if speed != 1.0:
+            parameters['rate'] = speed
         send('run-task', {
             'task_group': 'audio', 'task': 'tts', 'function': 'SpeechSynthesizer',
             'model': binding.requested_model, 'input': {},
-            'parameters': {
-                'text_type': 'PlainText', 'voice': voice or tts_default_voice(binding.requested_model),
-                'format': output_format, 'sample_rate': 24000,
-            },
+            'parameters': parameters,
         })
         first = receive()
         if not isinstance(first, dict) or first['header'].get('event') != 'task-started':
