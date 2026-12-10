@@ -57,6 +57,7 @@ from app.services.ai_operations.changeset_dry_run import (
     _dry_run_ingredient_profile,
     _dry_run_meal_plan,
     _dry_run_shopping_list,
+    collect_upstream_food_intakes,
     run_draft_dry_run,
 )
 from app.services.ai_operations.commit_coordinator import derive_draft_payload_hash
@@ -261,6 +262,8 @@ class StagingChangesetService:
     ) -> dict[str, Any]:
         if draft_type not in ALLOWED_DAG_BUNDLE_DRAFT_TYPES:
             raise ValueError(f"当前组合变更集暂不支持草稿类型：{draft_type}")
+        if draft_type == "meal_log" and str((payload or {}).get("action") or "").strip() != "create":
+            raise ValueError("组合变更集仅支持新建餐食记录（action=create），更新或评分请发起独立草稿")
         if not draft_operation_registry.supports(draft_type):
             raise ValueError(f"暂不支持的草稿类型：{draft_type}")
 
@@ -275,7 +278,7 @@ class StagingChangesetService:
         if validated_ref_key and validated_ref_key in normalized_depends:
             raise ValueError(f"草稿项不能引用自身 tempRefKey「{validated_ref_key}」")
         if validated_ref_key and not is_create_producer_draft(draft_type, payload):
-            raise ValueError(f"tempRefKey「{validated_ref_key}」只能绑定在新建食材、食物或菜谱草稿上")
+            raise ValueError(f"tempRefKey「{validated_ref_key}」只能绑定在新建食材、食物、菜谱或餐食计划草稿上")
 
         is_dag_item = (
             bundle_kind == BUNDLE_KIND_GENERIC_REF_DAG
@@ -350,6 +353,13 @@ class StagingChangesetService:
             for d in prior_drafts
             if d.temp_ref_key and isinstance(d.payload, dict) and is_create_producer_draft(d.draft_type, d.payload)
         }
+        upstream_food_intakes = collect_upstream_food_intakes(
+            [
+                (d.draft_type, d.payload)
+                for d in prior_drafts
+                if isinstance(d.payload, dict)
+            ]
+        )
         dry_run = run_draft_dry_run(
             db,
             family_id=family_id,
@@ -362,6 +372,7 @@ class StagingChangesetService:
             allow_deferred_refs=True,
             deferred_producers=deferred_producers,
             deferred_producer_payloads=deferred_producer_payloads,
+            upstream_food_intakes=upstream_food_intakes,
         )
         resolved_payload = dry_run.normalized_payload
         preview_summary = (
@@ -471,6 +482,8 @@ class StagingChangesetService:
             draft_type=draft_type,
         )
         next_payload = payload if isinstance(payload, dict) else dict(target.payload or {})
+        if target.draft_type == "meal_log" and str(next_payload.get("action") or "").strip() != "create":
+            raise ValueError("组合变更集仅支持新建餐食记录（action=create），更新或评分请发起独立草稿")
         next_temp_ref_key = (
             validate_temp_ref_key(temp_ref_key)
             if temp_ref_key is not _UNSET
@@ -478,7 +491,7 @@ class StagingChangesetService:
         )
         if next_temp_ref_key:
             if not is_create_producer_draft(target.draft_type, next_payload):
-                raise ValueError(f"tempRefKey「{next_temp_ref_key}」只能绑定在新建食材、食物或菜谱草稿上")
+                raise ValueError(f"tempRefKey「{next_temp_ref_key}」只能绑定在新建食材、食物、菜谱或餐食计划草稿上")
             for other in drafts:
                 if other.id != target.id and other.temp_ref_key == next_temp_ref_key:
                     raise ValueError(f"当前暂存变更篮已存在相同的 tempRefKey「{next_temp_ref_key}」")
@@ -514,6 +527,13 @@ class StagingChangesetService:
             and isinstance(d.payload, dict)
             and is_create_producer_draft(d.draft_type, d.payload)
         }
+        upstream_food_intakes = collect_upstream_food_intakes(
+            [
+                (d.draft_type, d.payload)
+                for d in drafts
+                if d.id != target.id and isinstance(d.payload, dict)
+            ]
+        )
         dry_run = run_draft_dry_run(
             db,
             family_id=family_id,
@@ -526,6 +546,7 @@ class StagingChangesetService:
             allow_deferred_refs=True,
             deferred_producers=deferred_producers,
             deferred_producer_payloads=deferred_producer_payloads,
+            upstream_food_intakes=upstream_food_intakes,
         )
         target.payload = jsonable_encoder(dry_run.normalized_payload)
         target.payload_hash = derive_draft_payload_hash(dry_run.normalized_payload)
@@ -838,6 +859,13 @@ class StagingChangesetService:
                 raise AIConflictError("组合方案单涉及的业务数据正在被其他操作更新，请稍后重试。") from exc
             raise
 
+        submit_upstream_food_intakes = collect_upstream_food_intakes(
+            [
+                (d.draft_type, d.payload)
+                for d in drafts
+                if isinstance(d.payload, dict)
+            ]
+        )
         for draft in drafts:
             effective_deps = dag_check.effective_depends_by_draft_id.get(draft.id)
             if effective_deps is not None:
@@ -854,6 +882,7 @@ class StagingChangesetService:
                 allow_deferred_refs=has_dag_features,
                 deferred_producers=deferred_producers,
                 deferred_producer_payloads=deferred_producer_payloads,
+                upstream_food_intakes=submit_upstream_food_intakes,
             )
             draft.payload = jsonable_encoder(dry_run.normalized_payload)
             draft.payload_hash = derive_draft_payload_hash(dry_run.normalized_payload)

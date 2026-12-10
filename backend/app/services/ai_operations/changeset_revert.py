@@ -11,6 +11,7 @@ from app.models.domain import (
     AIOperation,
     AIRunChangeset,
     AITaskDraft,
+    FoodPlanItem,
     Membership,
 )
 from app.repos.ai_operations import find_ai_operation_by_revert_request_id, find_ai_operation_by_revert_request_id_for_update
@@ -23,6 +24,7 @@ from app.services.ai_contracts.access import require_ai_conversation_access
 from app.services.ai_contracts.occ import is_database_lock_conflict
 from app.services.ai_contracts.status import is_operation_completed
 from app.services.ai_operations.changeset_locking import (
+    _find_chained_plan_completions,
     _has_overlapping_revert_targets,
     _operation_revert_request_id,
     _prelock_revert_domain_rows_m1_order,
@@ -32,7 +34,7 @@ from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator
 from app.services.ai_operations.run_cancellation import lock_run_for_transition
 from app.services.ai_operations.staging_changeset import StagingChangesetService
 from app.services.ai_revert.coordinator import AIRevertCoordinator, PERMANENT_REVERT_CODES
-from app.services.ai_revert.errors import AIRevertError, ai_revert_error
+from app.services.ai_revert.errors import AIRevertError, AIRevertTargetChanged, ai_revert_error
 from app.services.ai_revert.types import AIRevertResponse
 from datetime import datetime
 from sqlalchemy import select
@@ -327,8 +329,21 @@ def revert_changeset(
         for op in operations
         if op.draft_id and op.draft_id in draft_by_id
     ]
-    # Revert in strict reverse changeset sequence order!
-    ops_with_drafts.sort(key=lambda pair: (pair[0].changeset_seq or 0, pair[0].id), reverse=True)
+    # Revert in strict reverse execution order (falling back to changeset_seq)!
+    def _reverse_exec_key(pair: tuple[AITaskDraft, AIOperation]) -> tuple[int, int, str]:
+        draft, op = pair
+        meta = draft.ai_metadata if isinstance(draft.ai_metadata, dict) else {}
+        raw_order = meta.get("changesetExecutionOrder")
+        if raw_order is None:
+            snap = op.authorization_snapshot_json if isinstance(op.authorization_snapshot_json, dict) else {}
+            raw_order = snap.get("changeset_execution_order")
+        exec_ord = int(raw_order) if isinstance(raw_order, int) and not isinstance(raw_order, bool) else -1
+        return (exec_ord, draft.changeset_seq or 0, draft.id)
+
+    ops_with_drafts.sort(key=_reverse_exec_key, reverse=True)
+
+    chained_plan_after_rv = _find_chained_plan_completions(operations)
+    restored_plan_version_offsets: dict[str, int] = {}
 
     merged_scopes_list: list[AICacheScope] = ["ai_conversation"]
     reverted_op_ids: list[str] = []
@@ -336,6 +351,19 @@ def revert_changeset(
 
     try:
         with db.begin_nested():
+            # Verify chained `meal_plan(add) -> meal_log(complete)` plan items were
+            # NOT externally modified after the changeset committed (rv == after_rv + 1).
+            for chained_plan_id, plan_after_rv in sorted(chained_plan_after_rv.items()):
+                plan_row = db.get(FoodPlanItem, chained_plan_id)
+                if (
+                    plan_row is None
+                    or plan_row.family_id != family_id
+                    or plan_row.status != "cooked"
+                    or plan_row.meal_log_id is None
+                    or int(plan_row.row_version) != plan_after_rv + 1
+                ):
+                    raise AIRevertTargetChanged()
+
             for draft, op in ops_with_drafts:
                 child_req_id = _operation_revert_request_id(
                     client_request_id,
@@ -352,7 +380,14 @@ def revert_changeset(
                     now=now_utc,
                     persist_message_result=False,
                     allow_changeset_child=True,
+                    plan_version_offsets=restored_plan_version_offsets,
                 )
+                if op.revert_adapter_key == "meal_log.simple_create.v1" and chained_plan_after_rv:
+                    ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+                    for completed_pid in ctx.get("completed_plan_item_ids") or []:
+                        if isinstance(completed_pid, str) and completed_pid in chained_plan_after_rv:
+                            # +1 from meal_log completion at commit time, +1 from restore at revert time.
+                            restored_plan_version_offsets[completed_pid] = 2
                 reverted_op_ids.append(op.id)
                 for scope in revert_res.cache_scopes:
                     if scope not in merged_scopes_list:

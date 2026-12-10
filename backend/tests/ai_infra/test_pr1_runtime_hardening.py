@@ -123,12 +123,17 @@ def test_draft_idempotency_key_separates_distinct_tool_call_ids() -> None:
 
 def test_temp_ref_key_only_exposed_on_eligible_producer_draft_tools() -> None:
     reg = build_workspace_tool_registry()
-    for producer in ("ingredient_profile.create_draft", "food_profile.create_draft", "recipe.create_draft"):
+    for producer in (
+        "ingredient_profile.create_draft",
+        "food_profile.create_draft",
+        "recipe.create_draft",
+        "meal_plan.create_draft",
+    ):
         _, params = build_model_tool_parameters(reg.get(producer))
         assert "tempRefKey" in params["properties"]
         assert "pattern" in params["properties"]["tempRefKey"]
 
-    for consumer in ("meal_plan.create_draft", "shopping.create_draft", "inventory.create_intake_draft"):
+    for consumer in ("shopping.create_draft", "inventory.create_intake_draft", "meal_log.create_draft"):
         _, params = build_model_tool_parameters(reg.get(consumer))
         assert "stageInChangeset" in params["properties"]
         assert "dependsOnRefs" in params["properties"]
@@ -138,14 +143,24 @@ def test_temp_ref_key_only_exposed_on_eligible_producer_draft_tools() -> None:
 def test_prepare_tool_payload_rejects_bad_wrapper_keys_and_invalid_combinations() -> None:
     reg = build_workspace_tool_registry()
     meal_plan_def = reg.get("meal_plan.create_draft")
+    shopping_def = reg.get("shopping.create_draft")
     recipe_def = reg.get("recipe.create_draft")
     meal_log_def = reg.get("meal_log.create_draft")
+    recipe_cook_def = reg.get("recipe.create_cook_draft")
 
-    # 1. Non-producer draft rejects tempRefKey
+    # 1. Non-producer drafts reject tempRefKey
     with pytest.raises(ToolExecutionError) as exc_info:
         prepare_tool_payload(
-            payload={"draft": {"draftType": "meal_plan"}, "tempRefKey": "plan_1"},
-            execution_definition=meal_plan_def,
+            payload={"draft": {"draftType": "shopping_list"}, "tempRefKey": "shop_1"},
+            execution_definition=shopping_def,
+        )
+    assert exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
+    assert "tempRefKey" in str(exc_info.value)
+
+    with pytest.raises(ToolExecutionError) as exc_info:
+        prepare_tool_payload(
+            payload={"draft": {"draftType": "meal_log"}, "tempRefKey": "log_1"},
+            execution_definition=meal_log_def,
         )
     assert exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
     assert "tempRefKey" in str(exc_info.value)
@@ -153,8 +168,8 @@ def test_prepare_tool_payload_rejects_bad_wrapper_keys_and_invalid_combinations(
     # 2. Non-DAG draft rejects stageInChangeset
     with pytest.raises(ToolExecutionError) as exc_info:
         prepare_tool_payload(
-            payload={"draft": {"draftType": "meal_log"}, "stageInChangeset": True},
-            execution_definition=meal_log_def,
+            payload={"draft": {"draftType": "recipe_cook"}, "stageInChangeset": True},
+            execution_definition=recipe_cook_def,
         )
     assert exc_info.value.code == error_codes.TOOL_INPUT_VALIDATION_FAILED
 

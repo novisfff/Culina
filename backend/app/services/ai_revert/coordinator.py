@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import replace
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -87,6 +88,7 @@ class AIRevertCoordinator:
         now: datetime,
         persist_message_result: bool = True,
         allow_changeset_child: bool = False,
+        plan_version_offsets: Mapping[str, int] | None = None,
     ) -> AIRevertResponse:
         del actor_role  # The locked Membership row is the authorization authority.
         # Discover scope IDs without locks first so standalone reverts acquire
@@ -270,6 +272,7 @@ class AIRevertCoordinator:
                         actor_user_id=actor_user_id,
                         actor_role=current_actor_role,
                         now=_as_utc(now),
+                        plan_version_offsets=dict(plan_version_offsets or {}) if allow_changeset_child else {},
                     )
                 )
                 cls._validate_adapter_result(result)

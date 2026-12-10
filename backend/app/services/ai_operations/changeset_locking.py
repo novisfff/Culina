@@ -15,6 +15,8 @@ from app.models.domain import (
     Ingredient,
     InventoryItem,
     InventoryOperationLine,
+    MealLog,
+    MealLogRecordOperation,
     Recipe,
     ShoppingListItem,
 )
@@ -25,11 +27,70 @@ from sqlalchemy.orm import Session
 from typing import Any
 
 
+def _find_chained_plan_completions(operations: list[AIOperation]) -> dict[str, int]:
+    """Identify FoodPlanItem rows created by a `meal_plan.simple_create.v1` (mode=add) op
+    and completed by a `meal_log.simple_create.v1` op in the same changeset.
+
+    Returns `{food_plan_item_id: meal_plan_after_row_version}` only when each such plan
+    item is created by exactly one meal_plan op, completed by exactly one meal_log op,
+    and not mutated by any other operation in the changeset.
+    """
+    added_plan_versions: dict[str, list[int]] = {}
+    completed_plan_counts: dict[str, int] = {}
+    other_plan_touches: set[str] = set()
+
+    for op in operations:
+        ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+        adapter = str(op.revert_adapter_key or "")
+        items = ctx.get("items") if isinstance(ctx.get("items"), list) else []
+        if adapter == "meal_plan.simple_create.v1" and ctx.get("mode") == "add":
+            for rec in items:
+                if not isinstance(rec, dict):
+                    continue
+                pid = rec.get("food_plan_item_id")
+                rv = rec.get("after_row_version")
+                if isinstance(pid, str) and pid and type(rv) is int:
+                    added_plan_versions.setdefault(pid, []).append(rv)
+        else:
+            for rec in items:
+                if not isinstance(rec, dict):
+                    continue
+                pid = rec.get("food_plan_item_id")
+                if isinstance(pid, str) and pid:
+                    other_plan_touches.add(pid)
+        completed_plan_ids = ctx.get("completed_plan_item_ids")
+        if isinstance(completed_plan_ids, list):
+            for pid in completed_plan_ids:
+                if isinstance(pid, str) and pid:
+                    if adapter == "meal_log.simple_create.v1":
+                        completed_plan_counts[pid] = completed_plan_counts.get(pid, 0) + 1
+                    else:
+                        other_plan_touches.add(pid)
+        created_plan_ids = ctx.get("created_plan_item_ids")
+        if isinstance(created_plan_ids, list):
+            for pid in created_plan_ids:
+                if isinstance(pid, str) and pid:
+                    other_plan_touches.add(pid)
+
+    chained: dict[str, int] = {}
+    for pid, rvs in added_plan_versions.items():
+        if (
+            len(rvs) == 1
+            and completed_plan_counts.get(pid, 0) == 1
+            and pid not in other_plan_touches
+        ):
+            chained[pid] = rvs[0]
+    return chained
+
+
 def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
-    """Return True if two child operations in the same changeset mutated the exact same row."""
+    """Return True if two child operations in the same changeset mutated the exact same row,
+    excluding the safe 1:1 `meal_plan(add) -> meal_log(complete)` DAG pair."""
+    allowed_chained_plan_ids = set(_find_chained_plan_completions(operations))
     seen_targets: set[tuple[str, str]] = set()
     for op in operations:
         ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
+        adapter = str(op.revert_adapter_key or "")
         items = ctx.get("items") if isinstance(ctx.get("items"), list) else []
         op_targets: set[tuple[str, str]] = set()
         for rec in items:
@@ -40,7 +101,12 @@ def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
                 op_targets.add(("shopping_list_item", sid))
             pid = rec.get("food_plan_item_id")
             if isinstance(pid, str) and pid:
-                op_targets.add(("food_plan_item", pid))
+                if not (
+                    adapter == "meal_plan.simple_create.v1"
+                    and ctx.get("mode") == "add"
+                    and pid in allowed_chained_plan_ids
+                ):
+                    op_targets.add(("food_plan_item", pid))
         fid = ctx.get("food_id")
         if isinstance(fid, str) and fid:
             op_targets.add(("food", fid))
@@ -50,6 +116,15 @@ def _has_overlapping_revert_targets(operations: list[AIOperation]) -> bool:
         completed_plan_ids = ctx.get("completed_plan_item_ids")
         if isinstance(completed_plan_ids, list):
             for pid in completed_plan_ids:
+                if isinstance(pid, str) and pid:
+                    if not (
+                        adapter == "meal_log.simple_create.v1"
+                        and pid in allowed_chained_plan_ids
+                    ):
+                        op_targets.add(("food_plan_item", pid))
+        created_plan_ids = ctx.get("created_plan_item_ids")
+        if isinstance(created_plan_ids, list):
+            for pid in created_plan_ids:
                 if isinstance(pid, str) and pid:
                     op_targets.add(("food_plan_item", pid))
         if seen_targets & op_targets:
@@ -105,9 +180,10 @@ def _lock_domain_ids_m1_order(
     food_ids: set[str],
     shopping_item_ids: set[str],
     food_plan_item_ids: set[str],
+    meal_log_ids: set[str] | None = None,
 ) -> None:
     """Pre-lock existing domain rows in strict global order to prevent AB-BA deadlocks:
-    Recipe (id ASC) -> Ingredient (id ASC) -> Food (id ASC) -> ShoppingListItem (id ASC) -> FoodPlanItem (id ASC).
+    Recipe (id ASC) -> Ingredient (id ASC) -> Food (id ASC) -> MealLog (id ASC) -> ShoppingListItem (id ASC) -> FoodPlanItem (id ASC).
 
     Acquiring Recipe before Ingredient/Food matches `recipe_writes.py` (`Recipe -> Ingredient -> Food`).
     Missing IDs are tolerated so downstream Dry-Run / revert adapters emit structured conflicts.
@@ -150,6 +226,20 @@ def _lock_domain_ids_m1_order(
                     Food.id.in_(sorted(food_ids)),
                 )
                 .order_by(Food.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    if meal_log_ids:
+        list(
+            db.scalars(
+                select(MealLog)
+                .with_hint(MealLog, "FORCE INDEX (PRIMARY)", "mysql")
+                .where(
+                    MealLog.family_id == family_id,
+                    MealLog.id.in_(sorted(meal_log_ids)),
+                )
+                .order_by(MealLog.id.asc())
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
@@ -245,6 +335,15 @@ def _prelock_changeset_domain_rows_m1_order(
             inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
             ing_items = inner.get("ingredient_items") if isinstance(inner.get("ingredient_items"), list) else []
             for entry in ing_items:
+                if isinstance(entry, dict):
+                    _collect_item_refs(draft.draft_type, entry)
+        elif draft.draft_type == "meal_log":
+            inner = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+            plan_id = str(inner.get("planItemId") or inner.get("plan_item_id") or "").strip()
+            if plan_id and not is_ref_token(plan_id):
+                food_plan_item_ids.add(plan_id)
+            foods_list = inner.get("foods") if isinstance(inner.get("foods"), list) else []
+            for entry in foods_list:
                 if isinstance(entry, dict):
                     _collect_item_refs(draft.draft_type, entry)
         operations = payload.get("operations")
@@ -350,6 +449,8 @@ def _prelock_revert_domain_rows_m1_order(
     shopping_item_ids: set[str] = set()
     food_plan_item_ids: set[str] = set()
     inventory_op_ids: set[str] = set()
+    meal_log_record_op_ids: set[str] = set()
+    meal_log_ids: set[str] = set()
 
     for op in operations:
         ctx = op.revert_context_json if isinstance(op.revert_context_json, dict) else {}
@@ -378,6 +479,17 @@ def _prelock_revert_domain_rows_m1_order(
             for pid in completed_plan_ids:
                 if isinstance(pid, str) and pid:
                     food_plan_item_ids.add(pid)
+        created_plan_ids = ctx.get("created_plan_item_ids")
+        if isinstance(created_plan_ids, list):
+            for pid in created_plan_ids:
+                if isinstance(pid, str) and pid:
+                    food_plan_item_ids.add(pid)
+        ml_op_id = ctx.get("meal_log_record_operation_id")
+        if isinstance(ml_op_id, str) and ml_op_id:
+            meal_log_record_op_ids.add(ml_op_id)
+            for eid in op.business_entity_ids or []:
+                if isinstance(eid, str) and eid:
+                    meal_log_ids.add(eid)
         fid = ctx.get("food_id")
         if isinstance(fid, str) and fid:
             food_ids.add(fid)
@@ -437,13 +549,30 @@ def _prelock_revert_domain_rows_m1_order(
             if row.food_id:
                 food_ids.add(row.food_id)
 
+    if meal_log_record_op_ids:
+        for record_op in db.scalars(
+            select(MealLogRecordOperation)
+            .with_hint(MealLogRecordOperation, "FORCE INDEX (PRIMARY)", "mysql")
+            .where(
+                MealLogRecordOperation.family_id == family_id,
+                MealLogRecordOperation.id.in_(sorted(meal_log_record_op_ids)),
+            )
+            .order_by(MealLogRecordOperation.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ):
+            if record_op.meal_log_id:
+                meal_log_ids.add(record_op.meal_log_id)
+
     _facade = sys.modules.get("app.services.ai_operations.changeset_commit")
     _lock_fn = getattr(_facade, "_lock_domain_ids_m1_order", _lock_domain_ids_m1_order) if _facade is not None else _lock_domain_ids_m1_order
-    _lock_fn(
-        db,
-        family_id=family_id,
-        ingredient_ids=ingredient_ids,
-        food_ids=food_ids,
-        shopping_item_ids=shopping_item_ids,
-        food_plan_item_ids=food_plan_item_ids,
-    )
+    lock_kwargs: dict[str, Any] = {
+        "family_id": family_id,
+        "ingredient_ids": ingredient_ids,
+        "food_ids": food_ids,
+        "shopping_item_ids": shopping_item_ids,
+        "food_plan_item_ids": food_plan_item_ids,
+    }
+    if meal_log_ids:
+        lock_kwargs["meal_log_ids"] = meal_log_ids
+    _lock_fn(db, **lock_kwargs)

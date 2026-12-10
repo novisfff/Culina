@@ -47,9 +47,9 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 
 ## Handoff
 
-- `missing_food`：已发生用餐中的 Food 不存在时，typed `continuation` 指向 `food_profile`，`requiredDraftType=food_profile`，审批后恢复 `meal_log`，state 使用 `meal_missing_food.v1`。
+- `missing_food`：已发生用餐中的 Food 不存在时，若当前同一任务同时需要新建食物档案（与可选入库、排餐）并记录本次已发生的用餐（如「买了 5 份空刻意面，刚才已经吃掉 2 份」），**优先使用组合暂存模式**（`food_profile.create_draft(stageInChangeset=true, tempRefKey="food_...")` + 可选 `inventory.create_intake_draft` / `meal_plan.create_draft(tempRefKey="plan_...")` + `meal_log.create_draft(action="create", foodId="$ref:food_...", planItemId="$ref:plan_...")` + `changeset.submit`），打包成 **1 张组合方案单**一次确认；仅当缺失项多、需先确认建档后再决定记录内容时，才使用 typed `continuation`（指向 `food_profile`，`requiredDraftType=food_profile`，审批后恢复 `meal_log`，state 使用 `meal_missing_food.v1`）。
 - continuation state 只保存 Food 名称、日期、餐别和简短 instruction，不复制完整 MealLog 草稿。
-- 用户目标是“安排并记录”时顺序固定为真实 Food -> 餐食计划审批 -> MealLog 草稿；本 Skill 只在前置实体和计划结果真实可用后执行。
+- 用户目标是“安排并记录”（如「把棒约翰意面安排为今天晚餐并记已吃」）时，若 Food 已确定或可在同一组合单中创建，**优先联合 `meal_plan`（`stageInChangeset=true, tempRefKey="plan_..."`）与 `meal_log`（`stageInChangeset=true, action="create", planItemId="$ref:plan_..."`）打包成 1 张组合方案单一次确认**；若走分步确认，则顺序固定为真实 Food -> 餐食计划审批 -> MealLog 草稿，本 Skill 只在前置实体和计划结果真实可用后执行。
 
 ## 审批规则
 
@@ -65,4 +65,4 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 - 草稿前说明记录的日期、餐别、Food、份数以及会绑定的当前消息图片；若选择扣库存，同时展示当前库存、`stockQuantity`、`stockUnit` 和审批后预计库存。
 - 组成纠错草稿必须展示更新前后 Food、份数和备注差异，并明确说明不会补回、追加或重新计算历史库存，也不会改变关联计划事实。
 - Food 缺失时说明先确认 Food 资料，再继续记录；不声称已记录成功。
-- “安排并记录”明确说明分步确认顺序，并在 MealLog 阶段尽量关联已确认计划项的真实 `planItemId` 与 `expectedPlanItemRowVersion`。
+- “安排并记录”优先通过组合方案单（`meal_plan` + `meal_log(planItemId="$ref:...")`）一次向用户确认；分步执行时明确说明确认顺序，并在 MealLog 阶段关联已确认计划项的真实 `planItemId` 与 `expectedPlanItemRowVersion`。

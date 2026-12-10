@@ -24,6 +24,7 @@ import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../mealTypeOptions';
+import { isRefToken } from './changesetApprovalModel';
 
 const COMPACT_LIST_THRESHOLD = 3;
 
@@ -87,6 +88,7 @@ function mealLogPlanSyncLabel(
   recordAction: string,
   status: AiApprovalRequest['status'],
 ) {
+  if (isRefToken(record.planItemId)) return '关联前置安排';
   if (asText(record.planItemId)) return '已关联';
   if (recordAction !== 'create') return '未关联';
   if (record.syncToPlan === false) return '不同步';
@@ -222,9 +224,11 @@ export function AiMealLogDraftView(props: {
             ? '只补充这顿饭的详情，不会修改其中的食物。'
             : recordAction === 'rate_food'
               ? '会更新下方食物评分。'
-              : !asText(record.planItemId) && record.syncToPlan !== false
-                ? '会保存这条餐食记录，并同步到当日餐食安排（已吃）。'
-                : '会保存这条餐食记录。'}
+              : isRefToken(record.planItemId)
+                ? '会保存这条餐食记录，并自动关联前置新建的餐食安排（标为已吃）。'
+                : !asText(record.planItemId) && record.syncToPlan !== false
+                  ? '会保存这条餐食记录，并同步到当日餐食安排（已吃）。'
+                  : '会保存这条餐食记录。'}
         </p>
       </AiDraftImpactNote>
     </>
@@ -291,7 +295,11 @@ export function AiMealLogDraftView(props: {
               onChange={(mealType) => updateCreateRecord({ mealType })}
             />
           </div>
-          {asText(createRecord.planItemId) ? (
+          {isRefToken(createRecord.planItemId) ? (
+            <p className="ai-approval-compare-copy">
+              餐食安排：将自动关联前置新建餐食安排（确认后自动标为已吃）
+            </p>
+          ) : asText(createRecord.planItemId) ? (
             <p className="ai-approval-compare-copy">
               餐食安排：已关联（确认后将自动标为已吃）
             </p>
@@ -335,56 +343,74 @@ export function AiMealLogDraftView(props: {
           ) : null}
         >
           {foods.map((food, index) => {
-            const selectedFood = props.foodOptions.find((option) => (
-              option.id === asText(food.foodId) || option.label === asText(food.name)
-            )) ?? null;
+            const isRefFood = isRefToken(food.foodId);
+            const selectedFood = isRefFood
+              ? null
+              : (props.foodOptions.find((option) => (
+                  option.id === asText(food.foodId) || option.label === asText(food.name)
+                )) ?? null);
             const foodType = asText(food.foodType) || selectedFood?.foodType || '';
             const isReadyLike = READY_LIKE_FOOD_TYPES.has(foodType);
+            const showStockControl = isReadyLike || (isRefFood && food.deductStock);
             const stockUnit = asText(food.stockUnit) || selectedFood?.unit || '';
             const stockCurrentQuantity = asText(food.stockCurrentQuantity)
               || (selectedFood?.stockQuantity !== null && selectedFood?.stockQuantity !== undefined
                 ? String(selectedFood.stockQuantity)
                 : '');
-            const currentStock = Number(stockCurrentQuantity);
+            const hasKnownStock = Boolean(stockUnit && stockCurrentQuantity);
+            const currentStock = hasKnownStock ? Number(stockCurrentQuantity) : Number.NaN;
             const requestedStock = Number(asText(food.stockQuantity));
-            const afterStock = Number.isFinite(currentStock) && Number.isFinite(requestedStock)
+            const afterStock = hasKnownStock && Number.isFinite(currentStock) && Number.isFinite(requestedStock)
               ? String(Number(Math.max(0, currentStock - requestedStock).toFixed(2)))
               : '';
             const needsAttention = !asText(food.foodId);
-            const foodTitle = asText(food.name) || selectedFood?.label || `食物 ${index + 1}`;
+            const foodTitle = asText(food.name) || selectedFood?.label || (isRefFood ? '前置新建食物' : `食物 ${index + 1}`);
             const servingsText = `${formatServingCount(food.servings)} 份`;
             const footer = !props.readonly && foods.length > 1 ? (
               <button className="ghost-button ai-draft-remove-button" type="button" onClick={() => removeFood(index)}>
                 移除食物
               </button>
             ) : undefined;
-            const foodDesc = selectedFood?.description || (asText(food.foodId) ? '已选择食物' : '请选择食物');
+            const foodDesc = isRefFood
+              ? '将自动关联前置新建食物'
+              : (selectedFood?.description || (asText(food.foodId) ? '已选择食物' : '请选择食物'));
             const body = (
               <>
                 <div className="ai-meal-log-food-top">
-                  <AiSearchableResourceSelect
-                    kind="food"
-                    label="食物"
-                    value={asText(food.foodId)}
-                    selectedLabel={asText(food.name)}
-                    placeholder="选择食物"
-                    disabled={props.readonly}
-                    selectedOption={selectedFood}
-                    loadOptions={props.onLoadResourceOptions}
-                    onSelect={(option) => updateFood(index, {
-                      foodId: option.id,
-                      food_id: option.id,
-                      name: option.label,
-                      foodType: option.foodType || '',
-                      deductStock: false,
-                      stockQuantity: undefined,
-                      stockUnit: option.unit || '',
-                      stockCurrentQuantity: option.stockQuantity !== null && option.stockQuantity !== undefined
-                        ? String(option.stockQuantity)
-                        : '',
-                      stockAfterQuantity: undefined,
-                    })}
-                  />
+                  {isRefFood ? (
+                    <div className="ai-resource-field">
+                      <span>食物</span>
+                      <p className="ai-approval-compare-copy">
+                        {asText(food.name)
+                          ? `${asText(food.name)}（将自动关联前置新建食物）`
+                          : '将自动关联前置新建食物'}
+                      </p>
+                    </div>
+                  ) : (
+                    <AiSearchableResourceSelect
+                      kind="food"
+                      label="食物"
+                      value={asText(food.foodId)}
+                      selectedLabel={asText(food.name)}
+                      placeholder="选择食物"
+                      disabled={props.readonly}
+                      selectedOption={selectedFood}
+                      loadOptions={props.onLoadResourceOptions}
+                      onSelect={(option) => updateFood(index, {
+                        foodId: option.id,
+                        food_id: option.id,
+                        name: option.label,
+                        foodType: option.foodType || '',
+                        deductStock: false,
+                        stockQuantity: undefined,
+                        stockUnit: option.unit || '',
+                        stockCurrentQuantity: option.stockQuantity !== null && option.stockQuantity !== undefined
+                          ? String(option.stockQuantity)
+                          : '',
+                        stockAfterQuantity: undefined,
+                      })}
+                    />
+                  )}
                   <label className="ai-resource-field">
                     <span>份数</span>
                     <input
@@ -409,14 +435,14 @@ export function AiMealLogDraftView(props: {
                     onChange={(event) => updateFood(index, { note: event.target.value })}
                   />
                 </label>
-                {isReadyLike ? (
+                {showStockControl ? (
                   <AiDraftImpactNote tone="warning" title="库存扣减说明" className="ai-meal-log-stock-control">
                     <div className="ai-meal-log-stock-header">
                       <label className="ai-meal-log-stock-toggle">
                         <input
                           type="checkbox"
                           checked={food.deductStock}
-                          disabled={props.readonly || !stockUnit || !Number.isFinite(currentStock) || currentStock <= 0}
+                          disabled={props.readonly || (!isRefFood && !food.deductStock && (!hasKnownStock || !Number.isFinite(currentStock) || currentStock <= 0))}
                           onChange={(event) => {
                             const enabled = event.target.checked;
                             const defaultQuantity = asText(food.stockQuantity) || '1';
@@ -425,7 +451,7 @@ export function AiMealLogDraftView(props: {
                               stockQuantity: enabled ? defaultQuantity : undefined,
                               stockUnit,
                               stockCurrentQuantity,
-                              stockAfterQuantity: enabled
+                              stockAfterQuantity: enabled && hasKnownStock && Number.isFinite(currentStock)
                                 ? String(Number(Math.max(0, currentStock - Number(defaultQuantity)).toFixed(1)))
                                 : undefined,
                             });
@@ -434,9 +460,11 @@ export function AiMealLogDraftView(props: {
                         <span>同时扣减库存</span>
                       </label>
                       <span className="ai-meal-log-stock-current">
-                        {stockUnit && stockCurrentQuantity
+                        {hasKnownStock
                           ? `当前库存 ${stockCurrentQuantity} ${stockUnit}`
-                          : '这份食物还没有可扣减的库存'}
+                          : (isRefFood || food.deductStock
+                              ? '将按前置入库后的库存扣减'
+                              : '这份食物还没有可扣减的库存')}
                       </span>
                     </div>
                     {food.deductStock ? (
@@ -447,7 +475,7 @@ export function AiMealLogDraftView(props: {
                             className="text-input"
                             type="number"
                             min={0.1}
-                            max={Number.isFinite(currentStock) ? currentStock : undefined}
+                            max={hasKnownStock && Number.isFinite(currentStock) ? currentStock : undefined}
                             step={0.1}
                             value={asText(food.stockQuantity, '1')}
                             disabled={props.readonly}
@@ -456,7 +484,7 @@ export function AiMealLogDraftView(props: {
                               const quantity = Number(stockQuantity);
                               updateFood(index, {
                                 stockQuantity,
-                                stockAfterQuantity: Number.isFinite(currentStock) && Number.isFinite(quantity)
+                                stockAfterQuantity: hasKnownStock && Number.isFinite(currentStock) && Number.isFinite(quantity)
                                   ? String(Number(Math.max(0, currentStock - quantity).toFixed(1)))
                                   : '',
                               });
@@ -465,10 +493,18 @@ export function AiMealLogDraftView(props: {
                         </label>
                         <div className="ai-meal-log-stock-unit">
                           <span>库存单位</span>
-                          <strong>{stockUnit}</strong>
+                          <strong>{stockUnit || '份'}</strong>
                         </div>
                         <p className="ai-meal-log-stock-footer">
-                          确认后预计剩余 <strong>{afterStock || asText(food.stockAfterQuantity)} {stockUnit}</strong>
+                          {afterStock || asText(food.stockAfterQuantity) ? (
+                            <>
+                              确认后预计剩余 <strong>{afterStock || asText(food.stockAfterQuantity)} {stockUnit}</strong>
+                            </>
+                          ) : (
+                            <>
+                              确认后将按 <strong>{asText(food.stockQuantity, '1')} {stockUnit || '份'}</strong> 扣减前置入库库存
+                            </>
+                          )}
                         </p>
                       </div>
                     ) : null}

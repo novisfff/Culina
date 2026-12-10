@@ -43,7 +43,7 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 
 - `missing_food`：正式计划所需 Food 不存在时，若当前同一任务同时需要建档（与可选入库）并排餐且关键字段明确（或可在单次 `human.request_input` 问清），**优先联合 `food_profile` 使用组合暂存模式**（`stageInChangeset=true` + `tempRefKey` + `dependsOnRefs` + `$ref:<key>` + `changeset.submit`），打包成 1 张组合方案单让用户一次确认；仅当缺失项多且需先分步确认再决定后续安排时，再走 typed `continuation`（`requiredDraftType=food_profile`，审批后恢复 `meal_plan`，state 使用 `meal_missing_food.v1`）。
 - continuation state 只保存目标名称、日期、餐别和简短 instruction；Food 审批成功后恢复本 Skill，再由模型基于真实 Food 生成餐食计划草稿。
-- 用户目标是“安排并记录”时保留原始完整目标；计划审批完成后由 Orchestrator 基于审批 artifact 和原始目标决定是否注入 `meal_log`，不能在本草稿中藏自由格式后续指令，也不能自动生成下一草稿。
+- 用户目标是“安排并记录”（如「把棒约翰意面安排为今天晚餐并记录已吃」）且关键信息明确时，优先与 `meal_log` 联合采用组合暂存模式（本 Skill 暂存 `meal_plan.create_draft(stageInChangeset=true, tempRefKey="plan_...")`，`meal_log` 暂存 `action="create"` 且 `planItemId="$ref:plan_..."`，再 `changeset.submit` 打包为 1 张组合方案单一次确认）；若分步执行则保留原始完整目标，计划审批完成后由 Orchestrator 基于审批 artifact 和原始目标决定是否注入 `meal_log`，不能在本草稿中藏自由格式后续指令，也不能自动生成下一草稿。
 - 用户接受 `meal_idea_proposal` 时开启新的 `recipe_draft` 用户轮次；提案本身不走 approval continuation，也不能直接创建 MealPlan。
 
 ## 审批规则
@@ -59,5 +59,5 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 
 - 即时推荐说明库存、临期和避重依据；正式计划草稿前说明日期范围、餐别和候选来源。
 - Food 缺失时说明先补真实 Food，再恢复当前计划，不声称已经安排成功。
-- “安排并记录”按顺序反馈：先确认计划，之后再处理用餐记录，并尽量使用已确认计划项的真实 `planItemId`。
+- “安排并记录”优先合并为 1 张组合方案单向用户说明将先创建餐食安排再关联记录已吃；分步执行时先确认计划，之后再处理用餐记录并关联真实 `planItemId`。
 - 库存想法要明确说明“尚未创建菜谱或计划”，用户接受后下一步只是整理菜谱草稿。

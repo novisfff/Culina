@@ -14,6 +14,7 @@ from app.models.domain import (
     AIOperation,
     AIRunChangeset,
     AITaskDraft,
+    FoodPlanItem,
     Membership,
 )
 from app.services.ai_auto_execution.policy_types import DraftCommitRequest, DraftCommitResult
@@ -33,8 +34,13 @@ from app.services.ai_operations.changeset_dag import (
     extract_resolved_ref_entry,
     has_payload_refs,
     is_create_producer_draft,
+    is_ref_token,
     substitute_payload_refs,
     validate_and_sort_changeset_dag,
+)
+from app.services.ai_operations.changeset_dry_run import (
+    _meal_log_uses_upstream_food_intake,
+    collect_upstream_food_intakes,
 )
 from app.services.ai_operations.changeset_locking import (
     _canonical_hash,
@@ -514,6 +520,9 @@ def apply_changeset_approval_decision(
     resolved_user_id = resolve_user_id(conversation_id) or user_id
     validated_entries: list[tuple[AITaskDraft, dict[str, Any]]] = []
     pre_conflicts: list[dict[str, Any]] = []
+    upstream_food_intakes = collect_upstream_food_intakes(
+        [(d.draft_type, p) for d, p in selected_entries if isinstance(p, dict)]
+    )
 
     for draft, edited_payload in selected_entries:
         if not draft_operation_registry.supports(draft.draft_type):
@@ -555,6 +564,7 @@ def apply_changeset_approval_decision(
             allow_deferred_refs=has_dag_features,
             deferred_producers=deferred_producers,
             deferred_producer_payloads=deferred_producer_payloads,
+            upstream_food_intakes=upstream_food_intakes,
         )
         errors = [d for d in dry_run.diagnostics if d.get("severity") == "error"]
         if errors:
@@ -639,21 +649,49 @@ def apply_changeset_approval_decision(
 
             for exec_index, (draft, normalized_payload) in enumerate(validated_entries):
                 effective_payload = normalized_payload
-                if has_payload_refs(effective_payload):
-                    try:
-                        substituted = substitute_payload_refs(
-                            draft.draft_type,
-                            effective_payload,
-                            resolved_refs,
+                needs_post_upstream_norm = (
+                    draft.draft_type == "meal_log"
+                    and _meal_log_uses_upstream_food_intake(effective_payload, upstream_food_intakes)
+                )
+                if has_payload_refs(effective_payload) or needs_post_upstream_norm:
+                    had_ref_plan_item_id = (
+                        draft.draft_type == "meal_log"
+                        and isinstance(effective_payload.get("payload"), dict)
+                        and is_ref_token(effective_payload["payload"].get("planItemId"))
+                    )
+                    if has_payload_refs(effective_payload):
+                        try:
+                            substituted = substitute_payload_refs(
+                                draft.draft_type,
+                                effective_payload,
+                                resolved_refs,
+                            )
+                        except ValueError as exc:
+                            raise _AtomicChangesetRollback(
+                                draft=draft,
+                                payload=effective_payload,
+                                error_code="ref_resolution_failed",
+                                error_message=str(exc),
+                                message="组合方案单引用解析失败，已整包回滚且未写入任何数据。",
+                            ) from None
+                    else:
+                        substituted = copy.deepcopy(effective_payload)
+                    if had_ref_plan_item_id and isinstance(substituted.get("payload"), dict):
+                        resolved_plan_id = str(substituted["payload"].get("planItemId") or "").strip()
+                        plan_row = (
+                            db.scalar(
+                                select(FoodPlanItem).where(
+                                    FoodPlanItem.family_id == family_id,
+                                    FoodPlanItem.id == resolved_plan_id,
+                                )
+                            )
+                            if resolved_plan_id
+                            else None
                         )
-                    except ValueError as exc:
-                        raise _AtomicChangesetRollback(
-                            draft=draft,
-                            payload=effective_payload,
-                            error_code="ref_resolution_failed",
-                            error_message=str(exc),
-                            message="组合方案单引用解析失败，已整包回滚且未写入任何数据。",
-                        ) from None
+                        substituted["payload"]["expectedPlanItemRowVersion"] = (
+                            int(plan_row.row_version) if plan_row is not None else 1
+                        )
+                        substituted["payload"]["syncToPlan"] = False
                     post_sub_dry_run = run_draft_dry_run(
                         db,
                         family_id=family_id,

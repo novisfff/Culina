@@ -371,7 +371,10 @@ class MealLogOperationInputPayloadDraftModel(DraftContractModel):
         max_length=20,
         description="可选：绑定当前消息照片 mediaId 列表（update_details 省略或传 null 则保留原有照片）。",
     )
-    planItemId: str | None = Field(default=None, description="可选：关联的餐食计划项 ID（标记该计划已吃）。")
+    planItemId: str | None = Field(
+        default=None,
+        description="可选：关联的餐食计划项 ID（标记该计划已吃；组合变更篮中可传 `$ref:<plan_key>` 或 `$ref:<plan_key>.0`）。",
+    )
     expectedPlanItemRowVersion: int | None = Field(
         default=None,
         ge=1,

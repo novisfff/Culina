@@ -245,7 +245,8 @@ class SimplePlanRevertAdapter:
             item = items[record["food_plan_item_id"]]
             if item.status == "cooked" or item.meal_log_id is not None:
                 raise AIRevertDependencyExists()
-            if item.status != "planned" or int(item.row_version) != record["after_row_version"]:
+            expected_rv = record["after_row_version"] + int(context.plan_version_offsets.get(item.id, 0))
+            if item.status != "planned" or int(item.row_version) != expected_rv:
                 raise AIRevertTargetChanged()
 
         entities = tuple(

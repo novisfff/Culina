@@ -50,6 +50,15 @@ def should_stage_in_changeset(
 ) -> bool:
     if draft_type not in ALLOWED_DAG_BUNDLE_DRAFT_TYPES:
         return False
+    if (
+        draft_type == "meal_log"
+        and not stage_in_changeset
+        and not temp_ref_key
+        and not depends_on_refs
+        and isinstance(draft_payload, dict)
+        and str(draft_payload.get("action") or "create").strip() != "create"
+    ):
+        return False
     if stage_in_changeset or bool(temp_ref_key) or bool(depends_on_refs):
         return True
     if state.active_changeset_id is not None:
@@ -107,7 +116,7 @@ def _validate_draft_wrapper_keys(
                 )
     elif not allows_producer_ref and payload.get("tempRefKey") not in (None, ""):
         raise ToolExecutionError(
-            f"工具 {execution_definition.name} 不支持 tempRefKey；tempRefKey 只能绑定在新建食材、食物或菜谱草稿上。",
+            f"工具 {execution_definition.name} 不支持 tempRefKey；tempRefKey 只能绑定在新建食材、食物、菜谱或餐食计划草稿上。",
             code=error_codes.TOOL_INPUT_VALIDATION_FAILED,
             details={"hint": "移除顶层参数 tempRefKey；如需引用上游新建草稿请使用 dependsOnRefs 和 `$ref:<key>`。"},
         )
