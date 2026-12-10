@@ -93,6 +93,7 @@ _DEFAULT_UNIT_QUANTITIES: Mapping[ModelUsageMeter, Decimal] = MappingProxyType(
         ModelUsageMeter.GENERATED_IMAGES: Decimal("1"),
         ModelUsageMeter.AUDIO_INPUT_SECONDS: Decimal("60"),
         ModelUsageMeter.TTS_CHARACTERS: Decimal("1000"),
+        ModelUsageMeter.RERANK_REQUESTS: Decimal("1000"),
     }
 )
 
@@ -147,10 +148,10 @@ class ValidatedFamilyPriceRate:
     billing_model: str
     billing_scheme_key: str
     unit_quantity: Decimal
-    unit_price: Decimal
+    unit_price: Decimal | None
     source_currency: str
     fx_to_cny: Decimal
-    unit_price_cny: Decimal
+    unit_price_cny: Decimal | None
     reported_model_aliases: tuple[str, ...]
 
     def checksum_record(self) -> dict[str, object]:
@@ -162,10 +163,10 @@ class ValidatedFamilyPriceRate:
             "billing_model": self.billing_model,
             "billing_scheme_key": self.billing_scheme_key,
             "unit_quantity": str(self.unit_quantity),
-            "unit_price": str(self.unit_price),
+            "unit_price": str(self.unit_price) if self.unit_price is not None else None,
             "source_currency": self.source_currency,
             "fx_to_cny": str(self.fx_to_cny),
-            "unit_price_cny": str(self.unit_price_cny),
+            "unit_price_cny": str(self.unit_price_cny) if self.unit_price_cny is not None else None,
             "reported_model_aliases": list(self.reported_model_aliases),
         }
 
@@ -481,7 +482,10 @@ def _validate_enabled_binding(
                 billing_scheme_key=billing_scheme_key,
                 options=options,
             ),
-            billable_meters=_REQUIRED_METERS[capability],
+            billable_meters=required_meters_for_capability(
+                capability,
+                billing_scheme_key,
+            ),
             profile=profile,
             profile_version=version,
         ),
@@ -610,12 +614,32 @@ def _resolve_draft_search_profile_id(
     return (profile.id if profile is not None else None), ()
 
 
+def _resolve_rate_fx_to_cny(
+    rate: FamilyModelPriceRateRequest,
+    fx_rates: Mapping[str, Decimal],
+) -> Decimal | None:
+    if rate.fx_to_cny is not None:
+        return rate.fx_to_cny
+    if rate.source_currency == "CNY":
+        return Decimal("1")
+    return fx_rates.get(rate.source_currency)
+
+
 def _validated_rate(
     rate: FamilyModelPriceRateRequest,
     *,
     binding: ValidatedCapabilityBinding,
+    fx_to_cny: Decimal,
 ) -> ValidatedFamilyPriceRate:
     assert binding.provider_profile_id is not None
+    unit_price_cny = (
+        (rate.unit_price * fx_to_cny).quantize(
+            _CNY_QUANTUM,
+            rounding=ROUND_HALF_UP,
+        )
+        if rate.unit_price is not None
+        else None
+    )
     return ValidatedFamilyPriceRate(
         capability=binding.capability,
         variant_key=binding.variant_key,
@@ -626,12 +650,31 @@ def _validated_rate(
         unit_quantity=rate.unit_quantity,
         unit_price=rate.unit_price,
         source_currency=rate.source_currency,
-        fx_to_cny=rate.fx_to_cny,
-        unit_price_cny=(rate.unit_price * rate.fx_to_cny).quantize(
-            _CNY_QUANTUM,
-            rounding=ROUND_HALF_UP,
-        ),
+        fx_to_cny=fx_to_cny,
+        unit_price_cny=unit_price_cny,
         reported_model_aliases=tuple(rate.reported_model_aliases),
+    )
+
+
+def _fallback_cached_rate(
+    *,
+    binding: ValidatedCapabilityBinding,
+    uncached_rate: ValidatedFamilyPriceRate,
+) -> ValidatedFamilyPriceRate:
+    assert binding.provider_profile_id is not None
+    return ValidatedFamilyPriceRate(
+        capability=binding.capability,
+        variant_key=binding.variant_key,
+        meter=ModelUsageMeter.CACHED_INPUT_TOKENS,
+        provider=binding.provider_profile_id,
+        billing_model=binding.requested_model,
+        billing_scheme_key=binding.billing_scheme_key,
+        unit_quantity=uncached_rate.unit_quantity,
+        unit_price=None,
+        source_currency=uncached_rate.source_currency,
+        fx_to_cny=uncached_rate.fx_to_cny,
+        unit_price_cny=None,
+        reported_model_aliases=uncached_rate.reported_model_aliases,
     )
 
 
@@ -677,6 +720,7 @@ def _validate_price_coverage(
         rates_by_binding.setdefault((rate.capability, rate.variant_key), []).append((index, rate))
     issues: list[DraftValidationIssue] = []
     validated: list[ValidatedFamilyPriceRate] = []
+    validated_by_identity_meter: dict[tuple[str, str, ModelUsageMeter], ValidatedFamilyPriceRate] = {}
     for identity, supplied_rates in rates_by_binding.items():
         binding = enabled.get(identity)
         if binding is None:
@@ -698,9 +742,18 @@ def _validate_price_coverage(
                 for index, rate in supplied_rates
                 if rate.meter not in allowed
             )
-        for _, rate in supplied_rates:
-            if rate.meter in allowed:
-                validated.append(_validated_rate(rate, binding=binding))
+        for index, rate in supplied_rates:
+            if rate.meter not in allowed:
+                continue
+            fx_to_cny = _resolve_rate_fx_to_cny(rate, payload.fx_rates)
+            if fx_to_cny is None:
+                issues.append(
+                    DraftValidationIssue("family_model_fx_rate_required", f"price_rates.{index}")
+                )
+                continue
+            validated_rate = _validated_rate(rate, binding=binding, fx_to_cny=fx_to_cny)
+            validated.append(validated_rate)
+            validated_by_identity_meter[(identity[0], identity[1], rate.meter)] = validated_rate
     for identity, binding in enabled.items():
         supplied = {
             rate.meter
@@ -708,12 +761,28 @@ def _validate_price_coverage(
             if rate.meter in binding.billable_meters
         }
         for meter in sorted(binding.billable_meters - supplied, key=lambda item: item.value):
+            if (
+                binding.capability is ModelUsageCapability.LLM
+                and meter is ModelUsageMeter.CACHED_INPUT_TOKENS
+                and (identity[0], identity[1], ModelUsageMeter.UNCACHED_INPUT_TOKENS)
+                in validated_by_identity_meter
+            ):
+                validated.append(
+                    _fallback_cached_rate(
+                        binding=binding,
+                        uncached_rate=validated_by_identity_meter[
+                            (identity[0], identity[1], ModelUsageMeter.UNCACHED_INPUT_TOKENS)
+                        ],
+                    )
+                )
+                continue
             validated.append(_zero_rate(binding=binding, meter=meter))
     return tuple(validated), tuple(issues)
 
 
 def required_meters_for_capability(
     capability: ModelUsageCapability | str,
+    billing_scheme_key: str | None = None,
 ) -> frozenset[ModelUsageMeter]:
     """Return the billable meters owned by one capability contract.
 
@@ -724,6 +793,8 @@ def required_meters_for_capability(
     """
 
     value = capability if isinstance(capability, ModelUsageCapability) else ModelUsageCapability(capability)
+    if value is ModelUsageCapability.RERANK and billing_scheme_key == "rerank-request-v1":
+        return frozenset({ModelUsageMeter.RERANK_REQUESTS})
     return _REQUIRED_METERS[value]
 
 

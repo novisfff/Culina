@@ -82,6 +82,7 @@ class ResolvedSearchProfile:
     distance: Literal["Cosine"]
     document_builder_version: str
     qdrant_collection: str
+    send_dimensions: bool = True
 
 
 @dataclass(frozen=True, slots=True)

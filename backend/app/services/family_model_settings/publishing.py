@@ -335,7 +335,11 @@ def insert_family_price_rates(
                 unit_price=rate.unit_price,
                 source_currency=rate.source_currency,
                 fx_to_cny=rate.fx_to_cny,
-                unit_price_cny=rate.unit_price_cny.quantize(CNY_QUANTUM),
+                unit_price_cny=(
+                    rate.unit_price_cny.quantize(CNY_QUANTUM)
+                    if rate.unit_price_cny is not None
+                    else None
+                ),
                 reported_model_aliases=list(rate.reported_model_aliases),
             )
         )
@@ -358,6 +362,9 @@ def _insert_complete_active_price_version(
         for alias in rate.reported_model_aliases
     }
     fx_rates = {"CNY": "1"}
+    fx_rates.update(
+        {currency: str(rate) for currency, rate in validation.payload.fx_rates.items()}
+    )
     fx_rates.update(
         {rate.source_currency: str(rate.fx_to_cny) for rate in validation.price_rates}
     )

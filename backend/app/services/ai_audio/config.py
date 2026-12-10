@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
@@ -24,6 +25,7 @@ class ResolvedAudioProviderConfig:
     hotwords: tuple[str, ...]
     voice: str | None
     output_format: str | None
+    speed: float = 1.0
 
 
 def resolved_audio_provider_config(
@@ -35,6 +37,7 @@ def resolved_audio_provider_config(
     language_hint = _optional_string(options.get("language_hint"), max_length=32)
     voice = _optional_string(options.get("voice"), max_length=80)
     output_format = _optional_string(options.get("output_format"), max_length=16)
+    speed = _optional_speed(options.get("speed"))
     raw_hotwords = options.get("hotwords", ())
     if not isinstance(raw_hotwords, (list, tuple)):
         raw_hotwords = ()
@@ -45,7 +48,7 @@ def resolved_audio_provider_config(
     )
     if len(hotwords) != len(set(hotwords)) or len(hotwords) > 32:
         raise FamilyModelSettingsError("family_model_audio_options_invalid")
-    if output_format is not None and output_format not in {"mp3", "wav", "ogg", "flac", "mp4"}:
+    if output_format is not None and output_format not in {"mp3", "opus", "wav", "ogg", "flac", "mp4"}:
         raise FamilyModelSettingsError("family_model_audio_options_invalid")
     if binding.adapter_kind == 'dashscope' and binding.capability == 'tts':
         output_format = tts_output_format(binding.requested_model, output_format)
@@ -55,6 +58,7 @@ def resolved_audio_provider_config(
         hotwords=hotwords,
         voice=voice,
         output_format=output_format,
+        speed=speed,
     )
 
 
@@ -74,3 +78,14 @@ def _optional_string(value: object, *, max_length: int) -> str | None:
     if not normalized or len(normalized) > max_length:
         return None
     return normalized
+
+
+def _optional_speed(value: object) -> float:
+    if value is None:
+        return 1.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise FamilyModelSettingsError("family_model_audio_options_invalid")
+    speed = float(value)
+    if not math.isfinite(speed) or not (0.5 <= speed <= 2.0):
+        raise FamilyModelSettingsError("family_model_audio_options_invalid")
+    return round(speed, 2)

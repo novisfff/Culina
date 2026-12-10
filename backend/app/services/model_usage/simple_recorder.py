@@ -254,19 +254,33 @@ def _price_meters(
 
     for line in meters:
         rate = rates_by_meter.get(line.meter)
+        effective_rate = rate
+        # Blank cached input price (unit_price_cny is None) falls back to the
+        # binding's uncached input rate; explicit 0 remains free.
+        if (
+            line.meter is ModelUsageMeter.CACHED_INPUT_TOKENS
+            and (effective_rate is None or effective_rate.unit_price_cny is None)
+        ):
+            fallback_rate = rates_by_meter.get(ModelUsageMeter.UNCACHED_INPUT_TOKENS)
+            if fallback_rate is not None and fallback_rate.unit_price_cny is not None:
+                effective_rate = fallback_rate
         line_cost: Decimal | None = None
         if line.meter_role is ModelUsageMeterRole.BILLABLE:
             has_billable = True
-            if rate is not None and rate.unit_price_cny is not None and rate.unit_quantity > 0:
+            if (
+                effective_rate is not None
+                and effective_rate.unit_price_cny is not None
+                and effective_rate.unit_quantity > 0
+            ):
                 line_cost = exact_line_cost(
                     line.quantity,
-                    rate.unit_price_cny,
-                    rate.unit_quantity,
+                    effective_rate.unit_price_cny,
+                    effective_rate.unit_quantity,
                 )
                 total_cost += line_cost
             else:
                 all_billable_priced = False
-        priced_lines.append((line, rate, line_cost))
+        priced_lines.append((line, effective_rate, line_cost))
 
     if has_billable and all_billable_priced:
         return (
