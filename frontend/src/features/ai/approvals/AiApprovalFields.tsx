@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { MediaWithPlaceholder } from '../../../components/MediaPlaceholder';
-import { ComboboxField, DropdownSelect } from '../../../components/ui-kit';
+import { ComboboxField, DropdownSelect, useFloatingMenuPosition } from '../../../components/ui-kit';
 import type { DropdownSelectOption, SearchableResourceOption } from '../../../components/ui-kit';
 import { buildUnitPresetOptions } from '../../../components/ingredients/ingredientWorkspaceForms';
 import { asNumber, asText, draftNumberFromInput, draftNumberInputValue } from './aiDraftValueUtils';
@@ -213,45 +214,102 @@ export function ApprovalMultiSelectField({
   onChange: (values: string[]) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const selectedLabels = options.filter((option) => values.includes(option.value)).map((option) => option.label);
+
+  const { style: menuStyle, placement } = useFloatingMenuPosition({
+    open: isOpen && !disabled,
+    anchorRef: rootRef,
+    menuRef,
+    maxHeight: 280,
+    gap: 6,
+    contentKey: options.length,
+    onAnchorHidden: () => setIsOpen(false),
+  });
+
+  useEffect(() => {
+    if (disabled && isOpen) setIsOpen(false);
+  }, [disabled, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setIsOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setIsOpen(false);
+      }
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [isOpen]);
+
+  const menuNode = !disabled && isOpen ? (
+    <div
+      ref={menuRef}
+      className="ai-resource-menu ai-choice-menu is-portaled"
+      data-placement={placement}
+      style={menuStyle}
+      role="listbox"
+      aria-multiselectable="true"
+    >
+      {options.map((option) => {
+        const selected = values.includes(option.value);
+        return (
+          <button
+            key={option.value}
+            type="button"
+            className={selected ? 'is-selected' : ''}
+            aria-selected={selected}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onChange(selected ? values.filter((value) => value !== option.value) : [...values, option.value])}
+          >
+            <span className="ai-choice-check" aria-hidden="true">{selected ? '✓' : ''}</span>
+            <strong>{option.label}</strong>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+
   return (
     <AiDraftField label={label} className="ai-resource-field ai-resource-field-multi">
-      <div className={`ai-resource-select ai-choice-select${isOpen ? ' is-open' : ''}${disabled ? ' is-disabled' : ''}`}>
+      <div
+        ref={rootRef}
+        className={`ai-resource-select ai-choice-select${isOpen ? ' is-open' : ''}${disabled ? ' is-disabled' : ''}`}
+      >
         <ResourceSelectIcon kind="meal" />
         <button
           className="ai-multi-select-trigger"
           type="button"
           disabled={disabled}
           aria-expanded={isOpen}
-          onBlur={() => window.setTimeout(() => setIsOpen(false), 120)}
           onClick={() => setIsOpen((current) => !current)}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') setIsOpen(false);
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              setIsOpen(false);
+            }
           }}
         >
           {selectedLabels.length > 0 ? selectedLabels.join('、') : '请选择'}
         </button>
         <span className="ai-resource-select-chevron" aria-hidden="true" />
-        {!disabled && isOpen && (
-          <div className="ai-resource-menu ai-choice-menu" role="listbox" aria-multiselectable="true">
-            {options.map((option) => {
-              const selected = values.includes(option.value);
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  className={selected ? 'is-selected' : ''}
-                  aria-selected={selected}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onChange(selected ? values.filter((value) => value !== option.value) : [...values, option.value])}
-                >
-                  <span className="ai-choice-check" aria-hidden="true">{selected ? '✓' : ''}</span>
-                  <strong>{option.label}</strong>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {menuNode && typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode}
       </div>
     </AiDraftField>
   );

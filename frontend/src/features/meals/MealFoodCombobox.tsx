@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import type { Food } from '../../api/types/meal';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
-import { SearchField } from '../../components/ui-kit';
+import { SearchField, useFloatingMenuPosition } from '../../components/ui-kit';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
 import {
@@ -34,6 +35,7 @@ export type MealFoodComboboxProps = {
 export function MealFoodCombobox(props: MealFoodComboboxProps) {
   const listboxId = useId();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
   const [pendingName, setPendingName] = useState<string | null>(null);
@@ -71,7 +73,8 @@ export function MealFoodCombobox(props: MealFoodComboboxProps) {
     if (!menuOpen) return undefined;
 
     function handlePointerDown(event: PointerEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) {
         setMenuOpen(false);
       }
     }
@@ -162,42 +165,26 @@ export function MealFoodCombobox(props: MealFoodComboboxProps) {
   const isMenuVisible =
     menuOpen && (trimmedQuery.length > 0 || availableResults.length > 0 || Boolean(props.searchError));
 
-  return (
-    <div
-      className={['meal-composer-food-combobox', props.className].filter(Boolean).join(' ')}
-      ref={rootRef}
-    >
-      <SearchField
-        ariaLabel="搜索食物"
-        placeholder="搜索家里的食物，或直接输入菜名"
-        value={props.query}
-        loading={props.isSearching}
-        disabled={props.disabled}
-        className="meal-composer-food-search"
-        inputRole="combobox"
-        ariaExpanded={isMenuVisible}
-        ariaControls={isMenuVisible ? listboxId : undefined}
-        ariaAutocomplete="list"
-        onChange={(value) => {
-          props.onQueryChange(value);
-          setPendingName(null);
-          setMenuOpen(true);
-        }}
-        onFocus={() => setMenuOpen(true)}
-        onClear={() => {
-          props.onQueryChange('');
-          setPendingName(null);
-        }}
-        onKeyDown={handleKeyDown}
-      />
+  const { style: menuStyle, placement: menuPlacement } = useFloatingMenuPosition({
+    open: isMenuVisible,
+    anchorRef: rootRef,
+    menuRef,
+    maxHeight: 320,
+    gap: 6,
+    contentKey: `${availableResults.length}:${trimmedQuery ? 1 : 0}:${props.searchError ? 1 : 0}`,
+    onAnchorHidden: () => setMenuOpen(false),
+  });
 
-      {isMenuVisible ? (
-        <div
-          id={listboxId}
-          className="ui-combobox-menu meal-composer-food-menu"
-          role="listbox"
-          aria-label="食物搜索结果"
-        >
+  const menuNode = isMenuVisible ? (
+    <div
+      ref={menuRef}
+      id={listboxId}
+      className="ui-combobox-menu meal-composer-food-menu is-portaled"
+      data-placement={menuPlacement}
+      style={menuStyle}
+      role="listbox"
+      aria-label="食物搜索结果"
+    >
           {props.searchError ? (
             <div className="meal-composer-food-menu-error" role="alert">
               <span>{props.searchError}</span>
@@ -273,8 +260,39 @@ export function MealFoodCombobox(props: MealFoodComboboxProps) {
               按“{trimmedQuery}”记下
             </button>
           ) : null}
-        </div>
-      ) : null}
+    </div>
+  ) : null;
+
+  return (
+    <div
+      className={['meal-composer-food-combobox', props.className].filter(Boolean).join(' ')}
+      ref={rootRef}
+    >
+      <SearchField
+        ariaLabel="搜索食物"
+        placeholder="搜索家里的食物，或直接输入菜名"
+        value={props.query}
+        loading={props.isSearching}
+        disabled={props.disabled}
+        className="meal-composer-food-search"
+        inputRole="combobox"
+        ariaExpanded={isMenuVisible}
+        ariaControls={isMenuVisible ? listboxId : undefined}
+        ariaAutocomplete="list"
+        onChange={(value) => {
+          props.onQueryChange(value);
+          setPendingName(null);
+          setMenuOpen(true);
+        }}
+        onFocus={() => setMenuOpen(true)}
+        onClear={() => {
+          props.onQueryChange('');
+          setPendingName(null);
+        }}
+        onKeyDown={handleKeyDown}
+      />
+
+      {menuNode && typeof document !== 'undefined' ? createPortal(menuNode, document.body) : menuNode}
 
       {pendingName ? (
         <div className="meal-composer-food-type-picker" role="group" aria-label="选择食物类型">

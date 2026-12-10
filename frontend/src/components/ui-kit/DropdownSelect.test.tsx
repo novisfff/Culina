@@ -144,4 +144,29 @@ describe('DropdownSelect', () => {
     expect(trigger?.getAttribute('aria-label')).toBe('状态');
     expect(trigger?.textContent).toContain('早餐');
   });
+
+  it('portals the listbox to document.body so overflow-hidden cards cannot clip options', () => {
+    renderDropdown(
+      <div style={{ overflow: 'hidden', height: '48px' }}>
+        <DropdownSelect
+          ariaLabel="默认存放位置"
+          placeholder="选择存放位置"
+          value="frozen"
+          options={[
+            { value: 'chilled', label: '冷藏' },
+            { value: 'frozen', label: '冷冻' },
+            { value: 'room', label: '常温' },
+          ]}
+          onChange={vi.fn()}
+        />
+      </div>
+    );
+
+    act(() => findButtonByText('冷冻')?.click());
+    const menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="默认存放位置"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.parentElement).toBe(document.body);
+    expect(menu?.classList.contains('is-portaled')).toBe(true);
+    expect(menu?.style.position).toBe('fixed');
+  });
 });

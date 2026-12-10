@@ -23,3 +23,4 @@ export * from './DatePickerField';
 export * from './DateRangePickerField';
 export * from './InlineBanner';
 export * from './MobileWorkspaceTopbar';
+export * from './useFloatingMenuPosition';

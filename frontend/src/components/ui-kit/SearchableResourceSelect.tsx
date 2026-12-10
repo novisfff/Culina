@@ -1,5 +1,7 @@
 import { useEffect, useRef, type CompositionEvent, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { SearchField } from './SearchField';
+import { useFloatingMenuPosition } from './useFloatingMenuPosition';
 
 export type SearchableResourceOption<T extends string> = {
   id: T;
@@ -81,12 +83,25 @@ export function SearchableResourceSelect<T extends string>({
   onSearchKeyDown,
 }: SearchableResourceSelectProps<T>) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const dismissedByPointerRef = useRef(false);
   const loadMoreArmedRef = useRef(true);
   const loadMoreRequestLockedRef = useRef(false);
   const previousOptionsLengthRef = useRef(options.length);
   const wasLoadingMoreRef = useRef(loadingMore);
   const inlineLoadingOnly = presentation === 'inline' && loading && options.length === 0;
+  const isPopoverOpen = presentation === 'popover' && listOpen && !inlineLoadingOnly;
+
+  const { style: popoverStyle, placement: popoverPlacement } = useFloatingMenuPosition({
+    open: isPopoverOpen,
+    anchorRef: rootRef,
+    menuRef: listRef,
+    minWidth: 240,
+    maxHeight: 320,
+    gap: 6,
+    contentKey: `${options.length}:${loading ? 1 : 0}:${hasMore ? 1 : 0}:${loadingMore ? 1 : 0}`,
+    onAnchorHidden: onSearchBlur,
+  });
 
   useEffect(() => {
     if (options.length !== previousOptionsLengthRef.current) {
@@ -115,7 +130,8 @@ export function SearchableResourceSelect<T extends string>({
     if (!listOpen || !onSearchBlur) return undefined;
 
     function handlePointerDown(event: PointerEvent) {
-      if (rootRef.current?.contains(event.target as Node)) return;
+      const target = event.target as Node;
+      if (rootRef.current?.contains(target) || listRef.current?.contains(target)) return;
       dismissedByPointerRef.current = true;
       onSearchBlur?.();
     }
@@ -151,13 +167,78 @@ export function SearchableResourceSelect<T extends string>({
 
   function handleSearchBlur(event: FocusEvent<HTMLDivElement>) {
     const nextFocusedElement = event.relatedTarget;
-    if (nextFocusedElement instanceof Node && event.currentTarget.contains(nextFocusedElement)) return;
+    if (
+      nextFocusedElement instanceof Node
+      && (rootRef.current?.contains(nextFocusedElement) || listRef.current?.contains(nextFocusedElement))
+    ) {
+      return;
+    }
     if (dismissedByPointerRef.current) {
       dismissedByPointerRef.current = false;
       return;
     }
     onSearchBlur?.();
   }
+
+  const listNode = listOpen && !inlineLoadingOnly ? (
+    <div
+      ref={listRef}
+      className={[
+        'ui-searchable-resource-select-list',
+        presentation === 'popover' ? 'is-popover is-portaled' : 'is-inline',
+        listClassName,
+      ].filter(Boolean).join(' ')}
+      data-placement={presentation === 'popover' ? popoverPlacement : undefined}
+      style={presentation === 'popover' ? popoverStyle : undefined}
+      role="listbox"
+      aria-label={`${ariaLabel}结果`}
+      onScroll={handleListScroll}
+      onBlur={presentation === 'popover' && onSearchBlur ? handleSearchBlur : undefined}
+    >
+      {options.length === 0 ? (
+        loading ? (
+          <p className="ui-searchable-resource-select-empty" role="status">正在加载选项…</p>
+        ) : (
+          <p className="ui-searchable-resource-select-empty">{emptyText}</p>
+        )
+      ) : null}
+      {options.map((option) => {
+        const selected = option.id === value;
+        return (
+          <button
+            key={option.id}
+            type="button"
+            role="option"
+            aria-selected={selected}
+            disabled={disabled || option.disabled}
+            className={getOptionClassName(option)}
+            onClick={() => onChange(option.id)}
+          >
+            {option.image ? (
+              <span className="ui-searchable-resource-select-option-media" aria-hidden="true">
+                {option.image}
+              </span>
+            ) : null}
+            <span className="ui-searchable-resource-select-option-copy">
+              <strong>{option.label}</strong>
+              {option.description ? <small>{option.description}</small> : null}
+            </span>
+          </button>
+        );
+      })}
+      {options.length > 0 && (hasMore || loadingMore) ? (
+        <div className="ui-searchable-resource-select-more">
+          {loadingMore ? (
+            <span role="status">{loadingMoreText}</span>
+          ) : (
+            <button type="button" onClick={handleLoadMoreClick} disabled={disabled || !onLoadMore}>
+              {loadMoreText}
+            </button>
+          )}
+        </div>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -192,57 +273,9 @@ export function SearchableResourceSelect<T extends string>({
       {listOpen && inlineLoadingOnly ? (
         <p className="ui-searchable-resource-select-loading" role="status">正在加载选项…</p>
       ) : null}
-      {listOpen && !inlineLoadingOnly ? (
-        <div
-          className={['ui-searchable-resource-select-list', presentation === 'popover' ? 'is-popover' : 'is-inline', listClassName].filter(Boolean).join(' ')}
-          role="listbox"
-          aria-label={`${ariaLabel}结果`}
-          onScroll={handleListScroll}
-        >
-          {options.length === 0 ? (
-            loading ? (
-              <p className="ui-searchable-resource-select-empty" role="status">正在加载选项…</p>
-            ) : (
-              <p className="ui-searchable-resource-select-empty">{emptyText}</p>
-            )
-          ) : null}
-          {options.map((option) => {
-            const selected = option.id === value;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                disabled={disabled || option.disabled}
-                className={getOptionClassName(option)}
-                onClick={() => onChange(option.id)}
-              >
-                {option.image ? (
-                  <span className="ui-searchable-resource-select-option-media" aria-hidden="true">
-                    {option.image}
-                  </span>
-                ) : null}
-                <span className="ui-searchable-resource-select-option-copy">
-                  <strong>{option.label}</strong>
-                  {option.description ? <small>{option.description}</small> : null}
-                </span>
-              </button>
-            );
-          })}
-          {options.length > 0 && (hasMore || loadingMore) ? (
-            <div className="ui-searchable-resource-select-more">
-              {loadingMore ? (
-                <span role="status">{loadingMoreText}</span>
-              ) : (
-                <button type="button" onClick={handleLoadMoreClick} disabled={disabled || !onLoadMore}>
-                  {loadMoreText}
-                </button>
-              )}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {presentation === 'popover' && listNode && typeof document !== 'undefined'
+        ? createPortal(listNode, document.body)
+        : listNode}
     </div>
   );
 }

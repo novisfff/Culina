@@ -246,7 +246,7 @@ describe('RecipeShoppingDialog', () => {
 
   it('respects isIngredientPickerOpen so the custom ingredient list does not obscure controls when closed', () => {
     const closed = renderDialog({ isIngredientPickerOpen: false });
-    expect(closed.view.querySelector('.recipe-shopping-custom-section [role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
 
     const searchInput = closed.view.querySelector<HTMLInputElement>('.recipe-shopping-custom-section input[type="search"]');
     act(() => {
@@ -259,8 +259,8 @@ describe('RecipeShoppingDialog', () => {
     root = null;
     container = null;
 
-    const opened = renderDialog({ isIngredientPickerOpen: true });
-    expect(opened.view.querySelector('.recipe-shopping-custom-section [role="listbox"]')).not.toBeNull();
+    renderDialog({ isIngredientPickerOpen: true });
+    expect(document.querySelector('.ui-searchable-resource-select-list[role="listbox"]')).not.toBeNull();
   });
 
   it('exposes accessible aria-labels on candidate ingredient add buttons', () => {

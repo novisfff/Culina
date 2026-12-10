@@ -100,7 +100,16 @@ describe('AI legacy style cleanup', () => {
     expect(draftStyles).toContain('.ai-draft-resource-search.has-selected-resource');
     expect(draftStyles).toContain('.ai-draft-resource-list');
     expect(draftStyles).toMatch(
-      /\.ai-draft-resource-select \.ai-draft-resource-list\.is-popover\s*\{[^}]*position: absolute;[^}]*z-index: 70;[^}]*width: 100%;[^}]*box-shadow: var\(--shadow-md\);/s,
+      /\.ai-draft-resource-select \.ai-draft-resource-list\.is-popover,\s*\.ai-draft-resource-list\.is-popover\.is-portaled\s*\{[^}]*box-shadow: var\(--shadow-md\);/s,
+    );
+    expect(draftStyles).toMatch(
+      /\.ai-draft-resource-list\.is-popover\.is-portaled\s*\{[^}]*position: fixed;[^}]*z-index: calc\(var\(--z-overlay\) \+ 21\);/s,
+    );
+    expect(aiWorkspaceStyles).not.toMatch(
+      /\.ai-inventory-intake-submit-summary\s*\{[^}]*flex-direction:\s*column;/s,
+    );
+    expect(draftStyles).toMatch(
+      /\.ai-approval-panel \.ai-draft-impact-note:is\(\.tone-plan, \.tone-neutral\)[^{]*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*row;/s,
     );
     expect(draftStyles).toMatch(
       /\.ai-draft-resource-list \.ui-searchable-resource-select-option-media \.ai-resource-thumbnail-frame[\s\S]*?width: 100%;[\s\S]*?max-width: 100%;/,

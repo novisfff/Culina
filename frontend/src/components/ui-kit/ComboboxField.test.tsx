@@ -49,8 +49,8 @@ describe('ComboboxField', () => {
     });
   }
 
-  function findOption(view: HTMLElement, text: string) {
-    return Array.from(view.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((option) => option.textContent?.includes(text));
+  function findOption(text: string) {
+    return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((option) => option.textContent?.includes(text));
   }
 
   it('filters options and selects a preset', () => {
@@ -59,11 +59,12 @@ describe('ComboboxField', () => {
     const input = view.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 
     act(() => input.focus());
-    const listbox = view.querySelector<HTMLElement>('[role="listbox"]');
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox?.parentElement).toBe(document.body);
     expect(input.getAttribute('aria-controls')).toBe(listbox?.id);
 
     changeInput(input, '冷');
-    act(() => findOption(view, '冷藏')?.click());
+    act(() => findOption('冷藏')?.click());
 
     expect(onChange).toHaveBeenCalledWith('冷藏');
   });
@@ -91,11 +92,11 @@ describe('ComboboxField', () => {
     const input = view.querySelector<HTMLInputElement>('input[role="combobox"]')!;
 
     act(() => input.focus());
-    expect(view.querySelector('[role="listbox"]')).not.toBeNull();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
 
     act(() => {
       document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     });
-    expect(view.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
   });
 });

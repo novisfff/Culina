@@ -66,7 +66,7 @@ describe('QuantityUnitField', () => {
 
     changeInput(view.querySelector<HTMLInputElement>('input[aria-label="数量"]')!, '3');
     act(() => findButton(view, '个')?.click());
-    act(() => findButton(view, '斤')?.click());
+    act(() => findButton(document.body, '斤')?.click());
 
     expect(onQuantityChange).toHaveBeenCalledWith('3');
     expect(onUnitChange).toHaveBeenCalledWith('斤');

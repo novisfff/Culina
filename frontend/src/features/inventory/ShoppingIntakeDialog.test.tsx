@@ -561,7 +561,7 @@ describe('ShoppingIntakeDialog', () => {
     });
 
     const options = Array.from(
-      container!.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+      document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
     );
     expect(options.map((option) => option.textContent?.trim())).toEqual([
       expect.stringContaining('冷藏'),

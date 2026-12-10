@@ -84,14 +84,15 @@ describe('AI Draft field adapters', () => {
 
     const search = view.querySelector<HTMLInputElement>('[role="searchbox"]');
     expect(search).not.toBeNull();
-    expect(view.querySelector('.ai-draft-resource-list.is-popover')).not.toBeNull();
-    expect(view.querySelector('.ai-draft-resource-list.is-inline')).toBeNull();
+    const list = document.querySelector('.ai-draft-resource-list.is-popover');
+    expect(list).not.toBeNull();
+    expect(document.querySelector('.ai-draft-resource-list.is-inline')).toBeNull();
     changeInput(search as HTMLInputElement, '番');
     expect(onQueryChange).toHaveBeenCalledWith('番');
-    const option = view.querySelector<HTMLButtonElement>('[role="option"]');
+    const option = list?.querySelector<HTMLButtonElement>('[role="option"]');
     act(() => option?.click());
     expect(onChange).toHaveBeenCalledWith('ingredient-tomato');
-    expect(view.textContent).toContain('正在加载更多…');
+    expect(list?.textContent).toContain('正在加载更多…');
   });
 
   it('keeps the selected resource label visible before a new search begins', () => {
@@ -180,7 +181,7 @@ describe('AI Draft field adapters', () => {
     expect(trigger?.querySelector('[data-test-icon="pan"]')).not.toBeNull();
 
     act(() => trigger?.click());
-    const timerOption = Array.from(view.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+    const timerOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]'))
       .find((option) => option.textContent?.includes('计时'));
     expect(timerOption?.querySelector('[data-test-icon="timer"]')).not.toBeNull();
 
