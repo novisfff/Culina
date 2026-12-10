@@ -157,8 +157,11 @@ def inspect_llm_probe_reasoning(
 
 
 def image_probe(binding: ResolvedCapabilityBinding) -> tuple[str, dict[str, Any]]:
-    from app.ai.images.generation import _uses_legacy_openai_image_style
-    from app.services.ai_contracts.image_requests import STANDARD_IMAGE_SIZE, format_openai_size as _format_openai_size
+    from app.services.ai_contracts.image_requests import (
+        STANDARD_IMAGE_SIZE,
+        format_openai_size as _format_openai_size,
+        uses_legacy_openai_image_style as _uses_legacy_openai_image_style,
+    )
     reference = binding.variant_key == 'reference'
     prompt = '一颗番茄，白色背景，测试图。'
     if binding.adapter_kind == 'dashscope':

@@ -80,6 +80,24 @@ def format_openai_size(size: str) -> str:
     return "1024x1024"
 
 
+LEGACY_OPENAI_IMAGE_MODEL_PREFIXES = (
+    "dall-e-",
+    "flux",
+    "cogview",
+    "kolors",
+)
+
+
+def uses_legacy_openai_image_style(model: str, configured_style: object) -> bool:
+    style = str(configured_style or "auto").strip().lower()
+    if style == "legacy_openai":
+        return True
+    if style == "gpt_image":
+        return False
+    lowered = model.strip().lower()
+    return lowered.startswith(LEGACY_OPENAI_IMAGE_MODEL_PREFIXES)
+
+
 def request_to_payload(request: ImageGenerationRequest) -> dict:
     payload = asdict(request)
     payload.pop("reference_image_bytes", None)

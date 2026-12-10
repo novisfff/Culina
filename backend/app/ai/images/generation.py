@@ -13,6 +13,7 @@ from app.services.ai_contracts.image_requests import (
     ImageGenerationRequest,
     format_openai_size as _format_openai_size,
     normalize_image_generation_request,
+    uses_legacy_openai_image_style as _uses_legacy_openai_image_style,
 )
 from app.services.family_model_settings.errors import FamilyModelSettingsError
 from app.services.family_model_settings.multipart import provider_multipart_form
@@ -634,24 +635,6 @@ class DashScopeImageGenerationProvider(_BoundImageGenerationProvider):
             reported_model=self.binding.requested_model,
             provider_request_id=_provider_request_id(response),
         )
-
-
-_LEGACY_OPENAI_IMAGE_MODEL_PREFIXES = (
-    "dall-e-",
-    "flux",
-    "cogview",
-    "kolors",
-)
-
-
-def _uses_legacy_openai_image_style(model: str, configured_style: object) -> bool:
-    style = str(configured_style or "auto").strip().lower()
-    if style == "legacy_openai":
-        return True
-    if style == "gpt_image":
-        return False
-    lowered = model.strip().lower()
-    return lowered.startswith(_LEGACY_OPENAI_IMAGE_MODEL_PREFIXES)
 
 
 class OpenAIImageGenerationProvider(_BoundImageGenerationProvider):
