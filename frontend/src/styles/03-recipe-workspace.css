@@ -863,13 +863,19 @@
 }
 
 .recipe-editor-cover-card .image-composer-workspace-inline .image-composer-stage {
-  min-height: 260px;
+  min-width: 0;
+  width: 100%;
+}
+
+.recipe-editor-cover-card .image-composer-workspace-inline .image-composer-primary-dropzone {
+  min-height: 220px;
 }
 
 .recipe-editor-cover-card .image-composer-workspace-inline .image-composer-result-media,
-.recipe-editor-cover-card .image-composer-workspace-inline .image-composer-result-placeholder,
-.recipe-editor-cover-card .image-composer-workspace-inline .image-composer-primary-dropzone {
-  min-height: 260px;
+.recipe-editor-cover-card .image-composer-workspace-inline .image-composer-result-placeholder {
+  width: 100%;
+  max-width: 100%;
+  min-height: 0;
 }
 
 .recipe-editor-summary-card {

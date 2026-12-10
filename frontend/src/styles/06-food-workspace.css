@@ -2380,13 +2380,16 @@
 
 .food-workspace .image-composer-workspace-inline .image-composer-result-grid:not(.has-reference) {
   grid-template-columns: 1fr;
-  max-width: 320px;
+  max-width: min(400px, 100%);
   margin: 0 auto;
 }
 
 .food-workspace .image-composer-workspace-inline .image-composer-result-card {
-  padding: 8px;
-  border-radius: 14px;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
 }
 
 .food-workspace .image-composer-workspace-inline .image-composer-dropzone-copy strong {
@@ -3861,6 +3864,11 @@
   .food-workspace .image-composer-workspace-inline {
     grid-template-columns: 1fr;
     width: 100%;
+  }
+
+  .food-workspace .image-composer-workspace-inline .image-composer-result-grid.has-reference {
+    grid-template-columns: 1fr;
+    gap: var(--space-4);
   }
 
   .food-card-grid {

@@ -106,10 +106,17 @@ describe('QuantityUnitField', () => {
 
   it('keeps the nested unit dropdown content and popover visible', () => {
     const styles = readFileSync(resolve(__dirname, '../../styles/00-ui-kit.css'), 'utf8');
+    const compatibilityStyles = readFileSync(resolve(__dirname, '../../styles/compatibility-responsive.css'), 'utf8');
     const controlGroupRule = styles.match(/\.ui-quantity-unit-control-group\s*\{([^}]*)\}/)?.[1] ?? '';
+    const unitMenuRule = styles.match(/\.ui-quantity-unit-select\s+\.ui-dropdown-select-menu\s*\{([^}]*)\}/)?.[1] ?? '';
 
     expect(styles).toMatch(/\.ui-quantity-unit-select\s*>\s*span\s*\{/);
     expect(styles).not.toMatch(/\.ui-quantity-unit-select\s+span\s*\{/);
     expect(controlGroupRule).not.toMatch(/overflow:\s*hidden/);
+    expect(unitMenuRule).toContain('left: auto;');
+    expect(unitMenuRule).toContain('right: 0;');
+    expect(unitMenuRule).toContain('min-width: 168px;');
+    expect(compatibilityStyles).not.toContain('.workspace-overlay-root .workspace-modal > .workspace-overlay-body * {');
+    expect(compatibilityStyles).toContain(':not(.ui-dropdown-select-menu)');
   });
 });

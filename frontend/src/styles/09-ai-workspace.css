@@ -7844,10 +7844,6 @@ div.ai-recipe-danger-impact p {
   width: min(98%, 960px);
 }
 
-.ai-message-assistant:has(.ai-approval-panel) .ai-message-body {
-  padding: 14px 16px 10px;
-}
-
 .ai-message-part + .ai-message-markdown,
 .ai-approval-panel + .ai-message-markdown,
 .ai-process-block + .ai-message-markdown,
@@ -8780,6 +8776,7 @@ div.ai-recipe-danger-impact p {
   flex-direction: column;
   gap: 0;
   margin-top: var(--space-1);
+  margin-inline: 0;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-xs);
   background: var(--surface-warm);
@@ -9286,13 +9283,16 @@ button.ai-human-input-option:focus-visible {
 }
 
 .ai-operation-result-card.is-compact-receipt .ai-operation-result-item {
-  padding: var(--space-2) 0;
+  padding: var(--space-1) 0;
   border: 0;
   background: transparent;
 }
 
 .ai-operation-result-card.is-compact-receipt .ai-query-recommendation-list {
+  margin-top: 0;
+  margin-inline: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   padding: 0;
   gap: var(--space-1);
@@ -9509,19 +9509,24 @@ button.ai-human-input-option:focus-visible {
   min-height: var(--tap-min);
 }
 
-.ai-message-assistant:has(.ai-result-card) .ai-message-body {
-  padding: 14px 16px 10px;
-}
-
 .ai-result-card:hover {
   border-color: var(--line-strong);
 }
 
+.ai-query-result-card:has(> .ai-query-inventory-list, > .ai-query-recommendation-list) .ai-query-card-head {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
 .ai-query-inventory-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
-  border-top: 1px solid var(--line-soft);
-  margin-inline: calc(var(--space-5) * -1);
+  margin-inline: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface-warm);
+  overflow: hidden;
 }
 
 .ai-query-inventory-list .ai-query-item {
@@ -9529,7 +9534,7 @@ button.ai-human-input-option:focus-visible {
   align-items: center;
   gap: var(--space-3);
   min-height: 62px;
-  padding: var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -9542,10 +9547,11 @@ button.ai-human-input-option:focus-visible {
 
 .ai-query-inventory-list .ai-query-item:hover {
   border-color: var(--line-soft);
-  background: var(--surface-3);
+  background: var(--surface);
 }
 
-.ai-query-inventory-list .ai-query-card-image {
+.ai-query-inventory-list .ai-query-card-image,
+.ai-query-inventory-list .ai-query-card-image.ai-query-card-placeholder {
   width: 44px;
   height: 44px;
   border-radius: var(--radius-xs);
@@ -9573,9 +9579,22 @@ button.ai-human-input-option:focus-visible {
 
 .ai-query-recommendation-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
-  border-top: 1px solid var(--line-soft);
-  margin-inline: calc(var(--space-5) * -1);
+  margin-inline: 0;
+}
+
+.ai-query-item-grid.ai-query-recommendation-list {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  background: var(--surface-warm);
+  overflow: hidden;
+}
+
+.ai-recipe-shortage-list {
+  gap: var(--space-2);
+  border: 0;
+  background: transparent;
 }
 
 .ai-query-recommendation {
@@ -9583,7 +9602,7 @@ button.ai-human-input-option:focus-visible {
   align-items: center;
   gap: var(--space-4);
   min-height: 82px;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -9595,7 +9614,7 @@ button.ai-human-input-option:focus-visible {
 }
 
 .ai-query-recommendation:hover {
-  background: var(--surface-warm);
+  background: var(--surface);
 }
 
 .ai-query-recommendation .ai-query-card-image {
@@ -10737,18 +10756,15 @@ button.ai-human-input-option:focus-visible {
     min-height: 60px;
   }
 
-  .ai-query-inventory-list {
-    margin-inline: calc(var(--space-4) * -1);
-  }
-
   .ai-query-inventory-list .ai-query-item {
     grid-template-columns: 40px minmax(0, 1fr) auto;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3);
     gap: var(--space-3);
     min-height: 58px;
   }
 
-  .ai-query-inventory-list .ai-query-card-image {
+  .ai-query-inventory-list .ai-query-card-image,
+  .ai-query-inventory-list .ai-query-card-image.ai-query-card-placeholder {
     width: 40px;
     height: 40px;
   }
@@ -10774,12 +10790,21 @@ button.ai-human-input-option:focus-visible {
   }
 
   .ai-query-recommendation {
-    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    gap: var(--space-3);
+    padding: var(--space-3);
   }
 
-  .ai-query-recommendation .ai-query-card-image {
-    width: 48px;
-    height: 48px;
+  .ai-query-recommendation .ai-query-card-image,
+  .ai-query-recommendation .ai-query-card-image.ai-query-card-placeholder {
+    width: 72px;
+    height: 56px;
+    border-radius: var(--radius-xs);
+  }
+
+  .ai-query-recommendation .ai-query-item-action {
+    grid-column: auto;
+    padding-top: 0;
   }
 
   .ai-query-item-action {
@@ -10926,22 +10951,6 @@ button.ai-human-input-option:focus-visible {
 
   .ai-message-assistant:has(.ai-approval-panel) {
     width: min(100%, 960px);
-  }
-
-  .ai-query-recommendation,
-  .ai-query-inventory-list .ai-query-item {
-    grid-template-columns: 52px minmax(0, 1fr);
-  }
-
-  .ai-query-recommendation .ai-query-card-image {
-    width: 52px;
-    height: 52px;
-  }
-
-  .ai-query-item-action,
-  .ai-query-inventory-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
   }
 
   .ai-query-item-action .solid-button,
@@ -12228,7 +12237,8 @@ button.ai-human-input-option:focus-visible {
     font-size: var(--text-body);
   }
 
-  .ai-operation-result-card {
+  .ai-operation-result-card,
+  .ai-operation-result-card.is-compact-receipt {
     gap: var(--space-2);
     border-radius: var(--radius-sm);
     padding: var(--space-4);
@@ -12332,7 +12342,7 @@ button.ai-human-input-option:focus-visible {
     grid-template-columns: 40px minmax(0, 1fr) auto;
     gap: var(--space-3);
     min-height: 58px;
-    padding: var(--space-3) var(--space-4);
+    padding: var(--space-3);
   }
 
   .ai-query-inventory-list .ai-query-card-image,
@@ -12640,25 +12650,23 @@ button.ai-human-input-option:focus-visible {
     font-size: var(--text-sm);
   }
 
-  .ai-query-recommendation-list {
-    margin-inline: calc(var(--space-4) * -1);
-  }
-
   .ai-query-recommendation {
-    grid-template-columns: 74px minmax(0, 1fr);
+    grid-template-columns: 68px minmax(0, 1fr);
     gap: var(--space-3);
-    padding: var(--space-4);
+    padding: var(--space-3);
   }
 
   .ai-query-recommendation .ai-query-card-image,
   .ai-query-recommendation .ai-query-card-image.ai-query-card-placeholder {
-    width: 74px;
-    height: 58px;
+    width: 68px;
+    height: 54px;
+    border-radius: var(--radius-xs);
   }
 
   .ai-query-recommendation .ai-query-item-action {
     grid-column: 1 / -1;
     justify-self: end;
+    padding-top: 0;
   }
 }
 

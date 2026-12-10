@@ -602,12 +602,16 @@
     max-width: 100%;
   }
 
-  .workspace-overlay-root .workspace-modal > .workspace-overlay-body * {
+  .workspace-overlay-root .workspace-modal > .workspace-overlay-body :not(.ui-dropdown-select-menu):not(.ui-combobox-menu):not(.ui-searchable-resource-select-menu) {
     max-width: 100%;
   }
 
-  .workspace-overlay-root .workspace-drawer > .workspace-overlay-body * {
+  .workspace-overlay-root .workspace-drawer > .workspace-overlay-body :not(.ui-dropdown-select-menu):not(.ui-combobox-menu):not(.ui-searchable-resource-select-menu) {
     max-width: 100%;
+  }
+
+  .workspace-overlay-root :is(.workspace-modal, .workspace-drawer) > .workspace-overlay-body :is(.ui-dropdown-select-menu, .ui-combobox-menu, .ui-searchable-resource-select-menu) {
+    max-width: min(280px, calc(100vw - 32px));
   }
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-body :is([class*="scroller"], [class*="scroll-shell"], [class*="chip-row"], [class*="category-cloud"], [class*="pill-row"]) {

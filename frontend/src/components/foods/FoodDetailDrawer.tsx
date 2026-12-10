@@ -4,6 +4,7 @@ import type { MealLog } from '../../api/types/meal';
 import { isApiError } from '../../api/request';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, formatDate } from '../../lib/ui';
+import { normalizeMultilineText, parseStructuredNote } from '../../lib/noteText';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import type { RecipeCardViewModel } from '../recipes/workspaceModel';
 import { ActionButton, Badge, ConfirmDialog, FormActions, WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
@@ -122,11 +123,13 @@ export function FoodDetailDrawer(props: Props) {
   const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchivePending, setIsArchivePending] = useState(false);
+  const [notesExpanded, setNotesExpanded] = useState(false);
 
   useEffect(() => {
     setConfirmArchiveOpen(false);
     setArchiveError(null);
     setIsArchivePending(false);
+    setNotesExpanded(false);
   }, [props.food.id]);
 
   const linkedRecipeCard = props.relation.linkedRecipeCard;
@@ -233,6 +236,44 @@ export function FoodDetailDrawer(props: Props) {
   );
   const expiryToneValue = props.expiry ?? (props.food.expiry_date ? `${formatDate(props.food.expiry_date)} 到期` : '未填写到期日');
 
+  const normalizedRoutineNote = normalizeMultilineText(props.food.routine_note);
+  const normalizedNotes = normalizeMultilineText(props.food.notes);
+  const isShortSingleLine = (text: string) => Boolean(text) && !text.includes('\n') && text.length <= 42 && !/https?:\/\//i.test(text);
+  const hasShortRoutineNote = isShortSingleLine(normalizedRoutineNote);
+  const hasShortNotesOnly = !normalizedRoutineNote && isShortSingleLine(normalizedNotes);
+  const sceneSummary = props.getSceneTags(props.food).join('、') || props.food.scene.trim();
+  const mealSummary = props.food.suitable_meal_types.length > 0
+    ? `适合${props.food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]).join('、')}`
+    : '';
+  const compactMetaSummary = [sceneSummary, mealSummary].filter(Boolean).join(' · ');
+
+  const bodyNoteRaw = (() => {
+    if (normalizedNotes && normalizedNotes !== normalizedRoutineNote) {
+      if (!normalizedRoutineNote && hasShortNotesOnly) return '';
+      if (normalizedRoutineNote && !hasShortRoutineNote) {
+        return `${normalizedRoutineNote}\n${normalizedNotes}`;
+      }
+      return normalizedNotes;
+    }
+    if (normalizedRoutineNote && !hasShortRoutineNote) {
+      return normalizedRoutineNote;
+    }
+    return '';
+  })();
+
+  const parsedDetailNote = parseStructuredNote(bodyNoteRaw);
+  const drawerDescription = hasShortRoutineNote
+    ? normalizedRoutineNote
+    : hasShortNotesOnly
+      ? normalizedNotes
+      : compactMetaSummary || (parsedDetailNote.blocks.length > 0 ? '查看下方备注与说明' : '这份食物还没有备注。');
+  const noteSectionTitle = props.normalizedType === 'selfMade' ? '做法备注与心得' : '食物备注';
+  const noteMetaParts = [
+    parsedDetailNote.numberedCount > 0 ? `${parsedDetailNote.numberedCount} 条要点` : '',
+    parsedDetailNote.hasSourceLink ? '含来源' : '',
+  ].filter(Boolean);
+  const isNotesCollapsed = parsedDetailNote.isLong && !notesExpanded;
+
   return (
     <WorkspaceOverlayFrame
       rootClassName={props.overlayRootClassName}
@@ -243,7 +284,7 @@ export function FoodDetailDrawer(props: Props) {
       <WorkspaceDrawer
         eyebrow={FOOD_TYPE_LABELS[props.normalizedType]}
         title={props.food.name}
-        description={props.food.routine_note || props.food.notes || props.getSceneTags(props.food).join('、') || props.food.scene || '这份食物还没有备注。'}
+        description={drawerDescription}
         className="food-detail-drawer"
         busy={isBusy}
         onClose={closeIfAllowed}
@@ -297,6 +338,90 @@ export function FoodDetailDrawer(props: Props) {
           <div className="food-detail-archive-error" role="alert">
             <span>{archiveError ?? props.restoreUnavailableMessage}</span>
           </div>
+        ) : null}
+
+        {parsedDetailNote.blocks.length > 0 ? (
+          <section className="food-detail-section food-detail-notes-section">
+            <div className="food-detail-section-head">
+              <h4>{noteSectionTitle}</h4>
+              {noteMetaParts.length > 0 ? <span>{noteMetaParts.join(' · ')}</span> : null}
+            </div>
+            <div className={`food-detail-notes-body${isNotesCollapsed ? ' is-collapsed' : ''}`}>
+              <div className="food-detail-notes-list">
+                {parsedDetailNote.blocks.map((block, index) => {
+                  if (block.kind === 'numbered') {
+                    return (
+                      <p key={`note-${index}`} className="food-detail-note-item">
+                        <span className="food-detail-note-index" aria-hidden="true">{block.index}</span>
+                        <span className="food-detail-note-copy">
+                          {block.heading ? <strong>{block.heading}：</strong> : null}
+                          {block.text}
+                          {block.url ? (
+                            <>
+                              {' '}
+                              <a
+                                className="food-detail-note-link"
+                                href={block.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {block.url}
+                              </a>
+                            </>
+                          ) : null}
+                        </span>
+                      </p>
+                    );
+                  }
+                  if (block.kind === 'source') {
+                    return (
+                      <div key={`note-${index}`} className="food-detail-note-source">
+                        {block.text ? <span>{block.text}</span> : null}
+                        {block.url ? (
+                          <a
+                            className="food-detail-note-link"
+                            href={block.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {block.url} ↗
+                          </a>
+                        ) : null}
+                      </div>
+                    );
+                  }
+                  return (
+                    <p key={`note-${index}`} className="food-detail-note-paragraph">
+                      {block.text}
+                      {block.url ? (
+                        <>
+                          {' '}
+                          <a
+                            className="food-detail-note-link"
+                            href={block.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {block.url}
+                          </a>
+                        </>
+                      ) : null}
+                    </p>
+                  );
+                })}
+              </div>
+              {parsedDetailNote.isLong ? (
+                <button
+                  type="button"
+                  className="food-detail-notes-toggle"
+                  aria-expanded={notesExpanded}
+                  onClick={() => setNotesExpanded((current) => !current)}
+                >
+                  {notesExpanded ? '收起备注 ▴' : '展开全部备注 ▾'}
+                </button>
+              ) : null}
+            </div>
+          </section>
         ) : null}
 
         <section className="food-detail-section">

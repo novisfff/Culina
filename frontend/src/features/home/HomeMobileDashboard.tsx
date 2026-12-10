@@ -5,6 +5,7 @@ import { DashboardIcon, ShellIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { Badge, StateBlock } from '../../components/ui-kit';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
+import { toInlineSummaryText } from '../../lib/noteText';
 import { getActionGroupTargetType, type InventoryActionGroup } from '../inventory/inventoryActionModel';
 import {
   type DashboardPlanDay,
@@ -129,9 +130,9 @@ function HomeRecommendationCards(props: {
               </h3>
               <div className="mobile-dashboard-badge-row">
                 <Badge>{FOOD_TYPE_LABELS[food.type]}</Badge>
-                <Badge>{food.routine_note || `适合 ${food.suitable_meal_types.length || 1} 个餐别`}</Badge>
+                <Badge>{toInlineSummaryText(food.routine_note) || `适合 ${food.suitable_meal_types.length || 1} 个餐别`}</Badge>
               </div>
-              <p>{recommendation.reasons[0] ?? food.notes ?? '适合今天安排'}</p>
+              <p>{recommendation.reasons[0] ?? (toInlineSummaryText(food.notes) || '适合今天安排')}</p>
               <div className="mobile-dashboard-food-actions">
                 <button
                   className={isPrimaryCta ? 'mobile-dashboard-primary compact' : 'mobile-dashboard-soft-action compact'}

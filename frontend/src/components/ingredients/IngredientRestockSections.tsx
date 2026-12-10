@@ -20,7 +20,7 @@ import {
   type InventoryPurchasePreset,
 } from './ingredientWorkspaceForms';
 
-export type RestockUnitOption = { value: string; label: string };
+export type RestockUnitOption = { value: string; label: string; description?: string };
 
 export function IngredientRestockIdentitySection(props: {
   ingredient: Ingredient | null;

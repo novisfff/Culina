@@ -76,12 +76,34 @@ function compactMobileActionLabel(label: string): string {
   return label;
 }
 
-function compactMobileTag(label: string): string {
-  if (label.includes('还没有可用库存')) return '无库存';
+export function compactMobileTag(label: string): string {
+  if (label.includes('还没有可用库存') || label === '还没有库存' || label === '没有库存') return '无库存';
   if (label.includes('需要补充库存')) return '待补充';
-  if (label.includes('未确认库存')) return '未确认';
+  if (label.includes('未确认库存') || label === '尚未确认') return '未确认';
   if (label.includes('加入采购清单')) return '待采购';
   return label;
+}
+
+export function buildMobileIngredientCardTags(input: {
+  isArchived: boolean;
+  statusLabel: string;
+  inventorySummaryLine: string;
+  confirmationLabel: string;
+}) {
+  const statusTag = input.isArchived ? '已归档' : compactMobileTag(input.statusLabel);
+  const confirmationTag = input.isArchived
+    ? ''
+    : compactMobileTag(input.confirmationLabel === '尚未确认' ? '未确认库存' : input.confirmationLabel);
+  const compactQuantity = compactMobileTag(input.inventorySummaryLine);
+  const quantityTag =
+    compactQuantity && compactQuantity !== statusTag && compactQuantity !== confirmationTag
+      ? compactQuantity
+      : '';
+  return {
+    statusTag,
+    quantityTag,
+    confirmationTag: confirmationTag && confirmationTag !== statusTag ? confirmationTag : '',
+  };
 }
 
 type IngredientMobileViewProps = {
@@ -738,8 +760,12 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                     const imageUrl = resolveMediaUrl(summary.ingredient.image, 'card');
                     const status = props.buildCatalogStatus(summary);
                     const inventorySummaryLine = props.buildInventorySummaryLine(summary);
-                    const compactInventorySummaryLine = inventorySummaryLine;
-                    const compactConfirmationLabel = compactMobileTag(summary.confirmationLabel === '尚未确认' ? '未确认库存' : summary.confirmationLabel);
+                    const cardTags = buildMobileIngredientCardTags({
+                      isArchived,
+                      statusLabel: status.label,
+                      inventorySummaryLine,
+                      confirmationLabel: summary.confirmationLabel,
+                    });
                     const canConsume = !isArchived && tracksIngredientQuantity(summary.ingredient) && summary.availableInventoryItems.length > 0;
                     const canDestroyExpired = !isArchived && props.countDisposableExpiredItems(summary) > 0;
                     return (
@@ -758,9 +784,11 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                           <h3>{summary.ingredient.name}</h3>
                           <p>{summary.ingredient.category || '未分类'} · {summary.primaryStorage}</p>
                           <div className="mobile-ingredient-meta-row">
-                            <span>{isArchived ? '已归档' : status.label}</span>
-                            <span title={inventorySummaryLine}>{compactInventorySummaryLine}</span>
-                            {!isArchived ? (
+                            <span title={isArchived ? '已归档' : status.label}>{cardTags.statusTag}</span>
+                            {cardTags.quantityTag ? (
+                              <span title={inventorySummaryLine}>{cardTags.quantityTag}</span>
+                            ) : null}
+                            {cardTags.confirmationTag ? (
                               <span
                                 className={`inventory-maintenance-chip is-confirmation is-${summary.confirmationTone}`}
                                 title={
@@ -769,7 +797,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                                     : '未确认'
                                 }
                               >
-                                {compactConfirmationLabel}
+                                {cardTags.confirmationTag}
                               </span>
                             ) : null}
                           </div>

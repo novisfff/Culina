@@ -124,7 +124,7 @@ export function ImageComposer(props: {
                 />
                 <div className="image-composer-result-head">
                   <span>参考图</span>
-                    <small>{props.isGenerating ? '正在生成' : '点击更换'}</small>
+                  <small data-status="reference">{props.isGenerating ? '正在生成' : '点击更换'}</small>
                 </div>
                 <div className="image-composer-result-media">
                   <MediaWithPlaceholder
@@ -138,7 +138,11 @@ export function ImageComposer(props: {
             <article className="image-composer-result-card">
               <div className="image-composer-result-head">
                 <span>{props.generatedTitle ?? 'AI 主图'}</span>
-                <small>{aiStatusLabel}</small>
+                <small
+                  data-status={hasGenerated ? 'done' : props.isGenerating ? 'generating' : props.errorMessage ? 'error' : 'idle'}
+                >
+                  {aiStatusLabel}
+                </small>
               </div>
               {hasGenerated ? (
                 <div className="image-composer-result-media">
