@@ -13,7 +13,8 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 ## 不适用范围
 
 - 未来安排交给 `meal_plan`；按菜谱做菜并扣库存交给 `recipe_cook`；Food 资料创建和更新交给 `food_profile`。
-- “安排为今天晚餐/放到今晚菜单”没有“吃了/已吃/记录”语义时，不创建 MealLog。
+- “安排为今天晚餐/放到今晚菜单/今晚吃两份/买了 5 份今晚吃 2 份”等未出现明确过去时/完成态（「吃了/刚吃完/已吃/记录一餐」）的语义时，一律交给 `meal_plan`，不创建 MealLog，也不要改用 `inventory_operation(consume)` 提前裸扣库存。
+- 成品/速食/包装食品因用餐而吃掉时，库存扣减统一通过本 Skill 的 `meal_log(deductStock=true)` 在记餐时原子联动（并尽量关联当日 `planItemId` 一并核销），不要拆成单独的 `inventory_operation(consume)` + 孤立 `meal_log`。
 - 当前不支持删除餐食记录。
 
 ## 工作模式
@@ -53,7 +54,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 ## 审批规则
 
 - 创建、补充详情、组成纠错和评分只通过 `meal_log.create_draft`；模型始终只生成 Draft。draft_then_confirm 等待真实用户决定；draft_then_policy 只生成 Draft，服务端在 evidence/authorization/allowlist/limits/version/revert-adapter 全通过才提交，否则降级人工确认。Composite/Continuation 始终人工确认。
-- 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact；歧义与默认值分别放入明确数组，不编造缺失事实。
+- 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息（仅最后一条，不摘抄历史轮消息）；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact（严禁编造 `runtime:timeContext`）；`fields` 必须写归一化草稿的精确路径（新增记录为 `action`、`payload.date`、`payload.mealType`、`payload.foods[0].foodId`、`payload.foods[0].servings`）；歧义与默认值分别放入明确数组，不编造缺失事实。
 - 事实陈述、称赞或可能的未来打算不等于写入请求；不要因为草稿合理就把它标记为执行请求。四档定义以 Tool schema 中的 `INTENT_CLARITY_MODEL_DESCRIPTION` 为准。
 - MealLog 创建和所有已选择的库存扣减必须在同一事务中；审批提交后按锁定的当前库存再次校验，任一扣减失败则 MealLog 和全部扣减一起回滚。
 - 确认或策略提交前不得写正式 MealLog；Food 缺失或关键 ID 不真实时不得生成无效草稿。

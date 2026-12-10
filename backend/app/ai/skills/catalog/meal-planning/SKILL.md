@@ -14,7 +14,7 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 
 - 已经发生的用餐记录交给 `meal_log`；按菜谱实际做菜并扣库存交给 `recipe_cook`。
 - 不生成购物清单、菜谱正文或自由 Food 标题。
-- “安排/作为今天晚餐/放到今晚菜单”是餐食计划，不是已吃记录；只有“吃了/已吃/记录”才涉及 `meal_log`。
+- “安排/作为今天晚餐/放到今晚菜单/加到今天安排里”，以及未出现明确过去时词的当天即将用餐表达（如「今晚吃两份」「中午吃 X」「买了 5 份今晚吃 2 份」）一律归入餐食计划（`meal_plan`），**不得**提前扣减库存，也**不得**创建 `meal_log`；只有明确说「吃了/刚吃完/已吃/记录一餐」才涉及 `meal_log`。
 
 ## 工作模式
 
@@ -41,7 +41,7 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 
 ## Handoff
 
-- `missing_food`：正式计划所需 Food 不存在时，typed `continuation` 指向 `food_profile`，`requiredDraftType=food_profile`，审批后恢复 `meal_plan`，state 使用 `meal_missing_food.v1`。
+- `missing_food`：正式计划所需 Food 不存在时，若当前同一任务同时需要建档（与可选入库）并排餐且关键字段明确（或可在单次 `human.request_input` 问清），**优先联合 `food_profile` 使用组合暂存模式**（`stageInChangeset=true` + `tempRefKey` + `dependsOnRefs` + `$ref:<key>` + `changeset.submit`），打包成 1 张组合方案单让用户一次确认；仅当缺失项多且需先分步确认再决定后续安排时，再走 typed `continuation`（`requiredDraftType=food_profile`，审批后恢复 `meal_plan`，state 使用 `meal_missing_food.v1`）。
 - continuation state 只保存目标名称、日期、餐别和简短 instruction；Food 审批成功后恢复本 Skill，再由模型基于真实 Food 生成餐食计划草稿。
 - 用户目标是“安排并记录”时保留原始完整目标；计划审批完成后由 Orchestrator 基于审批 artifact 和原始目标决定是否注入 `meal_log`，不能在本草稿中藏自由格式后续指令，也不能自动生成下一草稿。
 - 用户接受 `meal_idea_proposal` 时开启新的 `recipe_draft` 用户轮次；提案本身不走 approval continuation，也不能直接创建 MealPlan。
@@ -51,7 +51,7 @@ description: 处理“今天/今晚吃什么”的即时餐食推荐，以及未
 - 即时推荐是只读终态，不生成草稿。
 - `meal_idea_proposal` 同样是只读终态；必须先经用户动作进入菜谱整理并完成菜谱审批，之后正式计划才能引用真实实体。
 - 正式计划仅通过 `meal_plan.create_draft`；模型始终只生成 Draft。draft_then_confirm 等待真实用户决定；draft_then_policy 只生成 Draft，服务端在 evidence/authorization/allowlist/limits/version/revert-adapter 全通过才提交，否则降级人工确认。Composite/Continuation 始终人工确认；确认或策略提交前不写正式 `FoodPlanItem`。
-- 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact；歧义与默认值分别放入明确数组，不编造缺失事实。
+- 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息（仅最后一条，不摘抄历史轮消息）；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact（严禁编造 `runtime:timeContext`）；`fields` 必须写归一化草稿的精确路径（新增计划为 `operations[0].action`、`operations[0].payload.date`、`operations[0].payload.mealType`、`operations[0].payload.foodId`）；歧义与默认值分别放入明确数组，不编造缺失事实。
 - 事实陈述、称赞或可能的未来打算不等于写入请求；不要因为草稿合理就把它标记为执行请求。四档定义以 Tool schema 中的 `INTENT_CLARITY_MODEL_DESCRIPTION` 为准。
 - continuation 只负责恢复能力；运行时不得在审批成功后自动生成或提交下一个草稿。
 
