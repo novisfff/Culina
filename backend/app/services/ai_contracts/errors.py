@@ -1,5 +1,87 @@
 from __future__ import annotations
 
+import re
+
+DOMAIN_VALIDATION_ERROR_CODE = "draft_commit_validation_failed"
+DOMAIN_VALIDATION_FALLBACK_MESSAGE = "操作未能完成，请稍后重新生成草稿"
+
+_SAFE_CJK_PATTERN = re.compile(r"[\u4e00-\u9fff]")
+_UNSAFE_ERROR_MARKERS = (
+    "traceback",
+    "select ",
+    "insert ",
+    "update ",
+    "delete ",
+    "sqlalchemy",
+    "pymysql",
+    "sqlite",
+    "integrityerror",
+    "operationalerror",
+    'file "',
+    "error:",
+    "exception",
+    "0x",
+    "http://",
+    "https://",
+    "password",
+    "token",
+    "secret",
+    "key=",
+)
+_MAX_SAFE_VALIDATION_MESSAGE_LEN = 160
+
+
+def is_safe_validation_display_message(value: str | None) -> bool:
+    text = str(value or "").strip()
+    if not text or len(text) > _MAX_SAFE_VALIDATION_MESSAGE_LEN:
+        return False
+    if "\n" in text or "\r" in text:
+        return False
+    if not _SAFE_CJK_PATTERN.search(text):
+        return False
+    lowered = text.lower()
+    if any(marker in lowered for marker in _UNSAFE_ERROR_MARKERS):
+        return False
+    return True
+
+
+def sanitize_safe_validation_message(
+    value: str | None,
+    *,
+    fallback: str = DOMAIN_VALIDATION_FALLBACK_MESSAGE,
+) -> str:
+    text = str(value or "").strip()
+    if is_safe_validation_display_message(text):
+        return text
+    return fallback
+
+
+def extract_safe_validation_error(exc: ValueError) -> tuple[str, list[dict[str, str]]]:
+    raw_message = getattr(exc, "message", None)
+    if not isinstance(raw_message, str) or not raw_message.strip():
+        raw_message = str(exc)
+    safe_message = sanitize_safe_validation_message(raw_message)
+
+    safe_field_errors: list[dict[str, str]] = []
+    raw_field_errors = getattr(exc, "field_errors", None)
+    if isinstance(raw_field_errors, list):
+        for entry in raw_field_errors[:10]:
+            if not isinstance(entry, dict):
+                continue
+            item_msg = sanitize_safe_validation_message(
+                str(entry.get("message") or ""),
+                fallback="",
+            )
+            if not item_msg:
+                continue
+            sanitized: dict[str, str] = {"message": item_msg}
+            for key in ("field", "code", "line_id"):
+                raw_val = str(entry.get(key) or "").strip()
+                if raw_val and len(raw_val) <= 64:
+                    sanitized[key] = raw_val
+            safe_field_errors.append(sanitized)
+    return safe_message, safe_field_errors
+
 
 class AIConflictError(ValueError):
     """The requested AI state transition conflicts with persisted state."""

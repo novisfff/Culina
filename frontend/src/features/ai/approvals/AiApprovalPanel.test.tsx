@@ -3829,4 +3829,20 @@ describe('ApprovalPanel', () => {
     );
     mixedRendered.unmount();
   });
+
+  it('renders 已确认 · 未写入 with failed status styling when an approved draft failed execution', async () => {
+    const approvedFailed = approval({
+      status: 'approved',
+      decision: 'approved',
+      title: '确认加入库存',
+    });
+    const rendered = await renderWithQuery(
+      <ApprovalPanel approval={approvedFailed} executionFailed onDecision={() => undefined} />,
+    );
+    const badge = rendered.container.querySelector('.ai-approval-status');
+    expect(badge).not.toBeNull();
+    expect(badge?.className).toContain('status-failed');
+    expect(badge?.textContent).toBe('已确认 · 未写入');
+    rendered.unmount();
+  });
 });

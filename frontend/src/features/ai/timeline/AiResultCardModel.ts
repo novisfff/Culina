@@ -139,6 +139,89 @@ function revertStatusText(projection: AiOperationResultProjection, locallyExpire
   return '';
 }
 
+export type AiOperationFailureSummaryItem = {
+  operationId: string;
+  summary: string;
+  recoveryHint: string;
+  currentValue: {
+    label: string;
+    summary: string;
+  } | null;
+};
+
+export type AiOperationFailureDetails = {
+  errorCode: string;
+  errorMessage: string;
+  recoveryHint: string;
+  canRetryOriginal: boolean;
+  draftTitle: string;
+  failedOperationSummaries: AiOperationFailureSummaryItem[];
+  fixPrompt: string;
+};
+
+function textField(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export function operationResultFailureDetails(
+  card: AiResultCard,
+  projection: AiOperationResultProjection,
+): AiOperationFailureDetails | null {
+  if (projection.result_status !== 'failed') return null;
+  const data = card.data as Record<string, unknown>;
+  const rawFailure =
+    data.failureSummary && typeof data.failureSummary === 'object' && !Array.isArray(data.failureSummary)
+      ? (data.failureSummary as Record<string, unknown>)
+      : null;
+  const errorCode = textField(data.errorCode);
+  const errorMessage = textField(rawFailure?.errorMessage) || textField(projection.execution_explanation);
+  const recoveryHint = textField(rawFailure?.recoveryHint) || textField(data.recoveryHint);
+  const canRetryOriginal = data.canRetryOriginal === true;
+  const draftTitle = textField(data.draftTitle);
+  const rawSummaries = Array.isArray(rawFailure?.failedOperationSummaries)
+    ? rawFailure.failedOperationSummaries
+    : [];
+  const failedOperationSummaries: AiOperationFailureSummaryItem[] = rawSummaries
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry))
+    .map((entry) => {
+      const rawCurrent =
+        entry.currentValue && typeof entry.currentValue === 'object' && !Array.isArray(entry.currentValue)
+          ? (entry.currentValue as Record<string, unknown>)
+          : null;
+      const currentLabel = textField(rawCurrent?.label);
+      const currentSummary = textField(rawCurrent?.summary);
+      return {
+        operationId: textField(entry.operationId),
+        summary: textField(entry.summary),
+        recoveryHint: textField(entry.recoveryHint),
+        currentValue: currentLabel || currentSummary
+          ? { label: currentLabel, summary: currentSummary }
+          : null,
+      };
+    })
+    .filter((entry) => Boolean(entry.summary || entry.recoveryHint || entry.currentValue));
+
+  const label = draftTitle || textField(card.title) || '上次草稿';
+  const detailFragments = failedOperationSummaries
+    .slice(0, 2)
+    .map((entry) => entry.summary || entry.currentValue?.label || '')
+    .filter((fragment) => Boolean(fragment) && fragment !== errorMessage);
+  const detailClause = detailFragments.length > 0 ? `涉及：${detailFragments.join('；')}。` : '';
+  const fixPrompt = errorMessage
+    ? `上次「${label}」未能保存（原因：${errorMessage}）。${detailClause}请核对最新信息后修正并重新生成草稿。`
+    : `上次「${label}」未能保存。${detailClause}请核对最新信息后修正并重新生成草稿。`;
+
+  return {
+    errorCode,
+    errorMessage,
+    recoveryHint,
+    canRetryOriginal,
+    draftTitle,
+    failedOperationSummaries,
+    fixPrompt,
+  };
+}
+
 export function operationResultViewModel(
   projection: AiOperationResultProjection,
   effectiveNowMs: number,
@@ -155,10 +238,11 @@ export function operationResultViewModel(
     };
   }
   if (projection.result_status === 'failed') {
+    const isManual = projection.execution_mode === 'manual_approval';
     return {
-      eyebrow: '未完成操作',
+      eyebrow: isManual ? '保存未完成' : '未完成操作',
       canRevert: false,
-      statusText: '本次操作未完成',
+      statusText: isManual ? '本次确认未写入，请修正后重新生成' : '本次操作未完成',
       deadlineText: null,
       locallyExpired: false,
       tone: 'danger',

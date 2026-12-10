@@ -18,19 +18,66 @@ def build_failure_summary(
     error_message: str,
     error_code: str | None = None,
     recovery_hint: str | None = None,
+    field_errors: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     summary: dict[str, Any] = {"errorMessage": error_message}
+    if recovery_hint and recovery_hint.strip():
+        summary["recoveryHint"] = recovery_hint.strip()
+    items = payload.get("items")
+    if draft_type == "inventory_intake" and isinstance(items, list):
+        field_errors_by_line: dict[str, list[str]] = {}
+        for err in field_errors or []:
+            if not isinstance(err, dict):
+                continue
+            lid = str(err.get("line_id") or "").strip()
+            msg = str(err.get("message") or "").strip()
+            if lid and msg:
+                field_errors_by_line.setdefault(lid, []).append(msg)
+        active_items = [
+            item
+            for item in items
+            if isinstance(item, dict) and str(item.get("action") or "") != "skip"
+        ]
+        selected_items = (
+            [item for item in active_items if str(item.get("lineId") or "") in field_errors_by_line]
+            if field_errors_by_line
+            else active_items
+        )
+        if selected_items:
+            summary["failedOperationIds"] = [
+                str(item.get("lineId") or "")
+                for item in selected_items
+                if str(item.get("lineId") or "").strip()
+            ]
+            summary["failedOperationSummaries"] = [
+                _inventory_intake_failure_record(
+                    item=item,
+                    error_message=(
+                        "；".join(field_errors_by_line.get(str(item.get("lineId") or ""), []))
+                        or error_message
+                    ),
+                    error_code=error_code,
+                    recovery_hint_override=recovery_hint,
+                )
+                for item in selected_items
+            ]
+        return summary
     operations = payload.get("operations")
     if not isinstance(operations, list):
-        target_id = str(payload.get("targetId") or "").strip()
-        action = str(payload.get("action") or "").strip()
+        target_id = str(payload.get("targetId") or payload.get("recipeId") or "").strip()
+        action = str(payload.get("action") or ("cook" if draft_type == "recipe_cook" else "")).strip()
         if target_id or action:
+            normalized_op = (
+                {**payload, "targetId": target_id, "action": action}
+                if draft_type == "recipe_cook"
+                else payload
+            )
             summary["failedOperationSummaries"] = [
                 operation_failure_record(
                     db,
                     family_id=family_id,
                     draft_type=draft_type,
-                    operation=payload,
+                    operation=normalized_op,
                     error_message=error_message,
                     error_code=error_code,
                     recovery_hint_override=recovery_hint,
@@ -66,6 +113,36 @@ def build_failure_summary(
         for operation in selected
     ]
     return summary
+
+
+def _inventory_intake_failure_record(
+    *,
+    item: dict[str, Any],
+    error_message: str,
+    error_code: str | None = None,
+    recovery_hint_override: str | None = None,
+) -> dict[str, Any]:
+    title = str(item.get("title") or item.get("sourceText") or item.get("targetId") or "入库项").strip()
+    action = str(item.get("action") or "stock_only")
+    action_label = {
+        "stock_and_fulfill": "采购并入库",
+        "fulfill_without_stock": "仅完成采购",
+        "stock_only": "直接入库",
+    }.get(action, "入库")
+    if recovery_hint_override and recovery_hint_override.strip():
+        hint = recovery_hint_override.strip()
+    elif error_code == "draft_commit_validation_failed" and error_message:
+        hint = f"{error_message}，请补充完整信息后重新生成草稿。"
+    else:
+        hint = draft_operation_registry.recovery_hint("inventory_intake")
+    return {
+        "operationId": item.get("lineId"),
+        "action": action,
+        "targetId": item.get("targetId"),
+        "summary": f"{action_label} {title}",
+        "currentValue": None,
+        "recoveryHint": hint,
+    }
 
 
 def extract_failed_operation_id(error_message: str) -> str | None:

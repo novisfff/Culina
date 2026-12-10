@@ -890,9 +890,15 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     "目标状态已变化，请刷新后重新生成草稿",
                 )
                 self.assertEqual(result["operation"]["error_code"], "draft_commit_domain_conflict")
-                self.assertEqual(result["draft"]["status"], "pending_retry")
-                self.assertNotEqual(result["approval"]["id"], original_approval_id)
-                self.assertEqual(result["approval"]["status"], "pending")
+                self.assertEqual(result["draft"]["status"], "execution_failed")
+                self.assertEqual(result["approval"]["id"], original_approval_id)
+                self.assertEqual(result["approval"]["status"], "approved")
+                self.assertFalse(result["approval"]["approval_type"].endswith(".retry"))
+                self.assertIs(result["result_part"]["card"]["data"]["canRetryOriginal"], False)
+                self.assertEqual(
+                    result["result_part"]["card"]["data"]["errorCode"],
+                    "draft_commit_domain_conflict",
+                )
                 self.assertIsNotNone(db.get(Recipe, recipe.id))
                 self.assertIsNotNone(db.get(Food, food.id))
                 self.assertIsNotNone(db.get(MealLog, meal_log.id))
@@ -2161,9 +2167,10 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                         )
                         result = self._approve_ai_approval_for_test(service, draft=draft, approval=approval)
                         self.assertEqual(result["operation"]["status"], "failed")
-                        self.assertEqual(result["draft"]["status"], "pending_retry")
-                        self.assertEqual(result["approval"]["status"], "pending")
-                        self.assertTrue(result["approval"]["approval_type"].endswith(".retry"))
+                        self.assertEqual(result["draft"]["status"], "execution_failed")
+                        self.assertEqual(result["approval"]["id"], approval.id)
+                        self.assertEqual(result["approval"]["status"], "approved")
+                        self.assertFalse(result["approval"]["approval_type"].endswith(".retry"))
                         self.assertEqual(
                             result["operation"]["error_message"],
                             "目标状态已变化，请刷新后重新生成草稿",
@@ -2172,8 +2179,13 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                             result["operation"]["error_code"],
                             "draft_commit_domain_conflict",
                         )
+                        self.assertIs(result["result_part"]["card"]["data"]["canRetryOriginal"], False)
+                        self.assertEqual(
+                            result["result_part"]["card"]["data"]["errorCode"],
+                            "draft_commit_domain_conflict",
+                        )
 
-        def test_meal_plan_retry_approval_includes_failed_operation_summary(self) -> None:
+        def test_meal_plan_conflict_result_card_includes_failed_operation_summary(self) -> None:
             with self.SessionLocal() as db:
                 food = db.scalar(select(Food).where(Food.id == "food-tomato"))
                 assert food is not None
@@ -2243,9 +2255,13 @@ class AIWorkspaceApprovalsTestCase(AIAgentInfraTestCase):
                     values=approval.initial_values,
                 )
 
-                self.assertEqual(decision_data["approval"]["status"], "pending")
-                self.assertEqual(decision_data["approval"]["approval_type"], "meal_plan.apply.retry")
-                failure_summary = decision_data["approval"]["failure_summary"]
+                self.assertEqual(decision_data["draft"]["status"], "execution_failed")
+                self.assertEqual(decision_data["approval"]["id"], approval.id)
+                self.assertEqual(decision_data["approval"]["status"], "approved")
+                self.assertEqual(decision_data["approval"]["approval_type"], "meal_plan.apply")
+                card_data = decision_data["result_part"]["card"]["data"]
+                self.assertIs(card_data["canRetryOriginal"], False)
+                failure_summary = card_data["failureSummary"]
                 assert isinstance(failure_summary, dict)
                 self.assertEqual(len(failure_summary["failedOperationIds"]), 1)
                 self.assertEqual(

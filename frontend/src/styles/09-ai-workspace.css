@@ -9056,6 +9056,58 @@ div.ai-recipe-danger-impact p {
   cursor: not-allowed;
 }
 
+.ai-operation-result-actions .ghost-button.ai-operation-fix-button {
+  border-color: var(--accent);
+  background: var(--surface-warm);
+  color: var(--accent-strong);
+}
+
+.ai-operation-result-actions .ghost-button.ai-operation-fix-button:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.ai-operation-result-failure-detail {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-xs);
+  background: var(--danger-soft);
+  color: var(--text);
+}
+
+.ai-operation-result-failure-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-operation-result-failure-item {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.ai-operation-result-failure-item strong {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.ai-operation-result-failure-current,
+.ai-operation-result-failure-hint {
+  margin: 0;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.ai-operation-result-failure-current span {
+  color: var(--text-faint);
+}
+
 .ai-operation-result-announcement:not(:empty) {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--info-line);
@@ -9660,6 +9712,12 @@ button.ai-human-input-option:focus-visible {
   border-color: var(--success-line);
   background: var(--success-soft);
   color: var(--success);
+}
+
+.ai-approval-status.status-failed {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .ai-approval-status.status-rejected,
@@ -12364,7 +12422,8 @@ button.ai-human-input-option:focus-visible {
   .ai-query-plan-added,
   .ai-recommendation-plan-button,
   .ai-operation-result-actions .ghost-button.ai-operation-revert-button,
-  .ai-operation-result-actions .ghost-button.ai-operation-revert-cancel-button {
+  .ai-operation-result-actions .ghost-button.ai-operation-revert-cancel-button,
+  .ai-operation-result-actions .ghost-button.ai-operation-fix-button {
     position: relative;
     width: auto;
     min-height: 32px;
@@ -12374,7 +12433,8 @@ button.ai-human-input-option:focus-visible {
   .ai-query-inventory-actions .ghost-button::after,
   .ai-query-plan-added::after,
   .ai-recommendation-plan-button::after,
-  .ai-operation-result-actions .ghost-button.ai-operation-revert-button::after {
+  .ai-operation-result-actions .ghost-button.ai-operation-revert-button::after,
+  .ai-operation-result-actions .ghost-button.ai-operation-fix-button::after {
     content: '';
     position: absolute;
     inset: -6px -4px;

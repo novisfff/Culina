@@ -190,18 +190,36 @@ def persist_commit_result(
             else None
         )
     )
+    failure_summary = (
+        failure.get("failure_summary")
+        if isinstance(failure.get("failure_summary"), dict)
+        else None
+    )
+    can_retry_original = (
+        bool(failure.get("can_retry_original"))
+        if "can_retry_original" in failure
+        else None
+    )
+    failed_title = (
+        "保存未完成"
+        if operation.execution_mode == "manual_approval"
+        else "自动执行未完成"
+    )
     card = build_operation_result_card(
         projection,
         title=(
             approval_result_title(draft_config.get("title"), fallback=draft.draft_type)
             if is_completed_result
-            else "自动执行未完成"
+            else failed_title
         ),
         workspace_label=workspace_label,
         approval_id=(str(approval_record.get("id")) if approval_record.get("id") else None),
         workspace_hint=recovery_hint,
         error_code=(str(operation.error_code) if operation.error_code else None),
         recovery_hint=recovery_hint,
+        failure_summary=failure_summary,
+        can_retry_original=can_retry_original,
+        draft_title=(str(draft_config.get("title") or "").strip() or None),
     )
     result_artifacts = operation_result_artifacts(projection, card=card)
     result_part = (

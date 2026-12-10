@@ -40,6 +40,7 @@ import {
   operationResultEntityLabel,
   operationResultEntityTypeLabel,
   operationResultEntities,
+  operationResultFailureDetails,
   operationResultOperationLabel,
   operationResultProjection,
   operationResultViewModel,
@@ -318,11 +319,15 @@ function OperationResultCardContent({
   card,
   conversationId,
   onResultCard,
+  onPromptAction,
+  isPromptActionPending,
   revertController,
 }: {
   card: AiResultCard;
   conversationId?: string;
   onResultCard?: (card: AiResultCard) => void;
+  onPromptAction?: (prompt: string) => void;
+  isPromptActionPending?: boolean;
   revertController: AiOperationRevertController;
 }) {
   const [currentCard, setCurrentCard] = useState(card);
@@ -440,9 +445,18 @@ function OperationResultCardContent({
     && normalizedExecutionExplanation !== normalizedTitle
     && normalizedExecutionExplanation !== normalizedDisplayedStatus;
 
-  const isCompactReceipt = entities.length <= 1 && childOperations.length === 0;
+  const failureDetails = useMemo(
+    () => operationResultFailureDetails(currentCard, projection),
+    [currentCard, projection],
+  );
+  const showAiFixAction = Boolean(
+    failureDetails
+    && !failureDetails.canRetryOriginal
+    && onPromptAction,
+  );
+  const isCompactReceipt = entities.length <= 1 && childOperations.length === 0 && !failureDetails;
   return (
-    <article className={`ai-result-card ai-query-result-card ai-operation-result-card${isCompactReceipt ? ' is-compact-receipt' : ''}${projection.result_status === 'reverted' ? ' is-reverted' : ''}`}>
+    <article className={`ai-result-card ai-query-result-card ai-operation-result-card${isCompactReceipt ? ' is-compact-receipt' : ''}${projection.result_status === 'reverted' ? ' is-reverted' : ''}${projection.result_status === 'failed' ? ' is-failed' : ''}`}>
       <header className="ai-query-card-head">
         <div className="ai-query-card-head-main">
           <h3>{displayTitle}</h3>
@@ -458,6 +472,46 @@ function OperationResultCardContent({
       </header>
       {shouldShowActionSummary && <p className="ai-query-reason">{actionSummary}</p>}
       {shouldShowExecutionExplanation && <p className="ai-query-reason">{executionExplanation}</p>}
+      {failureDetails && (failureDetails.failedOperationSummaries.length > 0 || (
+        failureDetails.recoveryHint
+        && comparableOperationResultText(failureDetails.recoveryHint) !== normalizedSummary
+        && comparableOperationResultText(failureDetails.recoveryHint) !== normalizedExecutionExplanation
+      )) && (
+        <div className="ai-operation-result-failure-detail" aria-label="失败详情">
+          {failureDetails.failedOperationSummaries.length > 0 && (
+            <ul className="ai-operation-result-failure-list">
+              {failureDetails.failedOperationSummaries.map((item, index) => (
+                <li
+                  key={item.operationId || `${item.summary}-${index}`}
+                  className="ai-operation-result-failure-item"
+                >
+                  {item.summary ? <strong>{localizeInventoryOperationText(item.summary)}</strong> : null}
+                  {item.currentValue ? (
+                    <p className="ai-operation-result-failure-current">
+                      <span>最新状态：</span>
+                      {[item.currentValue.label, item.currentValue.summary].filter(Boolean).join(' · ')}
+                    </p>
+                  ) : null}
+                  {item.recoveryHint && comparableOperationResultText(item.recoveryHint) !== normalizedSummary ? (
+                    <p className="ai-operation-result-failure-hint">{localizeInventoryOperationText(item.recoveryHint)}</p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {failureDetails.recoveryHint
+            && comparableOperationResultText(failureDetails.recoveryHint) !== normalizedSummary
+            && comparableOperationResultText(failureDetails.recoveryHint) !== normalizedExecutionExplanation
+            && !failureDetails.failedOperationSummaries.some(
+              (item) => item.recoveryHint
+                && comparableOperationResultText(item.recoveryHint) === comparableOperationResultText(failureDetails.recoveryHint!),
+            ) && (
+            <p className="ai-operation-result-failure-hint">
+              {localizeInventoryOperationText(failureDetails.recoveryHint)}
+            </p>
+          )}
+        </div>
+      )}
       {childOperations.length > 0 && (
         <div className="ai-query-evidence" aria-label="组合方案包含的操作">
           {childOperations.map((child) => {
@@ -585,6 +639,24 @@ function OperationResultCardContent({
             </div>
           )}
         </div>
+      ) : showAiFixAction && failureDetails ? (
+        <div className="ai-operation-result-actions">
+          <div className="ai-operation-result-action-group">
+            <button
+              className="ghost-button ai-operation-fix-button"
+              type="button"
+              disabled={Boolean(isPromptActionPending)}
+              onClick={() => onPromptAction?.(failureDetails.fixPrompt)}
+            >
+              让 AI 修正并重新生成
+            </button>
+            {displayedStatus ? (
+              <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
+                <span>{displayedStatus}</span>
+              </div>
+            ) : null}
+          </div>
+        </div>
       ) : (destinationText || displayedStatus) ? (
         <div className="ai-operation-result-meta">
           <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
@@ -616,6 +688,8 @@ function OperationResultCard(props: {
   card: AiResultCard;
   conversationId?: string;
   onResultCard?: (card: AiResultCard) => void;
+  onPromptAction?: (prompt: string) => void;
+  isPromptActionPending?: boolean;
 }) {
   return (
     <AiOperationRevertBoundary>
@@ -746,6 +820,8 @@ export function ResultCard({
         card={card}
         conversationId={conversationId}
         onResultCard={onResultCard}
+        onPromptAction={onPromptAction}
+        isPromptActionPending={isPromptActionPending}
       />
     );
   }

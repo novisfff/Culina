@@ -18,11 +18,14 @@ from app.services.ai_operations.approval_requests import (
 )
 from app.services.ai_operations.approval_values import validate_approval_values, validate_rejection_values
 from app.services.ai_operations.commit_coordinator import DraftCommitCoordinator
+from app.services.ai_operations.commit_recovery import can_offer_manual_commit_retry
 from app.services.ai_contracts.status import (
+    DRAFT_EXECUTION_FAILED,
     DRAFT_PENDING_RETRY,
     DRAFT_REJECTED,
     is_draft_pending,
     is_operation_completed,
+    normalize_draft_status,
 )
 from app.services.ai_contracts.occ import is_database_lock_conflict
 from app.services.ai_operations.messages import (
@@ -289,30 +292,54 @@ def apply_ai_approval_decision(
             operation.business_entity_ids,
         )
     else:
-        failure_summary = build_failure_summary(
-            db,
-            family_id=family_id,
-            draft_type=committed_draft.draft_type,
-            payload=submitted_payload,
-            error_message=operation.error_message or "写入失败",
-            error_code=operation.error_code,
+        failure_payload = (
+            operation.result_json.get("failure")
+            if isinstance(operation.result_json, dict)
+            and isinstance(operation.result_json.get("failure"), dict)
+            else {}
+        )
+        failure_summary = (
+            failure_payload.get("failure_summary")
+            if isinstance(failure_payload.get("failure_summary"), dict)
+            else build_failure_summary(
+                db,
+                family_id=family_id,
+                draft_type=committed_draft.draft_type,
+                payload=submitted_payload,
+                error_message=operation.error_message or "写入失败",
+                error_code=operation.error_code,
+            )
         )
         operation_summary = failure_summary
-        committed_draft.status = DRAFT_PENDING_RETRY
-        response_approval = create_retry_ai_approval(
-            db,
-            family_id=family_id,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            message_id=decision_approval.message_id,
-            run_id=decision_approval.run_id,
-            draft=committed_draft,
-            values=submitted_values,
-            error_message=operation.error_message or "写入失败",
-            failure_summary=failure_summary,
+        can_retry_original = (
+            normalize_draft_status(committed_draft.status) == DRAFT_PENDING_RETRY
+            and can_offer_manual_commit_retry(
+                db,
+                family_id=family_id,
+                draft_id=committed_draft.id,
+                draft_version=committed_draft.version,
+                error_code=operation.error_code,
+            )
         )
-        sync_message_approval_parts(db, draft=committed_draft, approval=decision_approval)
-        append_message_approval_part(db, approval=response_approval)
+        if can_retry_original:
+            committed_draft.status = DRAFT_PENDING_RETRY
+            response_approval = create_retry_ai_approval(
+                db,
+                family_id=family_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=decision_approval.message_id,
+                run_id=decision_approval.run_id,
+                draft=committed_draft,
+                values=submitted_values,
+                error_message=operation.error_message or "写入失败",
+                failure_summary=failure_summary,
+            )
+            sync_message_approval_parts(db, draft=committed_draft, approval=decision_approval)
+            append_message_approval_part(db, approval=response_approval)
+        else:
+            committed_draft.status = DRAFT_EXECUTION_FAILED
+            response_approval = decision_approval
 
     _record_user_approval_once(
         db,

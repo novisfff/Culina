@@ -318,6 +318,36 @@ class AIOperationResultEntityDTO(BaseModel):
     updatedAt: str | None = None
 
 
+class AIPublicFailureCurrentValueDTO(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = None
+    label: str | None = None
+    summary: str | None = None
+    status: str | None = None
+    updatedAt: str | None = None
+
+
+class AIPublicFailureOperationSummaryDTO(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operationId: str | None = None
+    action: str | None = None
+    targetId: str | None = None
+    summary: str | None = None
+    currentValue: AIPublicFailureCurrentValueDTO | None = None
+    recoveryHint: str | None = None
+
+
+class AIPublicOperationFailureSummaryDTO(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    errorMessage: str | None = None
+    recoveryHint: str | None = None
+    failedOperationIds: list[str] = Field(default_factory=list)
+    failedOperationSummaries: list[AIPublicFailureOperationSummaryDTO] = Field(default_factory=list)
+
+
 class AIOperationResultCardDataDTO(BaseModel):
     actionSummary: str = Field(min_length=1)
     entityCount: int = Field(ge=0)
@@ -339,6 +369,11 @@ class AIOperationResultCardDataDTO(BaseModel):
     revert_blocked_code: str | None = None
     server_now: datetime | None = None
     cache_scopes: list[AICacheScope] = Field(default_factory=list)
+    errorCode: str | None = None
+    recoveryHint: str | None = None
+    failureSummary: AIPublicOperationFailureSummaryDTO | None = None
+    canRetryOriginal: bool | None = None
+    draftTitle: str | None = None
 
 
 class AIUiActionDTO(BaseModel):
@@ -430,6 +465,9 @@ class AIPublicOperationResultCardDataDTO(AIOperationResultProjectionOut):
     draftId: str
     errorCode: str | None = None
     recoveryHint: str | None = None
+    failureSummary: AIPublicOperationFailureSummaryDTO | None = None
+    canRetryOriginal: bool | None = None
+    draftTitle: str | None = None
 
 
 class AIPublicOperationResultCardDTO(BaseModel):
