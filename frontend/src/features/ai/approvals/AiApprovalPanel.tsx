@@ -518,6 +518,7 @@ function localizeApprovalCopy(value: unknown): string {
   let text = asText(value);
   if (!text) return '';
   const replacements: Array<[string, string]> = [
+    ['确认应用餐食计划变更', '确认调整餐食计划'],
     ['确认应用购物清单变更', '确认应用采购清单变更'],
     ['确认修改购物清单', '确认修改采购清单'],
     ['确认添加购物清单', '确认添加采购清单'],
@@ -632,10 +633,18 @@ export function ApprovalPanel({
   const isQueuedLocked = Boolean(queuePosition?.isQueuedLocked);
   const [isExpanded, setIsExpanded] = useState(isLatest && approval.status === 'pending' && !isQueuedLocked);
   const bodyWrapperRef = useRef<HTMLDivElement | null>(null);
+  const commentFieldRef = useRef<HTMLDivElement | null>(null);
+  const shouldScrollCommentRef = useRef(false);
 
   useEffect(() => {
     setIsExpanded(isLatest && approval.status === 'pending' && !isQueuedLocked);
   }, [isLatest, approval.id, approval.status, isQueuedLocked]);
+
+  useEffect(() => {
+    if (!isCommentOpen || !shouldScrollCommentRef.current) return;
+    shouldScrollCommentRef.current = false;
+    commentFieldRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [isCommentOpen]);
 
   useEffect(() => {
     const wrapper = bodyWrapperRef.current;
@@ -1200,7 +1209,7 @@ export function ApprovalPanel({
               </label>
             ) : null
           ) : isCommentOpen || comment.trim() ? (
-            <div className="ai-approval-comment-field">
+            <div ref={commentFieldRef} className="ai-approval-comment-field">
               <div className="ai-approval-comment-field-head">
                 <label htmlFor={`approval-comment-${currentApproval.id}`}>确认备注</label>
                 {!comment.trim() && !currentApproval.require_reject_comment ? (
@@ -1226,29 +1235,36 @@ export function ApprovalPanel({
               <button
                 type="button"
                 className="ai-approval-comment-toggle"
-                onClick={() => setIsCommentOpen(true)}
+                onClick={() => {
+                  shouldScrollCommentRef.current = true;
+                  setIsCommentOpen(true);
+                }}
               >
                 <span>+ 添加确认备注（可选）</span>
               </button>
             </div>
           )}
-          {pendingButLocked && submitDisabledReason && <p className="ai-approval-submit-hint">{submitDisabledReason}</p>}
-          {error && (
-            <p className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-          {!readonly && (
-            <div className="ai-approval-actions">
-              <button className="ghost-button" type="button" disabled={isSubmitting} onClick={() => submitDecision('rejected')}>
-                {displayRejectLabel}
-              </button>
-              <button className={`solid-button${isDestructiveConfirmation ? ' danger-button' : ''}`} type="button" disabled={isSubmitting || recipeCookRequiresRegeneration} onClick={() => submitDecision('approved')}>
-                {isSubmitting ? '正在提交…' : displayApproveLabel}
-              </button>
-            </div>
-          )}
         </div>
+        {(pendingButLocked && submitDisabledReason) || error || !readonly ? (
+          <div className="ai-approval-footer">
+            {pendingButLocked && submitDisabledReason && <p className="ai-approval-submit-hint">{submitDisabledReason}</p>}
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            {!readonly && (
+              <div className="ai-approval-actions">
+                <button className="ghost-button" type="button" disabled={isSubmitting} onClick={() => submitDecision('rejected')}>
+                  {displayRejectLabel}
+                </button>
+                <button className={`solid-button${isDestructiveConfirmation ? ' danger-button' : ''}`} type="button" disabled={isSubmitting || recipeCookRequiresRegeneration} onClick={() => submitDecision('approved')}>
+                  {isSubmitting ? '正在提交…' : displayApproveLabel}
+                </button>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
     </section>
   );

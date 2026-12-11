@@ -220,7 +220,7 @@
  * EatWorkspace wrappers so both food panes own their overflow instead of
  * letting content escape into the shell's clipped document area. */
 @media (min-width: 1281px) {
-  .eat-workspace:has(.food-content-layout) {
+  .eat-workspace:not(.eat-workspace-cook-mode):has(.food-content-layout) {
     height: 100%;
     min-height: 0;
     grid-template-rows: minmax(0, 1fr);

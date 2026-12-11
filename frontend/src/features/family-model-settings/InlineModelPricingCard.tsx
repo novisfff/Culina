@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   FamilyModelBindingDraft,
   FamilyModelPriceRate,
@@ -7,6 +7,7 @@ import {
   currencySymbol,
   DEFAULT_USD_TO_CNY_FX,
   isCachedFallbackMeter,
+  normalizeCanonicalMoneyValue,
   normalizeFamilyModelPriceRates,
   rateUnitShortLabel,
   requiredMetersForBinding,
@@ -67,9 +68,15 @@ function PriceMoneyInput({
   onCommit: (next: string | null) => void;
 }) {
   const [text, setText] = useState(value ?? '');
+  const isFocusedRef = useRef(false);
+  const textRef = useRef(text);
+  textRef.current = text;
   useEffect(() => {
-    setText(value ?? '');
-  }, [value]);
+    if (isFocusedRef.current && !allowNull && textRef.current.trim() === '' && value === '0') return;
+    const nextText = value ?? '';
+    textRef.current = nextText;
+    setText(nextText);
+  }, [allowNull, value]);
 
   const trimmed = text.trim();
   const error = trimmed === ''
@@ -88,12 +95,16 @@ function PriceMoneyInput({
           placeholder={placeholder}
           disabled={disabled}
           aria-invalid={Boolean(error)}
+          onFocus={() => {
+            isFocusedRef.current = true;
+          }}
           onChange={(event) => {
             const raw = event.target.value;
+            textRef.current = raw;
             setText(raw);
             const candidate = raw.trim();
             if (candidate === '') {
-              if (allowNull) onCommit(null);
+              onCommit(allowNull ? null : '0');
               return;
             }
             if (!validateMoneyInput(candidate)) {
@@ -101,11 +112,13 @@ function PriceMoneyInput({
             }
           }}
           onBlur={() => {
+            isFocusedRef.current = false;
             const candidate = text.trim();
             if (candidate === '') {
               if (allowNull) {
                 if (value !== null) onCommit(null);
               } else {
+                textRef.current = '0';
                 setText('0');
                 if (value !== '0') onCommit('0');
               }
@@ -217,7 +230,10 @@ export function InlineModelPricingCard({
   }
 
   const bindingInvalid = indexedRates.some(({ rate }) => Boolean(
-    validateNullableMoneyInput(rate.unit_price, isCachedFallbackMeter(rate)),
+    validateNullableMoneyInput(
+      normalizeCanonicalMoneyValue(rate.unit_price, isCachedFallbackMeter(rate)),
+      isCachedFallbackMeter(rate),
+    ),
   ));
 
   const effectiveFxNumber = currency === 'CNY' ? 1 : (Number(sharedFxValue) || Number(DEFAULT_USD_TO_CNY_FX));

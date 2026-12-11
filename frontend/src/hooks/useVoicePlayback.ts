@@ -16,9 +16,10 @@ function normalizeSpeechText(raw: string): string {
   return chars.slice(0, MAX_SPEECH_TEXT_LENGTH).join('').trimEnd();
 }
 
-export function useVoicePlayback() {
+export function useVoicePlayback(options?: { available?: boolean }) {
+  const available = options?.available ?? true;
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [isEnabled, setIsEnabled] = useState(true);
+  const [isEnabledState, setIsEnabledState] = useState(() => available);
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const mountedRef = useRef(true);
@@ -26,6 +27,15 @@ export function useVoicePlayback() {
   const objectUrlRef = useRef<string>('');
   const speechAbortRef = useRef<AbortController | null>(null);
   const playbackIdRef = useRef(0);
+  const isEnabled = available && isEnabledState;
+
+  const setIsEnabled = useCallback((next: boolean | ((current: boolean) => boolean)) => {
+    if (!available) {
+      setIsEnabledState(false);
+      return;
+    }
+    setIsEnabledState(next);
+  }, [available]);
 
   const clearObjectAudio = useCallback(() => {
     const audio = audioRef.current;
@@ -54,6 +64,13 @@ export function useVoicePlayback() {
   }, [clearObjectAudio]);
 
   useEffect(() => {
+    if (!available) {
+      setIsEnabledState(false);
+      stop();
+    }
+  }, [available, stop]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -62,7 +79,7 @@ export function useVoicePlayback() {
   }, [stop]);
 
   const speak = useCallback(async (text: string) => {
-    if (!mountedRef.current || !isEnabled) return;
+    if (!mountedRef.current || !available || !isEnabled) return;
     const normalized = normalizeSpeechText(text);
     if (!normalized) return;
 
@@ -118,9 +135,10 @@ export function useVoicePlayback() {
       );
       stop();
     }
-  }, [isEnabled, stop]);
+  }, [available, isEnabled, stop]);
 
   return {
+    available,
     isEnabled,
     setIsEnabled,
     isSpeaking,

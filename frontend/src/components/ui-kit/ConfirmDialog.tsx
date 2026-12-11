@@ -17,6 +17,7 @@ export type ConfirmDialogProps = {
   modalClassName?: string;
   actionsClassName?: string;
   historyBackEntry?: boolean;
+  portal?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
   onClose?: () => void;
@@ -36,6 +37,7 @@ export function ConfirmDialog({
   modalClassName,
   actionsClassName,
   historyBackEntry,
+  portal = false,
   onConfirm,
   onCancel,
   onClose,
@@ -54,6 +56,7 @@ export function ConfirmDialog({
       busy={isSubmitting}
       closeOnBackdrop={!isSubmitting}
       historyBackEntry={historyBackEntry}
+      portal={portal}
       onClose={closeIfAllowed}
     >
       <WorkspaceModal

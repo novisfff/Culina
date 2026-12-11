@@ -284,3 +284,134 @@ def test_llm_binding_schema_accepts_fast_variant_and_rejects_unknown():
             'enabled': False,
             'max_output_tokens': 1024,
         }]})
+
+
+def test_decimal_price_and_fx_fields_serialize_in_fixed_point_without_scientific_notation() -> None:
+    from decimal import Decimal
+
+    from app.schemas.family_model_settings import (
+        FamilyModelPriceRateOut,
+        FamilyModelPriceRateRequest,
+        FamilyModelPricesOut,
+        SearchReplacementPreviewOut,
+    )
+    from app.services.family_model_settings.formatting import (
+        format_decimal_fixed,
+        format_decimal_fixed_optional,
+        format_fx_rates_map,
+    )
+    from app.services.family_model_settings.validation import ValidatedFamilyPriceRate
+
+    assert format_decimal_fixed(Decimal("0E-12")) == "0"
+    assert format_decimal_fixed(Decimal("-0.000000")) == "0"
+    assert format_decimal_fixed(Decimal("1E+6")) == "1000000"
+    assert format_decimal_fixed(Decimal("1.2E-7")) == "0.00000012"
+    assert format_decimal_fixed(Decimal("0.01500000")) == "0.015"
+    # Preserve full 30-digit Numeric(30, 12) precision without Python default 28-digit Decimal.normalize() rounding.
+    assert format_decimal_fixed(Decimal("100000000000000000.000000000001")) == "100000000000000000.000000000001"
+    assert format_decimal_fixed(Decimal("999999999999999999.999999999999")) == "999999999999999999.999999999999"
+    assert format_decimal_fixed_optional(None) is None
+
+    from app.schemas.family_model_settings import SaveConfigDraftRequest
+
+    max_precision_save = SaveConfigDraftRequest.model_validate(
+        {
+            "base_draft_version_number": 0,
+            "idempotency_key": "max-precision-decimal-1",
+            "bindings": [],
+            "price_rates": [
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "meter": "uncached_input_tokens",
+                    "unit_quantity": "1000000",
+                    "unit_price": "999999999999999999.999999999999",
+                    "source_currency": "CNY",
+                    "fx_to_cny": "1",
+                }
+            ],
+        }
+    )
+    stored = max_precision_save.storage_payload()
+    assert stored.price_rates[0].unit_price == Decimal("999999999999999999.999999999999")
+    assert format_fx_rates_map({"USD": Decimal("7.200000"), "CNY": Decimal("1.000000")}) == {
+        "USD": "7.2",
+        "CNY": "1",
+    }
+
+    rate_input = FamilyModelPriceRateRequest(
+        capability="llm",
+        variant_key="primary",
+        meter="uncached_input_tokens",
+        unit_quantity=Decimal("1000000.000000"),
+        unit_price=Decimal("0.000000000000"),
+        source_currency="CNY",
+        fx_to_cny=Decimal("1.000000"),
+    )
+    dumped_input = rate_input.model_dump(mode="json")
+    assert dumped_input["unit_quantity"] == "1000000"
+    assert dumped_input["unit_price"] == "0"
+    assert dumped_input["fx_to_cny"] == "1"
+
+    rate_response = FamilyModelPriceRateOut(
+        capability="llm",
+        variant_key="primary",
+        meter="uncached_input_tokens",
+        provider_profile_id="prof-1",
+        billing_model="qwen-plus",
+        billing_scheme_key="llm-token-v1",
+        unit_quantity=Decimal("1000000.000000"),
+        unit_price=Decimal("0.000000000000"),
+        source_currency="USD",
+        fx_to_cny=Decimal("7.200000"),
+        unit_price_cny=Decimal("0.000000000000"),
+        reported_model_aliases=[],
+    )
+    dumped_response = rate_response.model_dump(mode="json")
+    assert dumped_response["unit_quantity"] == "1000000"
+    assert dumped_response["unit_price"] == "0"
+    assert dumped_response["fx_to_cny"] == "7.2"
+    assert dumped_response["unit_price_cny"] == "0"
+
+    prices_response = FamilyModelPricesOut(
+        active_price_version_id="ver-1",
+        active_config_revision_id="rev-1",
+        fx_rates={"USD": Decimal("7.200000"), "CNY": Decimal("1.000000")},
+        current_rates=[rate_response],
+        draft=None,
+    )
+    dumped_prices = prices_response.model_dump(mode="json")
+    assert dumped_prices["fx_rates"] == {"USD": "7.2", "CNY": "1"}
+
+    preview_out = SearchReplacementPreviewOut(
+        document_count=10,
+        minimum_estimated_tokens=100,
+        conservative_estimated_tokens=200,
+        minimum_estimated_cost_cny=Decimal("0.000000000000"),
+        conservative_estimated_cost_cny=Decimal("1.2E-7"),
+        confirmation_checksum="a" * 64,
+    ).model_dump(mode="json")
+    assert preview_out["minimum_estimated_cost_cny"] == "0"
+    assert preview_out["conservative_estimated_cost_cny"] == "0.00000012"
+
+    from app.models.model_usage import ModelUsageCapability, ModelUsageMeter
+
+    validated = ValidatedFamilyPriceRate(
+        capability=ModelUsageCapability.LLM,
+        variant_key="primary",
+        meter=ModelUsageMeter.UNCACHED_INPUT_TOKENS,
+        provider="openai_compatible_http",
+        billing_model="qwen-plus",
+        billing_scheme_key="llm-token-v1",
+        unit_quantity=Decimal("1000000.000000"),
+        unit_price=Decimal("0.000000000000"),
+        source_currency="CNY",
+        fx_to_cny=Decimal("1.000000"),
+        unit_price_cny=Decimal("0.000000000000"),
+        reported_model_aliases=(),
+    )
+    checksum_rec = validated.checksum_record()
+    assert checksum_rec["unit_quantity"] == "1000000"
+    assert checksum_rec["unit_price"] == "0"
+    assert checksum_rec["fx_to_cny"] == "1"
+    assert checksum_rec["unit_price_cny"] == "0"

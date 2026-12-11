@@ -56,7 +56,10 @@ export function HumanInputRequestPanel({
   const [submittedAnswerSummary, setSubmittedAnswerSummary] = useState(persistedAnswerSummary);
   const [pendingOption, setPendingOption] = useState<PendingHumanInputOption | null>(null);
   const [error, setError] = useState('');
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const bodyWrapperRef = useRef<HTMLDivElement | null>(null);
+  const manualPanelRef = useRef<HTMLDivElement | null>(null);
+  const didToggleManualRef = useRef(false);
   const canChoose = request.inputMode === 'choice' || request.inputMode === 'choice_or_text';
   const canType = request.inputMode === 'text' || request.inputMode === 'choice_or_text';
   const hasOptions = canChoose && request.options.length > 0;
@@ -106,6 +109,17 @@ export function HumanInputRequestPanel({
       wrapper.removeAttribute('inert');
     }
   }, [isCollapsed]);
+
+  useEffect(() => {
+    if (!isLatest || !isPending || isResolved) return;
+    rootRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [isLatest, isPending, isResolved]);
+
+  useEffect(() => {
+    if (!isManualOpen || !didToggleManualRef.current) return;
+    didToggleManualRef.current = false;
+    manualPanelRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [isManualOpen]);
 
   const submitResponse = async ({ selectedOptionIds, answerText, summary }: {
     selectedOptionIds: string[];
@@ -189,7 +203,7 @@ export function HumanInputRequestPanel({
   };
 
   return (
-    <div className={`ai-message-part ai-human-input-request${isResolved ? ' is-resolved' : ''}${isCancelled ? ' is-cancelled' : ''}`}>
+    <div ref={rootRef} className={`ai-message-part ai-human-input-request${isResolved ? ' is-resolved' : ''}${isCancelled ? ' is-cancelled' : ''}`}>
       <section
         className={`ai-approval-panel ai-human-input-card ai-human-input-surface ${isResolved && !isExpanded ? 'is-collapsed is-human-input-resolved' : 'is-expanded'}${isResolved && !isCancelled ? ' is-answered-surface' : ''}${isCancelled ? ' is-cancelled-surface' : ''}`}
         aria-label={isResolved ? (isCancelled ? '已取消的补充问题' : '已提交的补充问题') : '需要补充信息'}
@@ -332,7 +346,10 @@ export function HumanInputRequestPanel({
                       setPendingOption(null);
                       setIsManualOpen((open) => {
                         const next = !open;
-                        if (next && !allowMultiple) setSelectedIds([]);
+                        if (next) {
+                          didToggleManualRef.current = true;
+                          if (!allowMultiple) setSelectedIds([]);
+                        }
                         return next;
                       });
                     }}
@@ -389,7 +406,7 @@ export function HumanInputRequestPanel({
               </div>
             ) : null}
             {canType && isManualOpen && !isResolved ? (
-              <div className={`ai-human-input-manual-panel${hasOptions ? ' has-options-above' : ''}`}>
+              <div ref={manualPanelRef} className={`ai-human-input-manual-panel${hasOptions ? ' has-options-above' : ''}`}>
                 <label className="ai-human-input-manual-field">
                   <span>手动输入</span>
                   <textarea

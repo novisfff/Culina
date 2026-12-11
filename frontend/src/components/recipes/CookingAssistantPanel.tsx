@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { createPortal } from 'react-dom';
 import type {
   CookRecipePreviewResponse,
   RecipeStep,
@@ -45,6 +44,7 @@ type CookingAssistantPanelProps = {
   dockMode?: 'floating' | 'docked';
   openSignal?: number;
   hideTrigger?: boolean;
+  ttsAvailable?: boolean;
   onSendingChange?: (isSending: boolean) => void;
   onOpenChange?: (isOpen: boolean) => void;
 };
@@ -96,12 +96,15 @@ export function CookingAssistantPanel({
   dockMode = 'floating',
   openSignal = 0,
   hideTrigger = false,
+  ttsAvailable = true,
   onSendingChange,
   onOpenChange,
 }: CookingAssistantPanelProps) {
   const assistantState = useCookingAssistantState();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-  const playback = useVoicePlayback();
+  const playback = useVoicePlayback({ available: ttsAvailable });
+  const isVoiceAvailable = ttsAvailable && (playback.available ?? true);
+  const isVoiceEnabled = isVoiceAvailable && playback.isEnabled;
   const avatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
 
   const [voiceInputStatus, setVoiceInputStatus] = useState<'idle' | 'recording' | 'recognizing'>('idle');
@@ -146,6 +149,7 @@ export function CookingAssistantPanel({
     initialMessages: cookSession.aiAssistantMessages,
     onMessagesChange,
     onReplyComplete: (text) => {
+      if (!isVoiceAvailable) return;
       void playback.speak(text);
     },
     onCancellationAccepted: () => {
@@ -274,6 +278,7 @@ export function CookingAssistantPanel({
   const clearConfirmDialog = (
     <ConfirmDialog
       open={clearConfirmOpen}
+      portal
       title="清除小灶对话？"
       description="只会清空这次做菜里的聊天记录，不影响步骤、计时器和做菜进度。"
       confirmLabel="清除"
@@ -364,16 +369,18 @@ export function CookingAssistantPanel({
           </div>
           <div className="recipe-cook-ai-head-actions">
             <button
-              className={`recipe-cook-ai-icon-btn voice ${playback.isEnabled ? 'active' : ''}`}
+              className={`recipe-cook-ai-icon-btn voice ${isVoiceEnabled ? 'active' : ''}`}
               type="button"
+              disabled={!isVoiceAvailable}
               onClick={() => {
-                if (playback.isEnabled) playback.stop();
-                playback.setIsEnabled(!playback.isEnabled);
+                if (!isVoiceAvailable) return;
+                if (isVoiceEnabled) playback.stop();
+                playback.setIsEnabled(!isVoiceEnabled);
               }}
-              aria-label={playback.isEnabled ? '关闭小灶播报' : '打开小灶播报'}
-              title={playback.isEnabled ? '关闭播报' : '打开播报'}
+              aria-label={!isVoiceAvailable ? '语音播报暂未配置' : isVoiceEnabled ? '关闭小灶播报' : '打开小灶播报'}
+              title={!isVoiceAvailable ? '语音播报暂未配置' : isVoiceEnabled ? '关闭播报' : '打开播报'}
             >
-              <DashboardIcon name={playback.isEnabled ? 'speaker' : 'speaker-off'} />
+              <DashboardIcon name={isVoiceEnabled ? 'speaker' : 'speaker-off'} />
             </button>
             <button
               className="recipe-cook-ai-icon-btn clear"
@@ -550,7 +557,7 @@ export function CookingAssistantPanel({
         </div>
       </div>
       </section>
-      {typeof document !== 'undefined' ? createPortal(clearConfirmDialog, document.body) : clearConfirmDialog}
+      {clearConfirmDialog}
     </>
   );
 }

@@ -134,7 +134,7 @@ def _approval_config_for_meal_plan(payload: dict[str, Any]) -> dict[str, str]:
             **_build_operation_copy(
                 create_title="确认添加餐食计划",
                 update_title="确认修改餐食计划",
-                apply_title="确认应用餐食计划变更",
+                apply_title="确认调整餐食计划",
                 mixed_noun="计划调整",
                 create_instruction="确认后会把这些计划项加入家庭菜单计划。",
                 update_instruction="确认后会按草稿修改家庭菜单计划状态、日期或内容。",

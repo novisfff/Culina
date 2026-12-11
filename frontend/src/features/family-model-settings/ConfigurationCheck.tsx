@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import {
   isBindingPriced,
   isCachedFallbackMeter,
+  normalizeCanonicalMoneyValue,
   requiredMetersForBinding,
   resolveFamilyFxRate,
   validateNullableMoneyInput,
@@ -187,7 +188,10 @@ function priceStatusForBinding(
     && expectedMeters.includes(candidate.meter)
   ));
   const invalidCount = bindingRates.filter((rate) => (
-    validateNullableMoneyInput(rate.unit_price, isCachedFallbackMeter(rate))
+    validateNullableMoneyInput(
+      normalizeCanonicalMoneyValue(rate.unit_price, isCachedFallbackMeter(rate)),
+      isCachedFallbackMeter(rate),
+    )
   )).length;
   if (invalidCount > 0) {
     return { label: '价格需要调整', detail: `${invalidCount} 项格式有误`, tone: 'partial' };

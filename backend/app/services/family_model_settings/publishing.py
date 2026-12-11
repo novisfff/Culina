@@ -17,6 +17,7 @@ from app.core.enums import (
     ModelUsageMeterRole,
 )
 from app.core.utils import create_id, utcnow
+from app.services.family_model_settings.formatting import format_decimal_fixed, format_fx_rates_map
 from app.models.family_model_settings import (
     FamilyModelCapabilityBinding,
     FamilyModelConfigDraft,
@@ -362,11 +363,9 @@ def _insert_complete_active_price_version(
         for alias in rate.reported_model_aliases
     }
     fx_rates = {"CNY": "1"}
+    fx_rates.update(format_fx_rates_map(validation.payload.fx_rates))
     fx_rates.update(
-        {currency: str(rate) for currency, rate in validation.payload.fx_rates.items()}
-    )
-    fx_rates.update(
-        {rate.source_currency: str(rate.fx_to_cny) for rate in validation.price_rates}
+        {rate.source_currency: format_decimal_fixed(rate.fx_to_cny) for rate in validation.price_rates}
     )
     price = ModelUsagePriceVersion(
         id=create_id("family-model-price"),

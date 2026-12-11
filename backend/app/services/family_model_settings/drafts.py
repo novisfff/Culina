@@ -18,6 +18,10 @@ from app.core.enums import (
     ModelUsageMeter,
 )
 from app.core.utils import utcnow
+from app.services.family_model_settings.formatting import (
+    format_decimal_fixed,
+    format_decimal_fixed_optional,
+)
 from app.models.family_model_settings import (
     FamilyModelCapabilityBinding,
     FamilyModelConfigRevision,
@@ -693,10 +697,10 @@ def _safe_rate_record_from_raw(
         "capability": capability.value,
         "variant_key": variant_key,
         "meter": meter.value,
-        "unit_quantity": str(quantity),
-        "unit_price": str(price) if price is not None else None,
+        "unit_quantity": format_decimal_fixed(quantity),
+        "unit_price": format_decimal_fixed_optional(price),
         "source_currency": currency,
-        "fx_to_cny": str(fx) if fx is not None else None,
+        "fx_to_cny": format_decimal_fixed_optional(fx),
         "reported_model_aliases": aliases,
     }
     try:
@@ -974,7 +978,7 @@ def _safe_fx_rates_from_raw(raw: object) -> dict[str, str]:
             continue
         parsed = _coerce_decimal(value, default=Decimal("-1"), positive=True)
         if parsed > 0:
-            result[currency] = str(parsed)
+            result[currency] = format_decimal_fixed(parsed)
     return result
 
 
@@ -1054,10 +1058,10 @@ def _active_rate_payload(
         "capability": capability.value,
         "variant_key": variant_key,
         "meter": meter.value,
-        "unit_quantity": str(quantity),
-        "unit_price": str(price) if price is not None else None,
+        "unit_quantity": format_decimal_fixed(quantity),
+        "unit_price": format_decimal_fixed_optional(price),
         "source_currency": currency,
-        "fx_to_cny": str(fx),
+        "fx_to_cny": format_decimal_fixed(fx),
         "reported_model_aliases": aliases,
     }
 

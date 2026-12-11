@@ -45,17 +45,17 @@ class FakeAudioElement {
   }
 }
 
-function Probe() {
-  const playback = useVoicePlayback();
+function Probe({ available }: { available?: boolean }) {
+  const playback = useVoicePlayback(available === undefined ? undefined : { available });
   useEffect(() => {
     latest = playback;
   }, [playback]);
   return <span>{playback.isSpeaking ? 'speaking' : 'idle'}</span>;
 }
 
-function renderProbe() {
+function renderProbe(props?: { available?: boolean }) {
   act(() => {
-    root?.render(<Probe />);
+    root?.render(<Probe {...props} />);
   });
 }
 
@@ -252,5 +252,35 @@ describe('useVoicePlayback', () => {
 
     expect(synthSpy).not.toHaveBeenCalled();
     expect(createObjectUrlSpy).not.toHaveBeenCalled();
+  });
+
+  it('defaults disabled and skips TTS requests when available is false', async () => {
+    const synthSpy = vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob(['audio'], { type: 'audio/mpeg' }),
+    );
+    renderProbe({ available: false });
+
+    expect(latest?.available).toBe(false);
+    expect(latest?.isEnabled).toBe(false);
+
+    act(() => {
+      latest?.setIsEnabled(true);
+    });
+    expect(latest?.isEnabled).toBe(false);
+
+    await act(async () => {
+      await latest?.speak('先热锅凉油。');
+    });
+    expect(synthSpy).not.toHaveBeenCalled();
+
+    // Transitioning from available=true to available=false disables playback and stops active audio.
+    renderProbe({ available: true });
+    act(() => {
+      latest?.setIsEnabled(true);
+    });
+    expect(latest?.isEnabled).toBe(true);
+    renderProbe({ available: false });
+    expect(latest?.isEnabled).toBe(false);
+    expect(latest?.isSpeaking).toBe(false);
   });
 });

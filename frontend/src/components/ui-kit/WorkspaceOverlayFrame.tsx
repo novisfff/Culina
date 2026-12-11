@@ -5,8 +5,13 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { RouteBackedOverlayScope, useOverlayBackStack } from '../../lib/historyBackStack';
-import { useOverlayFocusLifecycle } from './useOverlayFocusLifecycle';
+import {
+  OverlayDepthContext,
+  useOverlayDepth,
+  useOverlayFocusLifecycle,
+} from './useOverlayFocusLifecycle';
 
 export type WorkspaceOverlayFrameProps = {
   children: ReactNode;
@@ -19,6 +24,8 @@ export type WorkspaceOverlayFrameProps = {
   closeOnBackdrop?: boolean;
   /** Set false when this overlay is the root chrome of a URL-backed route. Defaults to true. */
   historyBackEntry?: boolean;
+  /** Opt-in portal mount to document.body to escape ancestor stacking contexts / transformed shells. */
+  portal?: boolean;
   rootClassName?: string;
   backdropClassName?: string;
 };
@@ -32,10 +39,12 @@ export function WorkspaceOverlayFrame({
   restoreFocusTo,
   closeOnBackdrop = true,
   historyBackEntry,
+  portal = false,
   rootClassName,
   backdropClassName,
 }: WorkspaceOverlayFrameProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const overlayDepth = useOverlayDepth();
   // Keep latest callbacks/flags in refs so the mount effect does not re-run (and re-steal
   // focus) when parents pass a new onClose identity on every render.
   const onCloseRef = useRef(onClose);
@@ -100,7 +109,7 @@ export function WorkspaceOverlayFrame({
     onCloseRef.current();
   };
 
-  return (
+  const overlayNode = (
     <div
       ref={rootRef}
       className={['workspace-overlay-root', rootClassName].filter(Boolean).join(' ')}
@@ -110,9 +119,16 @@ export function WorkspaceOverlayFrame({
         className={['workspace-overlay-backdrop', backdropClassName].filter(Boolean).join(' ')}
         onClick={handleBackdropClick}
       />
-      <RouteBackedOverlayScope value={false}>
-        {children}
-      </RouteBackedOverlayScope>
+      <OverlayDepthContext.Provider value={overlayDepth + 1}>
+        <RouteBackedOverlayScope value={false}>
+          {children}
+        </RouteBackedOverlayScope>
+      </OverlayDepthContext.Provider>
     </div>
   );
+
+  if (portal && typeof document !== 'undefined') {
+    return createPortal(overlayNode, document.body);
+  }
+  return overlayNode;
 }

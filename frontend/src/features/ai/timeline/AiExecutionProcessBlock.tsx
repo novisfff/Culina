@@ -347,9 +347,12 @@ export function resolveActiveReasoningLabel({
     }
   }
   if (latestSkillName) {
-    return completedNonSkillCount > 0
-      ? `正在结合已查信息整理${latestSkillName}…`
-      : `正在处理${latestSkillName}…`;
+    if (completedNonSkillCount > 0) {
+      return latestSkillName.endsWith('整理')
+        ? `正在结合已查信息推进${latestSkillName}…`
+        : `正在结合已查信息整理${latestSkillName}…`;
+    }
+    return `正在处理${latestSkillName}…`;
   }
   if (completedNonSkillCount > 0) {
     return '正在结合已查信息分析…';

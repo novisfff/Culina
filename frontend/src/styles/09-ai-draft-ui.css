@@ -1115,8 +1115,8 @@
   width: 100%;
 }
 
-.ai-meal-log-stock-toggle,
-.ai-meal-log-plan-sync-toggle {
+label.ai-meal-log-stock-toggle,
+label.ai-meal-log-plan-sync-toggle {
   display: inline-flex;
   align-items: center;
   flex-direction: row;

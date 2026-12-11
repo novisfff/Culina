@@ -11,7 +11,7 @@ describe('EatWorkspace desktop layout', () => {
 
     expect(styles).toContain('@media (min-width: 1281px)');
     expect(styles).toMatch(
-      /\.eat-workspace:has\(\.food-content-layout\)\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/s,
+      /\.eat-workspace:not\(\.eat-workspace-cook-mode\):has\(\.food-content-layout\)\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/s,
     );
     expect(styles).toMatch(
       /\.eat-workspace \.food-content-main,\s*\.eat-workspace \.food-task-sidebar\s*\{[^}]*overflow-y:\s*auto;/s,

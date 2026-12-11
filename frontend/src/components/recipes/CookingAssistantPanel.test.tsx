@@ -16,15 +16,19 @@ const speakSpy = vi.fn();
 const stopPlaybackSpy = vi.fn();
 
 vi.mock('../../hooks/useVoicePlayback', () => ({
-  useVoicePlayback: () => ({
-    isEnabled: true,
-    setIsEnabled: vi.fn(),
-    isSpeaking: false,
-    error: '',
-    errorCode: null,
-    speak: speakSpy,
-    stop: stopPlaybackSpy,
-  }),
+  useVoicePlayback: (options?: { available?: boolean }) => {
+    const available = options?.available ?? true;
+    return {
+      isEnabled: available,
+      available,
+      setIsEnabled: vi.fn(),
+      isSpeaking: false,
+      error: '',
+      errorCode: null,
+      speak: speakSpy,
+      stop: stopPlaybackSpy,
+    };
+  },
 }));
 
 const clearMessagesSpy = vi.fn();
@@ -249,5 +253,49 @@ describe('CookingAssistantPanel', () => {
     expect(quickChips).toHaveLength(3);
     await userEvent.click(quickChips[0]!);
     expect(sendMessageSpy).toHaveBeenCalledWith(quickChips[0]!.textContent);
+  });
+
+  it('disables voice toggle with unconfigured tooltip and skips TTS speak when ttsAvailable is false', async () => {
+    speakSpy.mockClear();
+    const card = makeCard();
+    const view = render(
+      <CookingAssistantPanel
+        activeCookCard={card}
+        cookSession={makeSession()}
+        cookSteps={card.recipe.steps}
+        currentCookStep={card.recipe.steps[0]!}
+        cookPreview={null}
+        timers={[]}
+        activeTimerId="timer-1"
+        activeMobileTab="step"
+        ttsAvailable={false}
+        actions={{
+          goNextStep: vi.fn(),
+          goPreviousStep: vi.fn(),
+          jumpToStep: vi.fn(),
+          switchTab: vi.fn(),
+          startTimer: vi.fn(),
+          pauseTimer: vi.fn(),
+          resetTimer: vi.fn(),
+          addTimerSeconds: vi.fn(),
+          setTimer: vi.fn(),
+          resetCookSession: vi.fn(),
+          deleteTimer: vi.fn(),
+          finishCooking: vi.fn(),
+          openShoppingDialog: vi.fn(),
+        }}
+        onMessagesChange={vi.fn()}
+      />,
+    );
+
+    const toggleBtn = view.container.querySelector<HTMLButtonElement>('.recipe-cook-ai-toggle');
+    await userEvent.click(toggleBtn!);
+
+    const voiceBtn = screen.getByRole('button', { name: '语音播报暂未配置' });
+    expect(voiceBtn).toBeDisabled();
+    expect(voiceBtn).toHaveAttribute('title', '语音播报暂未配置');
+
+    capturedOnReplyComplete?.('中火炒香番茄。');
+    expect(speakSpy).not.toHaveBeenCalled();
   });
 });

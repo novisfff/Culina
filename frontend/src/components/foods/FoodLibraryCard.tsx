@@ -90,6 +90,7 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
           src={model.cover}
           srcSet={buildMediaSrcSet(model.coverAsset)}
           sizes={buildMediaSizes('card')}
+          fallbackSrc={resolveMediaUrl(model.coverAsset, 'original')}
           alt={food.name}
         />
         <span className="food-type-overlay">{FOOD_TYPE_LABELS[model.normalizedType]}</span>

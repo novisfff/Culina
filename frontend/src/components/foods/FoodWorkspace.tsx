@@ -277,7 +277,9 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   });
   const suggestedMealType = useMemo(() => getSuggestedMealTypeForHour(), []);
   const currentLensCopy = FOOD_LENS_COPY[lensFilter];
-  const detailFood = detailFoodId ? props.foods.find((food) => food.id === detailFoodId) ?? null : null;
+  const detailFood = detailFoodId
+    ? searchAwareFoods.find((food) => food.id === detailFoodId) ?? props.foods.find((food) => food.id === detailFoodId) ?? null
+    : null;
   const governanceSummary = buildFoodGovernanceSummary({
     expiringFoods,
     needsInfoFoods,

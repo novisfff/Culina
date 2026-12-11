@@ -675,7 +675,7 @@ export function RecipeEditorView({
                             <div className="recipe-editor-step-extra-head">
                               <div>
                                 <strong>关键要点（选填）</strong>
-                                <small>最多 3 条，每条一句</small>
+                                <small>最多 {MAX_STEP_KEY_POINTS} 条，每条一句</small>
                               </div>
                               {keyPointRowCount < MAX_STEP_KEY_POINTS && (
                                 <button type="button" onClick={() => addStepKeyPoint(step)}>
@@ -701,7 +701,7 @@ export function RecipeEditorView({
                               ))}
                               {keyPointRowCount === 0 && (
                                 <button className="recipe-editor-keypoint-placeholder" type="button" onClick={() => addStepKeyPoint(step)}>
-                                  还可添加 3 条要点
+                                  还可添加 {MAX_STEP_KEY_POINTS} 条要点
                                 </button>
                               )}
                               {keyPointRowCount > 0 && keyPointRowCount < MAX_STEP_KEY_POINTS && (

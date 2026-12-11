@@ -2,7 +2,6 @@ import { useId, useState } from 'react';
 import type { AiInventoryBatchOption, InventoryStatus } from '../../../api/types';
 import { resolveMediaUrl } from '../../../lib/assets';
 import { INVENTORY_STORAGE_PRESETS, buildUnitPresetOptions } from '../../../components/ingredients/ingredientWorkspaceForms';
-import { MediaWithPlaceholder } from '../../../components/MediaPlaceholder';
 import { ApprovalComboboxField, ApprovalSelectField, type AiResourceOption } from './AiApprovalFields';
 import {
   inventoryOperationItemDisplayName,
@@ -39,6 +38,36 @@ function formatInventoryQuantity(quantity: unknown, unit: string | null | undefi
   const display = Number.isInteger(numeric) ? String(numeric) : String(Number(numeric.toFixed(2)));
   const unitText = unit ?? '';
   return `${display}${unitText ? ` ${unitText}` : ''}`;
+}
+
+function resolveCurrentRemainingQuantity(
+  item: InventoryOperationDraftItemViewModel,
+  batchOptions: AiInventoryBatchOption[],
+  inventoryItemId: string,
+): number | null {
+  const normalizedUnit = item.unit.trim();
+  if (inventoryItemId) {
+    const selectedBatch = batchOptions.find((option) => option.id === inventoryItemId);
+    if (selectedBatch) {
+      return !normalizedUnit || selectedBatch.unit.trim() === normalizedUnit
+        ? selectedBatch.remainingQuantity
+        : null;
+    }
+  }
+  if (batchOptions.length > 0) {
+    if (normalizedUnit && batchOptions.every((option) => option.unit.trim() === normalizedUnit)) {
+      return Number(batchOptions.reduce((sum, option) => sum + option.remainingQuantity, 0).toFixed(4));
+    }
+    return null;
+  }
+  if (typeof item.remainingQuantity === 'number' && Number.isFinite(item.remainingQuantity)) {
+    const baselineUnit = item.defaultUnit?.trim();
+    if (baselineUnit && normalizedUnit && baselineUnit !== normalizedUnit) {
+      return null;
+    }
+    return item.remainingQuantity;
+  }
+  return null;
 }
 
 function inventorySummaryItems(operations: InventoryOperationDraftItemViewModel[]) {
@@ -302,22 +331,17 @@ export function AiInventoryOperationEditor({
               </button>
             ) : undefined;
             const hasConsumeBatchSelector = action === 'consume' && batchOptions.length > 0;
+            const currentRemainingQty = resolveCurrentRemainingQuantity(item, batchOptions, inventoryItemId);
+            const numericDelta = typeof item.quantity === 'number' && Number.isFinite(item.quantity) && item.quantity > 0
+              ? item.quantity
+              : null;
+            const expectedRemainingPreview = currentRemainingQty !== null && numericDelta !== null
+              ? `当前 ${formatInventoryQuantity(currentRemainingQty, item.unit)} → 预计剩余 ${formatInventoryQuantity(Math.max(0, Number((currentRemainingQty - numericDelta).toFixed(4))), item.unit)}`
+              : '';
             const body = (
               <>
                 <div className={hasConsumeBatchSelector ? 'ai-inventory-operation-consume-row' : undefined}>
-                  <div className={image ? 'ai-inventory-operation-media-qty-row' : 'ai-inventory-operation-qty-shell'}>
-                    {image ? (
-                      <div className="ai-inventory-operation-main-row">
-                        <MediaWithPlaceholder
-                          className="ai-inventory-operation-img"
-                          src={resolveMediaUrl(image, 'thumb')}
-                          alt=""
-                          showLabel={false}
-                          ariaHidden
-                        />
-                      </div>
-                    ) : null}
-
+                  <div className="ai-inventory-operation-qty-shell">
                     <div className="ai-inventory-quantity-group">
                       <label className="ai-inventory-quantity-label" htmlFor={quantityInputId}>
                         {action === 'dispose' ? '丢弃数量' : '扣减数量'}
@@ -344,6 +368,9 @@ export function AiInventoryOperationEditor({
                           onChange={(value) => onUpdateItem(index, { unit: value })}
                         />
                       </div>
+                      {expectedRemainingPreview ? (
+                        <small className="ai-inventory-operation-subtext">{expectedRemainingPreview}</small>
+                      ) : null}
                       {action === 'consume' && !inventoryItemId ? (
                         <small className="ai-inventory-operation-subtext">默认优先扣减更早到期的库存</small>
                       ) : null}

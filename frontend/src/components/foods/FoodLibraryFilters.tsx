@@ -78,7 +78,11 @@ export function FoodLibraryFilters({
               onCompositionEnd={onSearchCompositionEnd}
             />
             <div className="food-library-head-actions">
-              <p className="workspace-toolbar-summary">显示 {filteredCount} / {totalCount} 项食物</p>
+              <p className="workspace-toolbar-summary">
+                {hasFoodFilters || filteredCount !== totalCount
+                  ? `匹配 ${filteredCount} / ${totalCount} 项食物`
+                  : `共 ${totalCount} 项食物`}
+              </p>
               {hasFoodFilters && (
                 <button className="food-clear-filters-button" type="button" onClick={onClearFilters}>
                   <FoodUiIcon name="refresh" />

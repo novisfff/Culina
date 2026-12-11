@@ -11,6 +11,10 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import ActivityAction, FamilyModelPricePurpose, ModelUsageCapability, ModelUsageMeter
 from app.core.utils import create_id, utcnow
+from app.services.family_model_settings.formatting import (
+    format_decimal_fixed,
+    format_fx_rates_map,
+)
 from app.models.family_model_settings import FamilyModelConfigDraft
 from app.models.model_usage import ModelUsagePriceRate, ModelUsagePriceVersion
 from app.repos.family_model_settings.configurations import get_config_draft
@@ -63,7 +67,7 @@ class FamilyPriceDraftSnapshot:
             "base_price_version_id": self.base_price_version_id,
             "draft_version_number": self.draft_version_number,
             "rates": [rate.model_dump(mode="json") for rate in self.rates],
-            "fx_rates": {currency: str(rate) for currency, rate in fx_map.items()},
+            "fx_rates": format_fx_rates_map(fx_map),
             "change_note": self.change_note,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -451,7 +455,7 @@ def publish_family_price_version(
 
     normalized_rates = _normalize_rates(command.rates)
     fx_rates_fingerprint = {
-        currency: str(rate) for currency, rate in sorted((command.fx_rates or {}).items())
+        currency: format_decimal_fixed(rate) for currency, rate in sorted((command.fx_rates or {}).items())
     }
     fingerprint_for_key_id = lambda key_id: operation_request_fingerprint(
         cipher.keyring,
@@ -536,8 +540,8 @@ def publish_family_price_version(
         model_aliases_json=_price_aliases(validated_rates),
         fx_rates_json={
             "CNY": "1",
-            **{currency: str(rate) for currency, rate in fx_rates_map.items()},
-            **{rate.source_currency: str(rate.fx_to_cny) for rate in validated_rates},
+            **format_fx_rates_map(fx_rates_map),
+            **{rate.source_currency: format_decimal_fixed(rate.fx_to_cny) for rate in validated_rates},
         },
     )
     db.add(version)

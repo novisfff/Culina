@@ -353,4 +353,134 @@ describe('MediaWithPlaceholder', () => {
       act(() => root.unmount());
     }
   });
+
+  it('falls back to freshly renewed original URL with srcSet disabled when a variant fails after renewal', async () => {
+    vi.mocked(mediaApi.getMediaAccess).mockResolvedValue({
+      id: 'photo-variant',
+      name: 'variant.jpg',
+      url: '/api/media/photo-variant/content?variant=original&ticket=fresh-orig&expires_at=2099-01-01T00%3A00%3A00Z',
+      variants: {
+        card: {
+          url: '/api/media/photo-variant/content?variant=card&ticket=fresh-card&expires_at=2099-01-01T00%3A00%3A00Z',
+          width: 960,
+          height: 720,
+          content_type: 'image/jpeg',
+          byte_size: 42000,
+        },
+      },
+      source: 'upload',
+      alt: '变体回退图片',
+      created_at: '2026-06-11T00:00:00Z',
+    });
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <MediaWithPlaceholder
+          src="/api/media/photo-variant/content?variant=card&ticket=stale-card&expires_at=2099-01-01T00%3A00%3A00Z"
+          srcSet="/api/media/photo-variant/content?variant=thumb&ticket=stale-thumb&expires_at=2099-01-01T00%3A00%3A00Z 480w, /api/media/photo-variant/content?variant=card&ticket=stale-card&expires_at=2099-01-01T00%3A00%3A00Z 960w"
+          fallbackSrc="/api/media/photo-variant/content?variant=original&ticket=stale-orig&expires_at=2099-01-01T00%3A00%3A00Z"
+          alt="变体回退图片"
+        />,
+      );
+    });
+
+    // First error on card variant renews access once and retries card variant.
+    await act(async () => {
+      container?.querySelector('img')?.dispatchEvent(new Event('error'));
+      await Promise.resolve();
+    });
+    expect(mediaApi.getMediaAccess).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('variant=card');
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('ticket=fresh-card');
+
+    // Second error (e.g. variant=card missing 404) switches to the freshly renewed original URL and strips srcSet without renewing again.
+    await act(async () => {
+      container?.querySelector('img')?.dispatchEvent(new Event('error'));
+      await Promise.resolve();
+    });
+    expect(mediaApi.getMediaAccess).toHaveBeenCalledTimes(1);
+    const fallbackImg = container.querySelector('img');
+    expect(fallbackImg?.getAttribute('src')).toContain('variant=original');
+    expect(fallbackImg?.getAttribute('src')).toContain('ticket=fresh-orig');
+    expect(fallbackImg?.getAttribute('srcset')).toBeNull();
+
+    // If original also errors, settles to error state without looping.
+    await act(async () => {
+      fallbackImg?.dispatchEvent(new Event('error'));
+      await Promise.resolve();
+    });
+    expect(mediaApi.getMediaAccess).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('error');
+
+    act(() => root.unmount());
+  });
+
+  it('waits for in-flight eager renewal instead of consuming stale fallbackSrc on an early img error', async () => {
+    let resolveRenewal: ((asset: Awaited<ReturnType<typeof mediaApi.getMediaAccess>>) => void) | undefined;
+    vi.mocked(mediaApi.getMediaAccess).mockReturnValue(
+      new Promise((resolve) => {
+        resolveRenewal = resolve;
+      }),
+    );
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <MediaWithPlaceholder
+          src="/api/media/photo-eager/content?variant=card&ticket=expired-card&expires_at=2020-01-01T00%3A00%3A00Z"
+          fallbackSrc="/api/media/photo-eager/content?variant=original&ticket=expired-orig&expires_at=2020-01-01T00%3A00%3A00Z"
+          loading="eager"
+          alt="急切加载回退图片"
+        />,
+      );
+    });
+    expect(mediaApi.getMediaAccess).toHaveBeenCalledTimes(1);
+
+    // Simulate the initial expired card URL failing BEFORE getMediaAccess resolves.
+    await act(async () => {
+      container?.querySelector('img')?.dispatchEvent(new Event('error'));
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('loading');
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('ticket=expired-card');
+
+    // Renewal resolves with fresh card + fresh original URLs.
+    await act(async () => {
+      resolveRenewal?.({
+        id: 'photo-eager',
+        name: 'eager.jpg',
+        url: '/api/media/photo-eager/content?variant=original&ticket=fresh-orig&expires_at=2099-01-01T00%3A00%3A00Z',
+        variants: {
+          card: {
+            url: '/api/media/photo-eager/content?variant=card&ticket=fresh-card&expires_at=2099-01-01T00%3A00%3A00Z',
+            width: 960,
+            height: 720,
+            content_type: 'image/jpeg',
+            byte_size: 42000,
+          },
+        },
+        source: 'upload',
+        alt: '急切加载回退图片',
+        created_at: '2026-06-11T00:00:00Z',
+      });
+      await Promise.resolve();
+    });
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('ticket=fresh-card');
+
+    // Fresh card variant 404s -> must still fall back to freshly renewed original URL.
+    await act(async () => {
+      container?.querySelector('img')?.dispatchEvent(new Event('error'));
+      await Promise.resolve();
+    });
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('variant=original');
+    expect(container.querySelector('img')?.getAttribute('src')).toContain('ticket=fresh-orig');
+    expect(container.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('loading');
+
+    act(() => root.unmount());
+  });
 });

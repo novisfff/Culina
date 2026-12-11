@@ -296,6 +296,8 @@ export function FoodDetailDrawer(props: Props) {
               src={coverUrl}
               srcSet={buildMediaSrcSet(props.coverAsset)}
               sizes={buildMediaSizes('hero')}
+              fallbackSrc={resolveMediaUrl(props.coverAsset, 'original')}
+              loading="eager"
               alt={props.food.name}
             />
           </div>
