@@ -1,4 +1,5 @@
 import { asDraftArray, asText, isDraftRecord, type DraftRecord } from './aiDraftValueUtils';
+import { isRefToken } from '../draft-ui/views/changesetApprovalModel';
 
 export type InventoryIntakeSourceKind = 'shopping_item' | 'direct';
 export type InventoryIntakeAction = 'stock_and_fulfill' | 'fulfill_without_stock' | 'stock_only' | 'skip';
@@ -141,7 +142,11 @@ function displayQuantity(value: number) {
 }
 
 function itemTitle(item: InventoryIntakeDraftItem) {
-  return item.title.trim() || '这项内容';
+  if (item.title.trim()) return item.title.trim();
+  if (isRefToken(item.targetId)) {
+    return item.targetKind === 'food' ? '前置新建食物' : '前置新建食材';
+  }
+  return '这项内容';
 }
 
 function packageConversionFromUnknown(value: unknown): InventoryIntakePackageConversion | null {

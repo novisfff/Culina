@@ -12,6 +12,12 @@ export function asText(value: unknown, fallback = '') {
   return typeof value === 'string' ? value : fallback;
 }
 
+export function asScalarText(value: unknown, fallback = '') {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return fallback;
+}
+
 export function asNumber(value: unknown, fallback = 1) {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }

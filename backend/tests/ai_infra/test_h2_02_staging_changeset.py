@@ -2272,3 +2272,162 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
                 upper = sql.upper()
                 self.assertIn("FORCE INDEX (PRIMARY)", upper, sql)
                 self.assertNotIn(" OR ", upper, sql)
+
+    def test_deferred_meal_log_strips_ui_projection_fields_and_backfills_ref_stock_quantity(self) -> None:
+        """Regression for TC-28: UI-edited deferred meal_log strips blank foodType/projections & backfills stockQuantity/stockUnit."""
+        import copy
+        from app.services.ai_operations.changeset_dry_run import run_draft_dry_run
+
+        food_producer_payload = {
+            "draftType": "food_profile",
+            "schemaVersion": "food_profile_operation.v1",
+            "action": "create",
+            "payload": {
+                "name": "测试即食鸡胸肉",
+                "type": "readyMade",
+                "category": "肉类",
+                "defaultUnit": "盒",
+                "defaultStorage": "refrigerated",
+            },
+        }
+        # Exact shape produced when AiMealLogDraftView edited a staged deferred meal_log before PR 1 fix.
+        meal_log_payload = {
+            "draftType": "meal_log",
+            "schemaVersion": "meal_log_operation.v1",
+            "action": "create",
+            "payload": {
+                "date": date.today().isoformat(),
+                "mealType": "lunch",
+                "syncToPlan": True,
+                "foods": [
+                    {
+                        "foodId": "$ref:food_chicken",
+                        "food_id": "$ref:food_chicken",
+                        "name": "",
+                        "foodType": "",
+                        "servings": 1,
+                        "note": "",
+                        "deductStock": True,
+                        "stockQuantity": None,
+                        "stockUnit": "",
+                        "stockCurrentQuantity": "",
+                        "stockAfterQuantity": "",
+                    }
+                ],
+                "participantUserIds": [self.user.id],
+                "notes": "",
+                "mood": "",
+                "mediaIds": [],
+            },
+        }
+
+        with self.SessionLocal() as db:
+            result = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-tc28-dryrun",
+                draft_type="meal_log",
+                payload=meal_log_payload,
+                phase="approval",
+                allow_deferred_refs=True,
+                deferred_producers={"food_chicken": "food_profile"},
+                deferred_producer_payloads={"food_chicken": food_producer_payload},
+            )
+            self.assertEqual(result.status, "valid", result.diagnostics)
+            norm_food = result.normalized_payload["payload"]["foods"][0]
+            self.assertNotIn("foodType", norm_food)
+            self.assertNotIn("food_id", norm_food)
+            self.assertNotIn("stockCurrentQuantity", norm_food)
+            self.assertNotIn("stockAfterQuantity", norm_food)
+            self.assertEqual(norm_food["stockQuantity"], "1")
+            self.assertEqual(norm_food["stockUnit"], "盒")
+
+            # Upstream selfMade food MUST still be rejected when deductStock=True.
+            non_ready_producer = copy.deepcopy(food_producer_payload)
+            non_ready_producer["payload"]["type"] = "selfMade"
+            bad_result = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-tc28-dryrun",
+                draft_type="meal_log",
+                payload=meal_log_payload,
+                phase="approval",
+                allow_deferred_refs=True,
+                deferred_producers={"food_chicken": "food_profile"},
+                deferred_producer_payloads={"food_chicken": non_ready_producer},
+            )
+            self.assertEqual(bad_result.status, "error")
+            self.assertTrue(any(d.get("code") == "food_stock_not_managed" for d in bad_result.diagnostics))
+
+    def test_deferred_meal_log_preserves_concrete_occ_conversion_baselines(self) -> None:
+        """Concrete food with non-empty stockDefaultUnit/stockConversionRatio keeps OCC baselines in deferred dry-run."""
+        from decimal import Decimal
+        from app.models.domain import Food
+        from app.services.ai_operations.changeset_dry_run import run_draft_dry_run
+
+        with self.SessionLocal() as db:
+            ready_food = Food(
+                id="food-ready-occ-1",
+                family_id=self.family.id,
+                name="测试速食水饺",
+                type="instant",
+                category="主食",
+                default_unit="袋",
+                unit_conversions=[{"unit": "袋", "ratio_to_default": 1}],
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(ready_food)
+            db.flush()
+
+            payload = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": date.today().isoformat(),
+                    "mealType": "dinner",
+                    "planItemId": "$ref:plan_dinner",
+                    "syncToPlan": False,
+                    "foods": [
+                        {
+                            "foodId": ready_food.id,
+                            "name": ready_food.name,
+                            "foodType": "instant",
+                            "servings": 1,
+                            "note": "",
+                            "deductStock": True,
+                            "stockQuantity": 1,
+                            "stockUnit": "袋",
+                            "stockDefaultUnit": "袋",
+                            "stockConversionRatio": "1",
+                            "stockCurrentQuantity": "",
+                            "stockAfterQuantity": "",
+                        }
+                    ],
+                    "participantUserIds": [self.user.id],
+                    "notes": "",
+                    "mood": "",
+                    "mediaIds": [],
+                },
+            }
+            result = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-occ-baseline",
+                draft_type="meal_log",
+                payload=payload,
+                phase="approval",
+                allow_deferred_refs=True,
+                deferred_producers={"plan_dinner": "meal_plan"},
+                deferred_producer_payloads={"plan_dinner": {"draftType": "meal_plan", "operations": [{"action": "create"}]}},
+                upstream_food_intakes={ready_food.id: [(Decimal("2"), "袋")]},
+            )
+            self.assertEqual(result.status, "valid", result.diagnostics)
+            norm_food = result.normalized_payload["payload"]["foods"][0]
+            self.assertEqual(norm_food["stockDefaultUnit"], "袋")
+            self.assertEqual(norm_food["stockConversionRatio"], "1")
+            self.assertEqual(norm_food["stockQuantity"], "1")

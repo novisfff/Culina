@@ -8,6 +8,7 @@ import type {
 } from '../../../../api/types';
 import { asText } from '../../approvals/aiDraftValueUtils';
 import { normalizeFoodProfileDraftForSubmit } from '../foodProfilePayloadNormalizer';
+import { normalizeMealLogDraftForSubmit } from '../mealLogPayloadNormalizer';
 import type { AiDraftTone } from '../types';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -16,8 +17,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const REF_TOKEN_PREFIX = '$ref:';
 
+export type RefProducerSummary = {
+  seq: number;
+  label: string;
+};
+
 export function isRefToken(value: unknown): value is string {
   return typeof value === 'string' && value.trim().startsWith(REF_TOKEN_PREFIX);
+}
+
+export function extractRefKey(value: unknown): string | null {
+  if (!isRefToken(value)) return null;
+  const body = value.trim().slice(REF_TOKEN_PREFIX.length);
+  const key = body.split('.')[0]?.trim();
+  return key || null;
+}
+
+export function resolveRefProducerLabel(
+  token: unknown,
+  refProducerByKey?: ReadonlyMap<string, RefProducerSummary>,
+  fallback = '前置新建项',
+): string {
+  const key = extractRefKey(token);
+  if (key && refProducerByKey) {
+    const producer = refProducerByKey.get(key);
+    if (producer?.label?.trim()) {
+      return producer.label.trim();
+    }
+  }
+  return fallback;
 }
 
 export function extractPayloadRefKeys(payload: unknown): string[] {
@@ -491,7 +519,9 @@ export function buildChangesetSubmitValues(bundle: AiChangesetBundle): { changes
         ...(item.dependsOnRefs && item.dependsOnRefs.length > 0 ? { dependsOnRefs: item.dependsOnRefs } : {}),
         payload: item.draftType === 'food_profile'
           ? normalizeFoodProfileDraftForSubmit(item.payload)
-          : item.payload,
+          : item.draftType === 'meal_log'
+            ? normalizeMealLogDraftForSubmit(item.payload)
+            : item.payload,
       })),
     },
   };

@@ -565,3 +565,112 @@ def test_shared_heartbeat_manager_unregisters_expired_entry_on_permanent_bind_fa
         entry.last_renewed_at -= 10.0
     manager._renew_due_entries([entry])
     assert manager.active_count() == 0
+
+
+def test_execution_scope_safe_failure_lease_release_rolls_back_and_enforces_guards(tmp_path):
+    from sqlalchemy import create_engine
+    from app.db.base import Base
+    from app.models.domain import AIConversation, AIRunExecutionLease, Family, Membership, User
+    from app.services.ai_operations.execution_scope import RunExecutionScope
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'safe_release.db'}", future=True)
+    Base.metadata.create_all(engine)
+    try:
+        with Session(bind=engine) as session:
+            session.add(User(id="u-sr", username="u-sr", display_name="SR"))
+            session.add(Family(id="f-sr", name="SR Family"))
+            session.add(Membership(id="m-sr", user_id="u-sr", family_id="f-sr", role="owner", status="active"))
+            session.add(AIConversation(id="c-sr", family_id="f-sr", owner_user_id="u-sr", title="Original", prompt="hi", response="", summary=""))
+            session.add(
+                AIAgentRun(
+                    id="r-sr-ok",
+                    family_id="f-sr",
+                    conversation_id="c-sr",
+                    agent_key="workspace_orchestrator",
+                    feature_key="ai_chat",
+                    intent="general_chat",
+                    status="waiting_approval",
+                    context_summary={"_streamResumeClaim": {"token": "tok-1", "kind": "approval"}},
+                    created_by="u-sr",
+                )
+            )
+            session.add(
+                AIAgentRun(
+                    id="r-sr-claim-left",
+                    family_id="f-sr",
+                    conversation_id="c-sr",
+                    agent_key="workspace_orchestrator",
+                    feature_key="ai_chat",
+                    intent="general_chat",
+                    status="waiting_approval",
+                    context_summary={"_streamResumeClaim": {"token": "tok-2", "kind": "approval"}},
+                    created_by="u-sr",
+                )
+            )
+            session.add(
+                AIAgentRun(
+                    id="r-sr-provider-started",
+                    family_id="f-sr",
+                    conversation_id="c-sr",
+                    agent_key="workspace_orchestrator",
+                    feature_key="ai_chat",
+                    intent="general_chat",
+                    status="waiting_approval",
+                    context_summary={"_streamResumeClaim": {"token": "tok-3", "kind": "approval"}},
+                    created_by="u-sr",
+                )
+            )
+            session.commit()
+
+        # Case 1: Clean pre-commit rejection -> uncommitted mutation is ROLLED BACK and lease IS released.
+        with Session(bind=engine) as session:
+            scope = RunExecutionScope(session, family_id="f-sr", run_id="r-sr-ok", resume_token="tok-1")
+            scope.start()
+            # Simulate runtime_failure_persister clearing _streamResumeClaim cleanly in its committed step.
+            with Session(bind=engine) as persister_db:
+                run_row = persister_db.get(AIAgentRun, "r-sr-ok")
+                assert run_row is not None
+                run_row.context_summary = {}
+                persister_db.commit()
+            # Dirty uncommitted edit on the worker session MUST be rolled back, NOT committed.
+            conv = session.get(AIConversation, "c-sr")
+            assert conv is not None
+            conv.title = "DIRTY_MUST_ROLLBACK"
+            scope.mark_safe_failure_lease_release()
+            scope.close(failed=True)
+
+        with Session(bind=engine) as verify_db:
+            conv = verify_db.get(AIConversation, "c-sr")
+            lease_row = verify_db.get(AIRunExecutionLease, "r-sr-ok")
+            assert conv is not None and conv.title == "Original"
+            assert lease_row is not None and lease_row.worker_id is None
+
+        # Case 2: _streamResumeClaim was NOT cleared -> lease MUST remain held for reaper.
+        with Session(bind=engine) as session:
+            scope = RunExecutionScope(session, family_id="f-sr", run_id="r-sr-claim-left", resume_token="tok-2")
+            scope.start()
+            scope.mark_safe_failure_lease_release()
+            scope.close(failed=True)
+
+        with Session(bind=engine) as verify_db:
+            lease_row = verify_db.get(AIRunExecutionLease, "r-sr-claim-left")
+            assert lease_row is not None and lease_row.worker_id is not None
+
+        # Case 3: provider_started=True -> lease MUST remain held for reaper even if claim is cleared.
+        with Session(bind=engine) as session:
+            scope = RunExecutionScope(session, family_id="f-sr", run_id="r-sr-provider-started", resume_token="tok-3")
+            scope.start()
+            scope.before_dispatch()
+            with Session(bind=engine) as persister_db:
+                run_row = persister_db.get(AIAgentRun, "r-sr-provider-started")
+                assert run_row is not None
+                run_row.context_summary = {}
+                persister_db.commit()
+            scope.mark_safe_failure_lease_release()
+            scope.close(failed=True)
+
+        with Session(bind=engine) as verify_db:
+            lease_row = verify_db.get(AIRunExecutionLease, "r-sr-provider-started")
+            assert lease_row is not None and lease_row.worker_id is not None
+    finally:
+        engine.dispose()

@@ -9,9 +9,10 @@ AST boundary: MUST NEVER import `app.ai.*`.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.services.ai_contracts.drafts.base import DraftContractModel
 
@@ -352,6 +353,19 @@ class MealLogOpFoodItemInputDraftModel(DraftContractModel):
         description="可选：当 deductStock=true 时填写扣减单位（省略则使用食物默认单位）。",
     )
 
+    @model_validator(mode="after")
+    def _validate_stock_quantity_when_deducting(self) -> "MealLogOpFoodItemInputDraftModel":
+        if self.deductStock and self.stockQuantity is not None:
+            raw = str(self.stockQuantity).strip()
+            if raw:
+                try:
+                    parsed = Decimal(raw)
+                except (InvalidOperation, TypeError, ValueError) as exc:
+                    raise ValueError("deductStock=true 时 stockQuantity 必须为大于 0 的有效数字") from exc
+                if not parsed.is_finite() or parsed <= 0:
+                    raise ValueError("deductStock=true 时 stockQuantity 必须大于 0")
+        return self
+
 
 class MealLogFoodEntryRatingDraftModel(DraftContractModel):
     id: str = Field(min_length=1, description="餐食食物明细条目 ID（来自 meal_log.read_recent.foodEntries[].id，不是 foodId）。")
@@ -440,8 +454,8 @@ class MealLogOpFoodItemDraftModel(DraftContractModel):
     rating: float | None = Field(default=None, ge=0.5, le=5)
     deductStock: bool = False
     stockQuantity: str = ""
-    stockUnit: str = Field(default="", min_length=1, max_length=32)
-    stockDefaultUnit: str = Field(default="", min_length=1, max_length=32)
+    stockUnit: str = Field(default="", max_length=32)
+    stockDefaultUnit: str = Field(default="", max_length=32)
     stockConversionRatio: str = ""
     stockCurrentQuantity: str = ""
     stockAfterQuantity: str = ""

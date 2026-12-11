@@ -22,6 +22,7 @@ import {
   effectiveItemDependsOnRefs,
   toggleBundleItemSelectionWithDependencies,
   updateBundleItemPayload,
+  type RefProducerSummary,
 } from './changesetApprovalModel';
 
 export type AiChangesetBundleDraftViewProps = {
@@ -51,6 +52,7 @@ function resolvedChangesetSummary(status: string, selectedCount: number, totalCo
 function renderChildDraftEditor(
   item: AiChangesetBundleItem,
   props: AiChangesetBundleDraftViewProps,
+  refProducerByKey: ReadonlyMap<string, RefProducerSummary>,
   onPayloadChange: (nextPayload: Record<string, unknown>) => void,
 ) {
   return renderSingleDraftEditor({
@@ -62,6 +64,7 @@ function renderChildDraftEditor(
     foodCategoryOptions: props.foodCategoryOptions,
     ingredientOptions: props.ingredientOptions,
     ingredients: props.ingredients,
+    refProducerByKey,
     onDraftChange: onPayloadChange,
     onLoadResourceOptions: props.onLoadResourceOptions,
     fallback: (
@@ -586,7 +589,7 @@ export function AiChangesetBundleDraftView(props: AiChangesetBundleDraftViewProp
                           收起
                         </button>
                       </div>
-                      {renderChildDraftEditor(item, props, (nextPayload) => updateItemPayload(item.draftId, nextPayload))}
+                      {renderChildDraftEditor(item, props, refProducerByKey, (nextPayload) => updateItemPayload(item.draftId, nextPayload))}
                     </div>
                   </div>
                 ) : null}

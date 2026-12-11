@@ -20,6 +20,7 @@ import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../mealTypeOptions';
+import { isRefToken, resolveRefProducerLabel, type RefProducerSummary } from './changesetApprovalModel';
 
 const COMPACT_LIST_THRESHOLD = 3;
 
@@ -126,6 +127,7 @@ export function AiMealPlanDraftView(props: {
   status: AiApprovalRequest['status'];
   foodOptions: readonly AiResourceOption[];
   ingredientOptions: readonly AiResourceOption[];
+  refProducerByKey?: ReadonlyMap<string, RefProducerSummary>;
   onDraftChange: (next: Record<string, unknown>) => void;
   onLoadResourceOptions: AiResourceOptionLoader;
 }) {
@@ -246,19 +248,25 @@ export function AiMealPlanDraftView(props: {
   };
   const renderPlanPreviewCard = (item: Record<string, unknown>, index: number, badge: string) => {
     const record = mealPlanItemRecord(item);
-    const previewOption = findResourceOption(props.foodOptions, { id: record.foodId, name: record.title });
+    const isRefFood = isRefToken(record.foodId);
+    const previewOption = isRefFood
+      ? null
+      : findResourceOption(props.foodOptions, { id: record.foodId, name: record.title });
+    const resolvedTitle = record.title
+      || previewOption?.label
+      || (isRefFood ? resolveRefProducerLabel(record.foodId, props.refProducerByKey, '前置新建食物') : '未选择食物');
     return (
       <AiDraftItemCard
-        key={`${badge}-${record.date}-${record.title}-${index}`}
-        title={record.title || '未选择食物'}
+        key={`${badge}-${record.date}-${resolvedTitle}-${index}`}
+        title={resolvedTitle}
         summary={[record.date, mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '未安排餐食'}
         leading={record.foodId || record.title
-          ? <AiDraftEntityThumb imageUrl={previewOption?.imageUrl} category={previewOption?.description} name={record.title || previewOption?.label} />
+          ? <AiDraftEntityThumb imageUrl={previewOption?.imageUrl} category={previewOption?.description} name={resolvedTitle} />
           : <AiDraftVisualBadge icon="missing" tone="warning" />}
         status={badge}
         className="ai-meal-plan-preview-card"
       >
-        <p>{record.foodId ? '已选择食物' : '请选择食物'}</p>
+        <p>{isRefFood ? '将自动关联前置新建食物' : (record.foodId ? '已选择食物' : '请选择食物')}</p>
         {record.reason ? <p className="ai-meal-plan-preview-note">{record.reason}</p> : null}
       </AiDraftItemCard>
     );
@@ -270,10 +278,16 @@ export function AiMealPlanDraftView(props: {
     options: { badge: string; before?: Record<string, unknown>; removable?: boolean; onRemove?: () => void },
   ) => {
     const record = mealPlanItemRecord(item);
-    const selectedFood = props.foodOptions.find((option) => option.id === record.foodId) ?? null;
+    const isRefFood = isRefToken(record.foodId);
+    const selectedFood = isRefFood
+      ? null
+      : (props.foodOptions.find((option) => option.id === record.foodId) ?? null);
     const missingCount = mealPlanMissingIngredientCount(item);
     const needsAttention = !record.foodId || !record.date;
-    const itemTitle = record.title || selectedFood?.label || '未选择食物';
+    const refFoodLabel = isRefFood
+      ? resolveRefProducerLabel(record.foodId, props.refProducerByKey, '前置新建食物')
+      : '';
+    const itemTitle = record.title || selectedFood?.label || (isRefFood ? refFoodLabel : '未选择食物');
     const itemSummary = [record.date, mealTypeLabel(record.mealType)].filter(Boolean).join(' · ') || '未安排餐食';
     const compactSummary = [
       record.date,
@@ -285,11 +299,11 @@ export function AiMealPlanDraftView(props: {
     ) : undefined;
     const body = (
       <>
-        <p>{selectedFood?.description || (record.foodId ? '已选择食物' : '请选择食物')}</p>
+        <p>{isRefFood ? '将自动关联前置新建食物' : (selectedFood?.description || (record.foodId ? '已选择食物' : '请选择食物'))}</p>
         {options.before ? (
           <AiDraftImpactNote tone="plan" title="原内容与调整后">
             <p>当前：{[asText(options.before.date), mealTypeLabel(options.before.mealType), asText(options.before.title)].filter(Boolean).join(' · ') || '还没有记录'}</p>
-            <p>调整后：{[record.date, mealTypeLabel(record.mealType), record.title].filter(Boolean).join(' · ') || '还没有填写'}</p>
+            <p>调整后：{[record.date, mealTypeLabel(record.mealType), itemTitle].filter(Boolean).join(' · ') || '还没有填写'}</p>
           </AiDraftImpactNote>
         ) : null}
         <div className="ai-meal-plan-item-top">
@@ -306,17 +320,28 @@ export function AiMealPlanDraftView(props: {
           </label>
           <ApprovalSelectField label="餐别" value={record.mealType} disabled={props.readonly} options={AI_MEAL_TYPE_OPTIONS} icon="meal" onChange={(mealType) => patchItem({ mealType })} />
         </div>
-        <AiSearchableResourceSelect
-          kind="food"
-          label="食物"
-          value={record.foodId}
-          selectedLabel={record.title}
-          placeholder="搜索食物"
-          disabled={props.readonly}
-          selectedOption={selectedFood}
-          loadOptions={props.onLoadResourceOptions}
-          onSelect={(option) => patchItem({ foodId: option.id, food_id: undefined, recipeId: undefined, recipe_id: undefined, title: option.label })}
-        />
+        {isRefFood ? (
+          <div className="ai-resource-field">
+            <span>食物</span>
+            <p className="ai-approval-compare-copy">
+              {refFoodLabel && refFoodLabel !== '前置新建食物'
+                ? `${refFoodLabel}（将自动关联前置新建食物）`
+                : '将自动关联前置新建食物'}
+            </p>
+          </div>
+        ) : (
+          <AiSearchableResourceSelect
+            kind="food"
+            label="食物"
+            value={record.foodId}
+            selectedLabel={record.title || selectedFood?.label || ''}
+            placeholder="搜索食物"
+            disabled={props.readonly}
+            selectedOption={selectedFood}
+            loadOptions={props.onLoadResourceOptions}
+            onSelect={(option) => patchItem({ foodId: option.id, food_id: undefined, recipeId: undefined, recipe_id: undefined, title: option.label })}
+          />
+        )}
         {renderMissingIngredients(item, index, (nextItems) => patchItem({
           missingIngredientItems: nextItems,
           missingIngredients: nextItems.map((ingredient) => ingredient.name),
