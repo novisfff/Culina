@@ -4160,5 +4160,44 @@ describe('ApprovalPanel', () => {
     expect(invRendered.container.querySelector('.ai-inventory-operation-img')).toBeNull();
     expect(invRendered.container.textContent).toContain('当前 3 盒 → 预计剩余 2 盒');
     invRendered.unmount();
+
+    // 4. Switching unit away from selected batch unit omits mismatched remaining preview instead of subtracting incompatible units.
+    const invMismatchPending = approval({
+      approval_type: 'inventory.apply',
+      title: '确认丢弃库存',
+      approve_label: '确认丢弃',
+      reject_label: '暂不处理',
+      draft_schema_version: 'inventory_operation.v1',
+      field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
+      initial_values: {
+        draft: {
+          draftType: 'inventory_operation',
+          schemaVersion: 'inventory_operation.v1',
+          operations: [
+            {
+              operationId: 'op-inv-mismatch-1',
+              action: 'dispose',
+              summary: '丢弃鲜牛奶',
+              ingredientId: 'ing-milk',
+              ingredientName: '鲜牛奶',
+              inventoryItemId: 'batch-1',
+              quantity: 500,
+              unit: '毫升',
+              remainingQuantity: 3,
+              batchOptions: [
+                { id: 'batch-1', label: '冷藏批次', remainingQuantity: 3, unit: '盒' },
+              ],
+            },
+          ],
+        },
+      },
+      submitted_values: {},
+    });
+    const invMismatchRendered = await renderWithQuery(
+      <ApprovalPanel approval={invMismatchPending} onDecision={vi.fn()} />,
+    );
+    await waitForAsync();
+    expect(invMismatchRendered.container.textContent).not.toContain('预计剩余');
+    invMismatchRendered.unmount();
   });
 });

@@ -552,5 +552,33 @@ describe('WorkspaceOverlayFrame', () => {
     });
     expect(innerOnClose).toHaveBeenCalledTimes(1);
     expect(outerOnClose).not.toHaveBeenCalled();
+
+    // Unmounting inner portal keeps host container inert while outer portal stays open.
+    expect(container.hasAttribute('inert')).toBe(true);
+    act(() => {
+      root?.render(
+        <WorkspaceOverlayFrame labelledBy="portal-outer-title" onClose={outerOnClose} portal>
+          <WorkspaceModal
+            title="外层 Portal"
+            titleId="portal-outer-title"
+            description="外层"
+            closeLabel="关闭外层"
+            closeAriaLabel="关闭外层"
+            onClose={outerOnClose}
+          >
+            <button type="button" id="portal-outer-btn">
+              外层按钮
+            </button>
+          </WorkspaceModal>
+        </WorkspaceOverlayFrame>,
+      );
+    });
+    expect(container.hasAttribute('inert')).toBe(true);
+
+    // Unmounting outer portal restores host container inert state.
+    act(() => {
+      root?.render(<div />);
+    });
+    expect(container.hasAttribute('inert')).toBe(false);
   });
 });

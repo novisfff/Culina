@@ -48,20 +48,24 @@ function resolveCurrentRemainingQuantity(
   const normalizedUnit = item.unit.trim();
   if (inventoryItemId) {
     const selectedBatch = batchOptions.find((option) => option.id === inventoryItemId);
-    if (selectedBatch && (!normalizedUnit || selectedBatch.unit.trim() === normalizedUnit)) {
-      return selectedBatch.remainingQuantity;
+    if (selectedBatch) {
+      return !normalizedUnit || selectedBatch.unit.trim() === normalizedUnit
+        ? selectedBatch.remainingQuantity
+        : null;
     }
   }
-  if (typeof item.remainingQuantity === 'number' && Number.isFinite(item.remainingQuantity)) {
-    return item.remainingQuantity;
+  if (batchOptions.length > 0) {
+    if (normalizedUnit && batchOptions.every((option) => option.unit.trim() === normalizedUnit)) {
+      return Number(batchOptions.reduce((sum, option) => sum + option.remainingQuantity, 0).toFixed(4));
+    }
+    return null;
   }
-  if (
-    !inventoryItemId
-    && batchOptions.length > 0
-    && normalizedUnit
-    && batchOptions.every((option) => option.unit.trim() === normalizedUnit)
-  ) {
-    return Number(batchOptions.reduce((sum, option) => sum + option.remainingQuantity, 0).toFixed(4));
+  if (typeof item.remainingQuantity === 'number' && Number.isFinite(item.remainingQuantity)) {
+    const baselineUnit = item.defaultUnit?.trim();
+    if (baselineUnit && normalizedUnit && baselineUnit !== normalizedUnit) {
+      return null;
+    }
+    return item.remainingQuantity;
   }
   return null;
 }

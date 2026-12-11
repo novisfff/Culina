@@ -6869,6 +6869,11 @@ div.ai-recipe-danger-impact p {
   padding: var(--space-3) var(--space-5) 0;
 }
 
+.ai-approval-footer .ai-approval-submit-hint:last-child,
+.ai-approval-footer .form-error:last-child {
+  padding-bottom: var(--space-3);
+}
+
 .ai-approval-actions {
   flex-wrap: wrap;
   position: static;

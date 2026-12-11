@@ -14,6 +14,7 @@ type OverlayStackEntry = {
 
 /** Mounted overlay roots; topmost is resolved by React overlay depth, DOM nesting, and mount order. */
 const overlayStack: OverlayStackEntry[] = [];
+const inertLockCounts = new WeakMap<HTMLElement, number>();
 let nextOverlayOrder = 0;
 let bodyLockCount = 0;
 let originalBodyOverflow = '';
@@ -104,9 +105,14 @@ export function useOverlayFocusLifecycle(options: {
     const parent = root.parentElement;
     if (parent) {
       Array.from(parent.children).forEach((child) => {
-        if (child === root || !(child instanceof HTMLElement) || child.hasAttribute('inert')) return;
+        if (child === root || !(child instanceof HTMLElement)) return;
         if (hasHigherDepthOverlay(child, overlayDepth)) return;
-        child.setAttribute('inert', '');
+        const currentCount = inertLockCounts.get(child) ?? 0;
+        if (currentCount === 0 && child.hasAttribute('inert')) return;
+        if (currentCount === 0) {
+          child.setAttribute('inert', '');
+        }
+        inertLockCounts.set(child, currentCount + 1);
         inerted.push(child);
       });
     }
@@ -167,7 +173,15 @@ export function useOverlayFocusLifecycle(options: {
       if (bodyLockCount === 0) {
         document.body.style.overflow = originalBodyOverflow;
       }
-      inerted.forEach((node) => node.removeAttribute('inert'));
+      inerted.forEach((node) => {
+        const nextCount = (inertLockCounts.get(node) ?? 0) - 1;
+        if (nextCount <= 0) {
+          inertLockCounts.delete(node);
+          node.removeAttribute('inert');
+        } else {
+          inertLockCounts.set(node, nextCount);
+        }
+      });
       const restoreTarget = restoreTargetRef.current;
       if (restoreTarget && document.contains(restoreTarget)) {
         try {

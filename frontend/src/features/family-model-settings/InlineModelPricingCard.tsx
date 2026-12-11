@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   FamilyModelBindingDraft,
   FamilyModelPriceRate,
@@ -68,11 +68,15 @@ function PriceMoneyInput({
   onCommit: (next: string | null) => void;
 }) {
   const [text, setText] = useState(value ?? '');
-  const [isFocused, setIsFocused] = useState(false);
+  const isFocusedRef = useRef(false);
+  const textRef = useRef(text);
+  textRef.current = text;
   useEffect(() => {
-    if (isFocused && !allowNull && text.trim() === '' && value === '0') return;
-    setText(value ?? '');
-  }, [allowNull, isFocused, text, value]);
+    if (isFocusedRef.current && !allowNull && textRef.current.trim() === '' && value === '0') return;
+    const nextText = value ?? '';
+    textRef.current = nextText;
+    setText(nextText);
+  }, [allowNull, value]);
 
   const trimmed = text.trim();
   const error = trimmed === ''
@@ -91,9 +95,12 @@ function PriceMoneyInput({
           placeholder={placeholder}
           disabled={disabled}
           aria-invalid={Boolean(error)}
-          onFocus={() => setIsFocused(true)}
+          onFocus={() => {
+            isFocusedRef.current = true;
+          }}
           onChange={(event) => {
             const raw = event.target.value;
+            textRef.current = raw;
             setText(raw);
             const candidate = raw.trim();
             if (candidate === '') {
@@ -105,12 +112,13 @@ function PriceMoneyInput({
             }
           }}
           onBlur={() => {
-            setIsFocused(false);
+            isFocusedRef.current = false;
             const candidate = text.trim();
             if (candidate === '') {
               if (allowNull) {
                 if (value !== null) onCommit(null);
               } else {
+                textRef.current = '0';
                 setText('0');
                 if (value !== '0') onCommit('0');
               }

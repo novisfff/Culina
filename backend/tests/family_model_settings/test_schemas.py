@@ -307,7 +307,33 @@ def test_decimal_price_and_fx_fields_serialize_in_fixed_point_without_scientific
     assert format_decimal_fixed(Decimal("1E+6")) == "1000000"
     assert format_decimal_fixed(Decimal("1.2E-7")) == "0.00000012"
     assert format_decimal_fixed(Decimal("0.01500000")) == "0.015"
+    # Preserve full 30-digit Numeric(30, 12) precision without Python default 28-digit Decimal.normalize() rounding.
+    assert format_decimal_fixed(Decimal("100000000000000000.000000000001")) == "100000000000000000.000000000001"
+    assert format_decimal_fixed(Decimal("999999999999999999.999999999999")) == "999999999999999999.999999999999"
     assert format_decimal_fixed_optional(None) is None
+
+    from app.schemas.family_model_settings import SaveConfigDraftRequest
+
+    max_precision_save = SaveConfigDraftRequest.model_validate(
+        {
+            "base_draft_version_number": 0,
+            "idempotency_key": "max-precision-decimal-1",
+            "bindings": [],
+            "price_rates": [
+                {
+                    "capability": "llm",
+                    "variant_key": "primary",
+                    "meter": "uncached_input_tokens",
+                    "unit_quantity": "1000000",
+                    "unit_price": "999999999999999999.999999999999",
+                    "source_currency": "CNY",
+                    "fx_to_cny": "1",
+                }
+            ],
+        }
+    )
+    stored = max_precision_save.storage_payload()
+    assert stored.price_rates[0].unit_price == Decimal("999999999999999999.999999999999")
     assert format_fx_rates_map({"USD": Decimal("7.200000"), "CNY": Decimal("1.000000")}) == {
         "USD": "7.2",
         "CNY": "1",

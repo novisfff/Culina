@@ -359,6 +359,7 @@ export function MediaWithPlaceholder(props: {
   const renewalAttempted = useRef(false);
   const fallbackAttemptedRef = useRef(false);
   const renewedFallbackSrcRef = useRef<string | null>(null);
+  const inFlightRenewalGenRef = useRef<number | null>(null);
   const fallbackSrcRef = useRef<string | null>(props.fallbackSrc ?? null);
   fallbackSrcRef.current = props.fallbackSrc ?? null;
   const sourceGeneration = useRef(0);
@@ -396,6 +397,7 @@ export function MediaWithPlaceholder(props: {
     const sourceRef = mediaAccessReferenceFromUrl(source);
     if (renewalAttempted.current || !sourceRef) return false;
     renewalAttempted.current = true;
+    inFlightRenewalGenRef.current = generation;
     try {
       const asset = await renewMediaAsset(source);
       if (generation !== sourceGeneration.current) return true;
@@ -412,6 +414,10 @@ export function MediaWithPlaceholder(props: {
       return true;
     } catch {
       return generation !== sourceGeneration.current;
+    } finally {
+      if (inFlightRenewalGenRef.current === generation) {
+        inFlightRenewalGenRef.current = null;
+      }
     }
   };
 
@@ -422,6 +428,7 @@ export function MediaWithPlaceholder(props: {
     renewalAttempted.current = false;
     fallbackAttemptedRef.current = false;
     renewedFallbackSrcRef.current = null;
+    inFlightRenewalGenRef.current = null;
     const img = imgRef.current;
     const alreadyLoaded = Boolean(
       source &&
@@ -502,6 +509,9 @@ export function MediaWithPlaceholder(props: {
           aria-hidden={props.ariaHidden}
           onLoad={() => setLoaded(true)}
           onError={() => {
+            if (inFlightRenewalGenRef.current === sourceGeneration.current) {
+              return;
+            }
             if (mediaAccessReferenceFromUrl(activeSrc) && !renewalAttempted.current) {
               void renewActiveSource(activeSrc, sourceGeneration.current).then((renewed) => {
                 if (!renewed) applyTerminalFailure(activeSrc);

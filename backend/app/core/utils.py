@@ -9,10 +9,12 @@ from uuid import uuid4
 def format_decimal_fixed(value: Decimal) -> str:
     if not value.is_finite():
         return str(value)
-    normalized = value.normalize()
-    if normalized == 0:
+    if value == 0:
         return "0"
-    return format(normalized, "f")
+    rendered = format(value, "f")
+    if "." in rendered:
+        rendered = rendered.rstrip("0").rstrip(".")
+    return rendered
 
 
 def format_decimal_fixed_optional(value: Decimal | None) -> str | None:

@@ -1934,3 +1934,57 @@ it('probes embedding dimensions and offers one-click adopt on dimension mismatch
   await user.click(adoptButton);
   expect(within(embeddingSlot).getByLabelText('模型维度')).toHaveValue('1024');
 });
+
+it('allows typing decimals like 0.44 and 2.64 and keeps invalid input error visible in PriceMoneyInput without snapping back', async () => {
+  const user = userEvent.setup();
+  function PricingHarness() {
+    const [draft, setDraft] = useState<FamilyModelSettingsDraft>(() => {
+      const base = createEmptyFamilyModelDraft();
+      const bindings = base.bindings.map((binding) => (
+        binding.capability === 'llm' && binding.variant_key === 'primary'
+          ? { ...binding, enabled: true, provider_profile_id: profile.id, requested_model: 'gpt-5' }
+          : binding
+      ));
+      return {
+        ...base,
+        bindings,
+        price_rates: normalizeFamilyModelPriceRates(bindings, [], {}),
+      };
+    });
+    const primary = draft.bindings.find((b) => b.capability === 'llm' && b.variant_key === 'primary')!;
+    return (
+      <InlineModelPricingCard
+        draft={draft}
+        binding={primary}
+        disabled={false}
+        onDraftChange={setDraft}
+      />
+    );
+  }
+
+  render(<PricingHarness />);
+  const inputPriceField = screen.getByLabelText('输入价格 单价');
+  const outputPriceField = screen.getByLabelText('输出价格 单价');
+
+  // Clear initial "0" and type "0.44" character by character without "." being overwritten.
+  await user.clear(inputPriceField);
+  expect(inputPriceField).toHaveValue('');
+  await user.type(inputPriceField, '0.44');
+  expect(inputPriceField).toHaveValue('0.44');
+
+  // Clear and type "2.64" in output price without collapsing to "264".
+  await user.clear(outputPriceField);
+  await user.type(outputPriceField, '2.64');
+  expect(outputPriceField).toHaveValue('2.64');
+
+  // Typing invalid text preserves the text and displays the validation alert instead of snapping back.
+  await user.clear(inputPriceField);
+  await user.type(inputPriceField, 'abc');
+  expect(inputPriceField).toHaveValue('abc');
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+
+  // Blurring an empty required price resets display to "0".
+  await user.clear(inputPriceField);
+  await user.tab();
+  expect(inputPriceField).toHaveValue('0');
+});
