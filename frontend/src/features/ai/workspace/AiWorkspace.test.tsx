@@ -340,18 +340,14 @@ describe('AiWorkspace pending approval restore', () => {
         .every((textarea) => textarea.placeholder === pauseMessage),
     ).toBe(true);
     expect(Array.from(rendered.container.querySelectorAll<HTMLTextAreaElement>('.ai-composer textarea')).every((textarea) => textarea.disabled)).toBe(true);
-    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => !button.disabled)).toBe(true);
-    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.getAttribute('aria-label') === '中止生成')).toBe(true);
+    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.disabled)).toBe(true);
+    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.getAttribute('aria-label') !== '中止生成')).toBe(true);
     await act(async () => {
       rendered.container.querySelector<HTMLFormElement>('form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushAsync();
     expect(streamSpy).not.toHaveBeenCalled();
-    await act(async () => {
-      rendered.container.querySelector<HTMLButtonElement>('.ai-send-button')?.click();
-    });
-    await flushAsync();
-    expect(cancelSpy).toHaveBeenCalledWith('run-1', { signal: expect.any(AbortSignal) });
+    expect(cancelSpy).not.toHaveBeenCalled();
     rendered.unmount();
   });
 
@@ -558,11 +554,13 @@ describe('AiWorkspace pending approval restore', () => {
         .every((textarea) => textarea.placeholder === pauseMessage),
     ).toBe(true);
     expect(Array.from(rendered.container.querySelectorAll<HTMLTextAreaElement>('.ai-composer textarea')).every((textarea) => textarea.disabled)).toBe(true);
-    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => !button.disabled)).toBe(true);
-    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.getAttribute('aria-label') === '中止生成')).toBe(true);
+    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.disabled)).toBe(true);
+    expect(Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-send-button')).every((button) => button.getAttribute('aria-label') !== '中止生成')).toBe(true);
 
+    const cancelTaskButton = rendered.container.querySelector<HTMLButtonElement>('.ai-human-input-cancel-run');
+    expect(cancelTaskButton?.textContent).toBe('取消本次任务');
     await act(async () => {
-      rendered.container.querySelector<HTMLButtonElement>('.ai-send-button')?.click();
+      cancelTaskButton?.click();
     });
     await flushAsync();
 
@@ -3598,5 +3596,221 @@ describe('AiWorkspace pending approval restore', () => {
     } finally {
       window.localStorage.clear();
     }
+  });
+
+  it('syncs /ai/:conversationId route without pending-* leaks, preserves cold-start route target, prevents +new bounce, and handles 404', async () => {
+    const conv1 = conversation({ id: 'conv-1', title: '第一会话', prompt: '第一会话' });
+    const conv2 = conversation({ id: 'conv-2', title: '目标会话', prompt: '目标会话' });
+    vi.spyOn(api, 'getAiMessages').mockImplementation(async (convId) => {
+      if (convId === 'conv-missing') {
+        throw new ApiError({ status: 404, detail: 'not found', path: `/api/ai/conversations/${convId}/messages`, payload: {} });
+      }
+      return messagesSnapshot([], convId);
+    });
+    const syncSpy = vi.fn();
+    const pendingStream = deferred<AiChatResponse>();
+    vi.spyOn(api, 'streamChatAi').mockReturnValue(pendingStream.promise);
+
+    // Cold-start on conv-2 must keep conv-2 active even when conv-1 is first in conversations.
+    const rendered = await renderWithQuery(
+      <AiWorkspace
+        conversations={[conv1, conv2]}
+        isLoading={false}
+        routeConversationId="conv-2"
+        onSyncConversationUrl={syncSpy}
+      />,
+    );
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-conversation-item.active')?.textContent).toContain('目标会话');
+
+    // Clicking + 新会话 clears URL to null without snapping back to conv-2.
+    const findNewChatButton = () => Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-desktop-view button'))
+      .find((btn) => btn.textContent?.includes('新会话'));
+    await act(async () => {
+      findNewChatButton()?.click();
+    });
+    await flushAsync();
+    expect(syncSpy).toHaveBeenCalledWith(null);
+
+    // Sending in a new conversation creates pending-* locally, which must NEVER be synced to URL.
+    syncSpy.mockClear();
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view .ai-composer textarea') as HTMLTextAreaElement;
+    changeInput(textarea, '晚上吃什么');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+    expect(syncSpy).not.toHaveBeenCalled();
+
+    // Clicking + 新会话 again while the pending stream is still in-flight, then letting the stream settle
+    // must NOT pull the user back out of the new conversation.
+    await act(async () => {
+      findNewChatButton()?.click();
+    });
+    await flushAsync();
+    await act(async () => {
+      pendingStream.resolve({
+        conversation_id: 'conv-created-3',
+        message: {
+          id: 'msg-created-3',
+          conversation_id: 'conv-created-3',
+          role: 'assistant',
+          content: '推荐清蒸鲈鱼',
+          content_type: 'parts',
+          parts: [{ id: 'p-1', type: 'text', text: '推荐清蒸鲈鱼' }],
+          run_id: 'run-created-3',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-08-24T04:00:00Z',
+        },
+        run: {
+          id: 'run-created-3',
+          agent_key: 'assistant',
+          intent: 'general_chat',
+          status: 'completed',
+          model: 'rules',
+          created_at: '2026-08-24T04:00:00Z',
+        },
+        events: [],
+        included: { result_cards: [], drafts: [], approvals: [] },
+      });
+    });
+    await flushAsync();
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-conversation-item.active')).toBeNull();
+    rendered.unmount();
+
+    // Cold-start on a 404 route replaces URL cleanly and displays neutral notice.
+    const missingSyncSpy = vi.fn();
+    const missingRendered = await renderWithQuery(
+      <AiWorkspace
+        conversations={[]}
+        isLoading={false}
+        routeConversationId="conv-missing"
+        onSyncConversationUrl={missingSyncSpy}
+      />,
+    );
+    await flushAsync();
+    expect(missingSyncSpy).toHaveBeenCalledWith(null);
+    expect(missingRendered.container.textContent).toContain('该会话不存在或无权访问');
+    missingRendered.unmount();
+  });
+
+  it('unlocks hydrated running messages containing pending approvals when no stream or server run is active', async () => {
+    const pending = approval({ run_id: 'run-hydrated-stale' });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([
+      {
+        id: 'msg-hydrated-running',
+        conversation_id: 'conversation-1',
+        role: 'assistant',
+        content: '草稿已准备好',
+        content_type: 'parts',
+        parts: [
+          { id: 'text-hydrated', type: 'text', text: '草稿已准备好' },
+          { id: 'approval-hydrated', type: 'approval_request', approval: pending },
+        ],
+        run_id: 'run-hydrated-stale',
+        status: 'running',
+        metadata: {},
+        created_at: '2026-08-24T04:00:00Z',
+      },
+    ]));
+
+    const rendered = await renderWithQuery(
+      <AiWorkspace
+        conversations={[conversation({ last_run_status: 'completed' })]}
+        isLoading={false}
+      />,
+    );
+    await flushAsync();
+    await vi.waitFor(() => {
+      expect(rendered.container.querySelector('.ai-desktop-view .ai-approval-actions .solid-button')).not.toBeNull();
+    });
+    expect(rendered.container.textContent).not.toContain('草稿生成中，完成后即可确认…');
+    rendered.unmount();
+  });
+
+  it('invalidates revertible operations bar even when an operation_result card carries only ai_conversation cache scope', async () => {
+    const revertibleSpy = vi.spyOn(api, 'getAiConversationRevertibleOperations').mockResolvedValue({
+      server_now: '2026-08-24T04:00:00Z',
+      items: [],
+    });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
+    vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+      const card: AiResultCard = {
+        id: 'card-revertible-only-conv',
+        type: 'operation_result',
+        title: '已自动执行',
+        data: {
+          draft_id: 'draft-1',
+          operation_id: 'op-1',
+          result_status: 'completed',
+          execution_mode: 'policy_auto',
+          operation_status: 'completed',
+          execution_explanation: '已完成',
+          revert_availability: 'available',
+          revertible_until: '2026-08-24T05:00:00Z',
+          revert_blocked_code: null,
+          server_now: '2026-08-24T04:00:00Z',
+          entities: [],
+          cache_scopes: ['ai_conversation'],
+        },
+      };
+      handlers?.onTimelineEvent?.({
+        event_id: 'evt-card-1',
+        conversation_id: 'conversation-1',
+        run_id: 'run-rev-scope',
+        message_id: 'msg-rev-scope',
+        sequence: 1,
+        event_type: 'part.appended',
+        operation: 'append',
+        payload: {
+          part: {
+            id: 'part-card-1',
+            type: 'result_card',
+            card,
+          },
+        },
+        is_terminal: false,
+      });
+      return {
+        conversation_id: 'conversation-1',
+        message: {
+          id: 'msg-rev-scope',
+          conversation_id: 'conversation-1',
+          role: 'assistant',
+          content: '已完成',
+          content_type: 'parts',
+          parts: [{ id: 'part-card-1', type: 'result_card', card }],
+          run_id: 'run-rev-scope',
+          status: 'completed',
+          metadata: {},
+          created_at: '2026-08-24T04:00:00Z',
+        },
+        run: {
+          id: 'run-rev-scope',
+          agent_key: 'assistant',
+          intent: 'general_chat',
+          status: 'completed',
+          model: 'rules',
+          created_at: '2026-08-24T04:00:00Z',
+        },
+        events: [],
+        included: { result_cards: [card], drafts: [], approvals: [] },
+      };
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+    const initialCalls = revertibleSpy.mock.calls.length;
+
+    const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view .ai-composer textarea') as HTMLTextAreaElement;
+    changeInput(textarea, '收藏番茄炒蛋');
+    await act(async () => {
+      rendered.container.querySelector<HTMLFormElement>('.ai-desktop-view form.ai-composer')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushAsync();
+
+    expect(revertibleSpy.mock.calls.length).toBeGreaterThan(initialCalls);
+    rendered.unmount();
   });
 });

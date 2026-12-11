@@ -461,4 +461,109 @@ describe('AiRunDebugDrawer', () => {
     expect(rendered.container.textContent).toContain('初始化处理');
     rendered.unmount();
   });
+
+  it('localizes underscore tool names, permission/sideEffect/IO keys, and renders terminal-run historical waiting spans statically', async () => {
+    vi.spyOn(api, 'getAiRunTraceTree').mockResolvedValue({
+      runId: 'run-debug-1',
+      traceId: 'trace-debug-1',
+      status: 'completed',
+      tree: [
+        {
+          id: 'span-run',
+          runId: 'run-debug-1',
+          conversationId: 'conversation-1',
+          traceId: 'trace-debug-1',
+          spanId: 'span-run',
+          parentSpanId: null,
+          spanType: 'run',
+          name: 'workspace_orchestrator',
+          status: 'completed',
+          roundIndex: null,
+          attemptIndex: null,
+          startedAt: '2026-06-28T00:00:00Z',
+          endedAt: '2026-06-28T00:00:02Z',
+          durationMs: 2000,
+          inputSummary: {},
+          outputSummary: { status: 'completed' },
+          errorCode: null,
+          errorMessage: null,
+          exceptionType: null,
+          payload: {},
+          children: [
+            {
+              id: 'span-tool-underscore',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-tool-underscore',
+              parentSpanId: 'span-run',
+              spanType: 'tool_call',
+              name: 'inventory_read',
+              status: 'completed',
+              roundIndex: 1,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:00Z',
+              endedAt: '2026-06-28T00:00:01Z',
+              durationMs: 120,
+              inputSummary: {
+                inputKeys: ['query', 'limit'],
+                sideEffect: 'draft',
+                permission: 'family:read',
+                requiresConfirmation: false,
+              },
+              outputSummary: { status: 'completed', outputKeys: ['items'] },
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+            {
+              id: 'span-hist-waiting',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-hist-waiting',
+              parentSpanId: 'span-run',
+              spanType: 'draft_publish',
+              name: 'meal_plan_create_draft',
+              status: 'waiting',
+              roundIndex: 1,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:01Z',
+              endedAt: '2026-06-28T00:00:02Z',
+              durationMs: 50,
+              inputSummary: {},
+              outputSummary: { status: 'waiting' },
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(api, 'getAiRunLlmExchanges').mockResolvedValue({ ...llmExchanges, exchanges: [] });
+
+    const rendered = await renderDrawer();
+    const overview = rendered.container.querySelector('.ai-debug-overview');
+    const text = rendered.container.textContent ?? '';
+
+    const toolSummaryText = rendered.container.querySelector('.ai-debug-tool-run')?.textContent ?? '';
+    const stepSummaryText = rendered.container.querySelector('.ai-debug-step-summary')?.textContent ?? '';
+    expect(text).toContain('工具处理：查询家庭库存');
+    expect(toolSummaryText).toContain('权限：读取家庭数据');
+    expect(toolSummaryText).toContain('额外影响：生成草稿');
+    expect(toolSummaryText).toContain('涉及输入：关键词、数量上限');
+    expect(toolSummaryText).toContain('产生输出：条目列表');
+    expect(toolSummaryText).not.toContain('family:read');
+    expect(stepSummaryText).not.toContain('family:read');
+    // Terminal run must exclude historical waiting spans from active overview count and label statically.
+    expect(overview?.textContent).not.toContain('等待 1');
+    expect(rendered.container.querySelector('.ai-debug-status-dot.is-historical-waiting')).not.toBeNull();
+    expect(text).toContain('等待确认');
+    rendered.unmount();
+  });
 });

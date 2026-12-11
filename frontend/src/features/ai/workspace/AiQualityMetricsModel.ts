@@ -33,6 +33,7 @@ export const AI_DIAGNOSTIC_LABELS: Record<string, string> = {
   'shopping_list:missing ingredient ids': '采购清单缺少食材信息',
   'recipe_draft:invalid recipe steps': '菜谱步骤信息不完整',
   'meal_plan:missing food ids': '餐食计划缺少食物信息',
+  execution_outcome_unknown: '执行结果待确认',
 };
 
 export const AI_TRACE_ERROR_LABELS: Record<string, string> = {
@@ -44,6 +45,7 @@ export const AI_TRACE_ERROR_LABELS: Record<string, string> = {
   tool_circuit_open: '工具参数多次异常已停用',
   skill_failed: '处理步骤失败',
   model_usage_settlement_failed: '用量记录暂时失败',
+  execution_outcome_unknown: '执行结果待确认',
 };
 
 export const AI_CLARIFICATION_LABELS: Record<string, string> = {

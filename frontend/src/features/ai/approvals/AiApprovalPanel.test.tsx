@@ -1,8 +1,10 @@
 import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/client';
-import type { AiApprovalRequest, AiResultCard, Food, Ingredient } from '../../../api/types';
+import { mediaApi } from '../../../api/mediaApi';
+import type { AiApprovalRequest, AiResultCard, Food, Ingredient, MediaAsset, Member } from '../../../api/types';
 import { cleanupTestDomAndMocks, flushAsync, renderWithQuery, waitForAsync } from '../../../test/renderWithQuery';
+import { AiConversationMediaProvider } from '../draft-ui/AiConversationMediaContext';
 import { ResultCard } from '../timeline/AiResultCards';
 import { MessageBubble } from '../timeline/AiConversationThread';
 import { ApprovalPanel } from './AiApprovalPanel';
@@ -2076,7 +2078,10 @@ describe('ApprovalPanel', () => {
     expect(rendered.container.textContent).toContain('家常菜 · 自制食物');
     expect(rendered.container.textContent).toContain('1 份');
     expect(rendered.container.textContent).toContain('参与家人和照片');
-    expect(rendered.container.textContent).toContain('media-1');
+    expect(rendered.container.textContent).toContain('家庭成员');
+    expect(rendered.container.textContent).toContain('照片 1');
+    expect(rendered.container.textContent).not.toContain('media-1');
+    expect(rendered.container.textContent).not.toContain('user-1');
     const mealField = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-meal-log-draft-editor .ai-resource-field-choice'))
       .find((field) => field.textContent?.includes('餐别'));
     await chooseSingleSelectOption(mealField, '午餐');
@@ -2287,8 +2292,12 @@ describe('ApprovalPanel', () => {
 
     expect(rendered.container.textContent).toContain('补充餐食记录');
     expect(rendered.container.textContent).toContain('参与家人和照片');
-    expect(rendered.container.textContent).toContain('user-friend');
-    expect(rendered.container.textContent).toContain('media-dinner-1');
+    expect(rendered.container.textContent).toContain('家庭成员 1');
+    expect(rendered.container.textContent).toContain('家庭成员 2');
+    expect(rendered.container.textContent).toContain('照片 1');
+    expect(rendered.container.textContent).not.toContain('user-friend');
+    expect(rendered.container.textContent).not.toContain('user-1');
+    expect(rendered.container.textContent).not.toContain('media-dinner-1');
     expect(rendered.container.textContent).not.toContain('参与人 ID');
     expect(rendered.container.textContent).not.toContain('媒体 ID');
     const moodField = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-meal-log-draft-editor .ai-resource-field-combobox'))
@@ -4030,6 +4039,64 @@ describe('ApprovalPanel', () => {
     expect(rendered.container.textContent).toContain('本次做菜将先扣减现有可用库存，缺少部分跳过不补扣。');
     expect(rendered.container.textContent).toContain('本次做菜将跳过该项，不扣减库存。');
     expect(rendered.container.textContent).toContain('库存不足，已扣减现有库存，缺少部分仅记录提醒');
+    rendered.unmount();
+  });
+
+  it('resolves meal log participant names lazily and renders photo thumbnails from conversation context or mediaApi without exposing raw IDs', async () => {
+    vi.spyOn(api, 'getMembers').mockResolvedValue([
+      {
+        id: 'user-linran',
+        username: 'linran',
+        display_name: '林然',
+        avatar_seed: 'linran',
+        role: 'Owner',
+        status: 'active',
+      } as Member,
+    ]);
+    const mediaAccessSpy = vi.spyOn(mediaApi, 'getMediaAccess').mockResolvedValue({
+      id: 'photo-remote-2',
+      url: '/media/remote-2.jpg',
+      thumb_url: '/media/remote-2-thumb.jpg',
+      alt: '蒜蓉西兰花',
+      source: 'upload',
+      created_at: '2026-06-10T00:00:00Z',
+    } as unknown as MediaAsset);
+    const localMediaMap = new Map<string, MediaAsset>([
+      [
+        'photo-local-1',
+        {
+          id: 'photo-local-1',
+          url: '/media/local-1.jpg',
+          thumb_url: '/media/local-1-thumb.jpg',
+          alt: '番茄炒蛋成菜',
+          source: 'upload',
+          created_at: '2026-06-10T00:00:00Z',
+        } as unknown as MediaAsset,
+      ],
+    ]);
+    const pending = mealLogApproval({
+      participantUserIds: ['user-linran', 'user-unknown-99'],
+      mediaIds: ['photo-local-1', 'photo-remote-2'],
+    });
+
+    const rendered = await renderWithQuery(
+      <AiConversationMediaProvider mediaById={localMediaMap}>
+        <ApprovalPanel approval={pending} onDecision={vi.fn()} />
+      </AiConversationMediaProvider>,
+    );
+    await waitForAsync();
+
+    expect(rendered.container.textContent).toContain('林然');
+    expect(rendered.container.textContent).toContain('家庭成员');
+    expect(rendered.container.textContent).toContain('番茄炒蛋成菜');
+    expect(rendered.container.textContent).toContain('蒜蓉西兰花');
+    expect(rendered.container.textContent).not.toContain('user-linran');
+    expect(rendered.container.textContent).not.toContain('user-unknown-99');
+    expect(rendered.container.textContent).not.toContain('photo-local-1');
+    expect(rendered.container.textContent).not.toContain('photo-remote-2');
+    expect(mediaAccessSpy).toHaveBeenCalledTimes(1);
+    expect(mediaAccessSpy).toHaveBeenCalledWith('photo-remote-2');
+    expect(rendered.container.querySelectorAll('.ai-meal-log-media-chip-thumb')).toHaveLength(2);
     rendered.unmount();
   });
 });

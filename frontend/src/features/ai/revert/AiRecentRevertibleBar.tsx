@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AiResultCard, AiRevertibleOperationItem } from '../../../api/types';
+import { parseUtcIsoTimestamp } from '../../../lib/date';
 import {
   AiOperationRevertBoundary,
   type AiOperationRevertController,
@@ -44,9 +45,9 @@ function RevertibleActionRow({
     onResultCard,
   });
 
-  const deadlineMs = Date.parse(item.revertible_until);
-  const remainingMs = Number.isFinite(deadlineMs) ? Math.max(0, deadlineMs - effectiveNowMs) : 0;
-  const expired = Number.isFinite(deadlineMs) && effectiveNowMs > deadlineMs;
+  const deadlineMs = parseUtcIsoTimestamp(item.revertible_until);
+  const remainingMs = deadlineMs !== null ? Math.max(0, deadlineMs - effectiveNowMs) : 0;
+  const expired = deadlineMs !== null && effectiveNowMs > deadlineMs;
   const warningId = `ai-recent-revert-warn-${item.changeset_id ?? item.operation_id}`;
   const {
     confirming,
@@ -181,8 +182,8 @@ function AiRecentRevertibleBarInner({
 
   const activeItems = useMemo(() => (
     items.filter((item) => {
-      const deadlineMs = Date.parse(item.revertible_until);
-      if (Number.isFinite(deadlineMs) && effectiveNowMs > deadlineMs) {
+      const deadlineMs = parseUtcIsoTimestamp(item.revertible_until);
+      if (deadlineMs !== null && effectiveNowMs > deadlineMs) {
         return false;
       }
       const targetKey = revertTargetKey(item);
@@ -224,6 +225,7 @@ function AiRecentRevertibleBarInner({
 
   const latest = activeItems[0] ?? null;
   const hasMultiple = activeItems.length > 1;
+  const showRows = Boolean(latest) && (!hasMultiple || expanded);
 
   return (
     <section
@@ -240,19 +242,7 @@ function AiRecentRevertibleBarInner({
           </span>
           <span className="ai-recent-revert-heading">最近可撤销</span>
           <span className="ai-recent-revert-count">{activeItems.length} 项</span>
-          {!hasMultiple ? (
-            <div className="ai-recent-revert-single">
-              <RevertibleActionRow
-                item={latest}
-                controller={controller}
-                conversationId={conversationId}
-                effectiveNowMs={effectiveNowMs}
-                onResultCard={onResultCard}
-                onInitiateRevert={handleInitiateRevert}
-                showMeta={false}
-              />
-            </div>
-          ) : (
+          {hasMultiple ? (
             <div className="ai-recent-revert-multi-head">
               <span className="ai-recent-revert-preview">{latest.title}</span>
               <button
@@ -264,20 +254,21 @@ function AiRecentRevertibleBarInner({
                 {expanded ? '收起' : `查看全部 (${activeItems.length})`}
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       ) : null}
-      {hasMultiple && expanded ? (
-        <div className="ai-recent-revert-list">
+      {showRows ? (
+        <div className={hasMultiple ? 'ai-recent-revert-list' : 'ai-recent-revert-single'}>
           {activeItems.map((item) => (
             <RevertibleActionRow
-              key={item.changeset_id ? `cs:${item.changeset_id}` : item.operation_id}
+              key={revertTargetKey(item)}
               item={item}
               controller={controller}
               conversationId={conversationId}
               effectiveNowMs={effectiveNowMs}
               onResultCard={onResultCard}
               onInitiateRevert={handleInitiateRevert}
+              showMeta={hasMultiple}
             />
           ))}
         </div>

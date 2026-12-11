@@ -273,12 +273,18 @@ class ApprovalFollowupStreamer:
         )
         conversation = self.db.get(AIConversation, state["conversation_id"])
         summary = validated_conversation_summary(conversation)
+        from app.ai.workflows.time_localization import localize_model_context_timestamps
+
+        localized_decision_result = localize_model_context_timestamps(
+            decision_result,
+            family_id=state["family_id"],
+        )
         payload = {
             "currentMessage": state.get("message") or "",
             "terminalStatus": terminal_status,
             "humanInLoopTool": {
                 "name": "approval.decision",
-                "result": decision_result,
+                "result": localized_decision_result,
             },
             "conversation": build_orchestrator_conversation(
                 self.db,

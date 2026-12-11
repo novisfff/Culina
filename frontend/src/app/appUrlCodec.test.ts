@@ -45,6 +45,14 @@ describe('appUrlCodec', () => {
         state: { ...initialNavigationState, primaryTab: 'ai' },
       },
       {
+        url: '/ai/conv-42',
+        state: {
+          ...initialNavigationState,
+          primaryTab: 'ai',
+          ai: { view: 'conversation', conversationId: 'conv-42' },
+        },
+      },
+      {
         url: '/family',
         state: {
           ...initialNavigationState,
@@ -186,6 +194,15 @@ describe('appUrlCodec', () => {
     const malformedSegment = decodeUrlToNavigation('/eat/foods/%E0%A4%A', '');
     expect(malformedSegment.canonicalUrl).toBe('/eat');
     expect(malformedSegment.state.eat.task).toBeNull();
+
+    const malformedAiSegment = decodeUrlToNavigation('/ai/%E0%A4%A', '');
+    expect(malformedAiSegment.canonicalUrl).toBe('/ai');
+    expect(malformedAiSegment.state.primaryTab).toBe('ai');
+    expect(malformedAiSegment.state.ai.conversationId).toBeNull();
+
+    const extraAiSegments = decodeUrlToNavigation('/ai/conv-1/extra', '');
+    expect(extraAiSegments.recognized).toBe(false);
+    expect(extraAiSegments.canonicalUrl).toBe('/');
 
     const unknown = decodeUrlToNavigation('/not-a-real-route/foo', '');
     expect(unknown.recognized).toBe(false);

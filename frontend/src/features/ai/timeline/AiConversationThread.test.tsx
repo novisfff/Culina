@@ -1267,7 +1267,7 @@ describe('MessageBubble approval gating', () => {
     await flushAsync();
     expect(rendered.container.textContent).toContain('确认创建餐食计划');
     expect(rendered.container.textContent).toContain('确认创建采购清单');
-    expect(rendered.container.textContent).toContain('确认功能暂时不可用，请稍后再试。');
+    expect(rendered.container.textContent).toContain('草稿生成中，完成后即可确认…');
     expect(rendered.container.textContent).not.toContain('AI 还在整理后续草稿');
     expect(rendered.container.textContent).not.toContain('这个草稿还不能确认，请稍后再试。');
     expect(rendered.container.textContent).toContain('请先完成上一个草稿的确认，再处理这一项。');
@@ -1421,7 +1421,7 @@ describe('MessageBubble approval gating', () => {
     );
     await flushAsync();
 
-    expect(rendered.container.textContent).toContain('确认功能暂时不可用，请稍后再试。');
+    expect(rendered.container.textContent).toContain('草稿生成中，完成后即可确认…');
     expect(rendered.container.querySelector('.ai-approval-actions .solid-button')).toBeNull();
 
     await rendered.rerender(
@@ -2318,6 +2318,36 @@ describe('MessageBubble status strip and in-place retry', () => {
     await flushAsync();
     const visibleTexts = Array.from(rendered.container.querySelectorAll<HTMLElement>('.ai-message-text-block'));
     expect(visibleTexts.map((el) => el.textContent?.trim())).toEqual(['草稿已准备好，请核对后确认。']);
+    rendered.unmount();
+  });
+
+  it('falls back to message.content when parts is empty and parses naive UTC created_at consistently', async () => {
+    const rendered = await renderWithQuery(
+      <MessageBubble
+        message={{
+          id: 'msg-steer-legacy',
+          conversation_id: 'conversation-1',
+          role: 'user',
+          content: '把周三改成少油清淡的',
+          content_type: 'text',
+          parts: [],
+          status: 'completed',
+          metadata: { steer: true },
+          created_at: '2026-08-24T04:15:00',
+        }}
+        user={testUser}
+        onApprovalDecision={vi.fn()}
+      />,
+    );
+    await flushAsync();
+    expect(rendered.container.textContent).toContain('把周三改成少油清淡的');
+    expect(rendered.container.textContent).toContain('运行中补充');
+    const expectedTime = new Date('2026-08-24T04:15:00Z').toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    expect(rendered.container.querySelector('.ai-message-time')?.textContent).toBe(expectedTime);
     rendered.unmount();
   });
 });

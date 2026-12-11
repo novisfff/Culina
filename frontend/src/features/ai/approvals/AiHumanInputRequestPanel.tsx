@@ -33,6 +33,8 @@ export function HumanInputRequestPanel({
   isCancelled,
   response,
   onResponse,
+  onCancelRun,
+  isCancellingRun = false,
 }: {
   message: AiMessage;
   request: AiHumanInputRequest;
@@ -41,6 +43,8 @@ export function HumanInputRequestPanel({
   isCancelled: boolean;
   response?: AiHumanInputResponse | null;
   onResponse?: AiHumanInputResponseSubmit;
+  onCancelRun?: () => void;
+  isCancellingRun?: boolean;
 }) {
   const persistedAnswerSummary = humanInputResponseSummary(request, response);
   const [selectedIds, setSelectedIds] = useState<string[]>(response?.selectedOptionIds ?? []);
@@ -62,7 +66,7 @@ export function HumanInputRequestPanel({
   const hasMultipleChoiceAnswer = selectedIds.length > 0 || !request.required;
   const isResolved = isCancelled || isAnswered || !isPending;
   const isInteractive = isLatest && isPending && !isResolved && Boolean(onResponse);
-  const isDisabled = !isInteractive || isSubmitting;
+  const isDisabled = !isInteractive || isSubmitting || isCancellingRun;
   const isCollapsed = isResolved && !isExpanded;
   const answerSummary = isCancelled ? '' : submittedAnswerSummary || persistedAnswerSummary || (isResolved ? '已提交回答' : '');
   const resolvedHasCustomText = isResolved && !isCancelled && selectedIds.length === 0 && Boolean(answerSummary);
@@ -426,6 +430,19 @@ export function HumanInputRequestPanel({
               </div>
             ) : null}
             {error ? <p className="ai-human-input-error form-error" role="alert">{error}</p> : null}
+            {!isResolved && isPending && isLatest && onCancelRun ? (
+              <div className="ai-human-input-task-footer">
+                <button
+                  type="button"
+                  className="ghost-button ai-human-input-cancel-run"
+                  disabled={isSubmitting || isCancellingRun}
+                  aria-busy={isCancellingRun || undefined}
+                  onClick={onCancelRun}
+                >
+                  {isCancellingRun ? '正在取消…' : '取消本次任务'}
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       </section>

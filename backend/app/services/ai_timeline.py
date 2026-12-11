@@ -9,7 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import inspect as sa_inspect, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.utils import create_id, utcnow
+from app.core.utils import as_utc_optional, create_id, utcnow
 from app.models.domain import AIAgentRun, AIConversation, AIConversationEvent, AIMessage
 from app.services.ai_contracts.timeline import (
     ConversationSnapshot,
@@ -1116,7 +1116,7 @@ class AITimelineService:
                 "status": message.status,
                 "metadata": deepcopy(message.message_metadata or {}),
                 "client_message_id": message.client_message_id,
-                "created_at": message.created_at,
+                "created_at": as_utc_optional(message.created_at),
                 "timeline_position": int(message.timeline_position or 0),
                 "snapshot_sequence": int(message.snapshot_sequence or 0),
             }

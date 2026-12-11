@@ -55,6 +55,8 @@ export type AiWorkspaceThreadSlice = {
   isRetryDisabled?: boolean;
   onApprovalDecision: AiApprovalDecisionSubmit;
   onHumanInputResponse?: AiHumanInputResponseSubmit;
+  onCancelRun?: () => void;
+  isCancellingRun?: boolean;
   onAddRecommendationToPlan: (item: AiTodayRecommendationItem, card: AiResultCard, messageId: string, partId: string) => void;
   onInventoryAction: (
     item: AiInventoryResultItem,
@@ -87,6 +89,7 @@ export type AiWorkspaceComposerSlice = {
   onPickSuggestion: (value: string, mode?: AiWelcomeSuggestionAction) => boolean | void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   isSending: boolean;
+  canCancelGeneration?: boolean;
   isComposerPaused: boolean;
   composerPauseMessage?: string;
   isCancellationInFlight: boolean;

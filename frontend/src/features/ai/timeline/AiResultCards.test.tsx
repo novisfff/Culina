@@ -1168,11 +1168,13 @@ describe('AI query result cards', () => {
     expect(restoredBtn.textContent).toBe('撤销');
     expect(document.activeElement).toBe(restoredBtn);
 
-    // Re-enter inline confirmation and verify 5s auto-reset restores focus when inside confirm group.
+    // Re-enter inline confirmation and verify 20s auto-reset restores focus when inside confirm group.
     await act(async () => { restoredBtn.click(); });
     expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).not.toBeNull();
     expect(document.activeElement).toBe(view.querySelector('.ai-operation-revert-cancel-button'));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
     expect(view.querySelector('.ai-operation-revert-button.is-confirming-danger')).toBeNull();
     const afterTimeoutBtn = view.querySelector<HTMLButtonElement>('.ai-operation-revert-button')!;
     expect(afterTimeoutBtn.textContent).toBe('撤销');
@@ -1450,5 +1452,35 @@ describe('AI query result cards', () => {
     expect(compoundUnitView.textContent).not.toContain('500m l');
     expect(compoundUnitView.textContent).toContain('2千克 · 未填写到期日');
     expect(compoundUnitView.textContent).not.toContain('2千 克');
+  });
+
+  it('localizes update_composition action and hides duplicate status note on already-reverted cards with matching title', async () => {
+    vi.setSystemTime(new Date('2026-08-24T15:00:00+08:00'));
+    const card: AiResultCard = {
+      id: 'op-reverted-dedup',
+      type: 'operation_result',
+      title: '操作已撤销',
+      data: {
+        ...operationProjection({
+          result_status: 'reverted',
+          operation_status: 'reverted',
+          revert_availability: 'reverted',
+        }),
+        entities: [
+          {
+            id: 'meal-1',
+            entityType: 'meal_log',
+            label: '晚餐记录',
+            operation: 'update_composition',
+            updatedAt: '2026-08-24T07:00:00',
+          },
+        ],
+      },
+    };
+    const view = await renderCard(card);
+    expect(view.textContent).toContain('调整组成');
+    expect(view.textContent).toContain('更新于 08-24 15:00');
+    expect(view.querySelector('.ai-operation-result-revert-note')).toBeNull();
+    expect(view.querySelector('.ai-operation-result-announcement.tone-success')).not.toBeNull();
   });
 });

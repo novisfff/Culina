@@ -1,6 +1,12 @@
-import { useState } from 'react';
-import type { AiApprovalRequest } from '../../../../api/types';
+import { useContext, useMemo, useState } from 'react';
+import { QueryClientContext, useQueries, useQuery } from '@tanstack/react-query';
+import { api } from '../../../../api/client';
+import { mediaApi } from '../../../../api/mediaApi';
+import { queryKeys, scopeFamilyQueryKey } from '../../../../api/queryKeys';
+import type { AiApprovalRequest, MediaAsset } from '../../../../api/types';
+import { useFamilyIdScope } from '../../../../auth/AuthContext';
 import { DatePickerField, StarRatingInput, StatusBadge } from '../../../../components/ui-kit';
+import { resolveMediaUrl } from '../../../../lib/assets';
 import {
   AiSearchableResourceSelect,
   ApprovalComboboxField,
@@ -22,6 +28,7 @@ import { AiDraftResolvedSummary } from '../AiDraftResolvedSummary';
 import { AiDraftSection } from '../AiDraftSection';
 import { AiDraftSummaryCard } from '../AiDraftSummaryCard';
 import { AiDraftEntityThumb, AiDraftVisualBadge, findResourceOption } from '../AiDraftVisualBadge';
+import { useAiConversationMediaMap } from '../AiConversationMediaContext';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../aiDraftStatusModel';
 import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../mealTypeOptions';
 import { mealLogFoodsFromDraft } from '../mealLogPayloadNormalizer';
@@ -123,6 +130,184 @@ function pendingTitle(action: string) {
   return '待确认餐食记录';
 }
 
+function AiMealLogReferenceGridView({
+  participantIds,
+  mediaIds,
+  participantEmptyLabel,
+  mediaEmptyLabel,
+  memberNameById,
+  mediaById,
+}: {
+  participantIds: readonly string[];
+  mediaIds: readonly string[];
+  participantEmptyLabel: string;
+  mediaEmptyLabel: string;
+  memberNameById: ReadonlyMap<string, string>;
+  mediaById: ReadonlyMap<string, MediaAsset>;
+}) {
+  const unknownCount = participantIds.filter((id) => !memberNameById.has(id)).length;
+  let unknownIndex = 0;
+
+  return (
+    <div className="ai-meal-log-reference-grid">
+      <div className="ai-meal-log-reference-group">
+        <span>参与家人</span>
+        <div className="ai-meal-log-reference-chips">
+          {participantIds.length > 0
+            ? participantIds.map((id) => {
+                const resolvedName = memberNameById.get(id);
+                if (resolvedName) {
+                  return <em key={id}>{resolvedName}</em>;
+                }
+                unknownIndex += 1;
+                const fallbackLabel = unknownCount > 1 ? `家庭成员 ${unknownIndex}` : '家庭成员';
+                return <em key={id}>{fallbackLabel}</em>;
+              })
+            : <em className="is-empty">{participantEmptyLabel}</em>}
+        </div>
+      </div>
+      <div className="ai-meal-log-reference-group">
+        <span>照片</span>
+        <div className="ai-meal-log-reference-chips">
+          {mediaIds.length > 0
+            ? mediaIds.map((mediaId, index) => {
+                const asset = mediaById.get(mediaId);
+                const thumbUrl = asset ? resolveMediaUrl(asset, 'thumb') : undefined;
+                const rawAlt = asset?.alt?.trim() ?? '';
+                const label = rawAlt && rawAlt !== mediaId && !/^(?:photo|media)[-_]/i.test(rawAlt)
+                  ? rawAlt
+                  : `照片 ${index + 1}`;
+                return (
+                  <em key={mediaId} className={thumbUrl ? 'ai-meal-log-media-chip' : undefined}>
+                    {thumbUrl ? (
+                      <img
+                        className="ai-meal-log-media-chip-thumb"
+                        src={thumbUrl}
+                        alt={label}
+                      />
+                    ) : null}
+                    <span>{label}</span>
+                  </em>
+                );
+              })
+            : <em className="is-empty">{mediaEmptyLabel}</em>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AiMealLogReferenceGridWithQueries({
+  participantIds,
+  mediaIds,
+  participantEmptyLabel,
+  mediaEmptyLabel,
+  conversationMediaMap,
+}: {
+  participantIds: readonly string[];
+  mediaIds: readonly string[];
+  participantEmptyLabel: string;
+  mediaEmptyLabel: string;
+  conversationMediaMap: ReadonlyMap<string, MediaAsset>;
+}) {
+  const familyScope = useFamilyIdScope();
+  const membersQuery = useQuery({
+    queryKey: scopeFamilyQueryKey(familyScope, queryKeys.members),
+    queryFn: () => api.getMembers(),
+    enabled: participantIds.length > 0,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const memberNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const member of membersQuery.data ?? []) {
+      const label = (member.display_name || member.username || '').trim();
+      if (!label) continue;
+      if (member.id) map.set(member.id, label);
+    }
+    return map;
+  }, [membersQuery.data]);
+  const missingMediaIds = useMemo(
+    () => Array.from(new Set(mediaIds.filter((mediaId) => !conversationMediaMap.has(mediaId)))),
+    [conversationMediaMap, mediaIds],
+  );
+  const mediaAccessQueries = useQueries({
+    queries: missingMediaIds.map((mediaId) => ({
+      queryKey: scopeFamilyQueryKey(familyScope, queryKeys.mediaAccess(mediaId)),
+      queryFn: () => mediaApi.getMediaAccess(mediaId),
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  });
+  const mergedMediaById = useMemo(() => {
+    const map = new Map<string, MediaAsset>(conversationMediaMap);
+    missingMediaIds.forEach((mediaId, index) => {
+      const asset = mediaAccessQueries[index]?.data;
+      if (asset) map.set(mediaId, asset);
+    });
+    return map;
+  }, [conversationMediaMap, mediaAccessQueries, missingMediaIds]);
+
+  return (
+    <AiMealLogReferenceGridView
+      participantIds={participantIds}
+      mediaIds={mediaIds}
+      participantEmptyLabel={participantEmptyLabel}
+      mediaEmptyLabel={mediaEmptyLabel}
+      memberNameById={memberNameById}
+      mediaById={mergedMediaById}
+    />
+  );
+}
+
+const EMPTY_MEMBER_NAME_MAP: ReadonlyMap<string, string> = new Map();
+
+function AiMealLogReferenceGrid({
+  participantValue,
+  mediaValue,
+  participantEmptyLabel,
+  mediaEmptyLabel,
+}: {
+  participantValue: unknown;
+  mediaValue: unknown;
+  participantEmptyLabel: string;
+  mediaEmptyLabel: string;
+}) {
+  const queryClient = useContext(QueryClientContext);
+  const conversationMediaMap = useAiConversationMediaMap();
+  const participantIds = useMemo(
+    () => (Array.isArray(participantValue) ? participantValue.map(String).filter(Boolean) : []),
+    [participantValue],
+  );
+  const mediaIds = useMemo(
+    () => (Array.isArray(mediaValue) ? mediaValue.map(String).filter(Boolean) : []),
+    [mediaValue],
+  );
+
+  if (queryClient && (participantIds.length > 0 || mediaIds.some((id) => !conversationMediaMap.has(id)))) {
+    return (
+      <AiMealLogReferenceGridWithQueries
+        participantIds={participantIds}
+        mediaIds={mediaIds}
+        participantEmptyLabel={participantEmptyLabel}
+        mediaEmptyLabel={mediaEmptyLabel}
+        conversationMediaMap={conversationMediaMap}
+      />
+    );
+  }
+
+  return (
+    <AiMealLogReferenceGridView
+      participantIds={participantIds}
+      mediaIds={mediaIds}
+      participantEmptyLabel={participantEmptyLabel}
+      mediaEmptyLabel={mediaEmptyLabel}
+      memberNameById={EMPTY_MEMBER_NAME_MAP}
+      mediaById={conversationMediaMap}
+    />
+  );
+}
+
 export function AiMealLogDraftView(props: {
   draft: Record<string, unknown>;
   readonly: boolean;
@@ -152,20 +337,6 @@ export function AiMealLogDraftView(props: {
     props.onDraftChange({ ...props.draft, payload: { ...payload, ...patch } });
   };
   const updateCreateRecord = updatePayload;
-
-  const renderReferenceChips = (label: string, value: unknown, emptyLabel: string) => {
-    const values = Array.isArray(value) ? value.map(String).filter(Boolean) : [];
-    return (
-      <div className="ai-meal-log-reference-group">
-        <span>{label}</span>
-        <div className="ai-meal-log-reference-chips">
-          {values.length > 0
-            ? values.map((item) => <em key={item}>{item}</em>)
-            : <em className="is-empty">{emptyLabel}</em>}
-        </div>
-      </div>
-    );
-  };
 
   const renderSummaryNotes = (record: Record<string, unknown>) => (
     <>
@@ -562,10 +733,12 @@ export function AiMealLogDraftView(props: {
           title="参与家人和照片"
           description="确认前先核对成员和照片。"
         >
-          <div className="ai-meal-log-reference-grid">
-            {renderReferenceChips('参与家人', createRecord.participantUserIds, '未选择参与家人')}
-            {renderReferenceChips('照片', createRecord.mediaIds, '未添加照片')}
-          </div>
+          <AiMealLogReferenceGrid
+            participantValue={createRecord.participantUserIds}
+            mediaValue={createRecord.mediaIds}
+            participantEmptyLabel="未选择参与家人"
+            mediaEmptyLabel="未添加照片"
+          />
         </AiDraftSection>
         <AiDraftSection
           title="备注与心情"
@@ -602,10 +775,12 @@ export function AiMealLogDraftView(props: {
           title="参与家人和照片"
         description="确认前先核对成员和照片。"
       >
-        <div className="ai-meal-log-reference-grid">
-          {renderReferenceChips('参与家人', payload.participantUserIds, '保持不变')}
-          {renderReferenceChips('照片', payload.mediaIds, '保持不变')}
-        </div>
+        <AiMealLogReferenceGrid
+          participantValue={payload.participantUserIds}
+          mediaValue={payload.mediaIds}
+          participantEmptyLabel="保持不变"
+          mediaEmptyLabel="保持不变"
+        />
       </AiDraftSection>
       <AiDraftSection
         title="备注与心情"
@@ -645,16 +820,17 @@ export function AiMealLogDraftView(props: {
         >
           {foodRatings.map((item, index) => {
             const food = asDraftArray(before.foods).find((entry) => asText(entry.id) === asText(item.id));
+            const foodLabel = asText(food?.foodName) || `食物 ${index + 1}`;
             return (
               <AiDraftItemCard
                 key={`${asText(item.id)}-${index}`}
-                title={asText(food?.foodName) || asText(item.id) || '食物项'}
+                title={foodLabel}
                 summary={`当前评分 ${ratingDisplayText(food?.rating)} · 新评分 ${ratingDisplayText(item.rating)}`}
                 status="评分"
                 className="ai-meal-log-rating-card"
               >
                 <p className="ai-approval-compare-copy">
-                  {asText(food?.foodName) || asText(item.id)} · 当前评分 {ratingDisplayText(food?.rating)} · 新评分 {ratingDisplayText(item.rating)}
+                  {foodLabel} · 当前评分 {ratingDisplayText(food?.rating)} · 新评分 {ratingDisplayText(item.rating)}
                 </p>
                 <div className="ai-resource-field ai-rating-field">
                   <span>新评分</span>

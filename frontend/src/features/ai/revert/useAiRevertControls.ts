@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { parseUtcIsoTimestamp } from '../../../lib/date';
 
-export const HIGH_IMPACT_REVERT_CONFIRM_RESET_MS = 5_000;
+export const HIGH_IMPACT_REVERT_CONFIRM_RESET_MS = 20_000;
 
 export function computeNextRevertClockDelayMs(
   deadlines: readonly (string | null | undefined)[],
@@ -10,8 +11,8 @@ export function computeNextRevertClockDelayMs(
   let nextDelay = Number.POSITIVE_INFINITY;
   for (const deadline of deadlines) {
     if (!deadline) continue;
-    const deadlineMs = Date.parse(deadline);
-    if (!Number.isFinite(deadlineMs)) continue;
+    const deadlineMs = parseUtcIsoTimestamp(deadline);
+    if (deadlineMs === null) continue;
     const remaining = deadlineMs - effectiveNowMs;
     if (remaining < 0) continue;
     if (remaining === 0) {

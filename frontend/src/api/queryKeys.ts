@@ -185,6 +185,7 @@ export const queryKeys = {
     ['activity-highlights', 'list', limit] as const,
   aiStatus: (familyId: string) => ['ai-status', familyId] as const,
   aiAutoExecutionPreference: (familyId: string) => ['ai-auto-execution-preference', familyId] as const,
+  mediaAccess: (mediaId: string) => ['media', 'access', mediaId] as const,
   aiImageJobs: ['ai-image-jobs'] as const,
   searchIndexJobs: ['search-index-jobs'] as const,
   aiQualityMetrics: ['ai-quality-metrics'] as const,

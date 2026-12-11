@@ -69,7 +69,7 @@ function createNavigationService(
       discoverSection: 'all',
       ...stateOverrides.eat,
     },
-    ai: { view: 'conversation' },
+    ai: { view: 'conversation', conversationId: null },
     family: { view: 'profile', period: null },
   };
 

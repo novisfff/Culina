@@ -42,13 +42,13 @@ export type EatTask =
 export type AppNavigationState = {
   primaryTab: PrimaryTabKey;
   eat: { baseView: EatBaseView; task: EatTask | null; discoverSection: 'all' | 'selfMade' };
-  ai: { view: AiView };
+  ai: { view: AiView; conversationId: string | null };
   family: { view: FamilyView; period: string | null };
 };
 
 export type AppNavigationTarget =
   | { workspace: 'home' | 'ingredients' }
-  | { workspace: 'ai'; view?: AiView }
+  | { workspace: 'ai'; view?: AiView; conversationId?: string | null }
   | { workspace: 'family'; view?: FamilyView; period?: string | null }
   | { workspace: 'eat'; view: 'discover'; section?: 'all' | 'selfMade' }
   | { workspace: 'eat'; view: 'food'; foodId: string }
@@ -100,7 +100,7 @@ export type AppQueryScope = {
 export const initialNavigationState: AppNavigationState = {
   primaryTab: 'home',
   eat: { baseView: 'discover', task: null, discoverSection: 'all' },
-  ai: { view: 'conversation' },
+  ai: { view: 'conversation', conversationId: null },
   family: { view: 'profile', period: null },
 };
 
@@ -195,10 +195,15 @@ function applyTarget(state: AppNavigationState, target: AppNavigationTarget): Ap
   }
 
   if (target.workspace === 'ai') {
+    const nextConversationId = target.conversationId === undefined
+      ? state.ai.conversationId
+      : (typeof target.conversationId === 'string' && target.conversationId.trim()
+        ? target.conversationId.trim()
+        : null);
     return {
       primaryTab: 'ai',
       eat: { ...state.eat, task: null },
-      ai: { view: 'conversation' },
+      ai: { view: 'conversation', conversationId: nextConversationId },
       family: state.family,
     };
   }
@@ -389,8 +394,9 @@ export function parsePersistedNavigation(raw: string | null | undefined): AppNav
       discoverSection,
     },
     // The removed auto-execution settings view may still exist in persisted
-    // snapshots. Always restore the AI conversation instead.
-    ai: { view: 'conversation' },
+    // snapshots. Always restore the AI conversation instead (without persisting
+    // conversation IDs in localStorage).
+    ai: { view: 'conversation', conversationId: null },
     // V2 snapshots predating model usage have no familyView. Treat those as
     // the profile page rather than dropping a valid stored navigation state.
     family: { view: familyView, period: null },

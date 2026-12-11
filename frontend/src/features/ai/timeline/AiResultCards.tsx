@@ -448,6 +448,8 @@ function OperationResultCardContent({
     : '';
   const normalizedExecutionExplanation = comparableOperationResultText(executionExplanation);
   const normalizedDisplayedStatus = comparableOperationResultText(displayedStatus);
+  const shouldShowDisplayedStatus = Boolean(displayedStatus)
+    && !(isAlreadyReverted && (normalizedDisplayedStatus === normalizedTitle || keepAttemptedRevertControl));
   const shouldShowExecutionExplanation = Boolean(executionExplanation)
     && normalizedExecutionExplanation !== normalizedSummary
     && normalizedExecutionExplanation !== normalizedTitle
@@ -632,10 +634,12 @@ function OperationResultCardContent({
                 >
                   {revertLabel}
                 </button>
-                <div className={`ai-operation-result-revert-note tone-${showPermanentConflictTone ? 'danger' : viewModel.tone}`}>
-                  {displayedStatus ? <span>{displayedStatus}</span> : null}
-                  {!showPermanentConflictTone && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
-                </div>
+                {(shouldShowDisplayedStatus || (!showPermanentConflictTone && viewModel.deadlineText)) ? (
+                  <div className={`ai-operation-result-revert-note tone-${showPermanentConflictTone ? 'danger' : viewModel.tone}`}>
+                    {shouldShowDisplayedStatus ? <span>{displayedStatus}</span> : null}
+                    {!showPermanentConflictTone && viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
+                  </div>
+                ) : null}
               </>
             )}
           </div>
@@ -665,12 +669,14 @@ function OperationResultCardContent({
             ) : null}
           </div>
         </div>
-      ) : (destinationText || displayedStatus) ? (
+      ) : (destinationText || shouldShowDisplayedStatus || viewModel.deadlineText) ? (
         <div className="ai-operation-result-meta">
-          <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
-            {displayedStatus ? <span>{displayedStatus}</span> : null}
-            {viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
-          </div>
+          {(shouldShowDisplayedStatus || viewModel.deadlineText) ? (
+            <div className={`ai-operation-result-revert-note tone-${viewModel.tone}`}>
+              {shouldShowDisplayedStatus ? <span>{displayedStatus}</span> : null}
+              {viewModel.deadlineText ? <strong>{viewModel.deadlineText}</strong> : null}
+            </div>
+          ) : null}
           {destinationText && (
             <div className="ai-operation-result-footer" aria-label="查看提示">
               <span>查看位置</span>

@@ -449,11 +449,15 @@ def capture_draft_output(
                 "operation_id": getattr(route_outcome, "operation_id", None),
             }
             if projection is not None:
+                from app.ai.workflows.time_localization import localize_model_context_timestamps
                 from app.services.ai_operations.result_projection import (
                     serialize_ai_operation_result_projection,
                 )
 
-                operation_result["projection"] = serialize_ai_operation_result_projection(projection)
+                operation_result["projection"] = localize_model_context_timestamps(
+                    serialize_ai_operation_result_projection(projection),
+                    family_id=family_id,
+                )
             # Return the committed result as an ordinary tool result.  The
             # provider must see it and decide how to explain the outcome; the
             # runtime must not terminate the model turn with a canned sentence.

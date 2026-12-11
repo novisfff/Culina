@@ -76,6 +76,8 @@ export type AiWorkspaceProps = {
   isLoading: boolean;
   currentUser?: UserSummary | null;
   isPhoneViewport?: boolean;
+  routeConversationId?: string | null;
+  onSyncConversationUrl?: (conversationId: string | null) => void;
   onBackHome?: () => void;
   createFoodPlanItem?: (payload: CreateFoodPlanItemPayload) => Promise<FoodPlanItem>;
   isCreatingFoodPlanItem?: boolean;
@@ -96,7 +98,7 @@ export type AiPlanFeedbackState = {
 
 function inferPlanFeedbackTone(message: string): AiPlanFeedbackState['tone'] {
   if (/失败|不可用|错误|无法/.test(message)) return 'danger';
-  if (/取消公开|等待|草稿已生成/.test(message)) return 'warning';
+  if (/取消公开|不存在|无权访问|等待|草稿已生成/.test(message)) return 'warning';
   return 'success';
 }
 
@@ -179,6 +181,8 @@ export function useAiWorkspaceController({
   isLoading,
   currentUser = null,
   isPhoneViewport,
+  routeConversationId,
+  onSyncConversationUrl,
   onBackHome,
   createFoodPlanItem,
   isCreatingFoodPlanItem = false,
@@ -188,9 +192,15 @@ export function useAiWorkspaceController({
   const resolvedFamilyId = familyScope ?? '';
   const effectiveIsPhoneViewport = usePhoneViewportFallback(isPhoneViewport);
   const queryClient = useQueryClient();
-  const [activeConversationKey, setActiveConversationKey] = useState<string | null>(conversations[0]?.id ?? null);
+  const normalizedRouteConversationId = routeConversationId?.trim() || null;
+  const [activeConversationKey, setActiveConversationKey] = useState<string | null>(
+    () => normalizedRouteConversationId ?? conversations[0]?.id ?? null,
+  );
   const activeConversationKeyRef = useRef<string | null>(activeConversationKey);
   activeConversationKeyRef.current = activeConversationKey;
+  const lastRouteConversationIdRef = useRef<string | null>(normalizedRouteConversationId);
+  const onSyncConversationUrlRef = useRef(onSyncConversationUrl);
+  onSyncConversationUrlRef.current = onSyncConversationUrl;
   const [isStartingNewConversation, setIsStartingNewConversation] = useState(false);
   const composerScopeKey = activeConversationKey ?? NEW_AI_CONVERSATION_SCOPE;
   const {
@@ -245,11 +255,22 @@ export function useAiWorkspaceController({
   const clearingInaccessibleConversationRef = useRef<string | null>(null);
   const { thinkingRunIds, startThinking, stopThinking } = useAiThinkingState();
   const invalidatedOperationCacheKeysRef = useRef<Set<string>>(new Set());
+  const invalidatedRevertibleCardKeysRef = useRef<Set<string>>(new Set());
   const invalidateSettledOperationBusinessScopes = useCallback((
     conversationId: string,
     card: AiResultCard | null | undefined,
   ) => {
     if (!card) return;
+    if (conversationId && card.type === 'operation_result') {
+      const data = card.data as Record<string, unknown> | undefined;
+      const revertibleKey = `${conversationId}:${card.id}:${String(data?.result_status ?? '')}:${String(data?.revert_availability ?? '')}`;
+      if (!invalidatedRevertibleCardKeysRef.current.has(revertibleKey)) {
+        invalidatedRevertibleCardKeysRef.current.add(revertibleKey);
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.aiConversationRevertibleOperations(conversationId),
+        });
+      }
+    }
     const businessScopes = collectSettledOperationCardCacheScopes(card).filter(
       (scope) => scope !== 'ai_conversation',
     );
@@ -554,9 +575,15 @@ export function useAiWorkspaceController({
       delete chatAbortByRunIdRef.current[inaccessibleRunId];
     }
     const fallbackConversation = conversations.find((item) => item.id !== conversationId) ?? null;
-    setActiveConversationKey(fallbackConversation?.id ?? null);
-    setIsStartingNewConversation(fallbackConversation === null);
-    setPlanFeedback('该会话已取消公开');
+    const nextConversationId = fallbackConversation?.id ?? null;
+    activeConversationKeyRef.current = nextConversationId;
+    setActiveConversationKey(nextConversationId);
+    setIsStartingNewConversation(nextConversationId === null);
+    if (onSyncConversationUrlRef.current && lastRouteConversationIdRef.current !== nextConversationId) {
+      lastRouteConversationIdRef.current = nextConversationId;
+      onSyncConversationUrlRef.current(nextConversationId);
+    }
+    setPlanFeedback('该会话不存在或无权访问', 'warning');
     window.setTimeout(() => {
       if (clearingInaccessibleConversationRef.current === conversationId) {
         clearingInaccessibleConversationRef.current = null;
@@ -579,10 +606,40 @@ export function useAiWorkspaceController({
     onInaccessibleConversation: clearInaccessibleConversation,
   });
   useEffect(() => {
-    if (!activeConversationKey && !isStartingNewConversation && conversations[0]) {
+    if (normalizedRouteConversationId === lastRouteConversationIdRef.current) {
+      return;
+    }
+    lastRouteConversationIdRef.current = normalizedRouteConversationId;
+    if (normalizedRouteConversationId) {
+      if (activeConversationKeyRef.current !== normalizedRouteConversationId) {
+        activeConversationKeyRef.current = normalizedRouteConversationId;
+        setActiveConversationKey(normalizedRouteConversationId);
+        setIsStartingNewConversation(false);
+      }
+    } else if (activeConversationKeyRef.current && !isPendingConversationKey(activeConversationKeyRef.current)) {
+      activeConversationKeyRef.current = null;
+      setActiveConversationKey(null);
+      setIsStartingNewConversation(true);
+    }
+  }, [normalizedRouteConversationId]);
+  useEffect(() => {
+    if (!onSyncConversationUrlRef.current) return;
+    if (activeConversationKey && isPendingConversationKey(activeConversationKey)) {
+      return;
+    }
+    const targetUrlConversationId = activeConversationId ?? null;
+    if (targetUrlConversationId === lastRouteConversationIdRef.current) {
+      return;
+    }
+    lastRouteConversationIdRef.current = targetUrlConversationId;
+    onSyncConversationUrlRef.current(targetUrlConversationId);
+  }, [activeConversationId, activeConversationKey]);
+  useEffect(() => {
+    if (!activeConversationKey && !isStartingNewConversation && !normalizedRouteConversationId && conversations[0]) {
+      activeConversationKeyRef.current = conversations[0].id;
       setActiveConversationKey(conversations[0].id);
     }
-  }, [activeConversationKey, conversations, isStartingNewConversation]);
+  }, [activeConversationKey, conversations, isStartingNewConversation, normalizedRouteConversationId]);
   const messagesQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiMessages(activeConversationId)),
     queryFn: ({ signal }) => api.getAiMessages(activeConversationId as string, signal ? { signal } : undefined),
@@ -660,7 +717,20 @@ export function useAiWorkspaceController({
     activeConversationRecordForRunning?.last_run_status === 'waiting_approval'
     || activeConversationRecordForRunning?.last_run_status === 'waiting_input';
   const activeCanonicalTimeline = activeConversationId ? timelineByConversationId[activeConversationId] : undefined;
-  const activeCanonicalRunId = !isConversationWaitingForUser
+  const hasHydratedPendingInteractionOnly = Boolean(
+    activeCanonicalTimeline?.activeRunId
+    && !isConversationListServerRunning
+    && !handedOffLiveTail
+    && Object.values(activeCanonicalTimeline.messagesById).some((message) => (
+      message.role === 'assistant'
+      && message.run_id === activeCanonicalTimeline.activeRunId
+      && message.parts.some((part) => (
+        (part.type === 'approval_request' && part.approval?.status === 'pending')
+        || isPendingHumanInputPart(part)
+      ))
+    )),
+  );
+  const activeCanonicalRunId = !isConversationWaitingForUser && !hasHydratedPendingInteractionOnly
     ? (activeCanonicalTimeline?.activeRunId ?? null)
     : null;
   const isHandedOffToActiveConversation = Boolean(
@@ -683,16 +753,70 @@ export function useAiWorkspaceController({
   }, [activeConversationId, messagesQuery.error, messagesQuery.isError]);
   const activeStreamRunId = activeConversationKey ? activeStreamRunIdsByConversationKey[activeConversationKey] ?? null : null;
   const activeVisibleRunId = activeStreamRunId ?? (isActiveConversationServerRunning ? serverActiveRunId : null);
+  const hasInitialSnapshotOrTimeline = Boolean(
+    activeConversationId
+    && (
+      Boolean(timelineStore.timelineByConversationId[activeConversationId])
+      || !messagesQuery.isLoading
+    ),
+  );
+  const hasLocalPostStreamForActive = Boolean(
+    activeConversationId && activeStreamRunIdsByConversationKey[activeConversationId],
+  );
+  const shouldTailActiveConversation = Boolean(
+    activeConversationId
+    && hasInitialSnapshotOrTimeline
+    && !hasLocalPostStreamForActive
+    && isActiveConversationServerRunning,
+  );
+  const handleLiveTailSettled = useCallback((conversationId: string, _result: AiTimelineStreamResult) => {
+    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
+  }, [queryClient]);
+  const handleLiveTailStopped = useCallback((conversationId: string) => {
+    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
+  }, []);
+  const handleVisibilityResync = useCallback((conversationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
+  }, [queryClient]);
+  const liveTail = useAiConversationLiveTail({
+    conversationId: activeConversationId,
+    activeRunId: serverActiveRunId,
+    shouldTail: shouldTailActiveConversation,
+    hasLocalPostStream: hasLocalPostStreamForActive,
+    handoffToken: activeConversationId ? (handoffTokensByConversationId[activeConversationId] ?? 0) : 0,
+    getCursor: getTimelineCursor,
+    onTimelineEvent: applyTimelineEvent,
+    onStreamSettled: handleLiveTailSettled,
+    onStreamStopped: handleLiveTailStopped,
+    onInaccessibleConversation: clearInaccessibleConversation,
+    onVisibilityResync: handleVisibilityResync,
+  });
+  const isPendingApprovalStreamLocked = Boolean(
+    activeStreamRunId
+    || isActiveConversationServerRunning
+    || liveTail.isLiveTailStreaming
+    || isHandedOffToActiveConversation,
+  );
   const displayedMessages = useMemo(() => {
     const rawItems = selectTimelineMessages(activeConversationKey, activeConversationId, remoteSnapshotMessages);
-    const items = isConversationWaitingForUser && !activeStreamRunId && !isHandedOffToActiveConversation
-      ? rawItems.map((message) => (
-          message.role === 'assistant'
-          && message.status === 'running'
-          && message.parts.some((part) => part.type === 'approval_request' && part.approval?.status === 'pending')
-            ? { ...message, status: 'waiting_approval' }
-            : message
-        ))
+    const items = !isPendingApprovalStreamLocked
+      ? rawItems.map((message) => {
+          if (message.role !== 'assistant' || (message.status !== 'running' && message.status !== 'pending')) {
+            return message;
+          }
+          if (message.parts.some((part) => part.type === 'approval_request' && part.approval?.status === 'pending')) {
+            return { ...message, status: 'waiting_approval' };
+          }
+          if (message.parts.some(isPendingHumanInputPart)) {
+            return { ...message, status: 'waiting_input' };
+          }
+          return message;
+        })
       : rawItems;
     if (
       activeVisibleRunId
@@ -715,7 +839,7 @@ export function useAiWorkspaceController({
       ];
     }
     return items;
-  }, [activeConversationId, activeConversationKey, activeStreamRunId, activeVisibleRunId, isConversationWaitingForUser, isHandedOffToActiveConversation, remoteSnapshotMessages, selectTimelineMessages]);
+  }, [activeConversationId, activeConversationKey, activeVisibleRunId, isPendingApprovalStreamLocked, remoteSnapshotMessages, selectTimelineMessages]);
   const hasPendingApproval = useMemo(
     () => displayedMessages.some((message) => message.parts.some((part) => part.approval?.status === 'pending')),
     [displayedMessages],
@@ -816,49 +940,6 @@ export function useAiWorkspaceController({
     }));
   }, []);
 
-  const hasInitialSnapshotOrTimeline = Boolean(
-    activeConversationId
-    && (
-      Boolean(timelineStore.timelineByConversationId[activeConversationId])
-      || !messagesQuery.isLoading
-    ),
-  );
-  const hasLocalPostStreamForActive = Boolean(
-    activeConversationId && activeStreamRunIdsByConversationKey[activeConversationId],
-  );
-  const shouldTailActiveConversation = Boolean(
-    activeConversationId
-    && hasInitialSnapshotOrTimeline
-    && !hasLocalPostStreamForActive
-    && isActiveConversationServerRunning,
-  );
-  const handleLiveTailSettled = useCallback((conversationId: string, _result: AiTimelineStreamResult) => {
-    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
-  }, [queryClient]);
-  const handleLiveTailStopped = useCallback((conversationId: string) => {
-    setHandedOffLiveTail((current) => (current?.conversationId === conversationId ? null : current));
-  }, []);
-  const handleVisibilityResync = useCallback((conversationId: string) => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversations });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiMessages(conversationId) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aiConversationRevertibleOperations(conversationId) });
-  }, [queryClient]);
-  const liveTail = useAiConversationLiveTail({
-    conversationId: activeConversationId,
-    activeRunId: serverActiveRunId,
-    shouldTail: shouldTailActiveConversation,
-    hasLocalPostStream: hasLocalPostStreamForActive,
-    handoffToken: activeConversationId ? (handoffTokensByConversationId[activeConversationId] ?? 0) : 0,
-    getCursor: getTimelineCursor,
-    onTimelineEvent: applyTimelineEvent,
-    onStreamSettled: handleLiveTailSettled,
-    onStreamStopped: handleLiveTailStopped,
-    onInaccessibleConversation: clearInaccessibleConversation,
-    onVisibilityResync: handleVisibilityResync,
-  });
   useEffect(() => {
     setUseLiveTailFallbackPolling(liveTail.shouldUseFallbackPolling);
   }, [liveTail.shouldUseFallbackPolling]);
@@ -915,11 +996,12 @@ export function useAiWorkspaceController({
   }, [activeConversationId, conversations, hasLocalPostStreamForActive, liveTail.isLiveTailStreaming, queryClient]);
 
   function migratePendingConversationScope(sourceConversationKey: string, conversationId: string) {
+    const isViewingSourceScope = activeConversationKeyRef.current === sourceConversationKey;
     setActiveConversationKey((current) => (current === sourceConversationKey ? conversationId : current));
-    if (activeConversationKeyRef.current === sourceConversationKey) {
+    if (isViewingSourceScope) {
       activeConversationKeyRef.current = conversationId;
+      setIsStartingNewConversation(false);
     }
-    setIsStartingNewConversation(false);
     if (sourceConversationKey === conversationId) return;
     moveComposerScope(sourceConversationKey, conversationId);
     moveQueueScope(sourceConversationKey, conversationId);
@@ -1293,6 +1375,13 @@ export function useAiWorkspaceController({
   const isCancellationInFlight = cancellationState.phase === 'requesting' || cancellationState.phase === 'cancelling';
   const cancellationError = cancellationState.phase === 'failed' ? cancellationState.error : '';
   const isAssistantBusy = isCurrentConversationBusy || isCancellationInFlight;
+  const canCancelActiveGeneration = Boolean(
+    activeStreamRunId
+    || isActiveConversationServerRunning
+    || isSubmittingActiveApproval
+    || isSubmittingActiveHumanInput
+    || isCancellationInFlight,
+  );
   const activeSteerableRunId = isAssistantBusy
     && !isCancellationInFlight
     && !isComposerPaused
@@ -1347,6 +1436,7 @@ export function useAiWorkspaceController({
   };
 
   function startNewConversation() {
+    activeConversationKeyRef.current = null;
     setActiveConversationKey(null);
     setIsStartingNewConversation(true);
     setIsMobileHistoryOpen(false);
@@ -1358,6 +1448,7 @@ export function useAiWorkspaceController({
     });
   }
   function selectConversation(conversationKey: string) {
+    activeConversationKeyRef.current = conversationKey;
     setActiveConversationKey(conversationKey);
     setIsStartingNewConversation(false);
     setIsMobileHistoryOpen(false);
@@ -1379,8 +1470,12 @@ export function useAiWorkspaceController({
     if ((!text && sendableAttachments.length === 0) || (includeAttachments && isAttachmentSendBlocked)) return;
     const clientMessageId = `client-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const clientRunId = `agent_run-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    const conversationKey = activeConversationId ?? createPendingConversationKey(clientRunId);
-    const sourceComposerScope = activeConversationId ?? NEW_AI_CONVERSATION_SCOPE;
+    const currentConversationKey = activeConversationKeyRef.current;
+    const currentConversationId = currentConversationKey && !isPendingConversationKey(currentConversationKey)
+      ? currentConversationKey
+      : null;
+    const conversationKey = currentConversationId ?? createPendingConversationKey(clientRunId);
+    const sourceComposerScope = currentConversationId ?? NEW_AI_CONVERSATION_SCOPE;
     cancelledScopesRef.current.delete(sourceComposerScope);
     cancelledScopesRef.current.delete(conversationKey);
     const messageSummary = text || `上传了 ${sendableAttachments.length} 张图片`;
@@ -1409,7 +1504,7 @@ export function useAiWorkspaceController({
       }));
     const tempMessage: AiMessage = {
       id: `local-${clientMessageId}`,
-      conversation_id: activeConversationId ?? conversationKey,
+      conversation_id: currentConversationId ?? conversationKey,
       role: 'user',
       content: messageSummary,
       content_type: requestAttachments.length > 0 ? 'parts' : 'text',
@@ -1444,7 +1539,7 @@ export function useAiWorkspaceController({
       await startChat({
         message: text,
         conversationKey,
-        conversation_id: activeConversationId ?? undefined,
+        conversation_id: currentConversationId ?? undefined,
         client_message_id: clientMessageId,
         client_run_id: clientRunId,
         quick_task: options?.quick_task,
@@ -1856,6 +1951,7 @@ export function useAiWorkspaceController({
   const bubbleActionsRef = useRef({
     submitApprovalDecision,
     submitHumanInputResponse,
+    cancelStreamingChat,
     openRecommendationPlan,
     createInventoryOperationDraft,
     submitComposerMessage,
@@ -1865,6 +1961,7 @@ export function useAiWorkspaceController({
   bubbleActionsRef.current = {
     submitApprovalDecision,
     submitHumanInputResponse,
+    cancelStreamingChat,
     openRecommendationPlan,
     createInventoryOperationDraft,
     submitComposerMessage,
@@ -1879,6 +1976,9 @@ export function useAiWorkspaceController({
     (message, request, response) => bubbleActionsRef.current.submitHumanInputResponse(message, request, response),
     [],
   );
+  const stableOnCancelRun = useCallback(() => {
+    void bubbleActionsRef.current.cancelStreamingChat();
+  }, []);
   const stableOpenRecommendationPlan = useCallback(
     (item: AiTodayRecommendationItem, card: AiResultCard, messageId: string, partId: string) => {
       bubbleActionsRef.current.openRecommendationPlan(item, card, messageId, partId);
@@ -1949,6 +2049,8 @@ export function useAiWorkspaceController({
     isRetryDisabled: isComposerPaused || isAssistantBusy,
     onApprovalDecision: stableSubmitApprovalDecision,
     onHumanInputResponse: stableSubmitHumanInputResponse,
+    onCancelRun: activeCancellableRunId ? stableOnCancelRun : undefined,
+    isCancellingRun: isCancellationInFlight,
     onAddRecommendationToPlan: stableOpenRecommendationPlan,
     onInventoryAction: stableCreateInventoryOperationDraft,
     onPromptAction: stableOnPromptAction,
@@ -1975,6 +2077,7 @@ export function useAiWorkspaceController({
     onPickSuggestion: handlePickWelcomeSuggestion,
     onSubmit: sendMessage,
     isSending: isAssistantBusy,
+    canCancelGeneration: canCancelActiveGeneration,
     isComposerPaused,
     composerPauseMessage: effectiveComposerPauseMessage,
     isCancellationInFlight,
