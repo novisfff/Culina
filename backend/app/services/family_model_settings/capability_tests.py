@@ -474,8 +474,8 @@ def _run_llm_reasoning_probe(
         *,
         enable_thinking: bool | None = None,
         reasoning_effort: str | None = None,
-    ) -> tuple[bool, bool]:
-        """Return (succeeded, hard_stop).
+    ) -> tuple[bool, bool, bool]:
+        """Return (succeeded, hard_stop, produced_reasoning).
 
         hard_stop=True means a non-parameter HTTP error or malformed 200 occurred
         and probing must abort immediately.
@@ -513,16 +513,16 @@ def _run_llm_reasoning_probe(
             try:
                 probe_response_detail(binding, resp, transport)
             except Exception:
-                return False, True
-            returns_text, _has_tokens = inspect_llm_probe_reasoning(binding, resp)
+                return False, True, False
+            returns_text, has_tokens = inspect_llm_probe_reasoning(binding, resp)
             if returns_text:
                 any_reasoning_text = True
             last_ok_response = resp
-            return True, False
+            return True, False, bool(returns_text or has_tokens)
 
         if _is_probe_parameter_rejection(resp):
-            return False, False
-        return False, True
+            return False, False, False
+        return False, True, False
 
     def abort_outcome() -> _LlmReasoningProbeOutcome:
         assert last_response is not None
@@ -563,18 +563,18 @@ def _run_llm_reasoning_probe(
         )
 
     if binding.adapter_kind == "dashscope":
-        ok, stop = try_variant(enable_thinking=True, reasoning_effort="medium")
+        ok, stop, _ = try_variant(enable_thinking=True, reasoning_effort="medium")
         if stop:
             return abort_outcome()
         if ok:
-            fast_off_ok, stop = try_variant(enable_thinking=False)
+            fast_off_ok, stop, fast_off_reasoned = try_variant(enable_thinking=False)
             if stop:
                 return abort_outcome()
             fast_val: FastEffortValue | None
-            if fast_off_ok:
+            if fast_off_ok and not fast_off_reasoned:
                 fast_val = "dashscope_off"
             else:
-                low_ok, stop = try_variant(enable_thinking=True, reasoning_effort="low")
+                low_ok, stop, _ = try_variant(enable_thinking=True, reasoning_effort="low")
                 if stop:
                     return abort_outcome()
                 fast_val = "low" if low_ok else None
@@ -586,14 +586,14 @@ def _run_llm_reasoning_probe(
                 deep_effort="high",
             )
 
-        toggle_on_ok, stop = try_variant(enable_thinking=True)
+        toggle_on_ok, stop, _ = try_variant(enable_thinking=True)
         if stop:
             return abort_outcome()
         if toggle_on_ok:
-            toggle_off_ok, stop = try_variant(enable_thinking=False)
+            toggle_off_ok, stop, toggle_off_reasoned = try_variant(enable_thinking=False)
             if stop:
                 return abort_outcome()
-            if toggle_off_ok:
+            if toggle_off_ok and not toggle_off_reasoned:
                 return make_profile(
                     supported=True,
                     protocol_flavor="dashscope_toggle",
@@ -603,7 +603,7 @@ def _run_llm_reasoning_probe(
                 )
             return make_profile(supported=False, protocol_flavor="none")
 
-        plain_ok, stop = try_variant()
+        plain_ok, stop, _ = try_variant()
         if stop or not plain_ok:
             return abort_outcome()
         return make_profile(supported=False, protocol_flavor="none")
@@ -617,20 +617,23 @@ def _run_llm_reasoning_probe(
     standard_effort: StandardEffortValue | None = None
     deep_effort: DeepEffortValue | None = None
     supported = True
+    med_rejected = False
+    high_succeeded = False
 
     if prefer_high_tier:
-        high_ok, stop = try_variant(reasoning_effort="high")
+        high_ok, stop, _ = try_variant(reasoning_effort="high")
         if stop:
             return abort_outcome()
         if high_ok:
-            max_ok, stop = try_variant(reasoning_effort="max")
+            high_succeeded = True
+            max_ok, stop, _ = try_variant(reasoning_effort="max")
             if stop:
                 return abort_outcome()
             if max_ok:
                 standard_effort = "high"
                 deep_effort = "max"
             else:
-                med_ok, stop = try_variant(reasoning_effort="medium")
+                med_ok, stop, _ = try_variant(reasoning_effort="medium")
                 if stop:
                     return abort_outcome()
                 if med_ok:
@@ -641,26 +644,29 @@ def _run_llm_reasoning_probe(
         else:
             supported = False
     elif prefer_hy4:
-        high_ok, stop = try_variant(reasoning_effort="high")
+        high_ok, stop, _ = try_variant(reasoning_effort="high")
         if stop:
             return abort_outcome()
         if high_ok:
+            high_succeeded = True
             deep_effort = "high"
         else:
             supported = False
     else:
-        med_ok, stop = try_variant(reasoning_effort="medium")
+        med_ok, stop, _ = try_variant(reasoning_effort="medium")
         if stop:
             return abort_outcome()
         if med_ok:
             standard_effort = "medium"
             deep_effort = "high"
         else:
-            high_ok, stop = try_variant(reasoning_effort="high")
+            med_rejected = True
+            high_ok, stop, _ = try_variant(reasoning_effort="high")
             if stop:
                 return abort_outcome()
             if high_ok:
-                max_ok, stop = try_variant(reasoning_effort="max")
+                high_succeeded = True
+                max_ok, stop, _ = try_variant(reasoning_effort="max")
                 if stop:
                     return abort_outcome()
                 if max_ok:
@@ -672,7 +678,7 @@ def _run_llm_reasoning_probe(
                 supported = False
 
     if not supported:
-        plain_ok, stop = try_variant()
+        plain_ok, stop, _ = try_variant()
         if stop or not plain_ok:
             return abort_outcome()
         return make_profile(supported=False, protocol_flavor="none")
@@ -685,13 +691,52 @@ def _run_llm_reasoning_probe(
         else ("none", "low", "no_think")
     )
     fast_effort: FastEffortValue | None = None
+    probed_enable_thinking_false = False
     for candidate in fast_candidates:
-        cand_ok, stop = try_variant(reasoning_effort=candidate)
+        cand_ok, stop, cand_reasoned = try_variant(reasoning_effort=candidate)
         if stop:
             return abort_outcome()
         if cand_ok:
+            if candidate in {"none", "no_think"} and cand_reasoned:
+                # Some OpenAI-compatible gateways silently accept reasoning_effort="none"
+                # with HTTP 200 while still running full thinking. Verify with enable_thinking=False
+                # before accepting any lower effort fallback.
+                if not is_responses and not probed_enable_thinking_false:
+                    probed_enable_thinking_false = True
+                    off_ok, stop, off_reasoned = try_variant(enable_thinking=False)
+                    if stop:
+                        return abort_outcome()
+                    if off_ok and not off_reasoned:
+                        fast_effort = "enable_thinking_false"
+                        break
+                continue
             fast_effort = candidate
             break
+
+    if fast_effort is None and not is_responses and not probed_enable_thinking_false:
+        probed_enable_thinking_false = True
+        off_ok, stop, off_reasoned = try_variant(enable_thinking=False)
+        if stop:
+            return abort_outcome()
+        if off_ok and not off_reasoned:
+            fast_effort = "enable_thinking_false"
+
+    # For models that rejected `medium`, accepted `high`, and actually support disabling
+    # thinking (`none` / `no_think` / `enable_thinking_false`), probe `low` as a fast
+    # everyday `standard_effort` so default conversations do not burn `high` reasoning.
+    if (
+        not prefer_hy4
+        and not prefer_high_tier
+        and med_rejected
+        and high_succeeded
+        and standard_effort in {None, "high"}
+        and fast_effort in {"none", "no_think", "enable_thinking_false"}
+    ):
+        low_std_ok, stop, _ = try_variant(reasoning_effort="low")
+        if stop:
+            return abort_outcome()
+        if low_std_ok:
+            standard_effort = "low"
 
     if standard_effort is None:
         if fast_effort is not None:

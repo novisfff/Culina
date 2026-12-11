@@ -85,3 +85,7 @@ export function removeStorage(key: string, storage?: StorageLike): void {
 /** Local draft key for inventory reconciliation. Scoped to family + user only. */
 export const reconciliationDraftKey = (familyId: string, userId: string) =>
   `culina:inventory-reconciliation-draft:${familyId}:${userId}`;
+
+/** Preferred AI thinking tier for new conversations. Scoped to family + user only. */
+export const aiPreferredThinkingTierKey = (familyId: string, userId: string) =>
+  `culina:ai-preferred-thinking-tier:${familyId}:${userId}`;

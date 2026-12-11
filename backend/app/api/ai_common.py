@@ -166,6 +166,8 @@ def project_and_encode_sse_event(
     capabilities: DraftContractCapabilities,
     include_event_id: bool = False,
 ) -> str:
+    if event == "_keepalive":
+        return ": keepalive\n\n"
     projected_event, projected_data = project_ai_sse_event(
         event,
         data,

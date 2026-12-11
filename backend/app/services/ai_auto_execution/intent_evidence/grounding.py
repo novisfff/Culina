@@ -33,6 +33,7 @@ from app.services.ai_auto_execution.intent_evidence.constants import (
     _concrete_item_scope,
     _date_candidates,
     _date_value,
+    _expand_field_aliases,
     _extract_quantity_unit_pairs,
     _field_leaf,
     _meal_type_value,
@@ -88,11 +89,10 @@ def validate_intent_evidence(
     message = normalize_intent_text(current_message)
     quotes = [item for item in normalized_evidence.get("sourceQuotes") or [] if isinstance(item, dict)]
     sources = [item for item in normalized_evidence.get("resolutionSources") or [] if isinstance(item, dict)]
-    defaulted_fields = {
-        str(item)
-        for item in normalized_evidence.get("defaultedFields") or []
-        if isinstance(item, str) and item
-    }
+    defaulted_fields: set[str] = set()
+    for item in normalized_evidence.get("defaultedFields") or []:
+        if isinstance(item, str) and item:
+            defaulted_fields.update(_expand_field_aliases(item))
 
     quote_containment: dict[int, bool] = {}
     for quote in quotes:
@@ -133,6 +133,7 @@ def validate_intent_evidence(
             continue
 
         verified = False
+        unverifiable_reasons: list[str] = []
         for quote in claimed_quotes:
             if not quote_containment.get(id(quote), False):
                 continue
@@ -151,7 +152,7 @@ def validate_intent_evidence(
                 draft_type=draft_type,
             )
             if canonical is _UNVERIFIABLE:
-                _append_reason(reason_codes, "source_value_unverifiable")
+                _append_reason(unverifiable_reasons, "source_value_unverifiable")
                 continue
             if not _canonical_values_equal(requirement.matcher_key, canonical, requirement.expected_value):
                 _append_reason(reason_codes, "source_value_mismatch")
@@ -169,7 +170,7 @@ def validate_intent_evidence(
                 trusted=trusted,
             )
             if canonical is _UNVERIFIABLE:
-                _append_reason(reason_codes, "source_value_unverifiable")
+                _append_reason(unverifiable_reasons, "source_value_unverifiable")
                 continue
             if not _canonical_values_equal(requirement.matcher_key, canonical, requirement.expected_value):
                 _append_reason(reason_codes, "source_value_mismatch")
@@ -188,14 +189,14 @@ def validate_intent_evidence(
                     requirements=requirements,
                     draft_type=draft_type,
                 ):
-                    _append_reason(reason_codes, "source_value_unverifiable")
+                    _append_reason(unverifiable_reasons, "source_value_unverifiable")
                     continue
             if (
                 requirement.matcher_key == "entity_id"
                 and requirement.field == "payload.planItemId"
                 and _PLAN_LINK_EXCLUSION_PATTERN.search(message)
             ):
-                _append_reason(reason_codes, "source_value_unverifiable")
+                _append_reason(unverifiable_reasons, "source_value_unverifiable")
                 continue
             raw_nfc_message = unicodedata.normalize("NFC", str(current_message or ""))
             if (
@@ -214,7 +215,7 @@ def validate_intent_evidence(
                     trusted_sources=eligible_trusted_sources,
                 )
             ):
-                _append_reason(reason_codes, "source_value_unverifiable")
+                _append_reason(unverifiable_reasons, "source_value_unverifiable")
                 continue
             if (
                 requirement.matcher_key == "entity_id"
@@ -233,12 +234,15 @@ def validate_intent_evidence(
                     trusted_sources=eligible_trusted_sources,
                 )
             ):
-                _append_reason(reason_codes, "source_value_unverifiable")
+                _append_reason(unverifiable_reasons, "source_value_unverifiable")
                 continue
             verified = True
 
         if verified:
             verified_values[requirement.field] = requirement.expected_value
+        else:
+            for reason in unverifiable_reasons:
+                _append_reason(reason_codes, reason)
 
     if normalized_evidence.get("ambiguityCodes"):
         _append_reason(reason_codes, "ambiguity_present")
@@ -905,14 +909,14 @@ def _bound_item_quantity_unit(
     quantity, unit, span = pairs[0]
     escaped_name = re.escape(canonical_name)
     qty_before_entity = re.compile(
-        rf"(?:^|[\s:：]|买|购买|添加|加入|把|将)\s*"
+        rf"(?:^|[\s:：]|买|购买|添加|加入|加进|放进|放到|记到|记进|录入|把|将|给)\s*"
         rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?P<unit>{_UNIT_TOKEN_SOURCE})\s*"
         rf"[^\s和与及或、,，。；;：:]{{0,8}}?"
         rf"{escaped_name}{_ITEM_TRAILING_BOUNDARY}",
         re.IGNORECASE,
     )
     entity_before_qty = re.compile(
-        rf"(?:^|[\s:：]|买|购买|添加|加入|把|将|给)\s*"
+        rf"(?:^|[\s:：]|买|购买|添加|加入|加进|放进|放到|记到|记进|录入|把|将|给)\s*"
         rf"[^\s和与及或、,，。；;：:]{{0,6}}?"
         rf"{escaped_name}{_ITEM_ENTITY_TO_QTY_CONNECTOR}"
         rf"(?P<number>{_NUMBER_TOKEN_SOURCE})\s*(?P<unit>{_UNIT_TOKEN_SOURCE}){_ITEM_TRAILING_BOUNDARY}",

@@ -25,6 +25,7 @@ from app.services.ai_auto_execution.intent_evidence.constants import (
     normalize_intent_text,
 )
 from app.services.ai_auto_execution.intent_evidence.clauses import (
+    _RECENT_MEAL_TEMPORAL_ALLOWED_ACTIONS,
     _imperative_patterns_for_expected_action,
     _matching_action_clause_indices,
     _split_message_clauses,
@@ -201,6 +202,7 @@ def _matched_action_clauses_for_key(
     indices = _matching_action_clause_indices(
         full_message=raw_message,
         imperative_patterns=patterns,
+        allow_recent_meal_temporal=action_key in _RECENT_MEAL_TEMPORAL_ALLOWED_ACTIONS,
     )
     matched = [clauses[idx] for idx in indices if 0 <= idx < len(clauses)]
     if (

@@ -15,8 +15,11 @@ from app.services.ai_auto_execution.intent_evidence.constants import (
     _ACTION_QUESTION_PATTERN,
     _ACTION_REQUEST_PREFIX_PATTERN,
     _ACTION_RETROSPECT_OR_HEDGE_WANT_PATTERN,
+    _ACTION_STATE_DESCRIPTION_BASE_PATTERN,
     _ACTION_STATE_DESCRIPTION_PATTERN,
     _ACTION_WANT_TOKEN_PATTERN,
+    _RECENT_MEAL_EVENT_MODIFIER_PATTERN,
+    _RECENT_TEMPORAL_TOKEN_PATTERN,
     _CLAUSE_SPLIT_PATTERN,
     _COLLECTIVE_PARTICIPANT_PATTERN,
     _COMPLETED_ACTION_DESCRIPTION_PATTERN,
@@ -105,11 +108,34 @@ def _strip_clause_request_prefix(clause: str, *, allow_polite_want: bool) -> tup
                 body = body[prefix_match.end() :].lstrip("：:，,")
     return body, used_polite_want
 
+_RECENT_MEAL_TEMPORAL_ALLOWED_ACTIONS: frozenset[str] = frozenset(
+    {"meal_log.simple_create", "meal_log.rate_food", "rate_food"}
+)
+
+
+def _has_disallowed_state_description(
+    clause: str,
+    *,
+    allow_recent_meal_temporal: bool = False,
+) -> bool:
+    if _ACTION_STATE_DESCRIPTION_BASE_PATTERN.search(clause):
+        return True
+    if not _RECENT_TEMPORAL_TOKEN_PATTERN.search(clause):
+        return False
+    if not allow_recent_meal_temporal:
+        return True
+    for match in _RECENT_TEMPORAL_TOKEN_PATTERN.finditer(clause):
+        if _RECENT_MEAL_EVENT_MODIFIER_PATTERN.match(clause, match.start()) is None:
+            return True
+    return False
+
+
 def _clause_matches_imperative(
     clause: str,
     *,
     imperative_patterns: tuple[str, ...],
     full_message_has_want: bool,
+    allow_recent_meal_temporal: bool = False,
 ) -> bool:
     stripped = clause.strip()
     if not stripped:
@@ -118,7 +144,10 @@ def _clause_matches_imperative(
     # as executable imperative clauses.
     if ":" in stripped or "：" in stripped:
         return False
-    if _ACTION_STATE_DESCRIPTION_PATTERN.search(stripped):
+    if _has_disallowed_state_description(
+        stripped,
+        allow_recent_meal_temporal=allow_recent_meal_temporal,
+    ):
         return False
     body, used_polite_want = _strip_clause_request_prefix(
         stripped,
@@ -152,6 +181,7 @@ def _matching_action_clause_indices(
     full_message: str,
     imperative_patterns: tuple[str, ...],
     quote: str | None = None,
+    allow_recent_meal_temporal: bool = False,
 ) -> list[int]:
     if _fails_top_level_action_guard(full_message):
         return []
@@ -165,6 +195,7 @@ def _matching_action_clause_indices(
             clause,
             imperative_patterns=imperative_patterns,
             full_message_has_want=full_message_has_want,
+            allow_recent_meal_temporal=allow_recent_meal_temporal,
         ):
             continue
         if quote is not None and not (quote in clause or clause in quote):
@@ -190,13 +221,15 @@ def _resolve_action_clause_spans(
     if action_requirements:
         indices: set[int] = set()
         for req in action_requirements:
-            patterns = _imperative_patterns_for_expected_action(str(req.expected_value))
+            expected_action = str(req.expected_value)
+            patterns = _imperative_patterns_for_expected_action(expected_action)
             if patterns is None:
                 continue
             indices.update(
                 _matching_action_clause_indices(
                     full_message=current_message,
                     imperative_patterns=patterns,
+                    allow_recent_meal_temporal=expected_action in _RECENT_MEAL_TEMPORAL_ALLOWED_ACTIONS,
                 )
             )
         return clause_spans, sorted(indices)
@@ -383,6 +416,7 @@ def _explicit_action_value(
             quote,
             request_context=request_context,
             imperative_patterns=_RATING_IMPERATIVE_PATTERNS,
+            allow_recent_meal_temporal=True,
         ):
             return _UNVERIFIABLE
         if _is_explicit_rating_cancellation(quote, request_context=request_context):
@@ -416,6 +450,7 @@ def _explicit_action_value(
         quote,
         request_context=request_context,
         imperative_patterns=imperative_patterns,
+        allow_recent_meal_temporal=expected in _RECENT_MEAL_TEMPORAL_ALLOWED_ACTIONS,
     ):
         return _UNVERIFIABLE
     quote_polarity = _command_polarity(
@@ -435,6 +470,7 @@ def _is_explicit_action_request(
     *,
     request_context: str | None = None,
     imperative_patterns: tuple[str, ...],
+    allow_recent_meal_temporal: bool = False,
 ) -> bool:
     full_message = (request_context or quote).strip()
     if not full_message:
@@ -444,6 +480,7 @@ def _is_explicit_action_request(
             full_message=full_message,
             imperative_patterns=imperative_patterns,
             quote=quote.strip() or None,
+            allow_recent_meal_temporal=allow_recent_meal_temporal,
         )
     )
 
@@ -498,6 +535,7 @@ def _is_explicit_rating_cancellation(
             r"(?:把|将)?[^，,。；;:：]{1,24}(?:取消|清除|删除|去掉).{0,12}(?:评分|打分)",
             r"(?:把|将)?[^，,。；;:：]{1,24}(?:评分|打分).{0,8}(?:清空|取消|删除)",
         ),
+        allow_recent_meal_temporal=True,
     ):
         return False
     if _RATING_TOKEN_PATTERN.search(full_message):

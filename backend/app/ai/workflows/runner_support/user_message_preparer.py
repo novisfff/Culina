@@ -119,10 +119,10 @@ class UserMessagePreparer:
             raise AIConflictError("当前会话已有 AI 任务正在处理中，请稍后再发送。")
 
         conv_context = conversation.context if isinstance(conversation.context, dict) else {}
-        if thinking_tier is not None:
-            resolved_thinking_tier = normalize_thinking_tier(thinking_tier)
-        elif profile.key == "recipe_cook_page":
+        if profile.key == "recipe_cook_page":
             resolved_thinking_tier = "fast"
+        elif thinking_tier is not None:
+            resolved_thinking_tier = normalize_thinking_tier(thinking_tier)
         else:
             resolved_thinking_tier = normalize_thinking_tier(conv_context.get("thinking_tier"))
 
@@ -191,7 +191,7 @@ class UserMessagePreparer:
                 **conv_context,
                 "activeRunId": run.id,
             }
-            if profile.key != "recipe_cook_page" or thinking_tier is not None:
+            if profile.key != "recipe_cook_page":
                 next_context["thinking_tier"] = resolved_thinking_tier
             conversation.context = self.json_record(next_context)
             cancelled_before_start = consume_precreated_run_cancellation(

@@ -589,3 +589,115 @@ def test_chat_stream_flushes_think_buffer_before_tool_preview_and_explicit_reaso
     event_kinds = [e.kind for e in tool_events if e.kind != "turn_completed"]
     # Trailing buffered reasoning must flush BEFORE tool_call_preview, never after!
     assert event_kinds.index("tool_call_preview") == len(event_kinds) - 1
+
+
+def test_recipe_cook_page_forces_fast_thinking_tier_even_when_standard_passed() -> None:
+    from types import SimpleNamespace
+    from app.ai.workflows.runner_support.user_message_preparer import UserMessagePreparer
+
+    db, _factory, family, user = _make_memory_db()
+    try:
+        conv = AIConversation(
+            id=create_id("ai_conv"),
+            family_id=family.id,
+            owner_user_id=user.id,
+            visibility=AIConversationVisibility.PRIVATE,
+            prompt="主会话",
+            response="",
+            context={"thinking_tier": "deep"},
+            created_by=user.id,
+        )
+        db.add(conv)
+        db.commit()
+
+        class _FakeSelection:
+            config_revision_id = "rev-1"
+            primary = SimpleNamespace(model_name="primary-model")
+            fast = SimpleNamespace(model_name="fast-model")
+
+            def provider_for_tier(self, tier: str, **_kwargs: Any) -> Any:
+                return self.fast if tier == "fast" else self.primary
+
+        class _FakeProviderFactory:
+            def for_active_family(self, _db: Any, *, family_id: str) -> Any:
+                del family_id
+                return _FakeSelection()
+
+        preparer = UserMessagePreparer(
+            db=db,
+            provider_factory=_FakeProviderFactory(),
+            json_record=lambda value: value,
+        )
+        prepared = preparer.prepare(
+            family_id=family.id,
+            user_id=user.id,
+            conversation_id=conv.id,
+            prompt="下一步倒计时 2 分钟",
+            message_summary="下一步倒计时 2 分钟",
+            client_message_id="msg-cook-fast-1",
+            client_run_id="run-cook-fast-1",
+            quick_task=None,
+            subject={"source": "recipe_cook_page", "surface": "recipe_cook_page"},
+            attachments=[],
+            thinking_tier="standard",
+        )
+        assert prepared.thinking_tier == "fast"
+        run = db.get(AIAgentRun, prepared.run_id)
+        assert run is not None
+        assert run.input.get("thinkingTier") == "fast"
+        assert run.model == "fast-model"
+        db.refresh(conv)
+        # Cooking-mode runs must not overwrite a conversation's stored thinking_tier.
+        assert conv.context.get("thinking_tier") == "deep"
+    finally:
+        db.close()
+
+
+def test_sse_keepalive_sentinel_emits_comment_frame_without_db_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from app.ai.harness import workspace_streaming
+    from app.ai.harness.workspace_streaming import _WorkspaceStreamingMixin
+    from app.api.ai_common import project_and_encode_sse_event
+    from app.services.ai_contracts.draft_contracts import DraftContractCapabilities
+
+    # 1. project_and_encode_sse_event short-circuits "_keepalive" with zero DB/rehydration work.
+    encoded = project_and_encode_sse_event(
+        None,
+        family_id="family-unused",
+        event="_keepalive",
+        data={},
+        capabilities=DraftContractCapabilities(values=frozenset()),
+    )
+    assert encoded == ": keepalive\n\n"
+
+    # 2. _stream_harness_events emits ("_keepalive", {}) on queue timeout and still delivers real events.
+    monkeypatch.setattr(workspace_streaming, "_STREAM_KEEPALIVE_TIMEOUT_SECONDS", 0.02)
+
+    class _DummyRunner(_WorkspaceStreamingMixin):
+        service = None
+        _direct_stream_sink = None
+        db = SimpleNamespace(commit=lambda: None, rollback=lambda: None)
+
+    runner = _DummyRunner()
+
+    def _slow_graph_stream(_r: Any) -> Iterator[dict[str, Any]]:
+        time.sleep(0.06)
+        yield {"ok": True}
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        monkeypatch.setattr(workspace_streaming, "get_ai_run_worker_pool", lambda: pool)
+        items = list(
+            runner._stream_harness_events(
+                _slow_graph_stream,
+                handle_update=lambda _r, chunk: iter([("response", chunk)]),
+                seen_event_ids=set(),
+                on_disconnect=lambda: None,
+                runner_factory=lambda: runner,
+            )
+        )
+    assert ("_keepalive", {}) in items
+    assert items[-1] == ("response", {"ok": True})
