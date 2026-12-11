@@ -89,6 +89,7 @@ def inventory_record(
     today=None,
     suggested_action: str | None = None,
     food_low_stock_ids: set[str] | None = None,
+    ingredient_low_stock_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     status = item.status.value if hasattr(item.status, "value") else str(item.status)
     remaining = remaining_quantity(item)
@@ -142,12 +143,15 @@ def inventory_record(
         else "track_quantity"
     )
     is_tracked = item.ingredient is None or tracks_quantity(item.ingredient)
-    is_low_stock = (
-        is_tracked
-        and item.low_stock_threshold is not None
-        and item.low_stock_threshold > 0
-        and remaining <= item.low_stock_threshold
-    )
+    if ingredient_low_stock_ids is not None:
+        is_low_stock = bool(is_tracked and item.ingredient_id and item.ingredient_id in ingredient_low_stock_ids)
+    else:
+        is_low_stock = (
+            is_tracked
+            and item.low_stock_threshold is not None
+            and item.low_stock_threshold > 0
+            and remaining <= item.low_stock_threshold
+        )
     display_status = (
         "expired"
         if days_until_expiry is not None and days_until_expiry < 0
@@ -166,7 +170,7 @@ def inventory_record(
         "name": item.ingredient.name if item.ingredient else item.ingredient_id,
         "image": first_entity_media(media_map or {}, "ingredient", item.ingredient_id),
         "quantity": decimal_text(remaining) if is_tracked else "已有",
-        "unit": item.unit,
+        "unit": item.unit if is_tracked else "",
         "quantityTrackingMode": quantity_tracking_mode,
         "status": status,
         "displayStatus": display_status,
@@ -215,7 +219,7 @@ def inventory_state_record(
         "name": ingredient.name,
         "image": first_entity_media(media_map or {}, "ingredient", ingredient.id),
         "quantity": quantity_label,
-        "unit": ingredient.default_unit,
+        "unit": "",
         "quantityTrackingMode": "not_track_quantity",
         "status": status,
         "displayStatus": display_status,

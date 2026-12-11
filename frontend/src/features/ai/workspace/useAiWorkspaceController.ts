@@ -35,6 +35,7 @@ import { loadAiMarkdown } from '../entries';
 import { isPersistedRunStreamError } from '../streams/useAiChatStream';
 import { useAiConversationStreams } from '../streams/useAiConversationStreams';
 import type { AiApprovalDecisionSubmit, AiHumanInputResponseSubmit, AiResourceOptionLoader } from '../timeline/AiConversationThread';
+import { dedupeDisplayParts } from '../timeline/AiResultCardModel';
 import { useAiConversationLiveSync } from '../timeline/useAiConversationLiveSync';
 import { useAiConversationLiveTail } from '../timeline/useAiConversationLiveTail';
 import { useAiTimelineStore } from '../timeline/useAiTimelineStore';
@@ -797,7 +798,7 @@ export function useAiWorkspaceController({
       return items.map((food) => ({
         id: food.id,
         label: food.name,
-        description: [food.category, FOOD_TYPE_LABELS[food.type] ?? food.type].filter(Boolean).join(' · '),
+        description: dedupeDisplayParts([food.category, FOOD_TYPE_LABELS[food.type] ?? food.type]),
         imageUrl: resolveMediaUrl(food.images?.[0], 'thumb') ?? '/assets/ai-food-ingredient-placeholder.png',
         unit: food.stock_unit,
         foodType: food.type,

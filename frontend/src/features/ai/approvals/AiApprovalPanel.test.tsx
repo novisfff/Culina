@@ -3893,4 +3893,143 @@ describe('ApprovalPanel', () => {
     expect(badge?.textContent).toBe('已确认 · 未写入');
     rendered.unmount();
   });
+
+  it('allows submitting recipe_cook approval with shortages only when allowPartialInventoryDeduction is true', async () => {
+    const shortages = [
+      {
+        ingredient_id: 'ingredient-salt',
+        ingredient_name: '细盐',
+        required_quantity: 3,
+        available_quantity: 0,
+        missing_quantity: 3,
+        unit: '克',
+      },
+    ];
+
+    const blockedApproval = recipeCookApproval({
+      shortages,
+      allowPartialInventoryDeduction: false,
+    });
+    const blockedDecide = vi.fn().mockResolvedValue(undefined);
+    const blockedView = await renderWithQuery(
+      <ApprovalPanel approval={blockedApproval} onDecision={blockedDecide} />,
+    );
+    await act(async () => {
+      blockedView.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(blockedDecide).not.toHaveBeenCalled();
+    expect(blockedView.container.textContent).toContain('这份做菜安排还缺食材，暂时不能确认');
+    blockedView.unmount();
+
+    const partialApproval = recipeCookApproval({
+      shortages,
+      allowPartialInventoryDeduction: true,
+    });
+    const partialDecide = vi.fn().mockResolvedValue(undefined);
+    const partialView = await renderWithQuery(
+      <ApprovalPanel approval={partialApproval} onDecision={partialDecide} />,
+    );
+    expect(partialView.container.textContent).toContain('跳过 1 项缺料，扣减现有库存');
+    expect(partialView.container.textContent).toContain('将跳过缺料项');
+    expect(partialView.container.textContent).toContain('本次做菜将跳过该项，不扣减库存');
+
+    await act(async () => {
+      partialView.container.querySelector<HTMLButtonElement>('.ai-approval-actions .solid-button')?.click();
+    });
+    await flushAsync();
+    expect(partialDecide).toHaveBeenCalledTimes(1);
+    expect(partialDecide).toHaveBeenCalledWith(
+      partialApproval,
+      'approved',
+      {
+        draft: expect.objectContaining({
+          allowPartialInventoryDeduction: true,
+          shortages,
+        }),
+      },
+      '',
+    );
+    partialView.unmount();
+  });
+
+  it('deduplicates repeated category and food type text in food_profile brief summary', async () => {
+    const foodProfilePending = approval({
+      approval_type: 'food_profile.create',
+      title: '确认创建食物档案',
+      draft_schema_version: 'food_profile_operation.v1',
+      initial_values: {
+        draft: {
+          draftType: 'food_profile',
+          schemaVersion: 'food_profile_operation.v1',
+          action: 'create',
+          payload: {
+            name: '番茄炒蛋',
+            type: 'selfMade',
+            category: '家常菜',
+          },
+        },
+      },
+    });
+    const rendered = await renderWithQuery(
+      <ApprovalPanel approval={foodProfilePending} onDecision={() => undefined} />,
+    );
+    expect(rendered.container.textContent).toContain('番茄炒蛋 · 家常菜');
+    expect(rendered.container.textContent).not.toContain('家常菜 · 家常菜');
+    rendered.unmount();
+  });
+
+  it('distinguishes partial available stock deduction from zero-stock skip in recipe_cook approval view', async () => {
+    const mixedShortages = [
+      {
+        ingredient_id: 'ingredient-tomato',
+        ingredient_name: '番茄',
+        required_quantity: 5,
+        available_quantity: 2,
+        missing_quantity: 3,
+        unit: '个',
+      },
+      {
+        ingredient_id: 'ingredient-salt',
+        ingredient_name: '细盐',
+        required_quantity: 3,
+        available_quantity: 0,
+        missing_quantity: 3,
+        unit: '克',
+      },
+    ];
+    const mixedApproval = recipeCookApproval({
+      allowPartialInventoryDeduction: true,
+      previewItems: [
+        {
+          ingredient_id: 'ingredient-tomato',
+          ingredient_name: '番茄',
+          requested_quantity: 5,
+          unit: '个',
+          deduction_note: '库存不足，已扣减现有库存，缺少部分仅记录提醒',
+          batches: [
+            {
+              inventory_item_id: 'inventory-tomato-1',
+              quantity: 2,
+              unit: '个',
+              purchase_date: '2026-06-08',
+              expiry_date: '2026-06-15',
+              storage_location: '冷藏',
+            },
+          ],
+        },
+      ],
+      shortages: mixedShortages,
+    });
+
+    const rendered = await renderWithQuery(
+      <ApprovalPanel approval={mixedApproval} onDecision={() => undefined} />,
+    );
+    expect(rendered.container.textContent).toContain('按现有库存扣减（含 2 项缺口）');
+    expect(rendered.container.textContent).toContain('部分扣减与跳过说明');
+    expect(rendered.container.textContent).toContain('本次做菜将先扣减现有可用库存，缺少部分跳过不补扣。');
+    expect(rendered.container.textContent).toContain('本次做菜将跳过该项，不扣减库存。');
+    expect(rendered.container.textContent).toContain('库存不足，已扣减现有库存，缺少部分仅记录提醒');
+    rendered.unmount();
+  });
 });

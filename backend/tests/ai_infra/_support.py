@@ -2186,7 +2186,11 @@ class AIEvalContext:
                 "limit": 10,
             },
             "ingredient.read_by_id": {"id": subject.get("ingredientId") or self.aliases["tomato"]},
-            "recipe.preview_cook": {"recipeId": subject.get("recipeId") or self.aliases["tomato_egg_recipe"], "servings": 2},
+            "recipe.preview_cook": {
+                "recipeId": subject.get("recipeId") or self.aliases["tomato_egg_recipe"],
+                "servings": 2,
+                **({"allowPartialInventoryDeduction": True} if case.id == "recipe.cook_partial_skip" else {}),
+            },
             "human.request_input": {"question": "请选择具体食物", "inputMode": "choice", "options": [{"id": self.aliases["dumpling"], "label": "速冻饺子"}], "required": True},
             "meal_plan.propose_from_inventory": {"title": "番茄清汤", "ingredientIds": [self.aliases["tomato"]], "reason": "使用现有库存"},
         }
@@ -2899,7 +2903,15 @@ class AIEvalContext:
                 }
             }
         elif name == "recipe.create_cook_draft":
-            payload = {"draft": {"draftType": "recipe_cook", "schemaVersion": "recipe_cook_operation.v2", "recipeId": self.aliases["tomato_egg_recipe"], "servings": 2}}
+            payload = {
+                "draft": {
+                    "draftType": "recipe_cook",
+                    "schemaVersion": "recipe_cook_operation.v2",
+                    "recipeId": self.aliases["tomato_egg_recipe"],
+                    "servings": 2,
+                    **({"allowPartialInventoryDeduction": True} if case.id == "recipe.cook_partial_skip" else {}),
+                }
+            }
         elif name == "ui.propose_actions":
             return {"surface": "recipe_cook_page", "recipeId": self.aliases["tomato_egg_recipe"], "actions": [{"type": "go_next_step"}]}
         elif name == "inventory.create_operation_draft":
@@ -3059,7 +3071,7 @@ class AIEvalContext:
         with self.owner.SessionLocal() as db:
             before = self._business_snapshot(db)
         egg_inventory = None
-        if case.id == "recipe.cook_shortage":
+        if case.id in {"recipe.cook_shortage", "recipe.cook_partial_skip"}:
             with self.owner.SessionLocal() as db:
                 egg_inventory = db.get(InventoryItem, "inventory-egg-eval")
                 assert egg_inventory is not None
@@ -3106,7 +3118,7 @@ class AIEvalContext:
                         )
                     "".join(stream_response.iter_text())
         provider.assert_consumed()
-        if case.id == "recipe.cook_shortage":
+        if case.id in {"recipe.cook_shortage", "recipe.cook_partial_skip"}:
             with self.owner.SessionLocal() as db:
                 restored = db.get(InventoryItem, "inventory-egg-eval")
                 assert restored is not None

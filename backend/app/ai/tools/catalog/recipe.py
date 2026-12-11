@@ -294,12 +294,14 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
     if recipe.archived_at is not None:
         raise ValueError("菜谱已归档，请先恢复后再安排制作")
     servings = float(payload.get("servings") or recipe.servings)
+    allow_partial = bool(payload.get("allowPartialInventoryDeduction"))
     preview, shortages = build_cook_inventory_plan(
         context.db,
         family_id=context.family_id,
         recipe=recipe,
         servings=servings,
         today=today_for_family(context.family_id),
+        allow_partial_deduction=allow_partial,
     )
     plan_item_id = str(payload.get("planItemId") or "") or None
     plan_item = None
@@ -336,6 +338,7 @@ def recipe_preview_cook(context: ToolContext, payload: dict[str, Any]) -> dict[s
         },
         "preview": {
             "recipe_id": recipe.id,
+            "allow_partial_inventory_deduction": allow_partial,
             "preview_items": jsonable_encoder([serialize_cook_preview_item(item) for item in preview]),
             "shortages": jsonable_encoder(shortages),
         },
@@ -723,6 +726,7 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
                 "recipeId": {"type": "string", "minLength": 1, "description": "要预览做菜的当前家庭菜谱 ID。"},
                 "servings": {"type": "number", "exclusiveMinimum": 0, "description": "可选：预计制作份数，不传按菜谱默认份数计算。"},
                 "planItemId": {"type": "string", "minLength": 1, "description": "可选：关联的餐食计划项 ID，用于返回其状态与并发版本号。"},
+                "allowPartialInventoryDeduction": {"type": "boolean", "description": "可选：为 true 时在库存不足时预览仅扣减现有库存并跳过缺料项（默认 false）。"},
             },
         },
         output_schema={
@@ -823,7 +827,8 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         description=(
             "生成做菜扣减库存与可选餐食记录草稿，不直接写入库存或餐食记录。"
             "必填 recipeId；可选 servings/date/mealType（不传由服务端按菜谱默认份数与家庭今天补齐）；"
-            "按餐食计划做菜时附带 planItemId 与 expectedPlanItemRowVersion。"
+            "按餐食计划做菜时附带 planItemId 与 expectedPlanItemRowVersion；"
+            "用户确认跳过 0 库存调料或缺料项时可传 allowPartialInventoryDeduction=true。"
             "previewItems/shortages/inventoryBoundaries 由后端按库存重算，draftType/schemaVersion 可省略。"
         ),
         side_effect="draft",

@@ -40,6 +40,7 @@ RECIPE_COOK_APPROVAL_PROTECTED_FIELDS = (
     "participantUserIds",
     "planItemId",
     "expectedPlanItemRowVersion",
+    "allowPartialInventoryDeduction",
     "previewItems",
     "shortages",
     "inventoryBoundaries",
@@ -81,12 +82,23 @@ def _validate_recipe_cook_approval_value(original: Any, submitted: Any) -> None:
         "plan_item_id",
         "food_plan_item_id",
         "recipe_id",
+        "allow_partial_inventory_deduction",
     ):
         if alias in submitted and submitted.get(alias) != original.get(alias):
             raise ValueError("菜谱目标、份数、关联计划或库存预览不能在确认阶段修改，请重新生成做菜草稿")
     for field in RECIPE_COOK_APPROVAL_PROTECTED_FIELDS:
         orig_val = original.get(field)
         sub_val = submitted.get(field)
+        if field == "allowPartialInventoryDeduction":
+            if orig_val is not None and not isinstance(orig_val, bool):
+                raise ValueError("做菜草稿格式不正确")
+            if sub_val is not None and not isinstance(sub_val, bool):
+                raise ValueError("菜谱目标、份数、关联计划或库存预览不能在确认阶段修改，请重新生成做菜草稿")
+            orig_bool = bool(orig_val) if orig_val is not None else False
+            sub_bool = bool(sub_val) if sub_val is not None else False
+            if orig_bool != sub_bool:
+                raise ValueError("菜谱目标、份数、关联计划或库存预览不能在确认阶段修改，请重新生成做菜草稿")
+            continue
         if orig_val != sub_val or (
             field in {"expectedRowVersion", "expectedPlanItemRowVersion"}
             and type(orig_val) is not type(sub_val)
@@ -149,7 +161,11 @@ def _normalize_recipe_cook(context: DraftNormalizeContext) -> dict[str, Any]:
         )
         if context.phase == "approval":
             for field in RECIPE_COOK_APPROVAL_PROTECTED_FIELDS:
-                normalized[field] = context.payload.get(field)
+                if field == "allowPartialInventoryDeduction":
+                    raw_val = context.payload.get(field)
+                    normalized[field] = bool(raw_val) if isinstance(raw_val, bool) else False
+                else:
+                    normalized[field] = context.payload.get(field)
         return normalized
     except ValidationError as exc:
         raise ValueError("做菜草稿字段不完整或格式不正确") from exc

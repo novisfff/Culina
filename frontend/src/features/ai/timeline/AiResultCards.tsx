@@ -31,6 +31,7 @@ import {
 } from '../draft-ui/AiDraftVisualBadge';
 import {
   evidenceText,
+  formatInventoryCardQuantity,
   formatResultTimestamp,
   inventoryExpiryText,
   inventoryItems,
@@ -155,11 +156,18 @@ function InventoryCard({
                         {inventoryStatusText(item.displayStatus, item.daysUntilExpiry)}
                       </span>
                     </div>
-                    <p>{item.quantity} {item.unit} · {inventoryExpiryText(item)}</p>
+                    <p>
+                      {[
+                        formatInventoryCardQuantity(item.quantity, item.unit, item.quantityTrackingMode),
+                        inventoryExpiryText(item),
+                      ].filter(Boolean).join(' · ')}
+                    </p>
                     {item.lastOperation && (
                       <p className={`ai-query-inventory-result tone-${item.lastOperation.action}`}>
                         已{INVENTORY_ACTION_LABELS[item.lastOperation.action]}
-                        {item.lastOperation.quantity ? ` ${item.lastOperation.quantity} ${item.lastOperation.unit ?? item.unit}` : ''}
+                        {item.lastOperation.quantity
+                          ? ` ${formatInventoryCardQuantity(item.lastOperation.quantity, item.lastOperation.unit ?? item.unit)}`
+                          : ''}
                       </p>
                     )}
                   </div>

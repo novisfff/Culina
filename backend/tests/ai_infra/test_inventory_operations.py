@@ -1321,10 +1321,357 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
                 )
 
                 summary = executor.call("inventory.read", {"view": "summary", "days": 7})
+                summary_limited = executor.call("inventory.read", {"view": "summary", "days": 7, "limit": 6})
 
             self.assertEqual(summary["lowStockCount"], 7)
             self.assertEqual(summary["card"]["data"]["lowStockCount"], 7)
-            self.assertLessEqual(len(summary["items"]), 6)
+            self.assertGreaterEqual(len(summary["items"]), 8)
+            self.assertEqual(summary_limited["lowStockCount"], 7)
+            self.assertEqual(summary_limited["card"]["data"]["lowStockCount"], 7)
+            self.assertLessEqual(len(summary_limited["items"]), 6)
+
+        def test_inventory_summary_aggregates_multibatch_excludes_expired_and_prevents_unit_duplication(self) -> None:
+            from app.ai.tools.catalog.inventory import overview_inventory_record
+            from app.ai.tools.catalog.meal_plan import _recommendation_evidence
+            from app.core.enums import InventoryAvailabilityLevel
+            from app.models.domain import IngredientInventoryState
+
+            with self.SessionLocal() as db:
+                today = today_for_family(self.family.id)
+                eggs = Ingredient(
+                    id="ingredient-eggs-multi",
+                    family_id=self.family.id,
+                    name="鸡蛋",
+                    category="蛋奶",
+                    default_unit="个",
+                    unit_conversions=[],
+                    default_storage="冷藏",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    default_low_stock_threshold=Decimal("6"),
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                salt = Ingredient(
+                    id="ingredient-salt-presence-dup",
+                    family_id=self.family.id,
+                    name="海盐",
+                    category="调料",
+                    default_unit="克",
+                    unit_conversions=[],
+                    quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                    default_storage="常温",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                salmon = Ingredient(
+                    id="ingredient-salmon-full",
+                    family_id=self.family.id,
+                    name="三文鱼",
+                    category="海鲜",
+                    default_unit="g",
+                    unit_conversions=[],
+                    default_storage="冷藏",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add_all([eggs, salt, salmon])
+                # 4 fresh egg batches (2 + 5 + 6 + 7 = 20 个 > threshold 6) + 1 expired batch (3 个)
+                for idx, (qty, exp_days) in enumerate([(2, 10), (5, 12), (6, 15), (7, 20), (3, -2)]):
+                    db.add(
+                        InventoryItem(
+                            id=f"inventory-egg-multi-{idx}",
+                            family_id=self.family.id,
+                            ingredient_id=eggs.id,
+                            quantity=Decimal(str(qty)),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="个",
+                            entered_quantity=Decimal(str(qty)),
+                            entered_unit="个",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=exp_days),
+                            storage_location="冷藏",
+                            low_stock_threshold=Decimal("6"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        )
+                    )
+                db.add(
+                    IngredientInventoryState(
+                        id="state-salt-presence-dup",
+                        family_id=self.family.id,
+                        ingredient_id=salt.id,
+                        availability_level=InventoryAvailabilityLevel.LOW,
+                        inventory_status=InventoryStatus.OPENED,
+                        purchase_date=today,
+                        expiry_date=None,
+                        storage_location="常温",
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    )
+                )
+                db.add(
+                    InventoryItem(
+                        id="inventory-salmon-full",
+                        family_id=self.family.id,
+                        ingredient_id=salmon.id,
+                        quantity=Decimal("250"),
+                        consumed_quantity=Decimal("0"),
+                        disposed_quantity=Decimal("0"),
+                        unit="g",
+                        entered_quantity=Decimal("250"),
+                        entered_unit="g",
+                        status=InventoryStatus.FRESH,
+                        purchase_date=today,
+                        expiry_date=today + timedelta(days=14),
+                        storage_location="冷藏",
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    )
+                )
+                for idx in range(6):
+                    filler = Ingredient(
+                        id=f"ingredient-filler-{idx}",
+                        family_id=self.family.id,
+                        name=f"常备菜{idx}",
+                        category="蔬菜",
+                        default_unit="袋",
+                        unit_conversions=[],
+                        default_storage="冷藏",
+                        default_expiry_mode=IngredientExpiryMode.NONE,
+                        notes="",
+                        created_by=self.user.id,
+                        updated_by=self.user.id,
+                    )
+                    db.add_all(
+                        [
+                            filler,
+                            InventoryItem(
+                                id=f"inventory-filler-{idx}",
+                                family_id=self.family.id,
+                                ingredient_id=filler.id,
+                                quantity=Decimal("1"),
+                                consumed_quantity=Decimal("0"),
+                                disposed_quantity=Decimal("0"),
+                                unit="袋",
+                                entered_quantity=Decimal("1"),
+                                entered_unit="袋",
+                                status=InventoryStatus.FRESH,
+                                purchase_date=today,
+                                expiry_date=None,
+                                storage_location="冷藏",
+                                created_by=self.user.id,
+                                updated_by=self.user.id,
+                            ),
+                        ]
+                    )
+                db.flush()
+                executor = ToolExecutor(
+                    build_workspace_tool_registry(),
+                    ToolContext(
+                        db=db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conversation-agg-summary",
+                        run_id="run-agg-summary",
+                    ),
+                )
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 50})
+                available = executor.call("inventory.read", {"view": "available", "limit": 50})
+
+            egg_summary_rows = [item for item in summary["items"] if item.get("ingredientId") == eggs.id]
+            self.assertEqual(len(egg_summary_rows), 1)
+            self.assertEqual(egg_summary_rows[0]["quantity"], "20")
+            self.assertEqual(egg_summary_rows[0]["unit"], "个")
+            self.assertEqual(egg_summary_rows[0]["inventoryItemId"], "inventory-egg-multi-0")
+            self.assertEqual(egg_summary_rows[0]["displayStatus"], "available")
+            self.assertEqual(summary["expiredCount"], 1)
+
+            salt_summary = next(item for item in summary["items"] if item.get("ingredientId") == salt.id)
+            self.assertEqual(salt_summary["quantity"], "偏低")
+            self.assertEqual(salt_summary["unit"], "")
+
+            salmon_summary = next(item for item in summary["items"] if item.get("ingredientId") == salmon.id)
+            self.assertEqual(salmon_summary["quantity"], "250")
+            self.assertEqual(salmon_summary["unit"], "g")
+
+            low_stock_ids = {item.get("ingredientId") for item in low_stock["items"]}
+            self.assertNotIn(eggs.id, low_stock_ids)
+            self.assertIn(salt.id, low_stock_ids)
+            salt_low = next(item for item in low_stock["items"] if item.get("ingredientId") == salt.id)
+            self.assertEqual(salt_low["unit"], "")
+
+            fresh_egg_avail = [
+                item for item in available["items"]
+                if item.get("ingredientId") == eggs.id and item["displayStatus"] != "expired"
+            ]
+            self.assertEqual(len(fresh_egg_avail), 4)
+            self.assertTrue(all(item["displayStatus"] != "low_stock" for item in fresh_egg_avail))
+
+            tracked_overview = overview_inventory_record(
+                {
+                    "id": "inv-1",
+                    "source_type": "ingredient",
+                    "source_id": "ing-1",
+                    "inventory_item_id": "inv-1",
+                    "title": "速冻水饺",
+                    "quantity": 1.0,
+                    "unit": "袋",
+                    "quantity_label": "1 袋",
+                    "quantity_tracking_mode": "track_quantity",
+                    "tone": "stable",
+                    "storage_location": "冷冻",
+                    "row_version": 1,
+                }
+            )
+            self.assertEqual(tracked_overview["quantity"], "1")
+            self.assertEqual(tracked_overview["unit"], "袋")
+
+            presence_overview = overview_inventory_record(
+                {
+                    "id": "ingredient-state:1",
+                    "source_type": "ingredient",
+                    "source_id": "ing-2",
+                    "inventory_item_id": None,
+                    "title": "生抽",
+                    "quantity": None,
+                    "unit": "瓶",
+                    "quantity_label": "偏低",
+                    "quantity_tracking_mode": "not_track_quantity",
+                    "tone": "warning",
+                    "storage_location": "常温",
+                    "row_version": 1,
+                }
+            )
+            self.assertEqual(presence_overview["quantity"], "偏低")
+            self.assertEqual(presence_overview["unit"], "")
+
+            ev = _recommendation_evidence([{"label": "三文鱼", "quantity": "250g", "unit": "g"}])
+            self.assertEqual(ev[0]["detail"], "250g")
+
+        def test_inventory_aggregation_never_mixes_unconvertible_units_or_mismatched_thresholds(self) -> None:
+            with self.SessionLocal() as db:
+                today = today_for_family(self.family.id)
+                # 1. Mixed convertible (500 克) + unconvertible (2 盒) on default_unit="克": must NOT sum to 502 克!
+                flour = Ingredient(
+                    id="ingredient-mixed-units-flour",
+                    family_id=self.family.id,
+                    name="面粉",
+                    category="干货",
+                    default_unit="克",
+                    unit_conversions=[],
+                    default_storage="常温",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                # 2. Only unconvertible batch (1 盒) on default_unit="克" with default_low_stock_threshold=500 克:
+                # must NOT falsely compare 1 盒 <= 500 克!
+                butter = Ingredient(
+                    id="ingredient-unconv-only-butter",
+                    family_id=self.family.id,
+                    name="黄油",
+                    category="乳制品",
+                    default_unit="克",
+                    unit_conversions=[],
+                    default_storage="冷藏",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    default_low_stock_threshold=Decimal("500"),
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add_all(
+                    [
+                        flour,
+                        butter,
+                        InventoryItem(
+                            id="inv-flour-gram",
+                            family_id=self.family.id,
+                            ingredient_id=flour.id,
+                            quantity=Decimal("500"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="克",
+                            entered_quantity=Decimal("500"),
+                            entered_unit="克",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=30),
+                            storage_location="常温",
+                            low_stock_threshold=Decimal("0"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-flour-box",
+                            family_id=self.family.id,
+                            ingredient_id=flour.id,
+                            quantity=Decimal("2"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="盒",
+                            entered_quantity=Decimal("2"),
+                            entered_unit="盒",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=40),
+                            storage_location="常温",
+                            low_stock_threshold=Decimal("1"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-butter-box",
+                            family_id=self.family.id,
+                            ingredient_id=butter.id,
+                            quantity=Decimal("1"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="盒",
+                            entered_quantity=Decimal("1"),
+                            entered_unit="盒",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=20),
+                            storage_location="冷藏",
+                            low_stock_threshold=Decimal("0"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                    ]
+                )
+                db.flush()
+                executor = ToolExecutor(
+                    build_workspace_tool_registry(),
+                    ToolContext(
+                        db=db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conversation-unconv-units",
+                        run_id="run-unconv-units",
+                    ),
+                )
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 50})
+
+            flour_row = next(item for item in summary["items"] if item.get("ingredientId") == flour.id)
+            self.assertEqual(flour_row["quantity"], "500")
+            self.assertEqual(flour_row["unit"], "克")
+            butter_row = next(item for item in summary["items"] if item.get("ingredientId") == butter.id)
+            self.assertEqual(butter_row["quantity"], "1")
+            self.assertEqual(butter_row["unit"], "盒")
+            low_ids = {item.get("ingredientId") for item in low_stock["items"]}
+            self.assertNotIn(flour.id, low_ids)
+            self.assertNotIn(butter.id, low_ids)
 
         def test_presence_low_state_appears_in_low_stock_query_and_summary(self) -> None:
             from app.core.enums import InventoryAvailabilityLevel

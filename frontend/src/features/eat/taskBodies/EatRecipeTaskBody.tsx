@@ -9,12 +9,13 @@ import type {
 import type { MealLog } from '../../../api/types/meal';
 import type { UpdateRecipePayload } from '../../../api/types/recipe';
 import { RecipeDetailView } from '../../../components/recipes/RecipeDetailView';
+import { RecipeDraftDialog } from '../../../components/recipes/RecipeDraftDialog';
 import { RecipeEditorView } from '../../../components/recipes/RecipeEditorView';
 import {
   buildRecipeImagePayload,
   buildRecipePayload,
-  getRecipeDraftGenerationButtonLabel,
 } from '../../../components/recipes/RecipeWorkspaceModel';
+import { useRecipeDraftGeneration } from '../../../components/recipes/useRecipeDraftGeneration';
 import { useRecipeEditorState } from '../../../components/recipes/useRecipeEditorState';
 import { buildRecipeCards } from '../../../components/recipes/workspaceModel';
 import { ActionButton, ConfirmDialog, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../../components/ui-kit';
@@ -85,10 +86,31 @@ function EatRecipeEditTaskBody(props: {
     initialSnapshotRef.current !== null && buildEditSnapshot(editor) !== initialSnapshotRef.current,
   );
 
+  const recipeImageComposer = useImageComposer({
+    value: editor.form.images,
+    payload: buildRecipeImagePayload(editor.form, editor.ingredientRows, props.ingredients),
+    onChange: (images) => editor.setForm((current) => ({ ...current, images })),
+    uploadErrorMessage: '参考图上传或 AI 主图生成失败',
+    generateErrorMessage: 'AI 主图生成失败',
+  });
+  const recipeDraftGen = useRecipeDraftGeneration({
+    editor,
+    ingredients: props.ingredients,
+    resetKey: props.recipeId,
+    isImageGenerating: recipeImageComposer.state.isGenerating,
+    onApplied: () => {
+      props.setSaveError(null);
+    },
+  });
+
   useTaskBackGuard(
-    props.isUpdatingRecipe || isDirty
+    props.isUpdatingRecipe || recipeDraftGen.isBusy || recipeDraftGen.isOpen || isDirty
       ? () => {
-          if (props.isUpdatingRecipe) return true;
+          if (props.isUpdatingRecipe || recipeDraftGen.isBusy) return true;
+          if (recipeDraftGen.isOpen) {
+            recipeDraftGen.closeDialog();
+            return true;
+          }
           if (isDirty) {
             setConfirmDiscard(true);
             return true;
@@ -99,21 +121,13 @@ function EatRecipeEditTaskBody(props: {
   );
 
   function requestClose() {
-    if (props.isUpdatingRecipe) return;
+    if (props.isUpdatingRecipe || recipeDraftGen.isBusy || recipeDraftGen.isOpen) return;
     if (isDirty) {
       setConfirmDiscard(true);
       return;
     }
     props.onClose();
   }
-
-  const recipeImageComposer = useImageComposer({
-    value: editor.form.images,
-    payload: buildRecipeImagePayload(editor.form, editor.ingredientRows, props.ingredients),
-    onChange: (images) => editor.setForm((current) => ({ ...current, images })),
-    uploadErrorMessage: '参考图上传或 AI 主图生成失败',
-    generateErrorMessage: 'AI 主图生成失败',
-  });
 
   const editorIngredientCount = editor.ingredientRows.filter(
     (item) => item.ingredient_id || item.ingredient_name.trim(),
@@ -146,7 +160,7 @@ function EatRecipeEditTaskBody(props: {
     <div className="eat-recipe-task-body" data-testid="eat-recipe-task-body" data-mode="edit">
       <RecipeEditorView
         isEditing
-        isRecipeAiApplied={false}
+        isRecipeAiApplied={editor.isRecipeAiApplied}
         selectedRecipeId={props.recipeId}
         form={editor.form}
         setForm={editor.setForm}
@@ -164,12 +178,12 @@ function EatRecipeEditTaskBody(props: {
         editorCompletionItems={editorCompletionItems}
         editorCompletionPercent={editorCompletionPercent}
         recipeDraftError={props.saveError}
-        isRecipeDraftBusy={false}
+        isRecipeDraftBusy={recipeDraftGen.isBusy}
         recipeImageState={recipeImageComposer.state}
-        recipeDraftButtonLabel={getRecipeDraftGenerationButtonLabel('idle')}
-        submitDisabled={Boolean(props.isUpdatingRecipe)}
+        recipeDraftButtonLabel={recipeDraftGen.buttonLabel}
+        submitDisabled={Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy)}
         isUpdatingRecipe={props.isUpdatingRecipe}
-        showAiDraftAction={false}
+        showAiDraftAction
         showDeleteAction={false}
         compactHeader
         entityLabel="做法"
@@ -206,7 +220,7 @@ function EatRecipeEditTaskBody(props: {
             });
         }}
         onDelete={async () => undefined}
-        onOpenDraftDialog={() => undefined}
+        onOpenDraftDialog={recipeDraftGen.openDialog}
         updateIngredientRow={editor.updateIngredientRow}
         selectIngredientRow={editor.selectIngredientRow}
         updateIngredientNote={editor.updateIngredientNote}
@@ -239,8 +253,8 @@ function EatRecipeEditTaskBody(props: {
           rootClassName="eat-task-body-overlay-root"
           historyBackEntry={false}
           onClose={requestClose}
-          closeOnBackdrop={!props.isUpdatingRecipe && !confirmDiscard}
-          busy={Boolean(props.isUpdatingRecipe)}
+          closeOnBackdrop={!props.isUpdatingRecipe && !recipeDraftGen.isBusy && !recipeDraftGen.isOpen && !confirmDiscard}
+          busy={Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy)}
         >
           <WorkspaceModal
             title={`编辑做法：${selectedCard.recipe.title}`}
@@ -248,7 +262,7 @@ function EatRecipeEditTaskBody(props: {
             eyebrow="做法"
             size="large"
             className="eat-recipe-overlay-modal"
-            busy={Boolean(props.isUpdatingRecipe)}
+            busy={Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy)}
             onClose={requestClose}
           >
             {editorContent}
@@ -257,6 +271,13 @@ function EatRecipeEditTaskBody(props: {
       ) : (
         editorContent
       )}
+
+      {recipeDraftGen.isOpen ? (
+        <RecipeDraftDialog
+          {...recipeDraftGen.dialogProps}
+          rootClassName="eat-task-body-overlay-root"
+        />
+      ) : null}
 
       <ConfirmDialog
         open={confirmDiscard}

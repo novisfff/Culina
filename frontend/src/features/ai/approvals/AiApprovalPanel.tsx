@@ -23,6 +23,7 @@ import { approvalStatusText } from './aiApprovalLabels';
 import { foodProfileRecord, normalizeFoodProfileDraftForSubmit } from '../draft-ui/foodProfilePayloadNormalizer';
 import { mealLogFoodsFromDraft, normalizeMealLogDraftForSubmit } from '../draft-ui/mealLogPayloadNormalizer';
 import { AiDraftImpactNote } from '../draft-ui/AiDraftImpactNote';
+import { dedupeDisplayParts } from '../timeline/AiResultCardModel';
 import { AiDraftRenderer } from '../draft-ui/AiDraftRenderer';
 import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from '../draft-ui/AiDraftVisualBadge';
 import { AI_MEAL_TYPE_OPTIONS, aiMealTypeLabel } from '../draft-ui/mealTypeOptions';
@@ -243,7 +244,8 @@ function validateRecipeCookDraftForSubmit(draft: Record<string, unknown>, schema
     return '请选择早餐、午餐、晚餐或加餐';
   }
   const shortages = asDraftArray(draft.shortages);
-  if (shortages.length > 0) {
+  const allowPartial = draft.allowPartialInventoryDeduction === true;
+  if (shortages.length > 0 && !allowPartial) {
     return '这份做菜安排还缺食材，暂时不能确认；请先补充库存或调整份数，再重新生成安排';
   }
   const invalidPreviewItem = asDraftArray(draft.previewItems).find((item) => {
@@ -693,7 +695,7 @@ export function ApprovalPanel({
       foods.map((food) => ({
         id: food.id,
         label: food.name,
-        description: [food.category, foodTypeText(food.type)].filter(Boolean).join(' · '),
+        description: dedupeDisplayParts([food.category, foodTypeText(food.type)]),
         imageUrl: resolveMediaUrl(food.images?.[0], 'thumb') ?? AI_RESOURCE_IMAGE_FALLBACK,
         unit: food.stock_unit,
         foodType: food.type,
@@ -963,8 +965,22 @@ export function ApprovalPanel({
       if (draftType === 'recipe_cook') {
         const mealType = asText(structuredDraft.mealType);
         const mealLabel = mealTypeLabel(mealType) || mealType;
-        const shortages = asDraftArray(structuredDraft.shortages).length;
-        return [asText(structuredDraft.title), `${asNumber(structuredDraft.servings, 1)} 份`, mealLabel, shortages ? `缺少食材 ${shortages} 项` : '库存可做'].filter(Boolean).join(' · ');
+        const shortageList = asDraftArray(structuredDraft.shortages);
+        const shortages = shortageList.length;
+        const allowPartial = structuredDraft.allowPartialInventoryDeduction === true;
+        const hasPartialAvailable = allowPartial && shortageList.some((item) => (
+          Boolean(asText(item.ingredient_id).trim())
+          && asText(item.shortage_type) !== 'presence'
+          && asNumber(item.available_quantity, 0) > 0
+        ));
+        const stockCopy = shortages
+          ? allowPartial
+            ? hasPartialAvailable
+              ? `按现有库存扣减（含 ${shortages} 项缺口）`
+              : `跳过 ${shortages} 项缺料，扣减现有库存`
+            : `缺少食材 ${shortages} 项`
+          : '库存可做';
+        return [asText(structuredDraft.title), `${asNumber(structuredDraft.servings, 1)} 份`, mealLabel, stockCopy].filter(Boolean).join(' · ');
       }
       if (draftType === 'food_profile') {
         const record = typeof structuredDraft.payload === 'object' && structuredDraft.payload !== null && !Array.isArray(structuredDraft.payload) ? (structuredDraft.payload as Record<string, unknown>) : {};
@@ -974,7 +990,7 @@ export function ApprovalPanel({
           const type = asText(record.type);
           const typeLabel = FOOD_TYPE_OPTIONS.find((o) => o.value === type)?.label || foodTypeText(type);
           const category = asText(record.category);
-          return [name, typeLabel, category].filter(Boolean).join(' · ');
+          return dedupeDisplayParts([name, typeLabel, category]);
         }
         const actionLabel = action === 'update' ? '修改' : '收藏';
         return [actionLabel, name].filter(Boolean).join(' · ');
