@@ -3329,6 +3329,12 @@ def test_pr2_scoped_recent_meal_temporal_and_natural_verbs_fail_closed(
         ("把 2 盒牛奶加进购物清单里了", "shopping_list.create"),
         ("把番茄炒蛋加进明晚菜单里了", "meal_plan.simple_create"),
         ("帮我录入今天晚餐番茄炒蛋 1 份了", "meal_log.simple_create"),
+        ("把今天中午吃的番茄炒蛋 1 份记进餐食记录里了", "meal_log.simple_create"),
+        ("把今天中午吃的番茄炒蛋 1 份录入餐食记录里了", "meal_log.simple_create"),
+        ("给今天中午吃的番茄炒蛋 1 份记到餐食记录里了", "meal_log.simple_create"),
+        ("今天中午刚刚吃的番茄炒蛋 1 份，记到餐食记录里了", "meal_log.simple_create"),
+        ("给孩子安排的明天晚餐番茄炒蛋很好吃", "meal_plan.simple_create"),
+        ("给明天晚餐安排好了番茄炒蛋", "meal_plan.simple_create"),
         ("能不能把 2 盒牛奶加进购物清单里吧", "shopping_list.create"),
         ("不要把 2 盒牛奶加进购物清单", "shopping_list.create"),
     ):

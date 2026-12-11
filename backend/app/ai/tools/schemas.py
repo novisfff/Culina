@@ -38,7 +38,7 @@ INTENT_CLARITY_MODEL_DESCRIPTION = (
     "explicit_complete（明确指令+唯一目标+全关键值）、"
     "explicit_context_resolved（明确指令且目标唯一解析无关键默认）、"
     "explicit_incomplete（缺失/歧义/默认）、"
-    "inferred（陈述/称赞/打算非指令）。"
+    "inferred（事实陈述、称赞或可能的未来打算都不是操作指令）。"
     "ID放resolutionSources，动作/值放sourceQuotes；"
     "referenceId照抄_intentEvidenceSource.referenceId或human.input_result ID。"
 )
@@ -57,7 +57,7 @@ INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
         "sourceQuotes": {
             "type": "array",
             "maxItems": 12,
-            "description": "原话（动作/值，不含ID；购物含商品名）",
+            "description": "原话（动作/值，不含ID；购物含品名）",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
@@ -76,7 +76,7 @@ INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
         "resolutionSources": {
             "type": "array",
             "maxItems": 12,
-            "description": "实体ID溯源（仅ID字段）",
+            "description": "ID溯源（仅实体ID）",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
