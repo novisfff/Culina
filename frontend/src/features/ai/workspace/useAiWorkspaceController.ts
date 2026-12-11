@@ -28,6 +28,7 @@ import { useFamilyIdScope } from '../../../auth/AuthContext';
 import { useAiRunCancellation } from '../../../hooks/useAiRunCancellation';
 import { abortAiStream, isAiStreamAbortReason } from '../../../lib/aiStreamAbort';
 import { resolveMediaUrl } from '../../../lib/assets';
+import { aiPreferredThinkingTierKey, readStringStorage, writeStringStorage } from '../../../lib/storage';
 import { FOOD_TYPE_LABELS } from '../../../lib/ui';
 import type { AiDebugReasoningEntry } from '../debug/AiRunDebugDrawer';
 import { loadAiMarkdown } from '../entries';
@@ -82,6 +83,10 @@ export type AiWorkspaceProps = {
 
 const AI_PHONE_VIEWPORT_QUERY = '(max-width: 767px)';
 const EMPTY_STRING_SET = new Set<string>();
+
+function parseStoredThinkingTier(value: string): AiThinkingTier | null {
+  return value === 'fast' || value === 'standard' || value === 'deep' ? value : null;
+}
 
 export type AiPlanFeedbackState = {
   message: string;
@@ -1104,6 +1109,23 @@ export function useAiWorkspaceController({
     return Array.isArray(raw) ? raw : [];
   }, [aiStatusQuery.data?.available_thinking_tiers]);
   const defaultThinkingTier: AiThinkingTier = aiStatusQuery.data?.default_thinking_tier ?? 'standard';
+  const preferredThinkingTierStorageKey = useMemo(() => {
+    const trimmedUserId = currentUser?.id?.trim() ?? '';
+    return resolvedFamilyId && trimmedUserId
+      ? aiPreferredThinkingTierKey(resolvedFamilyId, trimmedUserId)
+      : null;
+  }, [currentUser?.id, resolvedFamilyId]);
+  const [preferredThinkingTier, setPreferredThinkingTier] = useState<AiThinkingTier | null>(() => {
+    if (!preferredThinkingTierStorageKey) return null;
+    return parseStoredThinkingTier(readStringStorage(preferredThinkingTierStorageKey, ''));
+  });
+  useEffect(() => {
+    if (!preferredThinkingTierStorageKey) {
+      setPreferredThinkingTier(null);
+      return;
+    }
+    setPreferredThinkingTier(parseStoredThinkingTier(readStringStorage(preferredThinkingTierStorageKey, '')));
+  }, [preferredThinkingTierStorageKey]);
   const activeConversationRecord = useMemo(
     () => (activeConversationId ? conversations.find((item) => item.id === activeConversationId) ?? null : null),
     [activeConversationId, conversations],
@@ -1113,11 +1135,23 @@ export function useAiWorkspaceController({
     const rawSaved = activeConversationRecord?.context?.thinking_tier;
     const savedOnConversation: AiThinkingTier | null =
       rawSaved === 'fast' || rawSaved === 'standard' || rawSaved === 'deep' ? rawSaved : null;
-    const preferred = thinkingTierByScope[thinkingTierScope] ?? savedOnConversation ?? defaultThinkingTier;
+    const preferred =
+      thinkingTierByScope[thinkingTierScope]
+      ?? savedOnConversation
+      ?? (activeConversationId ? null : preferredThinkingTier)
+      ?? defaultThinkingTier;
     if (availableThinkingTiers.length === 0) return preferred;
     if (availableThinkingTiers.includes(preferred)) return preferred;
     return availableThinkingTiers.includes('standard') ? 'standard' : availableThinkingTiers[0];
-  }, [activeConversationRecord?.context?.thinking_tier, availableThinkingTiers, defaultThinkingTier, thinkingTierByScope, thinkingTierScope]);
+  }, [
+    activeConversationId,
+    activeConversationRecord?.context?.thinking_tier,
+    availableThinkingTiers,
+    defaultThinkingTier,
+    preferredThinkingTier,
+    thinkingTierByScope,
+    thinkingTierScope,
+  ]);
   useEffect(() => {
     if (conversationMutations.isUpdatingThinkingTier) return;
     setThinkingTierByScope((current) => {
@@ -1137,10 +1171,14 @@ export function useAiWorkspaceController({
   const handleChangeThinkingTier = useCallback((tier: AiThinkingTier) => {
     const scope = activeConversationKeyRef.current ?? NEW_AI_CONVERSATION_SCOPE;
     setThinkingTierByScope((current) => ({ ...current, [scope]: tier }));
+    setPreferredThinkingTier(tier);
+    if (preferredThinkingTierStorageKey) {
+      writeStringStorage(preferredThinkingTierStorageKey, tier);
+    }
     if (activeConversationId) {
       conversationMutations.updateThinkingTier(activeConversationId, tier);
     }
-  }, [activeConversationId, conversationMutations]);
+  }, [activeConversationId, conversationMutations, preferredThinkingTierStorageKey]);
 
   const isCurrentConversationBusy = Boolean(
     activeConversationKey

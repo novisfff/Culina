@@ -26,8 +26,8 @@ ReasoningProtocolFlavor = Literal[
     "dashscope_hybrid",
     "dashscope_toggle",
 ]
-FastEffortValue = Literal["none", "no_think", "low", "dashscope_off"]
-StandardEffortValue = Literal["medium", "high", "none", "no_think", "low", "dashscope_off"]
+FastEffortValue = Literal["none", "no_think", "low", "dashscope_off", "enable_thinking_false"]
+StandardEffortValue = Literal["medium", "high", "none", "no_think", "low", "dashscope_off", "enable_thinking_false"]
 DeepEffortValue = Literal["high", "max", "dashscope_on"]
 
 _VALID_THINKING_TIERS: frozenset[str] = frozenset({"fast", "standard", "deep"})
@@ -40,9 +40,11 @@ _VALID_FLAVORS: frozenset[str] = frozenset(
         "dashscope_toggle",
     }
 )
-_VALID_FAST_EFFORTS: frozenset[str] = frozenset({"none", "no_think", "low", "dashscope_off"})
+_VALID_FAST_EFFORTS: frozenset[str] = frozenset(
+    {"none", "no_think", "low", "dashscope_off", "enable_thinking_false"}
+)
 _VALID_STANDARD_EFFORTS: frozenset[str] = frozenset(
-    {"medium", "high", "none", "no_think", "low", "dashscope_off"}
+    {"medium", "high", "none", "no_think", "low", "dashscope_off", "enable_thinking_false"}
 )
 _VALID_DEEP_EFFORTS: frozenset[str] = frozenset({"high", "max", "dashscope_on"})
 
@@ -190,6 +192,8 @@ def resolve_reasoning_wire_params(
         )
 
     if flavor == "reasoning_effort":
+        if raw_effort == "enable_thinking_false":
+            return ResolvedReasoningWireParams(enable_thinking=False)
         return ResolvedReasoningWireParams(reasoning_effort=raw_effort)
 
     return ResolvedReasoningWireParams()
@@ -281,7 +285,7 @@ def compute_member_thinking_capabilities(
 
 
 def format_reasoning_effort_label(effort: str | None) -> str:
-    if effort in {"none", "no_think", "dashscope_off"}:
+    if effort in {"none", "no_think", "dashscope_off", "enable_thinking_false"}:
         return "关闭思考"
     if effort == "dashscope_on":
         return "开启思考"

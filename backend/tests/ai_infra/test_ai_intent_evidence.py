@@ -2995,3 +2995,367 @@ def test_inventory_intake_artifact_extracts_path_scoped_item_target_id() -> None
     assert trusted.entity_versions.get("food-pasta") == 1
     assert trusted.entity_values["food-pasta"]["items[0].targetId"] == "food-pasta"
     assert "items[1].targetId" not in trusted.entity_values["food-pasta"]
+
+
+def test_pr2_localized_unverifiable_and_contradiction_fail_closed() -> None:
+    trusted_food = {
+        "call-food": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-food",
+            family_id="family-ai",
+            entity_versions={"food-1": 2, "food-2": 1},
+            entity_values={
+                "food-1": {"entity_id": "food-1", "text": "番茄炒蛋"},
+                "food-2": {"entity_id": "food-2", "text": "可乐鸡翅"},
+            },
+        )
+    }
+
+    # Mixed quote + resolution source for targetId: quote alone is _UNVERIFIABLE for entity_id,
+    # but trusted resolution source verifies it -> no stray source_value_unverifiable error.
+    ok = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["action", "payload.favorite", "targetId"], "text": "收藏番茄炒蛋"}],
+            sources=[
+                {
+                    "fields": ["targetId", "payload.favorite"],
+                    "kind": "tool_result",
+                    "referenceId": "call-food",
+                    "entityId": "food-1",
+                    "rowVersion": 2,
+                }
+            ],
+        ),
+        current_message="收藏番茄炒蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "set_favorite:true", "explicit_action"),
+            CriticalEvidenceRequirement("targetId", "food-1", "entity_id"),
+            CriticalEvidenceRequirement("payload.favorite", True, "boolean_direction"),
+        ),
+        trusted_sources=trusted_food,
+        draft_type="food_profile",
+    )
+    assert ok.reason_codes == ()
+    assert ok.verified_fields == frozenset({"action", "targetId", "payload.favorite"})
+
+    # Contradictory evidence on the same field MUST stay fail-closed (source_value_mismatch).
+    contradictory_source = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["action", "payload.favorite"], "text": "收藏番茄炒蛋"}],
+            sources=[
+                {
+                    "fields": ["targetId"],
+                    "kind": "tool_result",
+                    "referenceId": "call-food",
+                    "entityId": "food-1",
+                    "rowVersion": 2,
+                },
+                {
+                    "fields": ["targetId"],
+                    "kind": "tool_result",
+                    "referenceId": "call-food",
+                    "entityId": "food-2",
+                    "rowVersion": 1,
+                },
+            ],
+        ),
+        current_message="收藏番茄炒蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "set_favorite:true", "explicit_action"),
+            CriticalEvidenceRequirement("targetId", "food-1", "entity_id"),
+            CriticalEvidenceRequirement("payload.favorite", True, "boolean_direction"),
+        ),
+        trusted_sources=trusted_food,
+        draft_type="food_profile",
+    )
+    assert "source_value_mismatch" in contradictory_source.reason_codes
+
+    # Global quote mismatch stays fail-closed even when another quote verifies the field.
+    bad_quote = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action", "payload.favorite"], "text": "收藏番茄炒蛋"},
+                {"fields": ["action"], "text": "不存在的引用"},
+            ],
+            sources=[
+                {
+                    "fields": ["targetId"],
+                    "kind": "tool_result",
+                    "referenceId": "call-food",
+                    "entityId": "food-1",
+                    "rowVersion": 2,
+                }
+            ],
+        ),
+        current_message="收藏番茄炒蛋",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "set_favorite:true", "explicit_action"),
+            CriticalEvidenceRequirement("targetId", "food-1", "entity_id"),
+            CriticalEvidenceRequirement("payload.favorite", True, "boolean_direction"),
+        ),
+        trusted_sources=trusted_food,
+        draft_type="food_profile",
+    )
+    assert "source_quote_mismatch" in bad_quote.reason_codes
+
+
+def test_pr2_camel_snake_field_alias_normalization_and_defaulted_fail_closed() -> None:
+    trusted_milk = {
+        "call-resolve": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-resolve",
+            family_id="family-ai",
+            entity_versions={"ing-milk": 1},
+            entity_values={"ing-milk": {"entity_id": "ing-milk", "text": "牛奶"}},
+            allowed_draft_types=frozenset({"shopping_list"}),
+        )
+    }
+    requirements = (
+        CriticalEvidenceRequirement("operations[0].action", "create", "explicit_action"),
+        CriticalEvidenceRequirement("operations[0].payload.ingredient_id", "ing-milk", "entity_id"),
+        CriticalEvidenceRequirement("operations[0].payload.quantity", Decimal("2"), "quantity"),
+        CriticalEvidenceRequirement("operations[0].payload.unit", "盒", "unit"),
+    )
+
+    ok = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {
+                    "fields": [
+                        "operations[0].action",
+                        "operations[0].payload.quantity",
+                        "operations[0].payload.unit",
+                    ],
+                    "text": "把 2 盒牛奶加进购物清单里吧",
+                }
+            ],
+            sources=[
+                {
+                    "fields": ["operations[0].payload.ingredientId"],
+                    "kind": "tool_result",
+                    "referenceId": "call-resolve",
+                    "entityId": "ing-milk",
+                    "rowVersion": 1,
+                }
+            ],
+        ),
+        current_message="把 2 盒牛奶加进购物清单里吧",
+        family_id="family-ai",
+        requirements=requirements,
+        trusted_sources=trusted_milk,
+        draft_type="shopping_list",
+    )
+    assert ok.reason_codes == ()
+    assert ok.verified_fields == {req.field for req in requirements}
+
+    # Declaring camelCase ingredientId in defaultedFields MUST fail closed on ingredient_id.
+    defaulted = validate_intent_evidence(
+        evidence={
+            **_evidence(
+                quotes=[
+                    {
+                        "fields": [
+                            "operations[0].action",
+                            "operations[0].payload.quantity",
+                            "operations[0].payload.unit",
+                        ],
+                        "text": "把 2 盒牛奶加进购物清单里吧",
+                    }
+                ],
+                sources=[
+                    {
+                        "fields": ["operations[0].payload.ingredientId"],
+                        "kind": "tool_result",
+                        "referenceId": "call-resolve",
+                        "entityId": "ing-milk",
+                        "rowVersion": 1,
+                    }
+                ],
+            ),
+            "defaultedFields": ["operations[0].payload.ingredientId"],
+        },
+        current_message="把 2 盒牛奶加进购物清单里吧",
+        family_id="family-ai",
+        requirements=requirements,
+        trusted_sources=trusted_milk,
+        draft_type="shopping_list",
+    )
+    assert "critical_default_used" in defaulted.reason_codes
+
+
+def test_pr2_scoped_recent_meal_temporal_and_natural_verbs_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "app.services.ai_auto_execution.intent_evidence.today_for_family",
+        lambda _family_id: date(2026, 12, 11),
+    )
+
+    trusted_food = {
+        "call-food": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-food",
+            family_id="family-ai",
+            entity_versions={"food-egg": 1},
+            entity_values={"food-egg": {"entity_id": "food-egg", "text": "番茄炒蛋"}},
+        )
+    }
+    trusted_meal = {
+        "call-meal": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-meal",
+            family_id="family-ai",
+            entity_versions={"meal-1": 1, "entry-1": 1},
+            entity_values={
+                "meal-1": {"entity_id": "meal-1", "text": "番茄炒蛋"},
+                "entry-1": {"entity_id": "entry-1", "text": "番茄炒蛋"},
+            },
+        )
+    }
+
+    # 1. meal_log.simple_create with "刚刚吃" / "录入"
+    for msg, expected_meal_type in (
+        ("帮我记录今天中午刚刚吃的番茄炒蛋 1 份", "lunch"),
+        ("帮我录入今天晚餐番茄炒蛋 1 份", "dinner"),
+    ):
+        v = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {
+                        "fields": ["action", "payload.date", "payload.mealType", "payload.foods[0].servings"],
+                        "text": msg,
+                    }
+                ],
+                sources=[
+                    {
+                        "fields": ["payload.foods[0].foodId"],
+                        "kind": "tool_result",
+                        "referenceId": "call-food",
+                        "entityId": "food-egg",
+                        "rowVersion": 1,
+                    }
+                ],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+                CriticalEvidenceRequirement("payload.date", "2026-12-11", "date"),
+                CriticalEvidenceRequirement("payload.mealType", expected_meal_type, "meal_type"),
+                CriticalEvidenceRequirement("payload.foods[0].foodId", "food-egg", "entity_id"),
+                CriticalEvidenceRequirement("payload.foods[0].servings", Decimal("1"), "servings"),
+            ),
+            trusted_sources=trusted_food,
+            draft_type="meal_log",
+        )
+        assert v.reason_codes == (), f"Expected pass for {msg!r}, got {v.reason_codes}"
+
+    # 2. meal_log.rate_food with "刚才那顿"
+    rating_v = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": "给刚才那顿番茄炒蛋打 4.5 分"}],
+            sources=[
+                {
+                    "fields": ["targetId"],
+                    "kind": "tool_result",
+                    "referenceId": "call-meal",
+                    "entityId": "meal-1",
+                    "rowVersion": 1,
+                },
+                {
+                    "fields": ["payload.foodEntryRatings[0].id"],
+                    "kind": "tool_result",
+                    "referenceId": "call-meal",
+                    "entityId": "entry-1",
+                    "rowVersion": 1,
+                },
+            ],
+        ),
+        current_message="给刚才那顿番茄炒蛋打 4.5 分",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("targetId", "meal-1", "entity_id"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].id", "entry-1", "entity_id"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("4.5"), "rating"),
+        ),
+        trusted_sources=trusted_meal,
+        draft_type="meal_log",
+    )
+    assert rating_v.reason_codes == ()
+
+    # 3. meal_plan.simple_create natural verbs ("给", "加进")
+    for msg in ("给明天晚餐安排番茄炒蛋", "把番茄炒蛋加进明晚菜单里吧"):
+        plan_v = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {
+                        "fields": ["operations[0].action", "operations[0].payload.date", "operations[0].payload.mealType"],
+                        "text": msg,
+                    }
+                ],
+                sources=[
+                    {
+                        "fields": ["operations[0].payload.foodId"],
+                        "kind": "tool_result",
+                        "referenceId": "call-food",
+                        "entityId": "food-egg",
+                        "rowVersion": 1,
+                    }
+                ],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("operations[0].action", "meal_plan.simple_create", "explicit_action"),
+                CriticalEvidenceRequirement("operations[0].payload.date", "2026-12-12", "date"),
+                CriticalEvidenceRequirement("operations[0].payload.mealType", "dinner", "meal_type"),
+                CriticalEvidenceRequirement("operations[0].payload.foodId", "food-egg", "entity_id"),
+            ),
+            trusted_sources=trusted_food,
+            draft_type="meal_plan",
+        )
+        assert plan_v.reason_codes == (), f"Expected pass for {msg!r}, got {plan_v.reason_codes}"
+
+    # 4. Fail-closed boundary assertions: action-modifying 刚才/刚刚, non-meal 刚才, completed aspect, questions, negations
+    for msg, expected_action in (
+        ("刚才记录今天午餐吃了番茄炒蛋 1 份", "meal_log.simple_create"),
+        ("我刚才给番茄炒蛋打了 4.5 分", "meal_log.rate_food"),
+        ("刚才收藏番茄炒蛋", "set_favorite:true"),
+        ("刚才想记录今天中午吃的番茄炒蛋 1 份", "meal_log.simple_create"),
+        ("把 2 盒牛奶加进购物清单里了", "shopping_list.create"),
+        ("把番茄炒蛋加进明晚菜单里了", "meal_plan.simple_create"),
+        ("帮我录入今天晚餐番茄炒蛋 1 份了", "meal_log.simple_create"),
+        ("把今天中午吃的番茄炒蛋 1 份记进餐食记录里了", "meal_log.simple_create"),
+        ("把今天中午吃的番茄炒蛋 1 份录入餐食记录里了", "meal_log.simple_create"),
+        ("给今天中午吃的番茄炒蛋 1 份记到餐食记录里了", "meal_log.simple_create"),
+        ("今天中午刚刚吃的番茄炒蛋 1 份，记到餐食记录里了", "meal_log.simple_create"),
+        ("给孩子安排的明天晚餐番茄炒蛋很好吃", "meal_plan.simple_create"),
+        ("给明天晚餐安排好了番茄炒蛋", "meal_plan.simple_create"),
+        ("能不能把 2 盒牛奶加进购物清单里吧", "shopping_list.create"),
+        ("不要把 2 盒牛奶加进购物清单", "shopping_list.create"),
+    ):
+        denied = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("action", expected_action, "explicit_action"),),
+            trusted_sources={},
+        )
+        assert denied.verified_fields == frozenset(), f"Expected fail-closed for {msg!r}, got {denied}"
+
+    # 5. Missing explicit servings stays unverifiable (never fabricates implicit default 1).
+    no_servings = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[{"fields": ["payload.foods[0].servings"], "text": "帮我记录今天中午刚刚吃的番茄炒蛋"}]
+        ),
+        current_message="帮我记录今天中午刚刚吃的番茄炒蛋",
+        family_id="family-ai",
+        requirements=(CriticalEvidenceRequirement("payload.foods[0].servings", Decimal("1"), "servings"),),
+        trusted_sources={},
+        draft_type="meal_log",
+    )
+    assert "payload.foods[0].servings" not in no_servings.verified_fields

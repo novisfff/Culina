@@ -34,12 +34,13 @@ from app.services.ai_contracts.drafts import (
 EMPTY_INPUT: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {}}
 
 INTENT_CLARITY_MODEL_DESCRIPTION = (
-    "可选免确认证据（放顶层 arguments.intentEvidence，无则省略）。"
-    "档位：explicit_complete（明确指令+唯一目标+全关键值）、"
-    "explicit_context_resolved（明确指令且目标由UI/Tool/Artifact唯一解析且无关键默认值）、"
-    "explicit_incomplete（缺失/歧义/默认值）、"
+    "可选免确认证据（顶层arguments.intentEvidence，无则省）。"
+    "explicit_complete（明确指令+唯一目标+全关键值）、"
+    "explicit_context_resolved（明确指令且目标唯一解析无关键默认）、"
+    "explicit_incomplete（缺失/歧义/默认）、"
     "inferred（事实陈述、称赞或可能的未来打算都不是操作指令）。"
-    "勿升级档位；referenceId 照抄 _intentEvidenceSource.referenceId 或 human.input_result ID。"
+    "ID放resolutionSources，动作/值放sourceQuotes；"
+    "referenceId照抄_intentEvidenceSource.referenceId或human.input_result ID。"
 )
 
 INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
@@ -56,7 +57,7 @@ INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
         "sourceQuotes": {
             "type": "array",
             "maxItems": 12,
-            "description": "摘录",
+            "description": "原话（动作/值，不含ID；购物含品名）",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
@@ -75,7 +76,7 @@ INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
         "resolutionSources": {
             "type": "array",
             "maxItems": 12,
-            "description": "溯源",
+            "description": "ID溯源（仅实体ID）",
             "items": {
                 "type": "object",
                 "additionalProperties": False,
@@ -107,7 +108,7 @@ INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
         "defaultedFields": {
             "type": "array",
             "maxItems": 24,
-            "description": "默认",
+            "description": "默认字段",
             "items": {"type": "string", "minLength": 1, "maxLength": 80},
         },
     },

@@ -54,7 +54,14 @@ export type CapabilitySlotEditorProps = {
 };
 
 function formatEffortLabel(effort: string | null | undefined): string {
-  if (effort === 'none' || effort === 'no_think' || effort === 'dashscope_off') return '关闭思考';
+  if (
+    effort === 'none'
+    || effort === 'no_think'
+    || effort === 'dashscope_off'
+    || effort === 'enable_thinking_false'
+  ) {
+    return '关闭思考';
+  }
   if (effort === 'dashscope_on') return '开启思考';
   return effort || '默认';
 }

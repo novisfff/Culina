@@ -532,3 +532,125 @@ def test_mid_probe_transport_error_still_records_earlier_billable_usage(
     with family_model_api.session_factory() as db:
         events = list(db.scalars(select(ModelUsageEvent).where(ModelUsageEvent.family_id == "family-a")))
         assert len(events) >= 1
+
+
+def test_deepseek_silent_none_falls_back_to_enable_thinking_false_and_probes_low_standard(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    from app.services.family_model_settings.reasoning_profile import (
+        resolve_reasoning_wire_params,
+        summarize_reasoning_profile_zh,
+    )
+
+    profile = family_model_api.create_profile(idempotency_key="probe-ds-compat-profile")
+    draft_ver = _save_llm_draft(
+        family_model_api,
+        profile_id=profile["id"],
+        model="deepseek-v4.1-flash",
+        key="probe-ds-compat-draft",
+    )
+    # 1. medium -> 400
+    # 2. high -> 200 with reasoning
+    # 3. max -> 200 with reasoning
+    # 4. none -> 200 BUT gateway silently still outputs reasoning_content!
+    # 5. enable_thinking=False -> 200 without reasoning -> fast_effort="enable_thinking_false"
+    # 6. low -> 200 with light reasoning -> upgrades standard_effort="low"
+    family_model_api.transport.responses.extend(
+        [
+            _http_400("unsupported reasoning_effort: medium"),
+            _chat_tool_ok(reasoning_content="high 思考"),
+            _chat_tool_ok(reasoning_content="max 思考"),
+            _chat_tool_ok(reasoning_content="网关静默忽略 none 仍在思考"),
+            _chat_tool_ok(),
+            _chat_tool_ok(reasoning_content="low 轻量思考"),
+        ]
+    )
+    tested = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/llm/test",
+        json={
+            "variant_key": "primary",
+            "confirm_billable": True,
+            "base_draft_version_number": draft_ver,
+            "idempotency_key": "probe-ds-compat-test-1",
+        },
+    )
+    assert tested.status_code == 200, tested.text
+    detected = tested.json()["detected_reasoning_profile"]
+    assert detected["supported"] is True
+    assert detected["protocol_flavor"] == "reasoning_effort"
+    assert detected["fast_effort"] == "enable_thinking_false"
+    assert detected["standard_effort"] == "low"
+    assert detected["deep_effort"] == "max"
+    assert detected["returns_reasoning_text"] is True
+    assert "关闭思考 / low / max" in summarize_reasoning_profile_zh(detected)
+
+    # Verify wire calls: call #5 sent enable_thinking=False, call #6 sent reasoning_effort="low".
+    assert family_model_api.transport.calls[4][3].get("enable_thinking") is False
+    assert "reasoning_effort" not in family_model_api.transport.calls[4][3]
+    assert family_model_api.transport.calls[5][3].get("reasoning_effort") == "low"
+
+    wire_fast = resolve_reasoning_wire_params(
+        provider_profile_id=profile["id"],
+        requested_model="deepseek-v4.1-flash",
+        options={
+            "supports_reasoning_effort": True,
+            "runtime_protocol": "chat_completions",
+            "reasoning_profile": detected,
+        },
+        tier="fast",
+    )
+    assert wire_fast.enable_thinking is False
+    assert wire_fast.reasoning_effort is None
+    assert wire_fast.active is False
+
+    wire_std = resolve_reasoning_wire_params(
+        provider_profile_id=profile["id"],
+        requested_model="deepseek-v4.1-flash",
+        options={
+            "supports_reasoning_effort": True,
+            "runtime_protocol": "chat_completions",
+            "reasoning_profile": detected,
+        },
+        tier="standard",
+    )
+    assert wire_std.reasoning_effort == "low"
+    assert wire_std.enable_thinking is None
+
+    family_model_api.use_member()
+    status = family_model_api.client.get("/api/ai/status").json()
+    assert status["available_thinking_tiers"] == ["fast", "standard", "deep"]
+
+
+def test_honest_none_without_max_probes_low_as_standard_effort(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    profile = family_model_api.create_profile(idempotency_key="probe-honest-none-profile")
+    draft_ver = _save_llm_draft(
+        family_model_api,
+        profile_id=profile["id"],
+        model="custom-reasoner-v2",
+        key="probe-honest-none-draft",
+    )
+    family_model_api.transport.responses.extend(
+        [
+            _http_400("unsupported reasoning_effort: medium"),
+            _chat_tool_ok(reasoning_content="high 思考"),
+            _http_400("unsupported reasoning_effort: max"),
+            _chat_tool_ok(),  # none genuinely suppressed reasoning
+            _chat_tool_ok(reasoning_content="low 轻量思考"),
+        ]
+    )
+    tested = family_model_api.client.post(
+        "/api/family/model-settings/capabilities/llm/test",
+        json={
+            "variant_key": "primary",
+            "confirm_billable": True,
+            "base_draft_version_number": draft_ver,
+            "idempotency_key": "probe-honest-none-test-1",
+        },
+    )
+    assert tested.status_code == 200, tested.text
+    detected = tested.json()["detected_reasoning_profile"]
+    assert detected["fast_effort"] == "none"
+    assert detected["standard_effort"] == "low"
+    assert detected["deep_effort"] == "high"

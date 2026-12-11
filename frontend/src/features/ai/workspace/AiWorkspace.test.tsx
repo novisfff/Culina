@@ -3437,4 +3437,166 @@ describe('AiWorkspace pending approval restore', () => {
     expect(updatedScopedList?.[0]?.context?.thinking_tier).toBe('deep');
     rendered.unmount();
   });
+
+  it('persists preferred thinking tier per familyId:userId across new conversations and validates against available tiers', async () => {
+    window.localStorage.clear();
+    try {
+      const user = {
+        id: 'user-pref-1',
+        username: 'linran',
+        display_name: '林然',
+        avatar_seed: 'linran',
+        role: 'owner' as const,
+      };
+      const conv = conversation({
+        id: 'conv-pref-1',
+        family_id: 'fam-pref-1',
+        visibility: 'private',
+        context: { thinking_tier: 'standard' },
+      });
+      const getAiStatusSpy = vi.spyOn(api, 'getAiStatus').mockResolvedValue({
+        configured: true,
+        enabled: true,
+        supports_vision: true,
+        status: 'ready',
+        detail: 'AI 已就绪',
+        available_thinking_tiers: ['fast', 'standard', 'deep'],
+        default_thinking_tier: 'standard',
+        capabilities: {
+          llm: 'available',
+          embedding: 'available',
+          rerank: 'available',
+          image_generation: 'available',
+          stt: 'available',
+          tts: 'available',
+        },
+      });
+      vi.spyOn(api, 'getAiMessages').mockResolvedValue({
+        conversation_id: 'conv-pref-1',
+        snapshot_sequence: 1,
+        messages: [],
+      });
+      vi.spyOn(api, 'updateAiConversationThinkingTier').mockResolvedValue({
+        ...conv,
+        context: { thinking_tier: 'fast' },
+      });
+      const streamSpy = vi.spyOn(api, 'streamChatAi').mockImplementation(async (_payload, handlers) => {
+        const response: AiChatResponse = {
+          conversation_id: 'conv-pref-new',
+          message: {
+            id: 'msg-pref-new',
+            conversation_id: 'conv-pref-new',
+            role: 'assistant',
+            content: '好的',
+            content_type: 'parts',
+            parts: [{ id: 'p-1', type: 'text', text: '好的' }],
+            run_id: 'run-pref-new',
+            status: 'completed',
+            metadata: {},
+            created_at: '2026-12-11T08:00:00Z',
+          },
+          run: {
+            id: 'run-pref-new',
+            agent_key: 'workspace_orchestrator',
+            intent: 'general_chat',
+            status: 'completed',
+            model: 'fast-model',
+            created_at: '2026-12-11T08:00:00Z',
+          },
+          events: [],
+          included: { result_cards: [], drafts: [], approvals: [] },
+        };
+        handlers?.onResponse?.(response);
+        return response;
+      });
+
+      const rendered = await renderWithQuery(
+        <AiWorkspace familyId="fam-pref-1" currentUser={user} conversations={[conv]} isLoading={false} />,
+      );
+      await flushAsync();
+
+      const trigger = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-thinking-tier-trigger');
+      expect(trigger).not.toBeNull();
+      await act(async () => {
+        trigger?.click();
+      });
+      await flushAsync();
+      const fastOption = Array.from(document.querySelectorAll<HTMLButtonElement>('.ai-thinking-tier-option'))
+        .find((item) => item.textContent?.includes('快速'));
+      expect(fastOption).toBeTruthy();
+      await act(async () => {
+        fastOption?.click();
+      });
+      await flushAsync();
+
+      expect(window.localStorage.getItem('culina:ai-preferred-thinking-tier:fam-pref-1:user-pref-1')).toBe('fast');
+
+      // Start a new conversation -> must keep 'fast' rather than resetting to 'standard'.
+      const newBtn = Array.from(rendered.container.querySelectorAll<HTMLButtonElement>('.ai-desktop-view button'))
+        .find((btn) => btn.textContent?.includes('新会话'));
+      expect(newBtn).toBeTruthy();
+      await act(async () => {
+        newBtn?.click();
+      });
+      await flushAsync();
+
+      const triggerAfterNew = rendered.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-thinking-tier-trigger');
+      expect(triggerAfterNew?.textContent).toContain('快速');
+
+      const textarea = rendered.container.querySelector<HTMLTextAreaElement>('.ai-desktop-view textarea');
+      expect(textarea).not.toBeNull();
+      await act(async () => {
+        if (textarea) {
+          changeInput(textarea, '查一下库存');
+        }
+      });
+      const form = textarea?.closest('form');
+      await act(async () => {
+        form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await flushAsync();
+      expect(streamSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ thinking_tier: 'fast' }),
+        expect.anything(),
+      );
+      rendered.unmount();
+
+      // Another family must NOT inherit fam-pref-1's persisted preference.
+      const otherFamily = await renderWithQuery(
+        <AiWorkspace familyId="fam-pref-2" currentUser={user} conversations={[]} isLoading={false} />,
+      );
+      await flushAsync();
+      const otherTrigger = otherFamily.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-thinking-tier-trigger');
+      expect(otherTrigger?.textContent).toContain('标准');
+      otherFamily.unmount();
+
+      // If 'fast' is no longer in available_thinking_tiers for fam-pref-1, fall back to 'standard'.
+      getAiStatusSpy.mockResolvedValue({
+        configured: true,
+        enabled: true,
+        supports_vision: true,
+        status: 'ready',
+        detail: 'AI 已就绪',
+        available_thinking_tiers: ['standard', 'deep'],
+        default_thinking_tier: 'standard',
+        capabilities: {
+          llm: 'available',
+          embedding: 'available',
+          rerank: 'available',
+          image_generation: 'available',
+          stt: 'available',
+          tts: 'available',
+        },
+      });
+      const restricted = await renderWithQuery(
+        <AiWorkspace familyId="fam-pref-1" currentUser={user} conversations={[]} isLoading={false} />,
+      );
+      await flushAsync();
+      const restrictedTrigger = restricted.container.querySelector<HTMLButtonElement>('.ai-desktop-view .ai-thinking-tier-trigger');
+      expect(restrictedTrigger?.textContent).toContain('标准');
+      restricted.unmount();
+    } finally {
+      window.localStorage.clear();
+    }
+  });
 });

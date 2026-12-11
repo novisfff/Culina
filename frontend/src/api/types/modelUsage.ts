@@ -229,8 +229,8 @@ export interface FamilyModelLlmReasoningProfile {
   target_fingerprint: string;
   supported: boolean;
   protocol_flavor: 'none' | 'reasoning_effort' | 'responses_reasoning' | 'dashscope_hybrid' | 'dashscope_toggle';
-  fast_effort?: 'none' | 'no_think' | 'low' | 'dashscope_off' | null;
-  standard_effort?: 'medium' | 'high' | 'none' | 'no_think' | 'low' | 'dashscope_off' | null;
+  fast_effort?: 'none' | 'no_think' | 'low' | 'dashscope_off' | 'enable_thinking_false' | null;
+  standard_effort?: 'medium' | 'high' | 'none' | 'no_think' | 'low' | 'dashscope_off' | 'enable_thinking_false' | null;
   deep_effort?: 'high' | 'max' | 'dashscope_on' | null;
   supports_summary: boolean;
   returns_reasoning_text: boolean;

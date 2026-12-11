@@ -63,6 +63,22 @@ def test_nginx_isolates_bursty_media_reads_from_the_general_api_budget() -> None
     assert "limit_req zone=culina_media_access" in api_location
 
 
+def test_nginx_ai_stream_location_disables_buffering_and_preserves_rate_limit() -> None:
+    config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text()
+    api_idx = config.index("location /api/ {")
+    ai_idx = config.index("location /api/ai/ {")
+    root_idx = config.index("\n    location / {", api_idx)
+    assert api_idx < ai_idx < root_idx
+
+    ai_block = config[ai_idx:root_idx]
+    assert "limit_req zone=culina_api burst=100 nodelay;" in ai_block
+    assert "proxy_buffering off;" in ai_block
+    assert "proxy_cache off;" in ai_block
+    assert "proxy_read_timeout 600s;" in ai_block
+    assert "proxy_send_timeout 600s;" in ai_block
+    assert "proxy_http_version 1.1;" in ai_block
+
+
 def test_nginx_emits_browser_security_headers() -> None:
     config = (REPOSITORY_ROOT / "frontend" / "nginx.conf").read_text()
 

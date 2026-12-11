@@ -2778,7 +2778,7 @@ class AIEvalContext:
                 }
             }
         elif name == "meal_log.create_draft":
-            if case.id == "meal.rating_explicit":
+            if case.id in {"meal.rating_explicit", "meal.rating_recent_meal"}:
                 with self.owner.SessionLocal() as db:
                     meal_log = db.get(MealLog, self.aliases["meal_log"])
                 if meal_log is None:
@@ -2943,7 +2943,9 @@ class AIEvalContext:
         if case.id in {
             "food.favorite_explicit",
             "meal.rating_explicit",
+            "meal.rating_recent_meal",
             "shopping.safe_add_explicit",
+            "shopping.safe_add_natural_tail",
             "meal.simple_create_explicit",
             "meal_plan.simple_create_explicit",
             "food.favorite_inferred",

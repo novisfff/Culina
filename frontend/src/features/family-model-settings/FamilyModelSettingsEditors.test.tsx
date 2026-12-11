@@ -1800,6 +1800,56 @@ it('omits unset fast_effort instead of displaying phantom 默认 in persisted re
   expect(within(primarySlot).queryByText(/默认 \/ medium/)).not.toBeInTheDocument();
 });
 
+it('formats enable_thinking_false as 关闭思考 in persisted reasoning profile summary', () => {
+  const baseDraft = createEmptyFamilyModelDraft();
+  const draft: FamilyModelSettingsDraft = {
+    ...baseDraft,
+    bindings: baseDraft.bindings.map((binding) => (
+      binding.capability === 'llm' && binding.variant_key === 'primary'
+        ? {
+          ...binding,
+          enabled: true,
+          provider_profile_id: profile.id,
+          requested_model: 'deepseek-v4.1-flash',
+          supports_reasoning_effort: true,
+          reasoning_profile: {
+            target_fingerprint: 'c'.repeat(64),
+            supported: true,
+            protocol_flavor: 'reasoning_effort',
+            fast_effort: 'enable_thinking_false',
+            standard_effort: 'low',
+            deep_effort: 'max',
+            supports_summary: false,
+            returns_reasoning_text: true,
+            probed_at: '2026-12-11T08:00:00Z',
+          },
+        }
+        : binding
+    )),
+  };
+
+  render(
+    <CapabilityBindingEditor
+      draft={draft}
+      profiles={[profile]}
+      busy={false}
+      onDraftChange={vi.fn()}
+      onDiscoverModels={vi.fn().mockResolvedValue({
+        status: 'reachable',
+        detail: null,
+        checked_at: '2026-12-11T08:00:00Z',
+        latency_ms: 10,
+        profile_version_number: 1,
+        models: ['deepseek-v4.1-flash'],
+      })}
+      onTestCapability={vi.fn()}
+    />,
+  );
+  const primarySlot = screen.getByRole('heading', { name: '主用对话' }).closest('[data-slot-key="llm:primary"]') as HTMLElement;
+  expect(within(primarySlot).getByText(/已探测思考档位：关闭思考 \/ low \/ max（支持展示思考过程）/)).toBeVisible();
+  expect(within(primarySlot).queryByText(/enable_thinking_false/)).not.toBeInTheDocument();
+});
+
 it('supports DashScope region presets and auto-derived WS URL in ProviderProfileEditor', async () => {
   const user = userEvent.setup();
   const onCreate = vi.fn().mockResolvedValue({ id: 'profile-ds-sg' });

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import logging
-from queue import Queue
+from queue import Empty as QueueEmpty, Queue
 import sys
 from typing import Any
 
@@ -51,6 +51,8 @@ from app.services.serializers import serialize_ai_run_event
 
 logger = logging.getLogger("app.ai.harness.workspace_runner")
 _STREAM_DONE = object()
+_STREAM_KEEPALIVE_EVENT = "_keepalive"
+_STREAM_KEEPALIVE_TIMEOUT_SECONDS = 15.0
 
 
 def _runner_facade_attr(name: str, default: Any) -> Any:
@@ -483,7 +485,11 @@ class _WorkspaceStreamingMixin:
         worker_future.add_done_callback(_on_worker_future_done)
         try:
             while True:
-                item = event_queue.get()
+                try:
+                    item = event_queue.get(timeout=_STREAM_KEEPALIVE_TIMEOUT_SECONDS)
+                except QueueEmpty:
+                    yield (_STREAM_KEEPALIVE_EVENT, {})
+                    continue
                 if item is _STREAM_DONE:
                     break
                 if isinstance(item, BaseException):
