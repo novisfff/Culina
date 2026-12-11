@@ -373,8 +373,13 @@ def _recommendation_evidence(raw_items: Any) -> list[dict[str, Any]]:
         if not label:
             continue
         details: list[str] = []
-        if raw.get("quantity") is not None:
-            details.append(f"{raw.get('quantity')}{raw.get('unit') or ''}")
+        raw_qty = str(raw.get("quantity")).strip() if raw.get("quantity") is not None else ""
+        raw_unit = str(raw.get("unit") or "").strip()
+        if raw_qty:
+            if not raw_unit or not any(ch.isdigit() for ch in raw_qty) or raw_qty.lower().endswith(raw_unit.lower()):
+                details.append(raw_qty)
+            else:
+                details.append(f"{raw_qty}{raw_unit}")
         if raw.get("expiryDate"):
             details.append(f"保质期至 {raw.get('expiryDate')}")
         evidence.append(

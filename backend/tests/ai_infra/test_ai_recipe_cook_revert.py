@@ -534,3 +534,244 @@ class AIRecipeCookRevertTest(AIAgentInfraTestCase):
                     )
             self.assertEqual(exc_del.exception.code, "revert_target_changed")
             self.assertEqual(exc_del.exception.domain_code, RECIPE_COOK_NOT_REVERTIBLE_CODE)
+
+    def test_recipe_cook_partial_deduction_skips_zero_stock_seasoning_and_reverts(self) -> None:
+        from app.core.enums import IngredientExpiryMode, IngredientQuantityTrackingMode
+        from app.models.domain import Ingredient
+
+        with self.SessionLocal() as db:
+            salt = Ingredient(
+                id="ingredient-cook-partial-salt",
+                family_id=self.family.id,
+                name="细盐",
+                category="调料",
+                default_unit="克",
+                unit_conversions=[],
+                default_storage="常温",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            scallion = Ingredient(
+                id="ingredient-cook-partial-scallion",
+                family_id=self.family.id,
+                name="葱花",
+                category="配料",
+                default_unit="把",
+                unit_conversions=[],
+                quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                default_storage="冷藏",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([salt, scallion])
+            db.flush()
+
+            recipe, plan_item, inv_item = self._seed_recipe_and_plan(
+                db, suffix="partial-skip", with_ingredient=True, with_plan=True
+            )
+            assert inv_item is not None and plan_item is not None
+            db.add_all(
+                [
+                    RecipeIngredient(
+                        recipe_id=recipe.id,
+                        ingredient_id=salt.id,
+                        ingredient_name="细盐",
+                        quantity=Decimal("3"),
+                        unit="克",
+                        note="",
+                    ),
+                    RecipeIngredient(
+                        recipe_id=recipe.id,
+                        ingredient_id=scallion.id,
+                        ingredient_name="葱花",
+                        quantity=Decimal("1"),
+                        unit="把",
+                        note="",
+                    ),
+                ]
+            )
+            db.commit()
+
+            payload = normalize_recipe_cook_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "draftType": "recipe_cook",
+                    "schemaVersion": "recipe_cook_operation.v2",
+                    "recipeId": recipe.id,
+                    "servings": 2,
+                    "date": date(2026, 8, 24).isoformat(),
+                    "mealType": "dinner",
+                    "planItemId": plan_item.id,
+                    "allowPartialInventoryDeduction": True,
+                },
+                phase="proposal",
+            )
+            self.assertIs(payload["allowPartialInventoryDeduction"], True)
+            self.assertEqual(len(payload["previewItems"]), 1)
+            self.assertEqual(payload["previewItems"][0]["ingredient_id"], "ingredient-tomato")
+            shortage_ids = {item["ingredient_id"] for item in payload["shortages"]}
+            self.assertEqual(shortage_ids, {salt.id, scallion.id})
+            boundary_by_id = {b["ingredientId"]: b for b in payload["inventoryBoundaries"]}
+            self.assertEqual(
+                set(boundary_by_id),
+                {"ingredient-tomato", salt.id, scallion.id},
+            )
+            self.assertEqual(boundary_by_id[salt.id]["batches"], [])
+            self.assertIsNone(boundary_by_id[scallion.id]["stateId"])
+
+            op, cook_log_id, _ = self._execute_and_persist(
+                db, payload=payload, suffix="partial-skip"
+            )
+            db.expire_all()
+            inv_after = db.get(InventoryItem, inv_item.id)
+            assert inv_after is not None
+            self.assertEqual(inv_after.quantity - inv_after.consumed_quantity, Decimal("8"))
+            cook_before_revert = db.get(RecipeCookLog, cook_log_id)
+            assert cook_before_revert is not None and cook_before_revert.meal_log_id is not None
+            meal_log_id = cook_before_revert.meal_log_id
+            self.assertIsNotNone(db.get(MealLog, meal_log_id))
+
+            reverted = AIRevertCoordinator.revert(
+                db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                actor_role=self.membership.role,
+                operation_id=op.id,
+                client_request_id="req-partial-skip-revert",
+                now=NOW + timedelta(minutes=10),
+            )
+            self.assertEqual(reverted.projection.result_status, "reverted")
+            db.expire_all()
+            inv_reverted = db.get(InventoryItem, inv_item.id)
+            assert inv_reverted is not None
+            self.assertEqual(inv_reverted.quantity - inv_reverted.consumed_quantity, Decimal("10"))
+            self.assertIsNone(db.get(MealLog, meal_log_id))
+            cook_row = db.get(RecipeCookLog, cook_log_id)
+            assert cook_row is not None
+            self.assertEqual(cook_row.status, RecipeCookLogStatus.REVERTED.value)
+
+    def test_recipe_cook_partial_deduction_all_zero_stock_commits_and_reverts(self) -> None:
+        from app.core.enums import IngredientExpiryMode
+        from app.models.domain import Ingredient
+
+        with self.SessionLocal() as db:
+            pepper = Ingredient(
+                id="ingredient-cook-all-zero-pepper",
+                family_id=self.family.id,
+                name="黑胡椒",
+                category="调料",
+                default_unit="克",
+                unit_conversions=[],
+                default_storage="常温",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add(pepper)
+            db.flush()
+
+            recipe, _, _ = self._seed_recipe_and_plan(
+                db, suffix="all-zero", with_ingredient=False, with_plan=False
+            )
+            db.add(
+                RecipeIngredient(
+                    recipe_id=recipe.id,
+                    ingredient_id=pepper.id,
+                    ingredient_name="黑胡椒",
+                    quantity=Decimal("2"),
+                    unit="克",
+                    note="",
+                )
+            )
+            db.commit()
+
+            payload = normalize_recipe_cook_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "draftType": "recipe_cook",
+                    "schemaVersion": "recipe_cook_operation.v2",
+                    "recipeId": recipe.id,
+                    "servings": 2,
+                    "date": date(2026, 8, 24).isoformat(),
+                    "mealType": "dinner",
+                    "allowPartialInventoryDeduction": True,
+                },
+                phase="proposal",
+            )
+            self.assertEqual(payload["previewItems"], [])
+            self.assertEqual(len(payload["shortages"]), 1)
+            self.assertEqual(len(payload["inventoryBoundaries"]), 1)
+            self.assertEqual(payload["inventoryBoundaries"][0]["ingredientId"], pepper.id)
+            self.assertEqual(payload["inventoryBoundaries"][0]["batches"], [])
+
+            op, cook_log_id, _ = self._execute_and_persist(
+                db, payload=payload, suffix="all-zero"
+            )
+            cook_before_revert = db.get(RecipeCookLog, cook_log_id)
+            assert cook_before_revert is not None and cook_before_revert.meal_log_id is not None
+            meal_log_id = cook_before_revert.meal_log_id
+            self.assertIsNotNone(db.get(MealLog, meal_log_id))
+
+            reverted = AIRevertCoordinator.revert(
+                db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                actor_role=self.membership.role,
+                operation_id=op.id,
+                client_request_id="req-all-zero-revert",
+                now=NOW + timedelta(minutes=12),
+            )
+            self.assertEqual(reverted.projection.result_status, "reverted")
+            self.assertIsNone(db.get(MealLog, meal_log_id))
+            cook_row = db.get(RecipeCookLog, cook_log_id)
+            assert cook_row is not None
+            self.assertEqual(cook_row.status, RecipeCookLogStatus.REVERTED.value)
+
+    def test_recipe_cook_approval_rejects_partial_flag_tampering_and_accepts_legacy_none(self) -> None:
+        from app.services.ai_operations.draft_specs.recipes import (
+            RECIPE_COOK_APPROVAL_PROTECTED_FIELDS,
+            _validate_recipe_cook_approval_value,
+        )
+
+        self.assertIn("allowPartialInventoryDeduction", RECIPE_COOK_APPROVAL_PROTECTED_FIELDS)
+        with self.SessionLocal() as db:
+            recipe, _, _ = self._seed_recipe_and_plan(
+                db, suffix="tamper-partial", with_ingredient=True, with_plan=False
+            )
+            original = self._build_payload(db, recipe=recipe)
+
+        # Tampering False -> True or alias or non-bool must be rejected.
+        with self.assertRaises(ValueError):
+            _validate_recipe_cook_approval_value(
+                original, {**original, "allowPartialInventoryDeduction": True}
+            )
+        with self.assertRaises(ValueError):
+            _validate_recipe_cook_approval_value(
+                original, {**original, "allow_partial_inventory_deduction": True}
+            )
+        with self.assertRaises(ValueError):
+            _validate_recipe_cook_approval_value(
+                original, {**original, "allowPartialInventoryDeduction": 1}
+            )
+        with self.assertRaises(ValueError):
+            _validate_recipe_cook_approval_value(
+                {**original, "allowPartialInventoryDeduction": True},
+                {**original, "allowPartialInventoryDeduction": False},
+            )
+
+        # Legacy draft omitting allowPartialInventoryDeduction accepts omitted or False, rejects True.
+        legacy_original = {k: v for k, v in original.items() if k != "allowPartialInventoryDeduction"}
+        _validate_recipe_cook_approval_value(legacy_original, dict(legacy_original))
+        _validate_recipe_cook_approval_value(
+            legacy_original, {**legacy_original, "allowPartialInventoryDeduction": False}
+        )
+        with self.assertRaises(ValueError):
+            _validate_recipe_cook_approval_value(
+                legacy_original, {**legacy_original, "allowPartialInventoryDeduction": True}
+            )

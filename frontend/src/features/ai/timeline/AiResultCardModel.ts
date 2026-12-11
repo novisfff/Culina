@@ -438,6 +438,42 @@ export function operationResultOperationLabel(entity: AiOperationResultEntity) {
   );
 }
 
+export function dedupeDisplayParts(values: Array<string | null | undefined>, separator = ' · ') {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of values) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result.join(separator);
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function formatInventoryCardQuantity(
+  quantity: string | number | null | undefined,
+  unit?: string | null,
+  quantityTrackingMode?: string | null,
+) {
+  const rawQuantity = String(quantity ?? '').trim();
+  const rawUnit = String(unit ?? '').trim();
+  if (!rawQuantity) return '';
+  if (quantityTrackingMode === 'not_track_quantity' || !/\d/.test(rawQuantity)) {
+    return rawQuantity;
+  }
+  if (!rawUnit) return rawQuantity;
+  const repeatedUnitPattern = new RegExp(`(?:\\s*${escapeRegExp(rawUnit)})+$`, 'i');
+  if (repeatedUnitPattern.test(rawQuantity)) {
+    const baseNumber = rawQuantity.replace(repeatedUnitPattern, '').trim();
+    return baseNumber ? `${baseNumber} ${rawUnit}` : rawQuantity;
+  }
+  return `${rawQuantity} ${rawUnit}`;
+}
+
 export function inventoryStatusText(status: AiInventoryDisplayStatus, daysUntilExpiry?: number | null) {
   if (status === 'expired') return daysUntilExpiry == null ? '已过期' : `已过期 ${Math.abs(daysUntilExpiry)} 天`;
   if (status === 'expiring') return daysUntilExpiry == null ? '临期' : daysUntilExpiry === 0 ? '今天到期' : `${daysUntilExpiry} 天后到期`;
@@ -475,12 +511,20 @@ export function recommendationMeta(item: AiTodayRecommendationItem) {
         localizeDifficultyLabel(item.difficulty),
       ]
     : [item.category || '', localizeFoodTypeLabel(item.foodType)];
-  return values.filter(Boolean).join(' · ');
+  return dedupeDisplayParts(values);
+}
+
+const DUPLICATE_EVIDENCE_UNIT_PATTERN = /(\d+(?:\.\d+)?)\s*(kg|ml|g|l|千克|毫升|克|升|个|袋|盒|瓶|包|份|块|条|斤)\s*\2(?=\s|·|$)/gi;
+
+function normalizeEvidenceDetail(detail?: string | null) {
+  const trimmed = String(detail ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(DUPLICATE_EVIDENCE_UNIT_PATTERN, '$1$2');
 }
 
 export function evidenceText(item: AiTodayRecommendationItem) {
   return item.evidence
-    .map((evidence) => [evidence.label, evidence.detail].filter(Boolean).join(' · '))
+    .map((evidence) => [evidence.label, normalizeEvidenceDetail(evidence.detail)].filter(Boolean).join(' · '))
     .filter(Boolean)
     .slice(0, 3);
 }

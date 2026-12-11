@@ -12,8 +12,9 @@ import {
 import { useNotice } from '../../hooks/useNotice';
 import { useTabletViewport } from '../../hooks/useViewportTier';
 import { formatDate, getFoodCover, getFoodCoverAsset, MEAL_TYPE_LABELS, todayKey } from '../../lib/ui';
-import { getRecipeDraftGenerationButtonLabel, resolveIngredientImageUrl } from '../recipes/RecipeWorkspaceModel';
+import { resolveIngredientImageUrl } from '../recipes/RecipeWorkspaceModel';
 import { SHOPPING_UNIT_OPTIONS } from '../recipes/RecipeWorkspaceOptions';
+import { useRecipeDraftGeneration } from '../recipes/useRecipeDraftGeneration';
 import { useRecipeEditorState } from '../recipes/useRecipeEditorState';
 import { useRecipeShoppingState } from '../recipes/useRecipeShoppingState';
 import { ConfirmDialog } from '../ui-kit';
@@ -422,6 +423,19 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
     uploadErrorMessage: '参考图上传或 AI 主图生成失败',
     generateErrorMessage: 'AI 主图生成失败',
   });
+  const recipeDraftGen = useRecipeDraftGeneration({
+    editor: recipeEditor,
+    ingredients: props.ingredients,
+    resetKey: isFoodRecipeEditorOpen ? (recipeEditor.selectedRecipeId ?? form.recipeId ?? 'new') : null,
+    isImageGenerating: recipeEditorImageComposer.state.isGenerating,
+    onApplied: (title) => {
+      showNotice({
+        tone: 'success',
+        title: 'AI 已补充菜谱',
+        message: title ? `已为「${title}」填入用料和步骤，核对后保存即可。` : '已填入用料和步骤，核对后保存即可。',
+      });
+    },
+  });
 
   const {
     handleOpenCreate,
@@ -469,7 +483,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   }
 
   function closeFoodRecipeEditorIfAllowed() {
-    if (!props.isCreatingRecipe && !props.isUpdatingRecipe) {
+    if (!props.isCreatingRecipe && !props.isUpdatingRecipe && !recipeDraftGen.isBusy && !recipeDraftGen.isOpen) {
       closeFoodRecipeEditor();
     }
   }
@@ -879,8 +893,9 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
           dialog: {
             currentRecipeTitle: currentRecipe?.title,
             isEditing: Boolean(recipeEditor.selectedRecipeId || form.recipeId),
-            isSaving: Boolean(props.isCreatingRecipe || props.isUpdatingRecipe),
-            onClose: closeFoodRecipeEditor,
+            isSaving: Boolean(props.isCreatingRecipe || props.isUpdatingRecipe || recipeDraftGen.isBusy),
+            closeOnBackdrop: !props.isCreatingRecipe && !props.isUpdatingRecipe && !recipeDraftGen.isBusy && !recipeDraftGen.isOpen,
+            onClose: closeFoodRecipeEditorIfAllowed,
           },
           view: {
             isEditing: Boolean(recipeEditor.selectedRecipeId || form.recipeId),
@@ -889,15 +904,15 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
             previewLabel: '回到食物',
             summaryCreateHint: '保存后回到食物库',
             backLabel: '回到食物',
-            isRecipeAiApplied: false,
+            isRecipeAiApplied: recipeEditor.isRecipeAiApplied,
             selectedRecipeId: recipeEditor.selectedRecipeId,
-            isRecipeDraftBusy: false,
-            recipeDraftButtonLabel: getRecipeDraftGenerationButtonLabel(recipeEditor.recipeDraftGenerationStage),
-            showAiDraftAction: false,
+            isRecipeDraftBusy: recipeDraftGen.isBusy,
+            recipeDraftButtonLabel: recipeDraftGen.buttonLabel,
+            showAiDraftAction: true,
             showDeleteAction: false,
             compactHeader: true,
             onDelete: () => undefined,
-            onOpenDraftDialog: () => undefined,
+            onOpenDraftDialog: recipeDraftGen.openDialog,
             form: recipeEditor.form,
             setForm: recipeEditor.setForm,
             ingredientRows: recipeEditor.ingredientRows,
@@ -939,6 +954,11 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
             resetRecipeImageInput: recipeEditorImageComposer.reset,
           },
         } : null}
+        recipeDraftDialog={
+          isFoodRecipeEditorOpen && recipeDraftGen.isOpen
+            ? { ...recipeDraftGen.dialogProps, rootClassName: 'food-workspace-overlay-root' }
+            : null
+        }
       />
 
       <ConfirmDialog

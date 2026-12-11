@@ -1287,4 +1287,108 @@ describe('AI query result cards', () => {
     expect(view.textContent).toContain('保存未完成');
     expect(view.querySelector('.ai-operation-fix-button')).toBeNull();
   });
+
+  it('prevents inventory unit duplication, omits unit for presence items, and deduplicates food category/type labels', async () => {
+    const invView = await renderCard({
+      id: 'inventory-dedup-card',
+      type: 'inventory_summary',
+      title: '库存概览',
+      data: {
+        queryFocus: 'overview',
+        availableCount: 4,
+        expiringCount: 0,
+        lowStockCount: 1,
+        items: [
+          {
+            id: 'inv-salmon',
+            sourceType: 'ingredient',
+            ingredientId: 'ing-salmon',
+            foodId: null,
+            inventoryItemId: 'inv-salmon',
+            name: '三文鱼',
+            quantity: '250g',
+            unit: 'g',
+            quantityTrackingMode: 'track_quantity',
+            status: 'fresh',
+            displayStatus: 'available',
+          },
+          {
+            id: 'inv-dumpling',
+            sourceType: 'food',
+            ingredientId: null,
+            foodId: 'food-dumpling',
+            inventoryItemId: 'inv-dumpling',
+            name: '速冻水饺',
+            quantity: '1 袋',
+            unit: '袋',
+            quantityTrackingMode: 'track_quantity',
+            status: 'fresh',
+            displayStatus: 'available',
+          },
+          {
+            id: 'ingredient-state:salt',
+            sourceType: 'ingredient',
+            ingredientId: 'ing-salt',
+            foodId: null,
+            inventoryItemId: null,
+            name: '海盐',
+            quantity: '偏低',
+            unit: '克',
+            quantityTrackingMode: 'not_track_quantity',
+            status: 'opened',
+            displayStatus: 'low_stock',
+          },
+          {
+            id: 'food:empty-milk',
+            sourceType: 'food',
+            ingredientId: null,
+            foodId: 'food-milk',
+            inventoryItemId: null,
+            name: '鲜牛奶',
+            quantity: '未入库',
+            unit: '盒',
+            quantityTrackingMode: 'track_quantity',
+            status: 'food_stock',
+            displayStatus: 'available',
+          },
+        ],
+      },
+    });
+
+    expect(invView.textContent).toContain('250 g');
+    expect(invView.textContent).not.toContain('250g g');
+    expect(invView.textContent).not.toContain('250gg');
+    expect(invView.textContent).toContain('1 袋');
+    expect(invView.textContent).not.toContain('1 袋 袋');
+    expect(invView.textContent).toContain('偏低 · 未填写到期日');
+    expect(invView.textContent).not.toContain('偏低 克');
+    expect(invView.textContent).toContain('未入库 · 未填写到期日');
+    expect(invView.textContent).not.toContain('未入库 盒');
+
+    const recView = await renderCard({
+      id: 'rec-dedup-card',
+      type: 'today_recommendation',
+      title: '今天吃什么',
+      data: {
+        mealType: 'dinner',
+        recommendations: [
+          {
+            entityType: 'food',
+            entityId: 'food-tomato-egg',
+            foodId: 'food-tomato-egg',
+            name: '番茄炒蛋',
+            category: '家常菜',
+            foodType: 'selfMade',
+            reason: '快手下饭',
+            evidence: [{ type: 'inventory', label: '三文鱼', detail: '250gg · 保质期至 2026-12-20' }],
+          },
+        ],
+      },
+    });
+
+    expect(recView.textContent).toContain('家常菜');
+    expect(recView.textContent).not.toContain('家常菜 · 家常菜');
+    expect(recView.textContent).toContain('三文鱼 · 250g');
+    expect(recView.textContent).not.toContain('250gg');
+  });
 });

@@ -76,6 +76,7 @@ function recipeCookSummaryItems(
   schemaVersion: RecipeCookSchemaVersion,
 ) {
   const mealType = asText(draft.mealType, 'dinner');
+  const allowPartial = draft.allowPartialInventoryDeduction === true;
   return [
     { label: '菜谱', value: asText(draft.title) || '菜谱' },
     { label: '日期', value: asText(draft.date) || '未填写日期' },
@@ -84,7 +85,12 @@ function recipeCookSummaryItems(
     { label: '库存扣减', value: previewItems.length > 0 ? `${previewItems.length} 种食材` : '没有需要扣减的库存' },
     { label: '餐食记录', value: recipeCookMealLogSummary(schemaVersion) },
     { label: '关联计划', value: recipeCookLinkedPlanSummary(linkedPlanItem) },
-    { label: '缺少食材', value: shortages.length > 0 ? `还缺 ${shortages.length} 项` : '库存充足' },
+    {
+      label: '缺少食材',
+      value: shortages.length > 0
+        ? (allowPartial ? `跳过 ${shortages.length} 项缺料` : `还缺 ${shortages.length} 项`)
+        : '库存充足',
+    },
   ];
 }
 
@@ -108,11 +114,14 @@ export function AiRecipeCookDraftView(props: {
 }) {
   const previewItems = asDraftArray(props.draft.previewItems);
   const shortages = asDraftArray(props.draft.shortages);
+  const allowPartial = props.draft.allowPartialInventoryDeduction === true;
   const linkedPlanItem = linkedPlanItemFromDraft(props.draft);
   const summaryItems = recipeCookSummaryItems(props.draft, previewItems, shortages, linkedPlanItem, props.schemaVersion);
   const mealLogCopy = recipeCookMealLogSummary(props.schemaVersion);
   const executionCopy = props.schemaVersion === 'recipe_cook_operation.v2'
-    ? '确认后会按预览扣减库存，并同时保存餐食记录。'
+    ? (allowPartial && shortages.length > 0
+      ? '确认后将跳过缺少食材，仅扣减现有可用库存，并同时保存餐食记录。'
+      : '确认后会按预览扣减库存，并同时保存餐食记录。')
     : '这份做菜建议需要刷新后重新确认；当前不会扣减库存或保存餐食记录。';
   const hasSupplementalNotes = Boolean(
     asText(props.draft.notes).trim()
@@ -265,12 +274,14 @@ export function AiRecipeCookDraftView(props: {
             <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
               <div>
                 <strong>缺少食材提醒</strong>
-                <span>缺少食材时不能直接扣减库存。</span>
+                <span>{allowPartial ? '以下缺少食材本次将跳过不扣减，仅扣减其余可用库存。' : '缺少食材时不能直接扣减库存。'}</span>
               </div>
               <StatusBadge size="compact" tone="warning">{`${shortages.length} 项缺料`}</StatusBadge>
             </div>
-            <AiDraftImpactNote tone="warning" title="库存提醒">
-              当前安排还不能确认。请先补齐库存或调整份数，再重新生成做菜安排。
+            <AiDraftImpactNote tone="warning" title={allowPartial ? '将跳过缺料项' : '库存提醒'}>
+              {allowPartial
+                ? `确认后将跳过这 ${shortages.length} 项缺少食材（不扣减其库存），其余可用食材按下方预览扣减，并照常保存餐食记录。`
+                : '当前安排还不能确认。请先补齐库存或调整份数，再重新生成做菜安排。'}
             </AiDraftImpactNote>
             {shortages.map((item, index) => {
               const shortageOption = findResourceOption(props.ingredientOptions, {
@@ -293,7 +304,9 @@ export function AiRecipeCookDraftView(props: {
                   tone="warning"
                   className="ai-recipe-cook-shortage-card"
                 >
-                  <p className="ai-recipe-cook-batch-copy">请补齐库存或重新生成做菜安排。</p>
+                  <p className="ai-recipe-cook-batch-copy">
+                    {allowPartial ? '本次做菜将跳过该项，不扣减库存。' : '请补齐库存或重新生成做菜安排。'}
+                  </p>
                 </AiDraftItemCard>
               );
             })}

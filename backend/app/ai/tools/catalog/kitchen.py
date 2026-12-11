@@ -11,9 +11,8 @@ from app.ai.tools.catalog.common import register_tool, row_version_int
 from app.ai.tools.catalog.family_context import execute_family_read_context
 from app.ai.tools.catalog.inventory import (
     _load_food_low_stock_records,
-    _load_ingredient_low_stock_batches,
+    _load_ingredient_low_stock_records,
     _presence_low_stock_records,
-    inventory_record,
     overview_inventory_record,
 )
 from app.ai.tools.registry import ToolRegistry
@@ -223,11 +222,16 @@ def kitchen_read_planning_snapshot(context: ToolContext, payload: dict[str, Any]
         if row.get("days_until_expiry") is not None and row["days_until_expiry"] < 0
     )
 
-    low_stock_batches = _load_ingredient_low_stock_batches(context)
+    depleted_ingredients, ingredient_low = _load_ingredient_low_stock_records(
+        context,
+        today=today,
+        include_media=False,
+    )
     presence_low = _presence_low_stock_records(context, today=today, include_media=False)
     food_low = _load_food_low_stock_records(context, today=today, include_media=False)
     low_stock_records = [
-        *[inventory_record(item, {}, today=today) for item in low_stock_batches],
+        *depleted_ingredients,
+        *ingredient_low,
         *presence_low,
         *food_low,
     ]

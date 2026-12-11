@@ -20,7 +20,7 @@ description: 按已有菜谱实际做一次菜，预览缺料和库存扣减，�
 ## 工作模式
 
 - `preview`：锁定唯一真实菜谱，按需查计划，调用 `recipe.preview_cook` 返回扣减预览和缺料。
-- `execute`：只有 preview 的 `shortages` 为空时，调用 `recipe.create_cook_draft` 生成执行草稿。
+- `execute`：preview 的 `shortages` 为空，或用户明确要求跳过缺料/仅缺常备调料且已开启 `allowPartialInventoryDeduction=true` 时，调用 `recipe.create_cook_draft` 生成人工确认草稿（`draft_then_confirm`）。
 - 成功完成始终记录餐食（v2 always-record）；不要再发送或讨论 `createMealLog`。
 - `mealType` 只能是 `breakfast`、`lunch`、`dinner`、`snack`；评分为 1 到 5 的整数，没有明确评分时留空。
 
@@ -36,7 +36,7 @@ description: 按已有菜谱实际做一次菜，预览缺料和库存扣减，�
 - 多个菜谱候选时调用 `human.request_input`，候选必须来自 `recipe.search`。
 - 多个计划项时展示日期、餐别、标题和状态让用户选择；没有匹配计划项时让用户选择不关联或补充正确计划。
 - preview 返回 `planItemWarning` 时丢弃该 `planItemId`，重新按当前菜谱查询或在用户同意后不关联继续。
-- 预览中有 `shortages` 时，不生成 `recipe_cook` 草稿，说明缺少项目并让用户在补库存、调整份量、换菜谱之间选择。
+- 默认情况下，预览中有 `shortages` 时，不生成 `recipe_cook` 草稿，说明缺少项目并让用户在补库存、跳过缺料继续做、调整份量或换菜谱之间选择；仅当缺项全部为 0 库存常备调料（如盐、油、酱油、葱姜蒜等）或用户已明确表示跳过缺料/只扣现有库存时，才可带 `allowPartialInventoryDeduction=true` 调用 `recipe.preview_cook` 与 `recipe.create_cook_draft` 生成待人工确认草稿，并在说明中明确列出将跳过的缺料项与实际扣减的库存项（不得绕过人工确认）。
 - 缺料都带当前家庭真实 Ingredient ID 时，展示 `recipe_shortage` 卡片；卡片动作只发送“把缺少的食材加入购物清单”普通用户消息，不直接创建购物项或草稿。
 
 ## Handoff
@@ -48,8 +48,8 @@ description: 按已有菜谱实际做一次菜，预览缺料和库存扣减，�
 ## 审批规则
 
 - 仅通过 `recipe.create_cook_draft` 生成 `recipe_cook` 草稿，遵循 `preview -> draft -> approval -> commit`。
-- 草稿的 `recipeId`、`expectedRowVersion`、`expectedPlanItemRowVersion`、`previewItems` 和 `shortages` 来自本次工具结果。
-- 确认前不扣库存、不写做菜日志、不写 MealLog、不完成计划；确认时库存若已变化为缺料，后端必须拒绝并要求刷新预览。
+- 草稿的 `recipeId`、`expectedRowVersion`、`expectedPlanItemRowVersion`、`allowPartialInventoryDeduction`、`previewItems` 和 `shortages` 来自本次工具结果；确认阶段严禁篡改这些受保护字段。
+- 确认前不扣库存、不写做菜日志、不写 MealLog、不完成计划；确认时库存若已变化（如未开启部分扣减却变为缺料，或并发版本变化），后端必须拒绝并要求刷新预览。
 
 ## 用户反馈
 

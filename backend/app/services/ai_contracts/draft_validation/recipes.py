@@ -1,6 +1,6 @@
 from __future__ import annotations
 from app.core.enums import IngredientQuantityTrackingMode, MealType
-from app.models.domain import IngredientInventoryState, Recipe
+from app.models.domain import Ingredient, IngredientInventoryState, Recipe
 from app.schemas.recipes import CookRecipeDraftFields, CreateRecipeRequest
 from app.services.ai_contracts.draft_contracts import RECIPE_COOK_V2, require_recipe_cook_schema_version
 from app.services.ai_contracts.draft_validation.common import (
@@ -17,7 +17,7 @@ from app.services.ai_contracts.draft_validation.common import (
     logger,
 )
 from app.services.ai_contracts.errors import AIConflictError
-from app.services.inventory_usage import build_cook_inventory_plan, serialize_cook_preview_item
+from app.services.inventory_usage import build_cook_inventory_plan, serialize_cook_preview_item, tracks_quantity
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
 from app.services.recipe_writes import normalize_step_ingredients
 from fastapi.encoders import jsonable_encoder
@@ -151,11 +151,24 @@ def normalize_recipe_cook_draft(
     elif supplied_plan_version is not None:
         raise ValueError("expectedPlanItemRowVersion 不能脱离 planItemId 使用")
 
+    raw_allow_partial = (
+        payload.get("allowPartialInventoryDeduction")
+        if "allowPartialInventoryDeduction" in payload
+        else payload.get("allow_partial_inventory_deduction")
+    )
+    if raw_allow_partial is None:
+        allow_partial_inventory_deduction = False
+    elif isinstance(raw_allow_partial, bool):
+        allow_partial_inventory_deduction = raw_allow_partial
+    else:
+        raise ValueError("allowPartialInventoryDeduction 必须是布尔值")
+
     preview_items, shortages, inventory_boundaries = _build_recipe_cook_preview(
         db,
         family_id=family_id,
         recipe=recipe,
         servings=request.servings,
+        allow_partial_deduction=allow_partial_inventory_deduction,
     )
     participant_user_ids = list(request.participant_user_ids or [user_id])
     normalized: dict[str, Any] = {
@@ -181,6 +194,7 @@ def normalize_recipe_cook_draft(
         "resultNote": request.result_note,
         "adjustments": request.adjustments,
         "rating": request.rating,
+        "allowPartialInventoryDeduction": allow_partial_inventory_deduction,
         "previewItems": preview_items,
         "shortages": shortages,
         "inventoryBoundaries": inventory_boundaries,
@@ -401,6 +415,7 @@ def _build_recipe_cook_preview(
     family_id: str,
     recipe: Recipe,
     servings: float,
+    allow_partial_deduction: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
     preview, shortages = build_cook_inventory_plan(
         db,
@@ -408,12 +423,43 @@ def _build_recipe_cook_preview(
         recipe=recipe,
         servings=servings,
         today=_today_for_family(family_id),
+        allow_partial_deduction=allow_partial_deduction,
     )
-    presence_ingredient_ids = [
-        item.ingredient.id
-        for item in preview
-        if item.quantity_tracking_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
-    ]
+    linked_ingredient_ids = sorted(
+        {
+            item.ingredient_id
+            for item in recipe.ingredient_items
+            if item.ingredient_id
+        }
+    )
+    linked_ingredients = (
+        list(
+            db.scalars(
+                select(Ingredient)
+                .where(
+                    Ingredient.family_id == family_id,
+                    Ingredient.id.in_(linked_ingredient_ids),
+                )
+                .order_by(Ingredient.id.asc())
+            )
+        )
+        if linked_ingredient_ids
+        else []
+    )
+    presence_ingredient_ids = sorted(
+        {
+            *(
+                ingredient.id
+                for ingredient in linked_ingredients
+                if not tracks_quantity(ingredient)
+            ),
+            *(
+                item.ingredient.id
+                for item in preview
+                if item.quantity_tracking_mode == IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
+            ),
+        }
+    )
     states_by_ingredient_id = {
         state.ingredient_id: state
         for state in db.scalars(
@@ -426,6 +472,22 @@ def _build_recipe_cook_preview(
 
     boundaries_by_ingredient_id: dict[str, dict[str, Any]] = {}
     batch_ids_by_ingredient_id: dict[str, set[str]] = {}
+    for ingredient in linked_ingredients:
+        tracking_mode = (
+            IngredientQuantityTrackingMode.TRACK_QUANTITY.value
+            if tracks_quantity(ingredient)
+            else IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY.value
+        )
+        state = states_by_ingredient_id.get(ingredient.id)
+        boundaries_by_ingredient_id[ingredient.id] = {
+            "ingredientId": ingredient.id,
+            "quantityTrackingMode": tracking_mode,
+            "expectedIngredientRowVersion": int(ingredient.row_version),
+            "stateId": state.id if state is not None else None,
+            "expectedStateRowVersion": int(state.row_version) if state is not None else None,
+            "batches": [],
+        }
+
     for item in preview:
         ingredient = item.ingredient
         state = states_by_ingredient_id.get(ingredient.id)

@@ -190,6 +190,18 @@ def recipe_cook_command_from_ai_payload(
     if expected_meal_log_row_version is not None and not target_meal_log_id:
         raise AIConflictError("expectedMealLogRowVersion 不能脱离 targetMealLogId 使用")
 
+    raw_allow_partial = (
+        payload.get("allowPartialInventoryDeduction")
+        if "allowPartialInventoryDeduction" in payload
+        else payload.get("allow_partial_inventory_deduction")
+    )
+    if raw_allow_partial is None:
+        allow_partial_inventory_deduction = False
+    elif isinstance(raw_allow_partial, bool):
+        allow_partial_inventory_deduction = raw_allow_partial
+    else:
+        raise AIConflictError("做菜草稿缺料扣减设置不正确，请重新生成后确认")
+
     return RecipeCookCompletionCommand(
         completion_request_id=completion_request_id,
         family_id=family_id,
@@ -205,7 +217,7 @@ def recipe_cook_command_from_ai_payload(
         result_note=str(payload.get("resultNote") or payload.get("result_note") or "").strip(),
         adjustments=str(payload.get("adjustments") or "").strip(),
         rating=payload.get("rating"),
-        allow_partial_inventory_deduction=False,
+        allow_partial_inventory_deduction=allow_partial_inventory_deduction,
         inventory_expectation=inventory_expectation,
         expected_recipe_row_version=expected_recipe_row_version,
         target_meal_log_id=target_meal_log_id,
@@ -254,20 +266,24 @@ def execute_recipe_cook_draft(
         committed_at=committed_at,
         revertible_until=revertible_until,
     )
-    # Recipes with ingredients must carry non-empty OCC boundaries on AI execute.
+    # Recipes with linked catalog ingredients must carry non-empty OCC boundaries on AI execute.
     from sqlalchemy import func
 
-    from app.models.domain import RecipeIngredient
+    from app.models.domain import Ingredient, RecipeIngredient
 
-    ingredient_count = int(
+    linked_ingredient_count = int(
         db.scalar(
             select(func.count())
             .select_from(RecipeIngredient)
-            .where(RecipeIngredient.recipe_id == recipe.id)
+            .join(Ingredient, Ingredient.id == RecipeIngredient.ingredient_id)
+            .where(
+                RecipeIngredient.recipe_id == recipe.id,
+                Ingredient.family_id == family_id,
+            )
         )
         or 0
     )
-    if ingredient_count > 0 and (
+    if linked_ingredient_count > 0 and (
         command.inventory_expectation is None
         or not command.inventory_expectation.ingredient_boundaries
     ):

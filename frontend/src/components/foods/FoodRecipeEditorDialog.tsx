@@ -6,11 +6,13 @@ type FoodRecipeEditorDialogProps = {
   currentRecipeTitle?: string | null;
   isEditing: boolean;
   isSaving?: boolean;
+  closeOnBackdrop?: boolean;
   onClose: () => void;
 };
 
 export function FoodRecipeEditorDialog(props: FoodRecipeEditorDialogProps) {
   const isSaving = Boolean(props.isSaving);
+  const closeOnBackdrop = props.closeOnBackdrop ?? !isSaving;
 
   function closeIfAllowed() {
     if (!isSaving) {
@@ -23,7 +25,7 @@ export function FoodRecipeEditorDialog(props: FoodRecipeEditorDialogProps) {
       rootClassName="food-workspace-overlay-root"
       busy={isSaving}
       onClose={closeIfAllowed}
-      closeOnBackdrop={!isSaving}
+      closeOnBackdrop={closeOnBackdrop}
     >
       <WorkspaceModal
         title={props.isEditing ? '编辑菜谱和用料' : '添加菜谱和用料'}

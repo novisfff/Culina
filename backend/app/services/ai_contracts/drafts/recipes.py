@@ -243,6 +243,10 @@ class RecipeCookInputDraftModel(DraftContractModel):
     resultNote: str = Field(default="", max_length=2000, description="可选：成品效果评价。")
     adjustments: str = Field(default="", max_length=2000, description="可选：本次实际做法或用料调整说明。")
     rating: int | None = Field(default=None, ge=1, le=5, description="可选：1~5 星整数评分。")
+    allowPartialInventoryDeduction: bool = Field(
+        default=False,
+        description="可选：为 true 时允许跳过 0 库存或不足的配料，仅扣减现有可用库存并完成做菜记录（默认 false）。",
+    )
     operationId: str | None = Field(default=None, min_length=1, max_length=64, description="可选：幂等操作标识。")
 
 
@@ -307,6 +311,10 @@ class RecipeCookDraftModel(DraftContractModel):
     resultNote: str = Field(default="", max_length=2000)
     adjustments: str = Field(default="", max_length=2000)
     rating: int | None = Field(default=None, ge=1, le=5)
+    allowPartialInventoryDeduction: bool = Field(
+        default=False,
+        description="是否允许跳过缺料项仅扣减现有库存。",
+    )
     operationId: str | None = Field(default=None, min_length=1, max_length=64)
     previewItems: list[RecipeCookPreviewItemDraftModel] = Field(max_length=50)
     shortages: list[RecipeCookShortageDraftModel] = Field(max_length=50)

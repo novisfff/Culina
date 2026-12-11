@@ -16,6 +16,7 @@ type RecipeDraftDialogProps = {
   actionLabel: string;
   isBusy: boolean;
   isImageGenerating: boolean;
+  rootClassName?: string;
   onChangeForm: (form: RecipeDraftAiFormState) => void;
   onGenerate: () => void;
   onClose: () => void;
@@ -30,6 +31,7 @@ export function RecipeDraftDialog(props: RecipeDraftDialogProps) {
 
   return (
     <WorkspaceOverlayFrame
+      rootClassName={props.rootClassName}
       busy={props.isBusy}
       closeOnBackdrop={!props.isBusy}
       onClose={closeIfAllowed}
