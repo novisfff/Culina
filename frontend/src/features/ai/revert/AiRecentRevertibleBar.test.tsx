@@ -330,4 +330,42 @@ describe('AiRecentRevertibleBar', () => {
     act(() => dismissBtn?.click());
     expect(container.querySelector('.ai-recent-revert-bar')).toBeNull();
   });
+
+  it('parses naive UTC ISO serverNow and revertible_until consistently without timezone offset drift', () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <QueryClientProvider client={queryClient}>
+          <AiRecentRevertibleBar
+            conversationId="conv-naive"
+            items={[
+              {
+                kind: 'operation',
+                operation_id: 'op-naive-1',
+                draft_id: 'draft-naive-1',
+                changeset_id: null,
+                title: '加入库存：鸡蛋',
+                summary: '手动确认',
+                execution_mode: 'manual_approval',
+                completed_at: '2026-12-07T03:55:00',
+                revertible_until: '2026-12-07T04:40:00',
+                high_impact: false,
+                item_count: 1,
+                cache_scopes: ['inventory', 'ai_conversation'],
+              },
+            ]}
+            serverNow="2026-12-07T04:00:00"
+            onResultCard={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    expect(container.textContent).toContain('加入库存：鸡蛋');
+    expect(container.textContent).toContain('剩余 40 分钟');
+  });
 });

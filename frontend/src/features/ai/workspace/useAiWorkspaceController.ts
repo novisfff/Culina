@@ -198,7 +198,8 @@ export function useAiWorkspaceController({
   );
   const activeConversationKeyRef = useRef<string | null>(activeConversationKey);
   activeConversationKeyRef.current = activeConversationKey;
-  const lastRouteConversationIdRef = useRef<string | null>(normalizedRouteConversationId);
+  const prevRouteConversationIdRef = useRef<string | null>(normalizedRouteConversationId);
+  const lastSyncedUrlConversationIdRef = useRef<string | null>(normalizedRouteConversationId);
   const onSyncConversationUrlRef = useRef(onSyncConversationUrl);
   onSyncConversationUrlRef.current = onSyncConversationUrl;
   const [isStartingNewConversation, setIsStartingNewConversation] = useState(false);
@@ -579,8 +580,8 @@ export function useAiWorkspaceController({
     activeConversationKeyRef.current = nextConversationId;
     setActiveConversationKey(nextConversationId);
     setIsStartingNewConversation(nextConversationId === null);
-    if (onSyncConversationUrlRef.current && lastRouteConversationIdRef.current !== nextConversationId) {
-      lastRouteConversationIdRef.current = nextConversationId;
+    if (onSyncConversationUrlRef.current && lastSyncedUrlConversationIdRef.current !== nextConversationId) {
+      lastSyncedUrlConversationIdRef.current = nextConversationId;
       onSyncConversationUrlRef.current(nextConversationId);
     }
     setPlanFeedback('该会话不存在或无权访问', 'warning');
@@ -606,10 +607,14 @@ export function useAiWorkspaceController({
     onInaccessibleConversation: clearInaccessibleConversation,
   });
   useEffect(() => {
-    if (normalizedRouteConversationId === lastRouteConversationIdRef.current) {
+    if (normalizedRouteConversationId === prevRouteConversationIdRef.current) {
       return;
     }
-    lastRouteConversationIdRef.current = normalizedRouteConversationId;
+    prevRouteConversationIdRef.current = normalizedRouteConversationId;
+    if (normalizedRouteConversationId === lastSyncedUrlConversationIdRef.current) {
+      return;
+    }
+    lastSyncedUrlConversationIdRef.current = normalizedRouteConversationId;
     if (normalizedRouteConversationId) {
       if (activeConversationKeyRef.current !== normalizedRouteConversationId) {
         activeConversationKeyRef.current = normalizedRouteConversationId;
@@ -628,10 +633,10 @@ export function useAiWorkspaceController({
       return;
     }
     const targetUrlConversationId = activeConversationId ?? null;
-    if (targetUrlConversationId === lastRouteConversationIdRef.current) {
+    if (targetUrlConversationId === lastSyncedUrlConversationIdRef.current) {
       return;
     }
-    lastRouteConversationIdRef.current = targetUrlConversationId;
+    lastSyncedUrlConversationIdRef.current = targetUrlConversationId;
     onSyncConversationUrlRef.current(targetUrlConversationId);
   }, [activeConversationId, activeConversationKey]);
   useEffect(() => {
@@ -717,10 +722,13 @@ export function useAiWorkspaceController({
     activeConversationRecordForRunning?.last_run_status === 'waiting_approval'
     || activeConversationRecordForRunning?.last_run_status === 'waiting_input';
   const activeCanonicalTimeline = activeConversationId ? timelineByConversationId[activeConversationId] : undefined;
+  const isHandedOffToActiveConversation = Boolean(
+    activeConversationId && handedOffLiveTail?.conversationId === activeConversationId,
+  );
   const hasHydratedPendingInteractionOnly = Boolean(
     activeCanonicalTimeline?.activeRunId
     && !isConversationListServerRunning
-    && !handedOffLiveTail
+    && !isHandedOffToActiveConversation
     && Object.values(activeCanonicalTimeline.messagesById).some((message) => (
       message.role === 'assistant'
       && message.run_id === activeCanonicalTimeline.activeRunId
@@ -733,9 +741,6 @@ export function useAiWorkspaceController({
   const activeCanonicalRunId = !isConversationWaitingForUser && !hasHydratedPendingInteractionOnly
     ? (activeCanonicalTimeline?.activeRunId ?? null)
     : null;
-  const isHandedOffToActiveConversation = Boolean(
-    activeConversationId && handedOffLiveTail?.conversationId === activeConversationId,
-  );
   const serverActiveRunId =
     conversationServerActiveRunId
     ?? activeCanonicalRunId

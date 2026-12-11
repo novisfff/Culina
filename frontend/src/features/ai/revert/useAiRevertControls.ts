@@ -42,11 +42,11 @@ export function useAiRevertClock(
   const fallbackToClientNow = options?.fallbackToClientNow ?? false;
 
   const [clock, setClock] = useState(() => {
-    const parsed = Date.parse(serverNow);
+    const parsed = parseUtcIsoTimestamp(serverNow);
     const clientNowMs = Date.now();
     return {
       serverNow,
-      offsetMs: Number.isFinite(parsed)
+      offsetMs: parsed !== null
         ? parsed - clientNowMs
         : (fallbackToClientNow ? 0 : Number.NaN),
       clientNowMs,
@@ -55,11 +55,11 @@ export function useAiRevertClock(
   });
 
   useEffect(() => {
-    const parsed = Date.parse(serverNow);
+    const parsed = parseUtcIsoTimestamp(serverNow);
     const clientNowMs = Date.now();
     setClock((current) => ({
       serverNow,
-      offsetMs: Number.isFinite(parsed)
+      offsetMs: parsed !== null
         ? parsed - clientNowMs
         : (fallbackToClientNow ? 0 : Number.NaN),
       clientNowMs,
@@ -67,10 +67,10 @@ export function useAiRevertClock(
     }));
   }, [fallbackToClientNow, serverNow]);
 
-  const parsedCurrentServerNow = Date.parse(serverNow);
+  const parsedCurrentServerNow = parseUtcIsoTimestamp(serverNow);
   const effectiveNowMs = clock.serverNow === serverNow
     ? clock.clientNowMs + clock.offsetMs
-    : (Number.isFinite(parsedCurrentServerNow)
+    : (parsedCurrentServerNow !== null
       ? parsedCurrentServerNow
       : (fallbackToClientNow ? Date.now() : Number.NaN));
 

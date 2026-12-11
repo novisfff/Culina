@@ -3813,4 +3813,33 @@ describe('AiWorkspace pending approval restore', () => {
     expect(revertibleSpy.mock.calls.length).toBeGreaterThan(initialCalls);
     rendered.unmount();
   });
+
+  it('keeps the first conversation selected and syncs URL cleanly under React.StrictMode mount', async () => {
+    const conv1 = conversation({ id: 'conv-strict-1', title: '缓存首条会话', prompt: '缓存首条会话' });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([], 'conv-strict-1'));
+    const syncCalls: Array<string | null> = [];
+
+    function StrictHarness() {
+      const [routeConvId, setRouteConvId] = React.useState<string | null>(null);
+      return (
+        <React.StrictMode>
+          <AiWorkspace
+            conversations={[conv1]}
+            isLoading={false}
+            routeConversationId={routeConvId}
+            onSyncConversationUrl={(nextId) => {
+              syncCalls.push(nextId);
+              setRouteConvId(nextId);
+            }}
+          />
+        </React.StrictMode>
+      );
+    }
+
+    const rendered = await renderWithQuery(<StrictHarness />);
+    await flushAsync();
+    expect(syncCalls).toEqual(['conv-strict-1']);
+    expect(rendered.container.querySelector('.ai-desktop-view .ai-conversation-item.active')?.textContent).toContain('缓存首条会话');
+    rendered.unmount();
+  });
 });
