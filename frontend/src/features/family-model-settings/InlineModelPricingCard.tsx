@@ -7,6 +7,7 @@ import {
   currencySymbol,
   DEFAULT_USD_TO_CNY_FX,
   isCachedFallbackMeter,
+  normalizeCanonicalMoneyValue,
   normalizeFamilyModelPriceRates,
   rateUnitShortLabel,
   requiredMetersForBinding,
@@ -67,9 +68,11 @@ function PriceMoneyInput({
   onCommit: (next: string | null) => void;
 }) {
   const [text, setText] = useState(value ?? '');
+  const [isFocused, setIsFocused] = useState(false);
   useEffect(() => {
+    if (isFocused && !allowNull && text.trim() === '' && value === '0') return;
     setText(value ?? '');
-  }, [value]);
+  }, [allowNull, isFocused, text, value]);
 
   const trimmed = text.trim();
   const error = trimmed === ''
@@ -88,12 +91,13 @@ function PriceMoneyInput({
           placeholder={placeholder}
           disabled={disabled}
           aria-invalid={Boolean(error)}
+          onFocus={() => setIsFocused(true)}
           onChange={(event) => {
             const raw = event.target.value;
             setText(raw);
             const candidate = raw.trim();
             if (candidate === '') {
-              if (allowNull) onCommit(null);
+              onCommit(allowNull ? null : '0');
               return;
             }
             if (!validateMoneyInput(candidate)) {
@@ -101,6 +105,7 @@ function PriceMoneyInput({
             }
           }}
           onBlur={() => {
+            setIsFocused(false);
             const candidate = text.trim();
             if (candidate === '') {
               if (allowNull) {
@@ -217,7 +222,10 @@ export function InlineModelPricingCard({
   }
 
   const bindingInvalid = indexedRates.some(({ rate }) => Boolean(
-    validateNullableMoneyInput(rate.unit_price, isCachedFallbackMeter(rate)),
+    validateNullableMoneyInput(
+      normalizeCanonicalMoneyValue(rate.unit_price, isCachedFallbackMeter(rate)),
+      isCachedFallbackMeter(rate),
+    ),
   ));
 
   const effectiveFxNumber = currency === 'CNY' ? 1 : (Number(sharedFxValue) || Number(DEFAULT_USD_TO_CNY_FX));

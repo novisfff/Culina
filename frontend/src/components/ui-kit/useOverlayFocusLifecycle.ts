@@ -1,22 +1,43 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, type RefObject } from 'react';
 
-/** Mounted overlay roots; topmost is resolved by DOM nesting + mount order. */
-const overlayStack: HTMLElement[] = [];
+export const OverlayDepthContext = createContext(0);
+
+export function useOverlayDepth(): number {
+  return useContext(OverlayDepthContext);
+}
+
+type OverlayStackEntry = {
+  node: HTMLElement;
+  depth: number;
+  order: number;
+};
+
+/** Mounted overlay roots; topmost is resolved by React overlay depth, DOM nesting, and mount order. */
+const overlayStack: OverlayStackEntry[] = [];
+let nextOverlayOrder = 0;
 let bodyLockCount = 0;
 let originalBodyOverflow = '';
 
 function getTopmostOverlay(): HTMLElement | undefined {
-  let top: HTMLElement | undefined;
-  for (const node of overlayStack) {
+  let top: OverlayStackEntry | undefined;
+  for (const entry of overlayStack) {
     if (!top) {
-      top = node;
-    } else if (top.contains(node)) {
-      top = node;
-    } else if (!node.contains(top)) {
-      top = node;
+      top = entry;
+    } else if (entry.depth > top.depth) {
+      top = entry;
+    } else if (entry.depth === top.depth) {
+      if (top.node.contains(entry.node)) {
+        top = entry;
+      } else if (!entry.node.contains(top.node) && entry.order >= top.order) {
+        top = entry;
+      }
     }
   }
-  return top;
+  return top?.node;
+}
+
+function hasHigherDepthOverlay(node: HTMLElement, currentDepth: number): boolean {
+  return overlayStack.some((entry) => entry.depth > currentDepth && (entry.node === node || node.contains(entry.node)));
 }
 
 function getFocusableElements(root: HTMLElement): HTMLElement[] {
@@ -45,6 +66,7 @@ export function useOverlayFocusLifecycle(options: {
   restoreFocusTo?: HTMLElement | null;
 }) {
   const { rootRef, focusScopeRef, initialFocusRef, restoreFocusTo } = options;
+  const overlayDepth = useOverlayDepth();
   const onCloseRef = useRef(options.onClose);
   const busyRef = useRef(Boolean(options.busy));
   const restoreTargetRef = useRef<HTMLElement | null>(null);
@@ -66,7 +88,12 @@ export function useOverlayFocusLifecycle(options: {
     const root = rootRef.current;
     if (!root) return;
     const focusScope = focusScopeRef?.current ?? root;
-    overlayStack.push(root);
+    const entry: OverlayStackEntry = {
+      node: root,
+      depth: overlayDepth,
+      order: ++nextOverlayOrder,
+    };
+    overlayStack.push(entry);
     if (bodyLockCount === 0) {
       originalBodyOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
@@ -78,12 +105,14 @@ export function useOverlayFocusLifecycle(options: {
     if (parent) {
       Array.from(parent.children).forEach((child) => {
         if (child === root || !(child instanceof HTMLElement) || child.hasAttribute('inert')) return;
+        if (hasHigherDepthOverlay(child, overlayDepth)) return;
         child.setAttribute('inert', '');
         inerted.push(child);
       });
     }
 
     const focusNow = () => {
+      if (getTopmostOverlay() !== root) return;
       const focusTarget = initialFocusRef?.current ?? getFocusableElements(focusScope)[0] ?? focusScope;
       if (typeof focusTarget.focus !== 'function') return;
       try {
@@ -94,6 +123,7 @@ export function useOverlayFocusLifecycle(options: {
     };
     focusNow();
     const focusFrame = window.requestAnimationFrame(() => {
+      if (getTopmostOverlay() !== root) return;
       const activeElement = document.activeElement;
       if (activeElement instanceof HTMLElement && focusScope.contains(activeElement)) return;
       focusNow();
@@ -131,7 +161,7 @@ export function useOverlayFocusLifecycle(options: {
     return () => {
       window.cancelAnimationFrame(focusFrame);
       document.removeEventListener('keydown', handleKeyDown);
-      const stackIndex = overlayStack.lastIndexOf(root);
+      const stackIndex = overlayStack.lastIndexOf(entry);
       if (stackIndex >= 0) overlayStack.splice(stackIndex, 1);
       bodyLockCount = Math.max(0, bodyLockCount - 1);
       if (bodyLockCount === 0) {
@@ -147,5 +177,5 @@ export function useOverlayFocusLifecycle(options: {
         }
       }
     };
-  }, [focusScopeRef, initialFocusRef, rootRef]);
+  }, [focusScopeRef, initialFocusRef, overlayDepth, rootRef]);
 }

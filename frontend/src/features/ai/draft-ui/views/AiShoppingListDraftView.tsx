@@ -132,7 +132,7 @@ function summaryItems(operations: Record<string, unknown>[]) {
   }, {});
   const changeSummary = pureCreate
     ? '新增待买内容'
-    : Object.entries(actionCounts).map(([label, count]) => `${label}${count}`).join('、');
+    : Object.entries(actionCounts).map(([label, count]) => `${label} ${count} 项`).join('、');
 
   const foodCount = records.filter((item) => item.targetType === 'food').length;
   const freeTextCount = records.filter((item) => item.targetType === 'free_text').length;

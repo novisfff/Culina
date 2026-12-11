@@ -404,6 +404,13 @@ export function useAiWorkspaceController({
       };
     });
   }, []);
+  useEffect(() => {
+    if (planFeedback?.tone !== 'success') return undefined;
+    const timer = window.setTimeout(() => {
+      setPlanFeedbackState((current) => (current === planFeedback ? null : current));
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [planFeedback]);
   const [isQualityModalOpen, setIsQualityModalOpen] = useState(false);
   const [isMemoriesModalOpen, setIsMemoriesModalOpen] = useState(false);
   const [debugRunId, setDebugRunId] = useState<string | null>(null);

@@ -1770,7 +1770,7 @@ describe('ApprovalPanel', () => {
     expect(expandAllBtn?.textContent).toBe('收起全部');
 
     expect(Array.from(rendered.container.querySelectorAll('[role="note"]')).some((note) => note.textContent?.includes('缺少食材提醒'))).toBe(true);
-    expect(rendered.container.textContent).toContain('变更新增1、修改1、更新状态1、删除1');
+    expect(rendered.container.textContent).toContain('变更新增 1 项、修改 1 项、更新状态 1 项、删除 1 项');
     expect(rendered.container.textContent).toContain('当前：2026-06-12 · 晚餐 · 番茄炒蛋');
     expect(rendered.container.textContent).toContain('调整后：2026-06-12 · 午餐 · 牛肉面');
     expect(rendered.container.textContent).toContain('状态：计划中 → 已完成');
@@ -4098,5 +4098,67 @@ describe('ApprovalPanel', () => {
     expect(mediaAccessSpy).toHaveBeenCalledWith('photo-remote-2');
     expect(rendered.container.querySelectorAll('.ai-meal-log-media-chip-thumb')).toHaveLength(2);
     rendered.unmount();
+  });
+
+  it('places approval actions in a non-scrolling footer, localizes legacy meal plan title, trims favorite redundancy, and shows inventory remaining preview', async () => {
+    // 1. Footer sits outside .ai-approval-body-content and localizes legacy meal plan title.
+    const planPending = mealPlanOperationApproval({ title: '确认应用餐食计划变更' });
+    const planRendered = await renderWithQuery(<ApprovalPanel approval={planPending} onDecision={vi.fn()} />);
+    await waitForAsync();
+    expect(planRendered.container.textContent).toContain('确认调整餐食计划');
+    const bodyContent = planRendered.container.querySelector('.ai-approval-body-content');
+    const footer = planRendered.container.querySelector('.ai-approval-footer');
+    expect(bodyContent).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(bodyContent?.contains(footer)).toBe(false);
+    expect(footer?.querySelector('.ai-approval-actions')).not.toBeNull();
+    planRendered.unmount();
+
+    // 2. food_profile set_favorite uses a compact 2-item summary and omits duplicate <p> lines inside the card body.
+    const favPending = foodProfileFavoriteApproval();
+    const favRendered = await renderWithQuery(<ApprovalPanel approval={favPending} onDecision={vi.fn()} />);
+    await waitForAsync();
+    expect(favRendered.container.querySelectorAll('.ai-food-profile-summary-card .ai-draft-summary-item')).toHaveLength(2);
+    expect(favRendered.container.textContent).toContain('未收藏 → 已收藏');
+    const favCard = favRendered.container.querySelector('.ai-food-profile-favorite-card');
+    expect(favCard).not.toBeNull();
+    // Only the card header summary <p> remains; the redundant before/after body <p> lines are gone.
+    expect(favCard?.querySelectorAll('p')).toHaveLength(1);
+    favRendered.unmount();
+
+    // 3. inventory consume editor removes duplicate inline image and renders remaining preview.
+    const invConsumePending = approval({
+      approval_type: 'inventory.apply',
+      title: '确认核销库存',
+      approve_label: '确认消耗',
+      reject_label: '暂不处理',
+      draft_schema_version: 'inventory_operation.v1',
+      field_schema: [{ name: 'draft', label: '草稿内容', type: 'object', widget: 'textarea', required: true }],
+      initial_values: {
+        draft: {
+          draftType: 'inventory_operation',
+          schemaVersion: 'inventory_operation.v1',
+          operations: [
+            {
+              operationId: 'op-inv-consume-1',
+              action: 'consume',
+              summary: '消耗鲜牛奶',
+              ingredientId: 'ing-milk',
+              ingredientName: '鲜牛奶',
+              quantity: 1,
+              unit: '盒',
+              remainingQuantity: 3,
+              imageUrl: '/media/milk.jpg',
+            },
+          ],
+        },
+      },
+      submitted_values: {},
+    });
+    const invRendered = await renderWithQuery(<ApprovalPanel approval={invConsumePending} onDecision={vi.fn()} />);
+    await waitForAsync();
+    expect(invRendered.container.querySelector('.ai-inventory-operation-img')).toBeNull();
+    expect(invRendered.container.textContent).toContain('当前 3 盒 → 预计剩余 2 盒');
+    invRendered.unmount();
   });
 });

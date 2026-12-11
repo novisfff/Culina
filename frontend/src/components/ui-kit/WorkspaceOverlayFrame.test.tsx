@@ -487,4 +487,70 @@ describe('WorkspaceOverlayFrame', () => {
     expect(live).not.toBeNull();
     expect(live?.textContent).toContain('错误提示');
   });
+
+  it('portals to document.body when portal=true and preserves nested depth topmost/inert ordering', async () => {
+    const outerOnClose = vi.fn();
+    const innerOnClose = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+
+    act(() => {
+      root?.render(
+        <WorkspaceOverlayFrame labelledBy="portal-outer-title" onClose={outerOnClose} portal>
+          <WorkspaceModal
+            title="外层 Portal"
+            titleId="portal-outer-title"
+            description="外层"
+            closeLabel="关闭外层"
+            closeAriaLabel="关闭外层"
+            onClose={outerOnClose}
+          >
+            <button type="button" id="portal-outer-btn">
+              外层按钮
+            </button>
+            <WorkspaceOverlayFrame labelledBy="portal-inner-title" onClose={innerOnClose} portal>
+              <WorkspaceModal
+                title="内层 Portal"
+                titleId="portal-inner-title"
+                description="内层"
+                closeLabel="关闭内层"
+                closeAriaLabel="关闭内层"
+                onClose={innerOnClose}
+              >
+                <button type="button" id="portal-inner-btn">
+                  内层按钮
+                </button>
+              </WorkspaceModal>
+            </WorkspaceOverlayFrame>
+          </WorkspaceModal>
+        </WorkspaceOverlayFrame>,
+      );
+    });
+
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+
+    // Both overlays portal directly into document.body (outside container).
+    expect(container.querySelector('.workspace-overlay-root')).toBeNull();
+    const roots = Array.from(document.body.querySelectorAll<HTMLElement>(':scope > .workspace-overlay-root'));
+    expect(roots).toHaveLength(2);
+
+    const outerRoot = roots.find((node) => node.querySelector('#portal-outer-btn'));
+    const innerRoot = roots.find((node) => node.querySelector('#portal-inner-btn'));
+    expect(outerRoot).toBeTruthy();
+    expect(innerRoot).toBeTruthy();
+
+    // Inner higher-depth portal MUST NOT be marked inert by the outer lower-depth portal.
+    expect((innerRoot as HTMLElement & { inert?: boolean }).inert).not.toBe(true);
+    expect(innerRoot?.getAttribute('aria-hidden')).toBeNull();
+
+    // Escape closes ONLY the inner topmost portal.
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(innerOnClose).toHaveBeenCalledTimes(1);
+    expect(outerOnClose).not.toHaveBeenCalled();
+  });
 });

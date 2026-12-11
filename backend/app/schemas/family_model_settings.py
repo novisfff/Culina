@@ -10,11 +10,13 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    field_serializer,
     field_validator,
     model_validator,
 )
 
 from app.core.enums import FamilyModelProviderStatus, ModelUsageMeter
+from app.core.utils import format_decimal_fixed, format_decimal_fixed_optional
 from app.services.family_model_settings.adapter_registry import (
     DASHSCOPE_REGION_ENDPOINTS,
     DashScopeRegion,
@@ -465,6 +467,10 @@ class FamilyModelPriceRateRequest(_StrictModel):
             raise ValueError("family_model_reported_model_alias_duplicate")
         return normalized
 
+    @field_serializer("unit_quantity", "unit_price", "fx_to_cny", when_used="json")
+    def _serialize_decimal_fields(self, value: Decimal | None) -> str | None:
+        return format_decimal_fixed_optional(value)
+
     @model_validator(mode="after")
     def _validate_price_and_currency_defaults(self) -> FamilyModelPriceRateRequest:
         if self.unit_price is None and not (
@@ -490,6 +496,10 @@ class FamilyModelPriceDraftPayload(_StrictModel):
     def _validate_fx_rates(cls, value: object) -> object:
         return _normalize_fx_rates_map(value)
 
+    @field_serializer("fx_rates", when_used="json")
+    def _serialize_fx_rates(self, value: dict[str, Decimal]) -> dict[str, str]:
+        return {currency: format_decimal_fixed(rate) for currency, rate in value.items()}
+
     @model_validator(mode="after")
     def _validate_unique_rate_identities(self) -> FamilyModelPriceDraftPayload:
         identities = [
@@ -514,6 +524,10 @@ class FamilyModelConfigDraftPayload(_StrictModel):
     @classmethod
     def _validate_fx_rates(cls, value: object) -> object:
         return _normalize_fx_rates_map(value)
+
+    @field_serializer("fx_rates", when_used="json")
+    def _serialize_fx_rates(self, value: dict[str, Decimal]) -> dict[str, str]:
+        return {currency: format_decimal_fixed(rate) for currency, rate in value.items()}
 
     @model_validator(mode="after")
     def _validate_unique_identities(self) -> FamilyModelConfigDraftPayload:
@@ -697,6 +711,10 @@ class SearchReplacementPreviewOut(BaseModel):
     conservative_estimated_cost_cny: Decimal
     confirmation_checksum: str
 
+    @field_serializer("minimum_estimated_cost_cny", "conservative_estimated_cost_cny", when_used="json")
+    def _serialize_estimated_costs(self, value: Decimal) -> str:
+        return format_decimal_fixed(value)
+
 
 class SearchReplacementFailureOut(BaseModel):
     code: str
@@ -745,6 +763,10 @@ class FamilyModelPriceRateOut(BaseModel):
     unit_price_cny: Decimal | None = None
     reported_model_aliases: list[str] = Field(default_factory=list)
 
+    @field_serializer("unit_quantity", "unit_price", "fx_to_cny", "unit_price_cny", when_used="json")
+    def _serialize_decimal_fields(self, value: Decimal | None) -> str | None:
+        return format_decimal_fixed_optional(value)
+
 
 class FamilyModelPricesDraftOut(BaseModel):
     base_price_version_id: str | None = None
@@ -753,6 +775,10 @@ class FamilyModelPricesDraftOut(BaseModel):
     fx_rates: dict[str, Decimal] = Field(default_factory=dict)
     change_note: str = ""
     updated_at: datetime | None = None
+
+    @field_serializer("fx_rates", when_used="json")
+    def _serialize_fx_rates(self, value: dict[str, Decimal]) -> dict[str, str]:
+        return {currency: format_decimal_fixed(rate) for currency, rate in value.items()}
 
 
 class FamilyModelPriceVersionSummaryOut(BaseModel):
@@ -776,6 +802,10 @@ class FamilyModelPricesOut(BaseModel):
     history: list[FamilyModelPriceVersionSummaryOut] = Field(default_factory=list)
     draft: FamilyModelPricesDraftOut | None = None
 
+    @field_serializer("fx_rates", when_used="json")
+    def _serialize_fx_rates(self, value: dict[str, Decimal]) -> dict[str, str]:
+        return {currency: format_decimal_fixed(rate) for currency, rate in value.items()}
+
 
 class PublishFamilyModelPricesRequest(_StrictModel):
     base_settings_version_number: int = Field(ge=1)
@@ -790,6 +820,10 @@ class PublishFamilyModelPricesRequest(_StrictModel):
     @classmethod
     def _validate_publish_fx_rates(cls, value: object) -> object:
         return _normalize_fx_rates_map(value)
+
+    @field_serializer("fx_rates", when_used="json")
+    def _serialize_fx_rates(self, value: dict[str, Decimal]) -> dict[str, str]:
+        return {currency: format_decimal_fixed(rate) for currency, rate in value.items()}
 
     @field_validator("idempotency_key", "confirm_checksum", "change_note", mode="before")
     @classmethod

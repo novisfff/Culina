@@ -333,6 +333,17 @@ describe('AiExecutionProcessBlock', () => {
     expect(resolveActiveReasoningLabel({ steps: [skillStep, readStep, thinkingStep], plan })).toBe('正在推进：核对缺料并起草 5 天晚餐');
     // Priority 2a: active skill + completed read step
     expect(resolveActiveReasoningLabel({ steps: [skillStep, readStep, thinkingStep] })).toBe('正在结合已查信息整理餐食规划…');
+    // Priority 2a dedupe: skill name already ending with 整理 uses 推进 instead of repeating 整理
+    const shoppingSkillStep = makeActivityStep({
+      id: 'evt-skill-shopping',
+      type: 'skill',
+      internal_code: 'shopping_list',
+      user_message: '采购清单整理',
+      status: 'completed',
+    });
+    expect(resolveActiveReasoningLabel({ steps: [shoppingSkillStep, readStep, thinkingStep] })).toBe(
+      '正在结合已查信息推进采购清单整理…',
+    );
     // Priority 2b: active skill before tools complete
     expect(resolveActiveReasoningLabel({ steps: [skillStep, thinkingStep] })).toBe('正在处理餐食规划…');
     // Priority 2c: completed read step without skill

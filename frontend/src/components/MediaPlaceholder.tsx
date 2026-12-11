@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { mediaAccessReferenceFromUrl, renewMediaUrl, shouldRenewMediaUrl } from '../lib/assets';
+import {
+  mediaAccessReferenceFromUrl,
+  renewMediaAsset,
+  resolveMediaUrl,
+  shouldRenewMediaUrl,
+} from '../lib/assets';
 
 export type MediaPlaceholderState = 'empty' | 'loading' | 'error';
 
@@ -320,6 +325,14 @@ export function MediaPlaceholder(props: {
   );
 }
 
+function isSameMediaVariant(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const refA = mediaAccessReferenceFromUrl(a);
+  const refB = mediaAccessReferenceFromUrl(b);
+  return Boolean(refA && refB && refA.mediaId === refB.mediaId && refA.variant === refB.variant);
+}
+
 export function MediaWithPlaceholder(props: {
   src?: string | null;
   alt: string;
@@ -339,18 +352,40 @@ export function MediaWithPlaceholder(props: {
   onLoadError?: () => void;
 }) {
   const [activeSrc, setActiveSrc] = useState(props.src ?? null);
+  const [srcSetDisabled, setSrcSetDisabled] = useState(false);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const renewalAttempted = useRef(false);
+  const fallbackAttemptedRef = useRef(false);
+  const renewedFallbackSrcRef = useRef<string | null>(null);
+  const fallbackSrcRef = useRef<string | null>(props.fallbackSrc ?? null);
+  fallbackSrcRef.current = props.fallbackSrc ?? null;
   const sourceGeneration = useRef(0);
   const imageLoading = props.loading ?? 'lazy';
 
-  const applyTerminalFailure = () => {
-    if (props.fallbackSrc && activeSrc !== props.fallbackSrc) {
-      setActiveSrc(props.fallbackSrc);
-      setLoaded(false);
-      return;
+  const applyTerminalFailure = (failedSource: string | null) => {
+    const fallbackSrc = fallbackSrcRef.current;
+    if (!fallbackAttemptedRef.current) {
+      if (fallbackSrc && !isSameMediaVariant(failedSource, fallbackSrc)) {
+        fallbackAttemptedRef.current = true;
+        setSrcSetDisabled(true);
+        const preferredFallback = renewedFallbackSrcRef.current ?? fallbackSrc;
+        if (!renewedFallbackSrcRef.current) {
+          renewalAttempted.current = false;
+        }
+        setActiveSrc(preferredFallback);
+        setFailed(false);
+        setLoaded(false);
+        return;
+      }
+      if (!srcSetDisabled && props.srcSet) {
+        fallbackAttemptedRef.current = true;
+        setSrcSetDisabled(true);
+        setFailed(false);
+        setLoaded(false);
+        return;
+      }
     }
     setLoaded(false);
     setFailed(true);
@@ -358,12 +393,19 @@ export function MediaWithPlaceholder(props: {
   };
 
   const renewActiveSource = async (source: string, generation: number): Promise<boolean> => {
-    if (renewalAttempted.current || !mediaAccessReferenceFromUrl(source)) return false;
+    const sourceRef = mediaAccessReferenceFromUrl(source);
+    if (renewalAttempted.current || !sourceRef) return false;
     renewalAttempted.current = true;
     try {
-      const renewed = await renewMediaUrl(source);
+      const asset = await renewMediaAsset(source);
       if (generation !== sourceGeneration.current) return true;
+      const fallbackRef = mediaAccessReferenceFromUrl(fallbackSrcRef.current);
+      if (asset && fallbackRef && fallbackRef.mediaId === sourceRef.mediaId) {
+        renewedFallbackSrcRef.current = resolveMediaUrl(asset, fallbackRef.variant) ?? null;
+      }
+      const renewed = asset ? resolveMediaUrl(asset, sourceRef.variant) : undefined;
       if (!renewed || renewed === source) return false;
+      setSrcSetDisabled(true);
       setActiveSrc(renewed);
       setFailed(false);
       setLoaded(false);
@@ -378,6 +420,8 @@ export function MediaWithPlaceholder(props: {
     sourceGeneration.current = generation;
     const source = props.src ?? null;
     renewalAttempted.current = false;
+    fallbackAttemptedRef.current = false;
+    renewedFallbackSrcRef.current = null;
     const img = imgRef.current;
     const alreadyLoaded = Boolean(
       source &&
@@ -387,11 +431,12 @@ export function MediaWithPlaceholder(props: {
         img.naturalWidth > 0,
     );
     setActiveSrc(source);
+    setSrcSetDisabled(false);
     setFailed(false);
     setLoaded(alreadyLoaded);
     if (source && imageLoading === 'eager' && shouldRenewMediaUrl(source)) {
       void renewActiveSource(source, generation).then((renewed) => {
-        if (!renewed) applyTerminalFailure();
+        if (!renewed) applyTerminalFailure(source);
       });
     }
     return () => {
@@ -432,6 +477,7 @@ export function MediaWithPlaceholder(props: {
   ]
     .filter(Boolean)
     .join(' ');
+  const useSrcSet = !srcSetDisabled && activeSrc === props.src;
 
   return (
     <span className={wrapperClassName} data-state={state}>
@@ -447,8 +493,8 @@ export function MediaWithPlaceholder(props: {
         <img
           ref={imgRef}
           src={activeSrc}
-          srcSet={activeSrc === props.src ? props.srcSet : undefined}
-          sizes={activeSrc === props.src ? props.sizes : undefined}
+          srcSet={useSrcSet ? props.srcSet : undefined}
+          sizes={useSrcSet ? props.sizes : undefined}
           alt={props.alt}
           className={props.imageClassName}
           loading={imageLoading}
@@ -458,11 +504,11 @@ export function MediaWithPlaceholder(props: {
           onError={() => {
             if (mediaAccessReferenceFromUrl(activeSrc) && !renewalAttempted.current) {
               void renewActiveSource(activeSrc, sourceGeneration.current).then((renewed) => {
-                if (!renewed) applyTerminalFailure();
+                if (!renewed) applyTerminalFailure(activeSrc);
               });
               return;
             }
-            applyTerminalFailure();
+            applyTerminalFailure(activeSrc);
           }}
         />
       )}

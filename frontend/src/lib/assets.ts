@@ -39,7 +39,7 @@ export function shouldRenewMediaUrl(url?: string | null, now = Date.now()): bool
   return Number.isFinite(expiresAtMs) && expiresAtMs <= now + MEDIA_ACCESS_RENEWAL_WINDOW_MS;
 }
 
-export async function renewMediaUrl(url?: string | null): Promise<string | undefined> {
+export async function renewMediaAsset(url?: string | null): Promise<MediaAsset | undefined> {
   const reference = mediaAccessReferenceFromUrl(url);
   if (!reference) return undefined;
   let renewal = inFlightMediaAccessRenewals.get(reference.mediaId);
@@ -53,7 +53,13 @@ export async function renewMediaUrl(url?: string | null): Promise<string | undef
     };
     void renewal.then(clearRenewal, clearRenewal);
   }
-  const asset = await renewal;
+  return renewal;
+}
+
+export async function renewMediaUrl(url?: string | null): Promise<string | undefined> {
+  const reference = mediaAccessReferenceFromUrl(url);
+  if (!reference) return undefined;
+  const asset = await renewMediaAsset(url);
   return resolveMediaUrl(asset, reference.variant);
 }
 

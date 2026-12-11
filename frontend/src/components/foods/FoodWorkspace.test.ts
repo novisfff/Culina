@@ -608,6 +608,20 @@ describe('food workspace helpers', () => {
     expect(makeBlankFoodForm('takeout').defaultStorage).toBe('');
     expect(foodToForm(baseFood).defaultStorage).toBe('冷冻');
     expect(getFoodFormCompletionItems(form, null).some((item) => item.label === '默认存放位置' && item.done)).toBe(true);
+    const foodWithCover = {
+      ...baseFood,
+      images: [
+        {
+          id: 'media-cover-1',
+          name: 'dumplings.jpg',
+          url: '/api/media/media-cover-1/content?variant=original',
+          source: 'ai' as const,
+          alt: '猪肉白菜水饺',
+          created_at: '2026-07-01T00:00:00Z',
+        },
+      ],
+    };
+    expect(foodToForm(foodWithCover).images.generatedAsset?.id).toBe('media-cover-1');
   });
 
   it('rounds optional food thresholds with exact decimal ROUND_HALF_UP and validates default unit against conversions', () => {

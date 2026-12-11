@@ -309,3 +309,73 @@ it('supports nullable llm cached input fallback, shared fx_rates, rerank request
   const rerankPayload = payload.bindings.find((binding) => binding.capability === 'rerank')!;
   expect('instruction' in rerankPayload).toBe(false);
 });
+
+it('normalizes scientific notation and empty non-cached prices to canonical fixed strings while preserving cached null', () => {
+  const draft = createEmptyFamilyModelDraft();
+  draft.bindings = draft.bindings.map((binding) => (
+    binding.capability === 'llm' && binding.variant_key === 'primary'
+      ? {
+          ...binding,
+          enabled: true,
+          provider_profile_id: 'profile-1',
+          requested_model: 'qwen-free',
+        }
+      : binding
+  ));
+
+  const normalizedRates = normalizeFamilyModelPriceRates(draft.bindings, [
+    {
+      capability: 'llm',
+      variant_key: 'primary',
+      meter: 'uncached_input_tokens',
+      unit_quantity: '1E+6',
+      unit_price: '0E-12',
+      source_currency: 'CNY',
+      fx_to_cny: '1.000000',
+      reported_model_aliases: [],
+    },
+    {
+      capability: 'llm',
+      variant_key: 'primary',
+      meter: 'cached_input_tokens',
+      unit_quantity: '1E+6',
+      unit_price: null,
+      source_currency: 'CNY',
+      fx_to_cny: '1',
+      reported_model_aliases: [],
+    },
+    {
+      capability: 'llm',
+      variant_key: 'primary',
+      meter: 'output_tokens',
+      unit_quantity: '1E+6',
+      unit_price: '',
+      source_currency: 'CNY',
+      fx_to_cny: '1',
+      reported_model_aliases: [],
+    },
+  ], {});
+
+  expect(normalizedRates.find((rate) => rate.meter === 'uncached_input_tokens')).toMatchObject({
+    unit_quantity: '1000000',
+    unit_price: '0',
+    fx_to_cny: '1',
+  });
+  expect(normalizedRates.find((rate) => rate.meter === 'cached_input_tokens')).toMatchObject({
+    unit_quantity: '1000000',
+    unit_price: null,
+  });
+  expect(normalizedRates.find((rate) => rate.meter === 'output_tokens')).toMatchObject({
+    unit_quantity: '1000000',
+    unit_price: '0',
+  });
+  expect(validateFamilyModelPriceRates(draft.bindings, normalizedRates, {}).valid).toBe(true);
+
+  const payload = toSaveDraftPayload({
+    ...draft,
+    price_rates: normalizedRates,
+  }, 'save-zero-price-1');
+  expect(payload.price_rates.find((rate) => rate.meter === 'uncached_input_tokens')?.unit_price).toBe('0');
+  expect(payload.price_rates.find((rate) => rate.meter === 'output_tokens')?.unit_price).toBe('0');
+  expect(payload.price_rates.find((rate) => rate.meter === 'cached_input_tokens')?.unit_price).toBeNull();
+});

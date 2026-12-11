@@ -1,4 +1,7 @@
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+import { api } from '../../../api/client';
+import { queryKeys } from '../../../api/queryKeys';
 import type {
   Food,
   FoodPlanItem,
@@ -71,6 +74,15 @@ export function EatCookTaskBody(props: {
   const selectedCard = cards.find((card) => card.recipe.id === props.recipe.id) ?? null;
   const planItemId =
     props.launchContext.source.kind === 'plan' ? props.launchContext.source.foodPlanItemId : null;
+  const familyId = props.sessionScope?.familyId || props.recipe.family_id || props.food.family_id || '';
+  const aiStatusQuery = useQuery({
+    queryKey: queryKeys.aiStatus(familyId || 'default'),
+    queryFn: () => api.getAiStatus(),
+    enabled: Boolean(familyId),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const ttsAvailable = aiStatusQuery.data ? aiStatusQuery.data.capabilities?.tts === 'available' : true;
 
   const [view, setView] = useState<RecipeWorkspaceView>('cook');
   const [, setSelectedRecipeId] = useState<string | null>(props.recipe.id);
@@ -158,41 +170,39 @@ export function EatCookTaskBody(props: {
 
   if (cookState.cookResumePrompt) {
     return (
-      <div className="eat-cook-task-body" data-testid="eat-cook-task-body">
-        <ConfirmDialog
-          open
-          historyBackEntry={false}
-          title="继续上次的做菜进度？"
-          description="这道菜在当前餐次有最近保存的进度。你可以接着做，也可以重新开始。"
-          confirmLabel="继续上次进度"
-          cancelLabel="重新开始"
-          closeLabel="关闭"
-          rootClassName="eat-task-body-overlay-root eat-cook-confirm-root"
-          modalClassName="eat-cook-confirm-modal"
-          onClose={() => {
-            cookState.dismissCookResumePrompt();
-            props.onClose();
-          }}
-          onConfirm={cookState.continueSavedCook}
-          onCancel={cookState.restartSavedCook}
-        />
-      </div>
+      <ConfirmDialog
+        open
+        portal
+        historyBackEntry={false}
+        title="继续上次的做菜进度？"
+        description="这道菜在当前餐次有最近保存的进度。你可以接着做，也可以重新开始。"
+        confirmLabel="继续上次进度"
+        cancelLabel="重新开始"
+        closeLabel="关闭"
+        rootClassName="eat-task-body-overlay-root eat-cook-confirm-root"
+        modalClassName="eat-cook-confirm-modal"
+        onClose={() => {
+          cookState.dismissCookResumePrompt();
+          props.onClose();
+        }}
+        onConfirm={cookState.continueSavedCook}
+        onCancel={cookState.restartSavedCook}
+      />
     );
   }
 
   if (!cookState.activeCookCard || !cookState.cookSession) {
     return (
-      <div className="eat-cook-task-body" data-testid="eat-cook-task-body">
-        <WorkspaceOverlayFrame
-          rootClassName="eat-task-body-overlay-root"
-          historyBackEntry={false}
-          onClose={props.onClose}
-        >
-          <WorkspaceModal title={props.recipe.title || '做菜'} description="烹饪流程准备中" onClose={props.onClose}>
-            <StateBlock status="loading" title="正在打开烹饪" description="请稍候。" />
-          </WorkspaceModal>
-        </WorkspaceOverlayFrame>
-      </div>
+      <WorkspaceOverlayFrame
+        portal
+        rootClassName="eat-task-body-overlay-root"
+        historyBackEntry={false}
+        onClose={props.onClose}
+      >
+        <WorkspaceModal title={props.recipe.title || '做菜'} description="烹饪流程准备中" onClose={props.onClose}>
+          <StateBlock status="loading" title="正在打开烹饪" description="请稍候。" />
+        </WorkspaceModal>
+      </WorkspaceOverlayFrame>
     );
   }
 
@@ -298,6 +308,7 @@ export function EatCookTaskBody(props: {
           setTimerById: cookState.setTimerById,
           quickToggleStepTimer: cookState.quickToggleStepTimer,
           setCookAssistantMessages: cookState.setCookAssistantMessages,
+          ttsAvailable,
         }}
       />
 
@@ -369,6 +380,7 @@ export function EatCookTaskBody(props: {
 
       <ConfirmDialog
         open={leaveConfirmOpen}
+        portal
         title="计时器正在运行，确定离开做菜页？"
         description="离开后计时器会暂停，已完成的步骤与勾选项会自动保留，稍后可继续。"
         confirmLabel="确认离开"

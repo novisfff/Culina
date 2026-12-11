@@ -1390,6 +1390,7 @@ describe('ingredient workspace model', () => {
     expect(buildInventoryCardPresentation(overdueSummaries[0]!, '2026-03-20')).toMatchObject({
       headline: '当前无可用库存',
       secondary: `最近补货 ${formatDate('2026-03-18')} · 当前无可用库存`,
+      footerNote: '当前有 1 条提醒，请先处理过期库存。',
       hasExpiryInfo: true,
       expiryLabel: '已过期 2 天',
       expiryDateLabel: formatDate('2026-03-18'),
@@ -1421,14 +1422,17 @@ describe('ingredient workspace model', () => {
       referenceDate: '2026-03-20',
     });
 
-    expect(buildInventoryCardPresentation(todaySummaries[0]!, '2026-03-20')).toMatchObject({
+    const todayPresentation = buildInventoryCardPresentation(todaySummaries[0]!, '2026-03-20');
+    expect(todayPresentation).toMatchObject({
       headline: '1 盒',
       secondary: `最近补货 ${formatDate('2026-03-20')} · 最早 ${formatDate('2026-03-20')} 到期`,
+      footerNote: '当前有 1 条提醒，建议优先处理。',
       hasExpiryInfo: true,
       expiryLabel: '今天到期',
       expiryDateLabel: formatDate('2026-03-20'),
       expiryTone: 'danger',
     });
+    expect(todayPresentation.footerNote).not.toContain('请先处理过期库存');
 
     const upcomingSummaries = buildIngredientSummaries({
       ingredients: [expiryIngredient],

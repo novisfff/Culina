@@ -102,6 +102,7 @@ type RecipeCookViewProps = {
   setTimerById: (id: string | undefined, seconds: number, name?: string) => void;
   quickToggleStepTimer?: (stepId: string, durationSeconds: number, stepTitle: string) => void;
   setCookAssistantMessages: (messages: RecipeCookAssistantMessage[]) => void;
+  ttsAvailable?: boolean;
 };
 
 export function RecipeCookView({
@@ -154,6 +155,7 @@ export function RecipeCookView({
   setTimerById,
   quickToggleStepTimer,
   setCookAssistantMessages,
+  ttsAvailable = true,
 }: RecipeCookViewProps) {
   const cookPageRef = useRef<HTMLElement | null>(null);
   const shortageAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -1497,6 +1499,7 @@ export function RecipeCookView({
                 activeTimerId={activeTimerId}
                 activeMobileTab={activeMobileTab}
                 dockMode="docked"
+                ttsAvailable={ttsAvailable}
                 onMessagesChange={setCookAssistantMessages}
                 onSendingChange={setIsAssistantSending}
                 onOpenChange={setIsAssistantOpen}
@@ -1515,6 +1518,7 @@ export function RecipeCookView({
             activeTimerId={activeTimerId}
             activeMobileTab={activeMobileTab}
             hideTrigger
+            ttsAvailable={ttsAvailable}
             openSignal={mobileAiOpenSignal}
             onMessagesChange={setCookAssistantMessages}
             onSendingChange={setIsAssistantSending}

@@ -30,6 +30,7 @@ from app.core.enums import (
     ModelUsageOperationSource,
 )
 from app.core.utils import create_id, utcnow
+from app.services.family_model_settings.formatting import format_decimal_fixed
 from app.db.session import SessionLocal
 from app.models.family_model_settings import (
     FamilyModelCapabilityBinding,
@@ -1166,7 +1167,7 @@ def _materialize_draft_test_binding(
                 fx_rates_json={
                     "CNY": "1",
                     **{
-                        rate.source_currency: str(rate.fx_to_cny)
+                        rate.source_currency: format_decimal_fixed(rate.fx_to_cny)
                         for rate in rates
                     },
                 },

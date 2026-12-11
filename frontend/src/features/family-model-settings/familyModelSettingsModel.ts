@@ -44,6 +44,32 @@ export const DEFAULT_USD_TO_CNY_FX = '7.25';
 
 const CANONICAL_MONEY = /^(?:0|[1-9]\d*)(?:\.\d{1,12})?$/;
 const CANONICAL_QUANTITY = /^(?:0|[1-9]\d*)(?:\.\d{1,6})?$/;
+const ZERO_SCIENTIFIC_OR_DECIMAL = /^0(?:\.0+)?(?:[eE][+-]?\d+)?$/;
+const SCIENTIFIC_NUMBER = /^(?:0|[1-9]\d*)(?:\.\d+)?[eE][+-]?\d+$/;
+
+export function normalizeCanonicalMoneyValue(
+  value: string | null | undefined,
+  allowNull: boolean,
+): string | null {
+  if (value === null || value === undefined) {
+    return allowNull ? null : '0';
+  }
+  const trimmed = String(value).trim();
+  if (trimmed === '') {
+    return allowNull ? null : '0';
+  }
+  if (ZERO_SCIENTIFIC_OR_DECIMAL.test(trimmed)) {
+    return '0';
+  }
+  if (SCIENTIFIC_NUMBER.test(trimmed)) {
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const fixed = parsed.toFixed(12).replace(/\.?0+$/, '');
+      if (CANONICAL_MONEY.test(fixed)) return fixed;
+    }
+  }
+  return trimmed;
+}
 
 export function requiredMetersForBinding(binding: Pick<FamilyModelBindingDraft, 'capability' | 'billing_scheme_key'>): readonly ModelUsageMeter[] {
   if (binding.capability === 'rerank') {
@@ -298,14 +324,15 @@ export function normalizeFamilyModelFxRates(
     for (const [currency, value] of Object.entries(fxRates)) {
       const code = currency.trim().toUpperCase();
       if (!code || code === 'CNY') continue;
-      result[code] = String(value).trim();
+      result[code] = normalizeCanonicalMoneyValue(String(value), true) ?? String(value).trim();
     }
   }
   for (const rate of rates) {
     const code = rate.source_currency.trim().toUpperCase();
     if (!code || code === 'CNY' || result[code]) continue;
-    if (rate.fx_to_cny && !validatePositiveMoney(rate.fx_to_cny, '汇率')) {
-      result[code] = rate.fx_to_cny;
+    const normalizedFx = normalizeCanonicalMoneyValue(rate.fx_to_cny, true);
+    if (normalizedFx && !validatePositiveMoney(normalizedFx, '汇率')) {
+      result[code] = normalizedFx;
     }
   }
   return result;
@@ -415,11 +442,17 @@ export function normalizeFamilyModelPriceRates(
       const current = existing.get(identity);
       if (current) {
         const currency = current.source_currency.trim().toUpperCase() || 'CNY';
+        const allowNullPrice = isCachedFallbackMeter(current);
+        const normalizedQuantity = normalizeCanonicalMoneyValue(current.unit_quantity, true) ?? defaultUnitQuantity(meter);
+        const normalizedPrice = normalizeCanonicalMoneyValue(current.unit_price, allowNullPrice);
+        const normalizedFx = normalizeCanonicalMoneyValue(current.fx_to_cny, true);
         const resolvedFx = currency === 'CNY'
           ? '1'
-          : (current.fx_to_cny ?? resolveFamilyFxRate(fxRates, currency));
+          : (normalizedFx ?? resolveFamilyFxRate(fxRates, currency));
         return {
           ...current,
+          unit_quantity: normalizedQuantity,
+          unit_price: normalizedPrice,
           source_currency: currency,
           fx_to_cny: resolvedFx,
           reported_model_aliases: [...current.reported_model_aliases],

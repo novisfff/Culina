@@ -429,13 +429,18 @@ export function AiFoodProfileDraftView(props: {
     props.onDraftChange({ ...props.draft, payload: cleanedPayload });
   };
 
-  const itemsForSummary = summaryItems(record, before, {
-    action: currentAction,
-    includeLegacyStock: props.status !== 'pending',
-    ingredients: props.ingredients,
-    ingredientOptions: props.ingredientOptions,
-    loadedIngredientOptions,
-  });
+  const itemsForSummary = currentAction === 'set_favorite'
+    ? [
+        { label: '食物名称', value: record.name || '未命名食物' },
+        { label: '收藏变更', value: `${favoriteLabel(before.favorite)} → ${favoriteLabel(payload.favorite)}` },
+      ]
+    : summaryItems(record, before, {
+        action: currentAction,
+        includeLegacyStock: props.status !== 'pending',
+        ingredients: props.ingredients,
+        ingredientOptions: props.ingredientOptions,
+        loadedIngredientOptions,
+      });
 
   const renderSummaryDetails = () => (
     <>
@@ -657,8 +662,6 @@ export function AiFoodProfileDraftView(props: {
           status={actionLabel(currentAction)}
           className="ai-food-profile-favorite-card"
         >
-          <p>当前：{favoriteLabel(before.favorite)}</p>
-          <p>调整后：{favoriteLabel(payload.favorite)}</p>
           <ApprovalSelectField
             label="收藏状态"
             value={String(Boolean(payload.favorite))}

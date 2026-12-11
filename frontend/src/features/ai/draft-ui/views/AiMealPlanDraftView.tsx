@@ -93,7 +93,7 @@ function mealPlanSummaryItems(operations: Record<string, unknown>[]) {
   }, {});
   const changeSummary = pureCreate
     ? '新增计划'
-    : Object.entries(actionCounts).map(([label, count]) => `${label}${count}`).join('、');
+    : Object.entries(actionCounts).map(([label, count]) => `${label} ${count} 项`).join('、');
   return [
     { label: '餐食安排', value: `${operations.length} 项` },
     { label: '涉及天数', value: dates.size > 0 ? `${dates.size} 天` : '未填写日期' },

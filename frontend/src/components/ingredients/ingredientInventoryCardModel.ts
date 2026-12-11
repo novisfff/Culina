@@ -105,7 +105,7 @@ export function buildInventoryCardPresentation(
     : expiry.expiryTone;
   const resolvedExpiry = { ...expiry, expiryTone: resolvedExpiryTone };
   const latestRestockLabel = summary.latestPurchaseDate ? formatDate(summary.latestPurchaseDate) : null;
-  const hasExpiredInventory = summary.alerts.some((item) => item.kind === 'expiry' && item.tone === 'danger');
+  const hasExpiredInventory = summary.alerts.some((item) => item.kind === 'expiry' && item.severity === 'expired');
   const footerNote = hasExpiredInventory
     ? `当前有 ${summary.alerts.length} 条提醒，请先处理过期库存。`
     : summary.alerts.length > 0 ? `当前有 ${summary.alerts.length} 条提醒，建议优先处理。` : status.detail;

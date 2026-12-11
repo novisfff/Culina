@@ -193,3 +193,82 @@ def test_member_cannot_read_or_write_family_prices(
     assert read.status_code == 403
     assert draft.status_code == 403
     assert publish.status_code == 403
+
+
+def test_zero_price_and_million_unit_quantity_round_trip_without_scientific_notation(
+    family_model_api: FamilyModelApiContext,
+) -> None:
+    profile = family_model_api.create_profile(idempotency_key="price-api-fixed-profile-1")
+    payload = {
+        "bindings": [
+            {
+                "capability": "llm",
+                "variant_key": "primary",
+                "enabled": True,
+                "provider_profile_id": str(profile["id"]),
+                "requested_model": "free-tier-model",
+                "max_output_tokens": 1024,
+            }
+        ],
+        "price_rates": [
+            {
+                "capability": "llm",
+                "variant_key": "primary",
+                "meter": meter,
+                "unit_quantity": "1000000",
+                "unit_price": "0",
+                "source_currency": "CNY",
+                "fx_to_cny": "1",
+            }
+            for meter in (
+                "uncached_input_tokens",
+                "cached_input_tokens",
+                "output_tokens",
+            )
+        ],
+        "change_note": "零单价百万阶梯固定格式验证",
+    }
+
+    first_save = family_model_api.client.put(
+        "/api/family/model-settings/draft",
+        json=payload
+        | {
+            "base_draft_version_number": 0,
+            "idempotency_key": "price-api-fixed-draft-1",
+        },
+    )
+    assert first_save.status_code == 200, first_save.text
+
+    prices_response = family_model_api.client.get("/api/family/model-settings/prices")
+    assert prices_response.status_code == 200, prices_response.text
+    current_rates = prices_response.json()["current_rates"]
+    assert len(current_rates) == 3
+    for row in current_rates:
+        assert row["unit_price"] == "0"
+        assert row["unit_price_cny"] == "0"
+        assert row["unit_quantity"] == "1000000"
+        assert row["fx_to_cny"] == "1"
+        assert "E" not in row["unit_price"] and "e" not in row["unit_price"]
+        assert "E" not in row["unit_quantity"] and "e" not in row["unit_quantity"]
+
+    draft_response = family_model_api.client.get("/api/family/model-settings/draft")
+    assert draft_response.status_code == 200, draft_response.text
+    draft_body = draft_response.json()
+    draft_price_rates = draft_body["payload"]["price_rates"]
+    assert len(draft_price_rates) == 3
+    for row in draft_price_rates:
+        assert row["unit_price"] == "0"
+        assert row["unit_quantity"] == "1000000"
+
+    # Re-submitting the returned price_rates directly must pass schema validation without 422.
+    resave = family_model_api.client.put(
+        "/api/family/model-settings/draft",
+        json={
+            "bindings": payload["bindings"],
+            "price_rates": draft_price_rates,
+            "change_note": "二次回传验证",
+            "base_draft_version_number": draft_body["draft_version_number"],
+            "idempotency_key": "price-api-fixed-draft-2",
+        },
+    )
+    assert resave.status_code == 200, resave.text

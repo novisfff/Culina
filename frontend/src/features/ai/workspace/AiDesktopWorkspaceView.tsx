@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { AiDesktopConversationHistory } from './AiConversationHistory';
 import { AiSharedThreadAndComposer, useAiSharedThreadAutoScroll } from './AiSharedThreadAndComposer';
 import type {
@@ -7,6 +7,9 @@ import type {
   AiWorkspaceStatusSlice,
   AiWorkspaceThreadSlice,
 } from './aiWorkspaceSlices';
+
+const DEFAULT_DESKTOP_COMPOSER_CLEARANCE_PX = 148;
+const DESKTOP_COMPOSER_BOTTOM_OFFSET_PX = 18;
 
 export type AiDesktopWorkspaceViewProps = {
   history: AiWorkspaceHistorySlice;
@@ -32,6 +35,35 @@ export function AiDesktopWorkspaceView({
   headerSharedOwner,
 }: AiDesktopWorkspaceViewProps) {
   const threadAutoScroll = useAiSharedThreadAutoScroll(thread);
+  const mainPanelRef = useRef<HTMLElement | null>(null);
+  const composerDockRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const panel = mainPanelRef.current;
+    const dock = composerDockRef.current;
+    if (!panel || !dock) return undefined;
+
+    const syncComposerHeight = () => {
+      const measured = Math.ceil(dock.getBoundingClientRect().height);
+      const effectiveHeight = measured > 0
+        ? measured + DESKTOP_COMPOSER_BOTTOM_OFFSET_PX
+        : DEFAULT_DESKTOP_COMPOSER_CLEARANCE_PX;
+      panel.style.setProperty('--ai-composer-height', `${effectiveHeight}px`);
+    };
+
+    syncComposerHeight();
+    const resizeObserver = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(syncComposerHeight);
+    resizeObserver?.observe(dock);
+    window.addEventListener('resize', syncComposerHeight);
+
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', syncComposerHeight);
+      panel.style.removeProperty('--ai-composer-height');
+    };
+  }, []);
 
   return (
     <div className="ai-desktop-view">
@@ -49,7 +81,7 @@ export function AiDesktopWorkspaceView({
         onDeleteConversation={history.onDeleteConversation}
         onOpenMemories={status.onOpenMemories}
       />
-      <section className="ai-main-panel">
+      <section className="ai-main-panel" ref={mainPanelRef}>
         <div className="ai-main-head">
           <div className="ai-hero-bar">
             <div className="ai-hero-bar-lead">
@@ -105,6 +137,7 @@ export function AiDesktopWorkspaceView({
           composer={composer}
           status={status}
           threadAutoScroll={threadAutoScroll}
+          composerDockRef={composerDockRef}
         />
       </section>
     </div>

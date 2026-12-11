@@ -1546,6 +1546,26 @@ class AIDraftContractsTestCase(AIAgentInfraTestCase):
         self.assertEqual(mixed_entities[1]["operation"], "update")
         self.assertEqual(mixed_entities[1]["operationLabel"], "更新")
 
+        # 4. Non-create/non-update meal_plan apply title uses natural Chinese "确认调整餐食计划".
+        from app.services.ai_operations.draft_specs.planning import _approval_config_for_meal_plan
+
+        delete_meal_plan_config = _approval_config_for_meal_plan(
+            {
+                "operations": [
+                    {"operationId": "op-1", "action": "delete", "targetId": "plan-1"},
+                ]
+            }
+        )
+        self.assertEqual(delete_meal_plan_config["title"], "确认调整餐食计划")
+        update_meal_plan_config = _approval_config_for_meal_plan(
+            {
+                "operations": [
+                    {"operationId": "op-2", "action": "update", "targetId": "plan-1", "payload": {}},
+                ]
+            }
+        )
+        self.assertEqual(update_meal_plan_config["title"], "确认修改餐食计划")
+
 
 if __name__ == "__main__":
     unittest.main()

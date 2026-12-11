@@ -179,6 +179,7 @@ export function FoodMobileView(props: {
                       src={cover.url}
                       srcSet={buildMediaSrcSet(cover.asset)}
                       sizes={buildMediaSizes('card')}
+                      fallbackSrc={resolveMediaUrl(cover.asset, 'original')}
                       alt=""
                       emptyLabel="还没有场景图"
                       loadingLabel="加载场景图"
@@ -286,6 +287,7 @@ export function FoodMobileView(props: {
                           src={cover}
                           srcSet={buildMediaSrcSet(coverAsset)}
                           sizes={buildMediaSizes('card')}
+                          fallbackSrc={resolveMediaUrl(coverAsset, 'original')}
                           alt={food.name}
                           showLabel={false}
                         />

@@ -243,7 +243,7 @@ export function foodToForm(food: Food): FoodFormState {
     unitConversions: food.unit_conversions ? [...food.unit_conversions] : [],
     favorite: food.favorite,
     recipeId: food.recipe_id ?? '',
-    images: emptyImages(),
+    images: food.images[0] ? { generatedAsset: food.images[0] } : emptyImages(),
   };
 }
 

@@ -20,6 +20,10 @@ from app.core.enums import (
     ModelUsageMeter,
 )
 from app.core.utils import utcnow
+from app.services.family_model_settings.formatting import (
+    format_decimal_fixed,
+    format_decimal_fixed_optional,
+)
 from app.models.family_model_settings import (
     FamilyModelConfigDraft,
     FamilyModelProviderProfile,
@@ -162,11 +166,11 @@ class ValidatedFamilyPriceRate:
             "provider": self.provider,
             "billing_model": self.billing_model,
             "billing_scheme_key": self.billing_scheme_key,
-            "unit_quantity": str(self.unit_quantity),
-            "unit_price": str(self.unit_price) if self.unit_price is not None else None,
+            "unit_quantity": format_decimal_fixed(self.unit_quantity),
+            "unit_price": format_decimal_fixed_optional(self.unit_price),
             "source_currency": self.source_currency,
-            "fx_to_cny": str(self.fx_to_cny),
-            "unit_price_cny": str(self.unit_price_cny) if self.unit_price_cny is not None else None,
+            "fx_to_cny": format_decimal_fixed(self.fx_to_cny),
+            "unit_price_cny": format_decimal_fixed_optional(self.unit_price_cny),
             "reported_model_aliases": list(self.reported_model_aliases),
         }
 

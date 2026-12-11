@@ -1,8 +1,24 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
+
+
+def format_decimal_fixed(value: Decimal) -> str:
+    if not value.is_finite():
+        return str(value)
+    normalized = value.normalize()
+    if normalized == 0:
+        return "0"
+    return format(normalized, "f")
+
+
+def format_decimal_fixed_optional(value: Decimal | None) -> str | None:
+    if value is None:
+        return None
+    return format_decimal_fixed(value)
 
 
 def create_id(prefix: str) -> str:

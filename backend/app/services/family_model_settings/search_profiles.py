@@ -35,6 +35,10 @@ from app.core.enums import (
     ModelUsageMeterRole,
 )
 from app.core.utils import create_id, utcnow
+from app.services.family_model_settings.formatting import (
+    format_decimal_fixed,
+    format_decimal_fixed_optional,
+)
 from app.models.domain import SearchDocument, SearchIndexJob
 from app.models.model_usage import ModelUsageEvent
 from app.models.family_model_settings import (
@@ -835,7 +839,7 @@ def _insert_candidate_price(
         },
         fx_rates_json={
             "CNY": "1",
-            **{rate.source_currency: str(rate.fx_to_cny) for rate in rates},
+            **{rate.source_currency: format_decimal_fixed(rate.fx_to_cny) for rate in rates},
         },
     )
     db.add(version)
@@ -1604,7 +1608,7 @@ def _clone_price_without_embedding(
         },
         fx_rates_json={
             "CNY": "1",
-            **{rate.source_currency: str(rate.fx_to_cny) for rate in copied_rates},
+            **{rate.source_currency: format_decimal_fixed(rate.fx_to_cny) for rate in copied_rates},
         },
     )
     db.add(price)
@@ -1812,11 +1816,11 @@ def _rate_checksum_record(rate: ModelUsagePriceRate) -> dict[str, object]:
         "variant_key": rate.variant_key,
         "billing_scheme_key": rate.billing_scheme_key,
         "meter": rate.meter.value,
-        "unit_quantity": str(rate.unit_quantity),
-        "unit_price": str(rate.unit_price),
+        "unit_quantity": format_decimal_fixed(rate.unit_quantity),
+        "unit_price": format_decimal_fixed_optional(rate.unit_price),
         "source_currency": rate.source_currency,
-        "fx_to_cny": str(rate.fx_to_cny),
-        "unit_price_cny": str(rate.unit_price_cny),
+        "fx_to_cny": format_decimal_fixed(rate.fx_to_cny),
+        "unit_price_cny": format_decimal_fixed_optional(rate.unit_price_cny),
         "reported_model_aliases": list(rate.reported_model_aliases or []),
     }
 
@@ -1899,7 +1903,7 @@ def _clone_price_replacing_embedding(
         },
         fx_rates_json={
             "CNY": "1",
-            **{rate.source_currency: str(rate.fx_to_cny) for rate in copied_rates},
+            **{rate.source_currency: format_decimal_fixed(rate.fx_to_cny) for rate in copied_rates},
         },
     )
     db.add(price)
