@@ -43,6 +43,7 @@ from app.services.ai_operations.changeset_dag import (
     extract_payload_refs,
     has_payload_refs,
     is_ref_token,
+    parse_ref_token,
     validate_ref_occurrence_against_producer,
 )
 from app.services.ai_operations.drafts import normalize_ai_draft_payload
@@ -559,6 +560,9 @@ def _check_meal_plan_create_item(
                 )
             )
             return
+        if not title and food.name:
+            item["title"] = food.name
+            title = food.name
     if recipe_id and not is_ref_token(recipe_id):
         if recipes_by_id is not None:
             recipe = recipes_by_id.get(recipe_id)
@@ -1055,6 +1059,40 @@ def _meal_log_uses_upstream_food_intake(
     return False
 
 
+_READY_LIKE_FOOD_TYPE_VALUES = frozenset(
+    {FoodType.READY_MADE.value, FoodType.INSTANT.value, FoodType.PACKAGED.value}
+)
+
+
+def _extract_deferred_food_producer_payload(
+    food_id_token: str,
+    deferred_producer_payloads: Mapping[str, Mapping[str, Any]] | None,
+) -> Mapping[str, Any] | None:
+    if not deferred_producer_payloads or not is_ref_token(food_id_token):
+        return None
+    try:
+        ref_key, _attr = parse_ref_token(food_id_token)
+    except ValueError:
+        return None
+    producer = deferred_producer_payloads.get(ref_key)
+    if not isinstance(producer, Mapping):
+        return None
+    if str(producer.get("draftType") or "").strip() not in {"", "food_profile"}:
+        return None
+    inner = producer.get("payload")
+    return inner if isinstance(inner, Mapping) else None
+
+
+def _format_positive_decimal_text(raw: Any, *, default: str = "1") -> str:
+    try:
+        parsed = Decimal(str(raw))
+    except (InvalidOperation, TypeError, ValueError):
+        return default
+    if not parsed.is_finite() or parsed <= 0:
+        return default
+    return format(parsed.normalize(), "f")
+
+
 def _dry_run_meal_log(
     db: Session,
     *,
@@ -1062,6 +1100,7 @@ def _dry_run_meal_log(
     payload: dict[str, Any],
     locked: bool,
     upstream_food_intakes: Mapping[str, list[tuple[Decimal, str]]] | None = None,
+    deferred_producer_payloads: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     action = str(payload.get("action") or "").strip()
@@ -1188,7 +1227,45 @@ def _dry_run_meal_log(
         if not isinstance(entry, dict):
             continue
         fid = str(entry.get("foodId") or entry.get("food_id") or "").strip()
-        if not fid or is_ref_token(fid):
+        if not fid:
+            continue
+        if is_ref_token(fid):
+            if entry.get("deductStock") is True:
+                producer_inner = _extract_deferred_food_producer_payload(fid, deferred_producer_payloads)
+                producer_name = str(
+                    (producer_inner or {}).get("name")
+                    or entry.get("name")
+                    or "前置新建食物"
+                ).strip()
+                producer_type = str((producer_inner or {}).get("type") or "").strip()
+                if producer_type and producer_type not in _READY_LIKE_FOOD_TYPE_VALUES:
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code="food_stock_not_managed",
+                            message=f"{producer_name} 不是成品、速食或包装食品，不支持随记餐扣减库存。",
+                            recovery_hint="请取消勾选该食物的库存扣减。",
+                            target_id=fid,
+                        )
+                    )
+                    continue
+                raw_stock_qty = entry.get("stockQuantity")
+                if raw_stock_qty in (None, ""):
+                    raw_stock_qty = entry.get("servings", 1)
+                try:
+                    stock_qty = Decimal(str(raw_stock_qty))
+                except (InvalidOperation, TypeError, ValueError):
+                    stock_qty = Decimal("0")
+                if not stock_qty.is_finite() or stock_qty <= 0:
+                    diagnostics.append(
+                        _diagnostic(
+                            severity="error",
+                            code="invalid_stock_quantity",
+                            message=f"{producer_name} 的扣减数量必须大于 0。",
+                            recovery_hint="请修改扣减数量或取消勾选库存扣减。",
+                            target_id=fid,
+                        )
+                    )
             continue
         food_row = foods_by_id.get(fid)
         if food_row is None:
@@ -1213,6 +1290,8 @@ def _dry_run_meal_log(
                 )
             )
             continue
+        if not str(entry.get("name") or "").strip() and food_row.name:
+            entry["name"] = food_row.name
         if entry.get("deductStock") is True:
             if not is_food_stock_managed(food_row):
                 diagnostics.append(
@@ -1237,6 +1316,8 @@ def _dry_run_meal_log(
                     )
                 )
                 continue
+            if not str(entry.get("stockUnit") or "").strip():
+                entry["stockUnit"] = effective_unit
             requested_unit = normalize_unit_label(str(entry.get("stockUnit") or "")) or effective_unit
             raw_stock_qty = entry.get("stockQuantity")
             if raw_stock_qty in (None, ""):
@@ -1384,6 +1465,7 @@ def _canonicalize_deferred_payload_aliases(
     payload: dict[str, Any],
     *,
     user_id: str | None = None,
+    deferred_producer_payloads: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Canonicalize legacy snake_case FK aliases and input-only fields before strict Pydantic envelope validation."""
     cloned = copy.deepcopy(payload)
@@ -1498,12 +1580,60 @@ def _canonicalize_deferred_payload_aliases(
                         if not entry.get("foodId"):
                             entry["foodId"] = entry["food_id"]
                         entry.pop("food_id", None)
+                    if entry.get("name") is None:
+                        entry["name"] = ""
                     if entry.get("servings") is None:
                         entry["servings"] = 1
                     if entry.get("note") is None:
                         entry["note"] = ""
                     if entry.get("deductStock") is None:
                         entry["deductStock"] = False
+                    # Strip blank UI/projection fields; preserve non-empty OCC conversion
+                    # baselines (stockDefaultUnit / stockConversionRatio) when present.
+                    for opt_key in (
+                        "foodType",
+                        "stockCurrentQuantity",
+                        "stockAfterQuantity",
+                        "stockDefaultUnit",
+                        "stockConversionRatio",
+                    ):
+                        raw_val = entry.get(opt_key)
+                        if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                            entry.pop(opt_key, None)
+                    has_occ_baseline = bool(
+                        str(entry.get("stockDefaultUnit") or "").strip()
+                        or str(entry.get("stockConversionRatio") or "").strip()
+                    )
+                    if not has_occ_baseline:
+                        # Pure input-envelope item (or deferred $ref item): strip server-only
+                        # display projections so strict MealLogInputDraftModel passes cleanly.
+                        entry.pop("foodType", None)
+                        entry.pop("stockCurrentQuantity", None)
+                        entry.pop("stockAfterQuantity", None)
+                    if entry.get("deductStock") is True:
+                        raw_stock_qty = entry.get("stockQuantity")
+                        if raw_stock_qty is None or (isinstance(raw_stock_qty, str) and not raw_stock_qty.strip()):
+                            entry["stockQuantity"] = _format_positive_decimal_text(entry.get("servings", 1))
+                        elif isinstance(raw_stock_qty, (int, float)) and not isinstance(raw_stock_qty, bool):
+                            entry["stockQuantity"] = _format_positive_decimal_text(raw_stock_qty, default=str(raw_stock_qty))
+                        raw_stock_unit = entry.get("stockUnit")
+                        if raw_stock_unit is None or (isinstance(raw_stock_unit, str) and not raw_stock_unit.strip()):
+                            fid = str(entry.get("foodId") or "").strip()
+                            producer_inner = _extract_deferred_food_producer_payload(fid, deferred_producer_payloads)
+                            producer_unit = str(
+                                (producer_inner or {}).get("defaultUnit")
+                                or (producer_inner or {}).get("default_unit")
+                                or ""
+                            ).strip()
+                            if producer_unit:
+                                entry["stockUnit"] = producer_unit
+                            else:
+                                entry.pop("stockUnit", None)
+                    else:
+                        entry.pop("stockQuantity", None)
+                        entry.pop("stockUnit", None)
+                        entry.pop("stockDefaultUnit", None)
+                        entry.pop("stockConversionRatio", None)
     elif draft_type == "inventory_intake":
         if not str(cloned.get("clientRequestId") or "").strip():
             cloned["clientRequestId"] = create_id("ai-inventory-intake")
@@ -1582,6 +1712,7 @@ def run_draft_dry_run(
             draft_type,
             payload,
             user_id=user_id,
+            deferred_producer_payloads=deferred_producer_payloads,
         )
         try:
             validate_draft_input_envelope(draft_type, canonical_payload)
@@ -1669,6 +1800,7 @@ def run_draft_dry_run(
                     payload=normalized_copy,
                     locked=locked,
                     upstream_food_intakes=upstream_food_intakes,
+                    deferred_producer_payloads=producer_payloads,
                 )
             )
         elif draft_type == "shopping_list":

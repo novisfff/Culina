@@ -1363,4 +1363,396 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     expect(onDecision).toHaveBeenCalledTimes(1);
     expect((onDecision.mock.calls[0] as unknown[])[1]).toBe('approved');
   });
+
+  it('TC-27 regression: renders upstream $ref producer names on inventory_intake & meal_plan without title and submits cleanly', async () => {
+    const bundle: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'cs-tc27',
+      changesetVersion: 1,
+      bundleKind: 'generic_ref_dag',
+      summary: '新建测试海鲜意面并安排今晚晚餐',
+      items: [
+        {
+          draftId: 'draft-food-pasta',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'food_profile',
+          previewSummary: '创建食物 · 测试海鲜意面',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'food_pasta',
+          dependsOnRefs: [],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'food_profile',
+            schemaVersion: 'food_profile_operation.v1',
+            action: 'create',
+            payload: {
+              name: '测试海鲜意面',
+              type: 'instant',
+              category: '主食',
+              defaultUnit: '份',
+              defaultStorage: 'refrigerated',
+            },
+          },
+        },
+        {
+          draftId: 'draft-intake-pasta',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'inventory_intake',
+          previewSummary: '1 项统一入库',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['food_pasta'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'inventory_intake',
+            schemaVersion: 'inventory_intake.v1',
+            intakeDate: '2026-12-11',
+            intakeDateSource: 'family_today',
+            items: [
+              {
+                lineId: 'line-1',
+                sourceLineId: 'line-1',
+                sourceText: '测试海鲜意面 5 份',
+                sourceKind: 'direct',
+                action: 'stock_only',
+                title: '',
+                targetKind: 'food',
+                targetId: '$ref:food_pasta',
+                plannedQuantity: 5,
+                plannedUnit: '份',
+                enteredQuantity: 5,
+                enteredUnit: '份',
+                storageLocation: 'refrigerated',
+                inventoryStatus: 'fresh',
+              },
+            ],
+            ignoredItems: [],
+          },
+        },
+        {
+          draftId: 'draft-plan-pasta',
+          draftVersion: 1,
+          seq: 3,
+          draftType: 'meal_plan',
+          previewSummary: '1 条计划项',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['food_pasta'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_plan',
+            schemaVersion: 'meal_plan_operation.v1',
+            operations: [
+              {
+                operationId: 'op-1',
+                action: 'create',
+                payload: {
+                  date: '2026-12-11',
+                  mealType: 'dinner',
+                  title: '',
+                  foodId: '$ref:food_pasta',
+                },
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const approval = makeChangesetApproval({
+      id: 'app-tc27',
+      changeset_id: 'cs-tc27',
+      changeset_version: 1,
+      approval_type: 'changeset.generic_ref_dag',
+      initial_values: { changeset: bundle },
+    });
+    const onDecision = vi.fn(async () => undefined);
+    const el = mount(<ApprovalPanel approval={approval} foods={[]} ingredients={[]} onDecision={onDecision} />);
+
+    // Expand Step 2 & Step 3: verify upstream name & friendly deferred-ref copy (zero 未命名食物 / 未选择食物 / $ref:).
+    act(() => {
+      el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 加入库存"]')?.click();
+      el.querySelector<HTMLButtonElement>('button[aria-label="展开 3. 餐食计划"]')?.click();
+    });
+    expect(el.textContent).toContain('测试海鲜意面');
+    expect(el.textContent).toContain('将自动关联前置新建食物');
+    expect(el.textContent).not.toContain('未命名食物');
+    expect(el.textContent).not.toContain('未选择食物');
+    expect(el.textContent).not.toContain('$ref:food_pasta');
+
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
+    await act(async () => {
+      approveBtn!.click();
+    });
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    expect((onDecision.mock.calls[0] as unknown[])[1]).toBe('approved');
+  });
+
+  it('TC-28/29 regression: normalizes meal_log submit payload (strips foodType, keeps OCC baselines) and handles numeric stockQuantity + foodOptions lookup', async () => {
+    const bundle: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'cs-tc28-29',
+      changesetVersion: 1,
+      bundleKind: 'generic_ref_dag',
+      summary: '明天午餐安排并记录',
+      items: [
+        {
+          draftId: 'draft-plan-dumpling',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'meal_plan',
+          previewSummary: '1 条计划项',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'plan_dumpling',
+          dependsOnRefs: [],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_plan',
+            schemaVersion: 'meal_plan_operation.v1',
+            operations: [
+              {
+                operationId: 'op-p-1',
+                action: 'create',
+                payload: {
+                  date: '2026-12-12',
+                  mealType: 'lunch',
+                  title: '',
+                  foodId: 'food-dumpling-1',
+                },
+              },
+            ],
+          },
+        },
+        {
+          draftId: 'draft-log-dumpling',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'meal_log',
+          previewSummary: '创建餐食记录',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['plan_dumpling'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_log',
+            schemaVersion: 'meal_log_operation.v1',
+            action: 'create',
+            payload: {
+              date: '2026-12-12',
+              mealType: 'lunch',
+              planItemId: '$ref:plan_dumpling',
+              syncToPlan: false,
+              foods: [
+                {
+                  foodId: 'food-dumpling-1',
+                  name: '',
+                  foodType: '',
+                  servings: 1,
+                  note: '',
+                  deductStock: true,
+                  stockQuantity: 1,
+                  stockUnit: '袋',
+                  stockDefaultUnit: '袋',
+                  stockConversionRatio: '1',
+                  stockCurrentQuantity: '',
+                  stockAfterQuantity: '',
+                },
+              ],
+              participantUserIds: ['user-1'],
+              notes: '',
+              mood: '',
+              mediaIds: [],
+            },
+          },
+        },
+      ],
+    };
+
+    const approval = makeChangesetApproval({
+      id: 'app-tc28-29',
+      changeset_id: 'cs-tc28-29',
+      changeset_version: 1,
+      approval_type: 'changeset.generic_ref_dag',
+      initial_values: { changeset: bundle },
+    });
+    const onDecision = vi.fn(async () => undefined);
+    const foods = [
+      {
+        id: 'food-dumpling-1',
+        family_id: 'fam-1',
+        name: '测试装牛肉水饺',
+        type: 'instant' as const,
+        category: '主食',
+        default_unit: '袋',
+        default_storage: 'frozen' as const,
+        stock_quantity: 0,
+        images: [],
+        favorite: false,
+        tags: [],
+        suitable_meal_types: ['lunch', 'dinner'],
+        row_version: 1,
+        created_at: '2026-12-11T00:00:00Z',
+        updated_at: '2026-12-11T00:00:00Z',
+      },
+    ];
+    const el = mount(<ApprovalPanel approval={approval} foods={foods as never} ingredients={[]} onDecision={onDecision} />);
+
+    // Untouched submit succeeds even though name is empty, stockQuantity is numeric 1, and current stock is 0 (upstream restock).
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
+    await act(async () => {
+      approveBtn!.click();
+    });
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    const submittedValues = (onDecision.mock.calls[0] as unknown[])[2] as { changeset: AiChangesetBundle };
+    const submittedLogPayload = submittedValues.changeset.items[1].payload.payload as { foods: Array<Record<string, unknown>> };
+    const submittedFood = submittedLogPayload.foods[0];
+    expect(submittedFood).not.toHaveProperty('foodType');
+    expect(submittedFood).not.toHaveProperty('food_id');
+    expect(submittedFood).not.toHaveProperty('stockCurrentQuantity');
+    expect(submittedFood).not.toHaveProperty('stockAfterQuantity');
+    expect(submittedFood.stockQuantity).toBe('1');
+    expect(submittedFood.stockDefaultUnit).toBe('袋');
+    expect(submittedFood.stockConversionRatio).toBe('1');
+  });
+
+  it('production foods=[] parity: keeps stock controls alive across edits, preserves stockUnit on toggle, strips OCC keys when deductStock=false, and passes validation', async () => {
+    const bundle: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'cs-prod-empty-foods',
+      changesetVersion: 1,
+      bundleKind: 'generic_ref_dag',
+      summary: '明天午餐安排并记录',
+      items: [
+        {
+          draftId: 'draft-plan-prod',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'meal_plan',
+          previewSummary: '1 条计划项',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'plan_prod',
+          dependsOnRefs: [],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_plan',
+            schemaVersion: 'meal_plan_operation.v1',
+            operations: [
+              {
+                operationId: 'op-p-1',
+                action: 'create',
+                payload: {
+                  date: '2026-12-12',
+                  mealType: 'lunch',
+                  title: '',
+                  foodId: 'food-dumpling-prod',
+                },
+              },
+            ],
+          },
+        },
+        {
+          draftId: 'draft-log-prod',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'meal_log',
+          previewSummary: '创建餐食记录',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['plan_prod'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_log',
+            schemaVersion: 'meal_log_operation.v1',
+            action: 'create',
+            payload: {
+              date: '2026-12-12',
+              mealType: 'lunch',
+              planItemId: '$ref:plan_prod',
+              syncToPlan: false,
+              foods: [
+                {
+                  foodId: 'food-dumpling-prod',
+                  name: '',
+                  foodType: 'instant',
+                  servings: 1,
+                  note: '',
+                  deductStock: true,
+                  stockQuantity: 1,
+                  stockUnit: '袋',
+                  stockDefaultUnit: '盒',
+                  stockConversionRatio: 0.5,
+                  stockCurrentQuantity: '4',
+                },
+              ],
+              participantUserIds: ['user-1'],
+              notes: '',
+              mood: '',
+              mediaIds: [],
+            },
+          },
+        },
+      ],
+    };
+
+    const approval = makeChangesetApproval({
+      id: 'app-prod-empty-foods',
+      changeset_id: 'cs-prod-empty-foods',
+      changeset_version: 1,
+      approval_type: 'changeset.generic_ref_dag',
+      initial_values: { changeset: bundle },
+    });
+    const onDecision = vi.fn(async () => undefined);
+    // Exact production rendering: AiConversationThread passes foods=[]!
+    const el = mount(<ApprovalPanel approval={approval} foods={[]} ingredients={[]} onDecision={onDecision} />);
+
+    act(() => {
+      el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 餐食记录"]')?.click();
+    });
+    const stockCheckbox = el.querySelector<HTMLInputElement>('.ai-meal-log-stock-toggle input[type="checkbox"]');
+    expect(stockCheckbox).toBeTruthy();
+    expect(stockCheckbox?.checked).toBe(true);
+
+    // Unchecking deductStock MUST NOT vanish the stock control panel or disable re-checking.
+    act(() => {
+      stockCheckbox?.click();
+    });
+    const afterUncheckCheckbox = el.querySelector<HTMLInputElement>('.ai-meal-log-stock-toggle input[type="checkbox"]');
+    expect(afterUncheckCheckbox).toBeTruthy();
+    expect(afterUncheckCheckbox?.checked).toBe(false);
+    expect(afterUncheckCheckbox?.disabled).toBe(false);
+
+    // Submit with deductStock=false -> OCC baselines (stockDefaultUnit/stockConversionRatio) MUST be stripped too.
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
+    await act(async () => {
+      approveBtn!.click();
+    });
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    const submittedValues = (onDecision.mock.calls[0] as unknown[])[2] as { changeset: AiChangesetBundle };
+    const submittedFood = (submittedValues.changeset.items[1].payload.payload as { foods: Array<Record<string, unknown>> }).foods[0];
+    expect(submittedFood.deductStock).toBe(false);
+    expect(submittedFood).not.toHaveProperty('foodType');
+    expect(submittedFood).not.toHaveProperty('stockUnit');
+    expect(submittedFood).not.toHaveProperty('stockDefaultUnit');
+    expect(submittedFood).not.toHaveProperty('stockConversionRatio');
+    expect(submittedFood).not.toHaveProperty('stockCurrentQuantity');
+  });
 });

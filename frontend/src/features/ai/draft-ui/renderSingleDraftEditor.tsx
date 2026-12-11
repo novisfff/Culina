@@ -17,6 +17,7 @@ import { AiMealPlanDraftView } from './views/AiMealPlanDraftView';
 import { AiRecipeCookDraftView } from './views/AiRecipeCookDraftView';
 import { AiRecipeOperationDraftView } from './views/AiRecipeOperationDraftView';
 import { AiShoppingListDraftView } from './views/AiShoppingListDraftView';
+import type { RefProducerSummary } from './views/changesetApprovalModel';
 
 export type SingleDraftEditorContext = {
   draftType: string;
@@ -27,6 +28,7 @@ export type SingleDraftEditorContext = {
   foodCategoryOptions: Array<{ value: string; label: string; description?: string }>;
   ingredientOptions: readonly AiResourceOption[];
   ingredients: readonly Ingredient[];
+  refProducerByKey?: ReadonlyMap<string, RefProducerSummary>;
   onDraftChange: (next: Record<string, unknown>) => void;
   onLoadResourceOptions: AiResourceOptionLoader;
   recipeCookSchemaVersion?: 'recipe_cook_operation.v2' | 'unknown';
@@ -43,6 +45,7 @@ export function renderSingleDraftEditor({
   foodCategoryOptions,
   ingredientOptions,
   ingredients,
+  refProducerByKey,
   onDraftChange,
   onLoadResourceOptions,
   recipeCookSchemaVersion,
@@ -92,6 +95,7 @@ export function renderSingleDraftEditor({
           status={status}
           foodOptions={foodOptions}
           ingredientOptions={ingredientOptions}
+          refProducerByKey={refProducerByKey}
           onDraftChange={onDraftChange}
           onLoadResourceOptions={onLoadResourceOptions}
         />
@@ -116,6 +120,7 @@ export function renderSingleDraftEditor({
           status={status}
           foodOptions={foodOptions}
           ingredientOptions={ingredientOptions}
+          refProducerByKey={refProducerByKey}
           onChange={onDraftChange}
         />
       );
@@ -137,6 +142,7 @@ export function renderSingleDraftEditor({
           readonly={readonly}
           status={status}
           foodOptions={foodOptions}
+          refProducerByKey={refProducerByKey}
           onDraftChange={onDraftChange}
           onLoadResourceOptions={onLoadResourceOptions}
         />

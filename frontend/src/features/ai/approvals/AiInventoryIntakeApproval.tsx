@@ -11,6 +11,11 @@ import { AiDraftSummaryCard } from '../draft-ui/AiDraftSummaryCard';
 import { AiDraftEntityThumb, findResourceOption } from '../draft-ui/AiDraftVisualBadge';
 import { normalizeDraftResolvedStatus, resolveDraftStatusCopy } from '../draft-ui/aiDraftStatusModel';
 import {
+  isRefToken,
+  resolveRefProducerLabel,
+  type RefProducerSummary,
+} from '../draft-ui/views/changesetApprovalModel';
+import {
   groupInventoryIntakeItems,
   intakeDateSourceLabel,
   inventoryIntakeActionOptions,
@@ -36,6 +41,7 @@ type AiInventoryIntakeApprovalProps = {
   status?: string;
   foodOptions?: readonly AiResourceOption[];
   ingredientOptions?: readonly AiResourceOption[];
+  refProducerByKey?: ReadonlyMap<string, RefProducerSummary>;
   onChange: (draft: InventoryIntakeDraft) => void;
 };
 
@@ -85,8 +91,15 @@ function isStockAction(item: InventoryIntakeDraftItem) {
   return item.action === 'stock_and_fulfill' || item.action === 'stock_only';
 }
 
-function inventoryIntakeItemTitle(item: InventoryIntakeDraftItem) {
+function inventoryIntakeItemTitle(
+  item: InventoryIntakeDraftItem,
+  refProducerByKey?: ReadonlyMap<string, RefProducerSummary>,
+) {
   if (item.title.trim()) return item.title.trim();
+  if (isRefToken(item.targetId)) {
+    const fallback = item.targetKind === 'food' ? '前置新建食物' : '前置新建食材';
+    return resolveRefProducerLabel(item.targetId, refProducerByKey, fallback);
+  }
   return item.targetKind === 'food' ? '未命名食物' : '未命名食材';
 }
 
@@ -95,6 +108,7 @@ function InventoryIntakeRow({
   intakeDate,
   imageUrl,
   categoryHint,
+  refProducerByKey,
   readonly,
   expanded,
   onToggle,
@@ -104,12 +118,13 @@ function InventoryIntakeRow({
   intakeDate: string;
   imageUrl?: string;
   categoryHint?: string;
+  refProducerByKey?: ReadonlyMap<string, RefProducerSummary>;
   readonly: boolean;
   expanded: boolean;
   onToggle: () => void;
   onPatch: (patch: InventoryIntakeEditableItemPatch) => void;
 }) {
-  const title = inventoryIntakeItemTitle(item);
+  const title = inventoryIntakeItemTitle(item, refProducerByKey);
   const needsAttention = inventoryIntakeNeedsAttention(item, intakeDate);
   const sourceKind = (item.sourceKind || 'direct') as InventoryIntakeSourceKind;
   const actionOptions = item.sourceKind
@@ -329,6 +344,7 @@ export function AiInventoryIntakeApproval({
   status = 'pending',
   foodOptions,
   ingredientOptions,
+  refProducerByKey,
   onChange,
 }: AiInventoryIntakeApprovalProps) {
   const draft = inventoryIntakeDraftFromRecord(rawDraft as Record<string, unknown>);
@@ -390,7 +406,19 @@ export function AiInventoryIntakeApproval({
         <ul className="ai-inventory-intake-resolved-list">
           {items.map((item, index) => (
             <li key={asText(item.lineId) || asText(item.sourceLineId) || `${title}-${index}`}>
-              <strong>{asText(item.displayName) || asText(item.title) || asText(item.sourceText) || '未命名内容'}</strong>
+              <strong>
+                {asText(item.displayName)
+                  || asText(item.title)
+                  || (isRefToken((item as InventoryIntakeDraftItem).targetId)
+                    ? resolveRefProducerLabel(
+                        (item as InventoryIntakeDraftItem).targetId,
+                        refProducerByKey,
+                        (item as InventoryIntakeDraftItem).targetKind === 'food' ? '前置新建食物' : '前置新建食材',
+                      )
+                    : '')
+                  || asText(item.sourceText)
+                  || '未命名内容'}
+              </strong>
               <span>{asText(item.reason) || (asText(item.lineId) ? inventoryIntakeItemSummary(item as InventoryIntakeDraftItem) : '本次不会加入库存')}</span>
             </li>
           ))}
@@ -470,7 +498,7 @@ export function AiInventoryIntakeApproval({
 
       {attentionItems.length > 0 ? (
         <AiDraftImpactNote tone="warning" title="还需要补充" className="ai-inventory-intake-attention">
-          <p>{attentionItems.map((item) => inventoryIntakeItemTitle(item)).join('、')} 仍缺少库存信息。</p>
+          <p>{attentionItems.map((item) => inventoryIntakeItemTitle(item, refProducerByKey)).join('、')} 仍缺少库存信息。</p>
           <p>补齐标记的内容后即可统一加入库存。</p>
         </AiDraftImpactNote>
       ) : null}
@@ -485,9 +513,10 @@ export function AiInventoryIntakeApproval({
           >
             <div className="ai-inventory-intake-group-list">
               {groups.shopping.map((item) => {
+                const resolvedTitle = inventoryIntakeItemTitle(item, refProducerByKey);
                 const matched = findResourceOption(
                   item.targetKind === 'food' ? foodOptions : ingredientOptions,
-                  { id: item.targetId, name: inventoryIntakeItemTitle(item) },
+                  { id: item.targetId, name: resolvedTitle },
                 );
                 return (
                   <InventoryIntakeRow
@@ -496,6 +525,7 @@ export function AiInventoryIntakeApproval({
                     intakeDate={draft.intakeDate}
                     imageUrl={matched?.imageUrl}
                     categoryHint={matched?.description}
+                    refProducerByKey={refProducerByKey}
                     readonly={readonly}
                     expanded={expandedIds.has(item.lineId)}
                     onToggle={() => toggleExpanded(item.lineId)}
@@ -516,9 +546,10 @@ export function AiInventoryIntakeApproval({
           >
             <div className="ai-inventory-intake-group-list">
               {groups.direct.map((item) => {
+                const resolvedTitle = inventoryIntakeItemTitle(item, refProducerByKey);
                 const matched = findResourceOption(
                   item.targetKind === 'food' ? foodOptions : ingredientOptions,
-                  { id: item.targetId, name: inventoryIntakeItemTitle(item) },
+                  { id: item.targetId, name: resolvedTitle },
                 );
                 return (
                   <InventoryIntakeRow
@@ -527,6 +558,7 @@ export function AiInventoryIntakeApproval({
                     intakeDate={draft.intakeDate}
                     imageUrl={matched?.imageUrl}
                     categoryHint={matched?.description}
+                    refProducerByKey={refProducerByKey}
                     readonly={readonly}
                     expanded={expandedIds.has(item.lineId)}
                     onToggle={() => toggleExpanded(item.lineId)}

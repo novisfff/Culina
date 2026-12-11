@@ -21,6 +21,7 @@ import { validateInventoryIntakeDraftForSubmit } from './AiInventoryIntakeApprov
 import { validateIngredientTrackingTransitionForSubmit, validateMealCompositionCorrectionForSubmit } from './AiSpecializedApprovalEditors';
 import { approvalStatusText } from './aiApprovalLabels';
 import { foodProfileRecord, normalizeFoodProfileDraftForSubmit } from '../draft-ui/foodProfilePayloadNormalizer';
+import { mealLogFoodsFromDraft, normalizeMealLogDraftForSubmit } from '../draft-ui/mealLogPayloadNormalizer';
 import { AiDraftImpactNote } from '../draft-ui/AiDraftImpactNote';
 import { AiDraftRenderer } from '../draft-ui/AiDraftRenderer';
 import { AiDraftVisualBadge, draftTypeToIconKind, type AiDraftIconKind } from '../draft-ui/AiDraftVisualBadge';
@@ -130,7 +131,10 @@ function validateRecipeDraftForSubmit(recipe: AiGeneratedRecipeDraft) {
   if (!Array.isArray(recipe.ingredient_items) || recipe.ingredient_items.length === 0) {
     return '菜谱至少需要 1 种食材';
   }
-  const invalidIngredient = recipe.ingredient_items.find((item) => !item.ingredient_id || !item.ingredient_name.trim());
+  const invalidIngredient = recipe.ingredient_items.find((item) => (
+    !item.ingredient_id
+    || (!isRefToken(item.ingredient_id) && !item.ingredient_name.trim())
+  ));
   if (invalidIngredient) {
     return '请选择菜谱中的食材；找不到的食材请先添加';
   }
@@ -271,13 +275,16 @@ function mealPlanItemRecord(value: Record<string, unknown>) {
   };
 }
 
-function validateMealPlanItemForSubmit(item: Record<string, unknown>) {
+function validateMealPlanItemForSubmit(
+  item: Record<string, unknown>,
+  _foodOptions: readonly AiResourceOption[] = [],
+) {
   const record = mealPlanItemRecord(item);
   if (!record.date.trim()) return '每项餐食安排都需要填写日期';
   if (!AI_MEAL_TYPE_OPTIONS.some((option) => option.value === record.mealType)) {
     return '请选择餐食安排的餐别';
   }
-  if (!record.foodId.trim() || !record.title.trim()) {
+  if (!record.foodId.trim()) {
     return '请选择餐食安排中的食物；找不到的食物请先添加';
   }
   const invalidMissing = asDraftArray(item.missingIngredientItems ?? item.missing_ingredient_items).find((ingredient) => {
@@ -288,14 +295,17 @@ function validateMealPlanItemForSubmit(item: Record<string, unknown>) {
   return '';
 }
 
-function validateMealPlanDraftForSubmit(draft: Record<string, unknown>) {
+function validateMealPlanDraftForSubmit(
+  draft: Record<string, unknown>,
+  foodOptions: readonly AiResourceOption[] = [],
+) {
   const operations = asDraftArray(draft.operations);
   if (operations.length === 0) return '餐食计划至少需要 1 项安排';
   for (const operation of operations) {
     const action = asText(operation.action);
     const payload = typeof operation.payload === 'object' && operation.payload !== null && !Array.isArray(operation.payload) ? (operation.payload as Record<string, unknown>) : {};
     if (action === 'create' || action === 'update') {
-      const itemError = validateMealPlanItemForSubmit(payload);
+      const itemError = validateMealPlanItemForSubmit(payload, foodOptions);
       if (itemError) return itemError;
     } else if (action === 'set_status') {
       if (asText(payload.status) === 'cooked') return '请通过做菜完成或记录这餐来完成计划';
@@ -342,7 +352,7 @@ function validateShoppingListItemForSubmit(item: Record<string, unknown>) {
   if (record.ingredientId.trim() && record.foodId.trim()) {
     return '每项采购内容不能同时关联食材和成品';
   }
-  if (!record.title.trim()) {
+  if (!record.title.trim() && !isRefToken(record.ingredientId) && !isRefToken(record.foodId)) {
     return '请填写采购名称或选择采购食材';
   }
   if (!SHOPPING_QUANTITY_MODE_OPTIONS.some((option) => option.value === record.quantityMode)) {
@@ -409,23 +419,10 @@ function validateFoodProfileDraftForSubmit(draft: Record<string, unknown>) {
   return validateFoodProfilePayloadForSubmit(payload, before);
 }
 
-function mealLogFoodsFromDraft(value: unknown) {
-  return asDraftArray(value).map((item) => ({
-    ...item,
-    foodId: asText(item.foodId) || asText(item.food_id),
-    name: asText(item.name) || asText(item.foodName),
-    servings: asNumber(item.servings, 1),
-    note: asText(item.note),
-    foodType: asText(item.foodType),
-    deductStock: item.deductStock === true,
-    stockQuantity: asText(item.stockQuantity),
-    stockUnit: asText(item.stockUnit),
-    stockCurrentQuantity: asText(item.stockCurrentQuantity),
-    stockAfterQuantity: asText(item.stockAfterQuantity),
-  }));
-}
-
-function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
+function validateMealLogDraftForSubmit(
+  draft: Record<string, unknown>,
+  foodOptions: readonly AiResourceOption[] = [],
+) {
   const action = asText(draft.action);
   if (action === 'update_composition') return validateMealCompositionCorrectionForSubmit(draft);
   if (action === 'rate_food') {
@@ -447,22 +444,28 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
   }
   const foods = mealLogFoodsFromDraft(record.foods);
   if (foods.length === 0) return '餐食记录至少需要 1 项食物';
-  const invalidFood = foods.find((food) => (
-    !asText(food.foodId).trim()
-    || (!isRefToken(food.foodId) && !asText(food.name).trim())
-  ));
+  const invalidFood = foods.find((food) => !asText(food.foodId).trim());
   if (invalidFood) return '请选择餐食记录中的食物；找不到的食物请先添加';
   const invalidServing = foods.find((food) => typeof food.servings !== 'number' || !Number.isFinite(food.servings) || food.servings <= 0);
   if (invalidServing) return '每项食物的份数需要大于 0';
   for (const food of foods) {
     if (!food.deductStock) continue;
     const isDeferredRefFood = isRefToken(food.foodId);
-    const displayFoodName = asText(food.name) || (isDeferredRefFood ? '前置新建食物' : '该食物');
-    if (!isDeferredRefFood && food.foodType && !READY_LIKE_FOOD_TYPES.has(food.foodType)) {
+    const selectedFood = isDeferredRefFood
+      ? null
+      : (foodOptions.find((option) => option.id === food.foodId) ?? null);
+    const displayFoodName = asText(food.name) || selectedFood?.label || (isDeferredRefFood ? '前置新建食物' : '该食物');
+    const effectiveFoodType = food.foodType || selectedFood?.foodType || '';
+    if (!isDeferredRefFood && effectiveFoodType && !READY_LIKE_FOOD_TYPES.has(effectiveFoodType)) {
       return '只有成品、速食或包装食品可以在记录餐食时扣减库存';
     }
-    if (!isDeferredRefFood && !food.stockUnit) return `${displayFoodName}未设置库存单位，请先补充。`;
+    const effectiveStockUnit = food.stockUnit.trim() || selectedFood?.unit || '';
     const hasCurrentStock = food.stockCurrentQuantity.trim() !== '';
+    // Only require client-side stockUnit when the food's stock snapshot is hydrated (single-card draft)
+    // or explicitly resolved in foodOptions; deferred changeset concrete items resolve default unit server-side.
+    if (!isDeferredRefFood && (hasCurrentStock || selectedFood !== null) && !effectiveStockUnit) {
+      return `${displayFoodName}未设置库存单位，请先补充。`;
+    }
     const currentQuantity = hasCurrentStock ? Number(food.stockCurrentQuantity) : Number.NaN;
     const parsed = parseFoodStockQuantity(
       food.stockQuantity,
@@ -471,7 +474,7 @@ function validateMealLogDraftForSubmit(draft: Record<string, unknown>) {
     );
     if (parsed.error) return parsed.error;
     if (hasCurrentStock && parsed.quantity !== null && Number.isFinite(currentQuantity) && parsed.quantity > currentQuantity) {
-      return `${displayFoodName}当前最多只能扣减 ${food.stockCurrentQuantity} ${food.stockUnit}`;
+      return `${displayFoodName}当前最多只能扣减 ${food.stockCurrentQuantity} ${effectiveStockUnit}`;
     }
   }
   return '';
@@ -740,14 +743,14 @@ export function ApprovalPanel({
     }
     if (childDraftType === 'inventory_operation') return validateInventoryOperationDraftForSubmit(inventoryOperationDraftFromRecord(payload));
     if (childDraftType === 'ingredient_profile') return validateIngredientProfileDraftForSubmit(payload);
-    if (childDraftType === 'meal_log') return validateMealLogDraftForSubmit(payload);
-    if (childDraftType === 'meal_plan') return validateMealPlanDraftForSubmit(payload);
+    if (childDraftType === 'meal_log') return validateMealLogDraftForSubmit(payload, foodOptions);
+    if (childDraftType === 'meal_plan') return validateMealPlanDraftForSubmit(payload, foodOptions);
     if (childDraftType === 'shopping_list') return validateShoppingListDraftForSubmit(payload);
     if (childDraftType === 'inventory_intake') return validateInventoryIntakeDraftForSubmit(payload);
     if (childDraftType === 'food_profile') return validateFoodProfileDraftForSubmit(payload);
     if (childDraftType === 'family_memory') return validateFamilyMemoryDraftForSubmit(payload);
     return '';
-  }, []);
+  }, [foodOptions]);
 
   const handleDeselectChangesetConflicts = useCallback(() => {
     if (!changesetBundle || !commitConflict) return;
@@ -815,14 +818,14 @@ export function ApprovalPanel({
         }
       }
       if (draftType === 'meal_log') {
-        const mealLogError = validateMealLogDraftForSubmit(structuredDraft);
+        const mealLogError = validateMealLogDraftForSubmit(structuredDraft, foodOptions);
         if (mealLogError) {
           setError(mealLogError);
           return;
         }
       }
       if (draftType === 'meal_plan') {
-        const mealPlanError = validateMealPlanDraftForSubmit(structuredDraft);
+        const mealPlanError = validateMealPlanDraftForSubmit(structuredDraft, foodOptions);
         if (mealPlanError) {
           setError(mealPlanError);
           return;
@@ -858,6 +861,8 @@ export function ApprovalPanel({
         values = { draft: normalizeFoodProfileDraftForSubmit(structuredDraft) };
       } else if (draftType === 'recipe_cook') {
         values = { draft: buildRecipeCookSubmitDraft(structuredDraft) };
+      } else if (draftType === 'meal_log') {
+        values = { draft: normalizeMealLogDraftForSubmit(structuredDraft) };
       } else {
         values = { draft: structuredDraft };
       }

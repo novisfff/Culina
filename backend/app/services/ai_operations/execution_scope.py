@@ -7,13 +7,15 @@ import logging
 from threading import Event, Lock, Thread
 from time import monotonic
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
-from app.models.domain import AIRunExecutionLease
+from app.models.domain import AIAgentRun, AIRunExecutionLease
+from app.services.ai_contracts.resume_claims import current_stream_resume_claim
+from app.services.ai_contracts.run_status import WAITING_APPROVAL, WAITING_INPUT
 from app.services.ai_operations.execution_lease import (
     ExecutionFence,
     ExecutionLease,
@@ -174,6 +176,37 @@ class RunExecutionScope:
         self.lease: ExecutionLease | None = None
         self.fence: ExecutionFence | None = None
         self._heartbeat_registered = False
+        self._release_lease_on_failure = False
+
+    def mark_safe_failure_lease_release(self) -> None:
+        self._release_lease_on_failure = True
+
+    def _can_safely_release_after_failure(self) -> bool:
+        if self.lease is None:
+            return False
+        lease_row = self.db.scalar(
+            select(AIRunExecutionLease)
+            .where(
+                AIRunExecutionLease.run_id == self.lease.run_id,
+                AIRunExecutionLease.family_id == self.lease.family_id,
+                AIRunExecutionLease.worker_id == self.lease.worker_id,
+                AIRunExecutionLease.fencing_token == self.lease.fencing_token,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if lease_row is None or lease_row.provider_started:
+            return False
+        run_row = self.db.scalar(
+            select(AIAgentRun)
+            .where(
+                AIAgentRun.id == self.run_id,
+                AIAgentRun.family_id == self.family_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if run_row is None or run_row.status not in {WAITING_APPROVAL, WAITING_INPUT}:
+            return False
+        return current_stream_resume_claim(run_row) is None
 
     def start(self) -> None:
         try:
@@ -206,7 +239,7 @@ class RunExecutionScope:
         ).values(provider_started=True))
         self.db.commit()
 
-    def close(self, *, failed: bool = False) -> None:
+    def close(self, *, failed: bool = False, release_lease: bool = False) -> None:
         if self._heartbeat_registered and self.lease is not None:
             _process_heartbeat_manager.unregister(self.lease)
             self._heartbeat_registered = False
@@ -221,9 +254,18 @@ class RunExecutionScope:
         finally:
             if self.fence is not None:
                 self.fence.remove()
-        # On failure keep ownership until expiry: the reaper projects any partial
-        # result instead of allowing an unobserved exception to strand a Run.
-        if not failed and self.lease is not None:
-            with shared_sqlite_lock(self.db) or nullcontext():
-                release_execution(self.db, self.lease)
-                self.db.commit()
+        # On failure keep ownership until expiry unless a pre-commit client/validation
+        # rejection explicitly requested release AND DB re-verification confirms
+        # provider never started, run stayed waiting, and _streamResumeClaim is cleared.
+        if self.lease is not None:
+            if not failed:
+                with shared_sqlite_lock(self.db) or nullcontext():
+                    release_execution(self.db, self.lease)
+                    self.db.commit()
+            elif release_lease or self._release_lease_on_failure:
+                with shared_sqlite_lock(self.db) or nullcontext():
+                    if self._can_safely_release_after_failure():
+                        release_execution(self.db, self.lease)
+                        self.db.commit()
+                    else:
+                        self.db.rollback()

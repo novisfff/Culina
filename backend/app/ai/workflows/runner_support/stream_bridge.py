@@ -8,10 +8,21 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
 
+from app.services.ai_contracts.errors import AIConflictError, ChangesetCommitConflictError
+from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+
 if TYPE_CHECKING:
     from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
 
 logger = logging.getLogger(__name__)
+
+_PRECOMMIT_SAFE_LEASE_RELEASE_ERRORS: tuple[type[BaseException], ...] = (
+    ChangesetCommitConflictError,
+    AIConflictError,
+    ValueError,
+    LookupError,
+    PermissionError,
+)
 
 
 def _elapsed_ms(started_at: float) -> int:
@@ -133,9 +144,10 @@ def handle_stream_worker_exception(
     on_worker_exception: Callable[["WorkspaceHarnessRunner", BaseException], bool | None] | None,
     perf_context: dict[str, Any] | None = None,
     enqueue: Callable[[str, dict[str, Any]], None] | None = None,
-) -> None:
+) -> bool:
     reported_exc = exc
     handled = False
+    persistence_ok = True
     try:
         worker_runner.db.rollback()
         if on_worker_exception is not None:
@@ -156,10 +168,11 @@ def handle_stream_worker_exception(
             # that snapshot through the normal SSE response event so clients
             # do not interpret the swallowed provider error as a failed request.
             enqueue("response", worker_runner._chat_response(conversation_id, run_id))
-            return
+            return True
     except Exception as persistence_exc:
         logger.exception("AI graph background worker failed while recording stream error")
         reported_exc = persistence_exc
+        persistence_ok = False
     if is_disconnected():
         logger.warning(
             "AI graph background worker failed after subscriber disconnect: %s",
@@ -168,6 +181,7 @@ def handle_stream_worker_exception(
         )
     else:
         event_queue.put(reported_exc)
+    return persistence_ok
 
 
 def consume_stream_graph_worker(
@@ -228,7 +242,7 @@ def consume_stream_graph_worker(
                 if not is_disconnected():
                     event_queue.put(exc)
             else:
-                handle_stream_worker_exception(
+                persistence_ok = handle_stream_worker_exception(
                     worker_runner,
                     exc,
                     event_queue=event_queue,
@@ -237,6 +251,12 @@ def consume_stream_graph_worker(
                     perf_context=perf_context,
                     enqueue=enqueue,
                 )
+                if (
+                    persistence_ok
+                    and not isinstance(exc, ExecutionLeaseLost)
+                    and isinstance(exc, _PRECOMMIT_SAFE_LEASE_RELEASE_ERRORS)
+                ):
+                    worker_runner._mark_safe_failure_lease_release()
         except BaseException as handler_exc:
             if not is_disconnected():
                 event_queue.put(handler_exc)

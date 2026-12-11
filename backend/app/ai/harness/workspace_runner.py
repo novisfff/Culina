@@ -398,6 +398,10 @@ class WorkspaceHarnessRunner(
             finally:
                 self._execution = None
 
+    def _mark_safe_failure_lease_release(self) -> None:
+        if self._execution is not None:
+            self._execution.mark_safe_failure_lease_release()
+
     def _llm_tier_for_run(
         self,
         *,
