@@ -965,11 +965,19 @@ export function ApprovalPanel({
       if (draftType === 'recipe_cook') {
         const mealType = asText(structuredDraft.mealType);
         const mealLabel = mealTypeLabel(mealType) || mealType;
-        const shortages = asDraftArray(structuredDraft.shortages).length;
+        const shortageList = asDraftArray(structuredDraft.shortages);
+        const shortages = shortageList.length;
         const allowPartial = structuredDraft.allowPartialInventoryDeduction === true;
+        const hasPartialAvailable = allowPartial && shortageList.some((item) => (
+          Boolean(asText(item.ingredient_id).trim())
+          && asText(item.shortage_type) !== 'presence'
+          && asNumber(item.available_quantity, 0) > 0
+        ));
         const stockCopy = shortages
           ? allowPartial
-            ? `跳过 ${shortages} 项缺料，扣减现有库存`
+            ? hasPartialAvailable
+              ? `按现有库存扣减（含 ${shortages} 项缺口）`
+              : `跳过 ${shortages} 项缺料，扣减现有库存`
             : `缺少食材 ${shortages} 项`
           : '库存可做';
         return [asText(structuredDraft.title), `${asNumber(structuredDraft.servings, 1)} 份`, mealLabel, stockCopy].filter(Boolean).join(' · ');

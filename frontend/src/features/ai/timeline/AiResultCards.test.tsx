@@ -1390,5 +1390,65 @@ describe('AI query result cards', () => {
     expect(recView.textContent).not.toContain('家常菜 · 家常菜');
     expect(recView.textContent).toContain('三文鱼 · 250g');
     expect(recView.textContent).not.toContain('250gg');
+
+    const compoundUnitView = await renderCard({
+      id: 'inventory-compound-unit-card',
+      type: 'inventory_summary',
+      title: '库存概览',
+      data: {
+        queryFocus: 'overview',
+        availableCount: 3,
+        expiringCount: 0,
+        lowStockCount: 0,
+        items: [
+          {
+            id: 'inv-beef',
+            sourceType: 'ingredient',
+            ingredientId: 'ing-beef',
+            foodId: null,
+            inventoryItemId: 'inv-beef',
+            name: '牛肉',
+            quantity: '1kg',
+            unit: 'g',
+            quantityTrackingMode: 'track_quantity',
+            status: 'fresh',
+            displayStatus: 'available',
+          },
+          {
+            id: 'inv-milk',
+            sourceType: 'ingredient',
+            ingredientId: 'ing-milk',
+            foodId: null,
+            inventoryItemId: 'inv-milk',
+            name: '牛奶',
+            quantity: '500ml',
+            unit: 'l',
+            quantityTrackingMode: 'track_quantity',
+            status: 'fresh',
+            displayStatus: 'available',
+          },
+          {
+            id: 'inv-rice',
+            sourceType: 'ingredient',
+            ingredientId: 'ing-rice',
+            foodId: null,
+            inventoryItemId: 'inv-rice',
+            name: '大米',
+            quantity: '2千克',
+            unit: '克',
+            quantityTrackingMode: 'track_quantity',
+            status: 'fresh',
+            displayStatus: 'available',
+          },
+        ],
+      },
+    });
+
+    expect(compoundUnitView.textContent).toContain('1kg · 未填写到期日');
+    expect(compoundUnitView.textContent).not.toContain('1k g');
+    expect(compoundUnitView.textContent).toContain('500ml · 未填写到期日');
+    expect(compoundUnitView.textContent).not.toContain('500m l');
+    expect(compoundUnitView.textContent).toContain('2千克 · 未填写到期日');
+    expect(compoundUnitView.textContent).not.toContain('2千 克');
   });
 });

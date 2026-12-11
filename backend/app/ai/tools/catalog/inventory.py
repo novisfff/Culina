@@ -682,13 +682,6 @@ def inventory_read_expired_items(context: ToolContext, payload: dict[str, Any]) 
     )
 
 
-def _safe_ingredient_remaining_in_default(item: InventoryItem, ingredient: Ingredient) -> tuple[Decimal, bool]:
-    try:
-        return inventory_remaining_in_default(item, ingredient), True
-    except UnitConversionError:
-        return remaining_quantity(item), False
-
-
 def _safe_ingredient_threshold_in_default(item: InventoryItem, ingredient: Ingredient) -> Decimal | None:
     if item.low_stock_threshold is None or item.low_stock_threshold <= 0:
         return None
@@ -700,26 +693,65 @@ def _safe_ingredient_threshold_in_default(item: InventoryItem, ingredient: Ingre
             item.unit,
         )
     except UnitConversionError:
-        return item.low_stock_threshold
+        return None
 
 
 def _aggregate_ingredient_batches_quantity(
     batches: list[InventoryItem],
     ingredient: Ingredient,
-) -> tuple[Decimal, str]:
-    total = Decimal("0")
-    all_converted = True
+) -> tuple[Decimal, str, bool, bool]:
+    """Aggregate ingredient batches without ever mixing incompatible units.
+
+    Returns `(quantity, unit, in_default_unit, has_unconvertible)`.
+    """
+    if not batches:
+        return Decimal("0"), ingredient.default_unit, True, False
+    converted_total = Decimal("0")
+    converted_count = 0
+    has_unconvertible = False
     for batch in batches:
-        converted_qty, converted = _safe_ingredient_remaining_in_default(batch, ingredient)
-        total += converted_qty
-        if not converted:
-            all_converted = False
-    if all_converted or not batches:
-        return total, ingredient.default_unit
+        try:
+            converted_total += inventory_remaining_in_default(batch, ingredient)
+            converted_count += 1
+        except UnitConversionError:
+            has_unconvertible = True
+    if not has_unconvertible:
+        return converted_total, ingredient.default_unit, True, False
+    if converted_count > 0:
+        return converted_total, ingredient.default_unit, True, True
     distinct_units = {batch.unit for batch in batches if batch.unit}
     if len(distinct_units) == 1:
-        return sum((remaining_quantity(batch) for batch in batches), Decimal("0")), next(iter(distinct_units))
-    return total, ingredient.default_unit
+        return (
+            sum((remaining_quantity(batch) for batch in batches), Decimal("0")),
+            next(iter(distinct_units)),
+            False,
+            True,
+        )
+    return remaining_quantity(batches[0]), batches[0].unit, False, True
+
+
+def _summary_low_stock_threshold(
+    ingredient: Ingredient,
+    lead_batch: InventoryItem,
+    *,
+    unit: str,
+    in_default_unit: bool,
+    low_record: dict[str, Any] | None = None,
+) -> str | None:
+    if low_record is not None:
+        return low_record.get("lowStockThreshold")
+    if in_default_unit:
+        if ingredient.default_low_stock_threshold is not None:
+            return decimal_text(ingredient.default_low_stock_threshold)
+        if lead_batch.low_stock_threshold is not None:
+            if lead_batch.low_stock_threshold <= 0:
+                return decimal_text(lead_batch.low_stock_threshold)
+            converted = _safe_ingredient_threshold_in_default(lead_batch, ingredient)
+            return decimal_text(converted) if converted is not None else None
+        return None
+    if lead_batch.low_stock_threshold is not None and lead_batch.unit == unit:
+        return decimal_text(lead_batch.low_stock_threshold)
+    return None
 
 
 def _load_ingredient_low_stock_records(
@@ -819,16 +851,37 @@ def _load_ingredient_low_stock_records(
             for batch in all_batches
             if batch.expiry_date is None or batch.expiry_date >= today
         ]
-        usable_total, unit = _aggregate_ingredient_batches_quantity(usable_batches, ingredient)
-        if ingredient.default_low_stock_threshold is not None and ingredient.default_low_stock_threshold > 0:
-            threshold: Decimal | None = ingredient.default_low_stock_threshold
+        usable_total, unit, in_default_unit, _ = _aggregate_ingredient_batches_quantity(usable_batches, ingredient)
+        if not usable_batches:
+            threshold: Decimal | None = (
+                ingredient.default_low_stock_threshold
+                if ingredient.default_low_stock_threshold is not None
+                and ingredient.default_low_stock_threshold > 0
+                else None
+            )
+        elif in_default_unit:
+            if ingredient.default_low_stock_threshold is not None and ingredient.default_low_stock_threshold > 0:
+                threshold = ingredient.default_low_stock_threshold
+            else:
+                batch_thresholds = [
+                    converted
+                    for batch in usable_batches
+                    if (converted := _safe_ingredient_threshold_in_default(batch, ingredient)) is not None
+                ]
+                threshold = max(batch_thresholds, default=None)
         else:
-            batch_thresholds = [
-                converted
-                for batch in usable_batches
-                if (converted := _safe_ingredient_threshold_in_default(batch, ingredient)) is not None
-            ]
-            threshold = max(batch_thresholds, default=None)
+            distinct_units = {batch.unit for batch in usable_batches if batch.unit}
+            if len(distinct_units) == 1:
+                same_unit_thresholds = [
+                    batch.low_stock_threshold
+                    for batch in usable_batches
+                    if batch.low_stock_threshold is not None
+                    and batch.low_stock_threshold > 0
+                    and batch.unit == unit
+                ]
+                threshold = max(same_unit_thresholds, default=None)
+            else:
+                threshold = None
         if threshold is None or threshold <= 0:
             continue
         if usable_total > threshold:
@@ -1244,7 +1297,7 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
         if usable_batches:
             usable_entity_count += 1
             lead_batch = usable_batches[0]
-            total_qty, unit = _aggregate_ingredient_batches_quantity(usable_batches, ingredient)
+            total_qty, unit, in_default_unit, _ = _aggregate_ingredient_batches_quantity(usable_batches, ingredient)
             earliest_expiry = lead_batch.expiry_date
             days_until_expiry = (earliest_expiry - today).days if earliest_expiry else None
             low_record = low_stock_ingredient_by_id.get(ingredient_id)
@@ -1271,14 +1324,12 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
                     "displayStatus": display_status,
                     "expiryDate": earliest_expiry.isoformat() if earliest_expiry else None,
                     "daysUntilExpiry": days_until_expiry,
-                    "lowStockThreshold": (
-                        low_record.get("lowStockThreshold")
-                        if low_record is not None
-                        else decimal_text(ingredient.default_low_stock_threshold)
-                        if ingredient.default_low_stock_threshold is not None
-                        else decimal_text(lead_batch.low_stock_threshold)
-                        if lead_batch.low_stock_threshold is not None
-                        else None
+                    "lowStockThreshold": _summary_low_stock_threshold(
+                        ingredient,
+                        lead_batch,
+                        unit=unit,
+                        in_default_unit=in_default_unit,
+                        low_record=low_record,
                     ),
                     "purchaseDate": lead_batch.purchase_date.isoformat(),
                     "storageLocation": lead_batch.storage_location or ingredient.default_storage,
@@ -1287,7 +1338,7 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
             )
         else:
             lead_expired = batches[0]
-            total_qty, unit = _aggregate_ingredient_batches_quantity(batches, ingredient)
+            total_qty, unit, in_default_unit, _ = _aggregate_ingredient_batches_quantity(batches, ingredient)
             earliest_expiry = lead_expired.expiry_date
             days_until_expiry = (earliest_expiry - today).days if earliest_expiry else None
             status = lead_expired.status.value if hasattr(lead_expired.status, "value") else str(lead_expired.status)
@@ -1307,12 +1358,11 @@ def inventory_read_summary(context: ToolContext, payload: dict[str, Any]) -> dic
                     "displayStatus": "expired",
                     "expiryDate": earliest_expiry.isoformat() if earliest_expiry else None,
                     "daysUntilExpiry": days_until_expiry,
-                    "lowStockThreshold": (
-                        decimal_text(ingredient.default_low_stock_threshold)
-                        if ingredient.default_low_stock_threshold is not None
-                        else decimal_text(lead_expired.low_stock_threshold)
-                        if lead_expired.low_stock_threshold is not None
-                        else None
+                    "lowStockThreshold": _summary_low_stock_threshold(
+                        ingredient,
+                        lead_expired,
+                        unit=unit,
+                        in_default_unit=in_default_unit,
                     ),
                     "purchaseDate": lead_expired.purchase_date.isoformat(),
                     "storageLocation": lead_expired.storage_location or ingredient.default_storage,

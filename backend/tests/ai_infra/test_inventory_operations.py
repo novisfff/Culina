@@ -1556,6 +1556,123 @@ class AIInventoryOperationsTestCase(AIAgentInfraTestCase):
             ev = _recommendation_evidence([{"label": "三文鱼", "quantity": "250g", "unit": "g"}])
             self.assertEqual(ev[0]["detail"], "250g")
 
+        def test_inventory_aggregation_never_mixes_unconvertible_units_or_mismatched_thresholds(self) -> None:
+            with self.SessionLocal() as db:
+                today = today_for_family(self.family.id)
+                # 1. Mixed convertible (500 克) + unconvertible (2 盒) on default_unit="克": must NOT sum to 502 克!
+                flour = Ingredient(
+                    id="ingredient-mixed-units-flour",
+                    family_id=self.family.id,
+                    name="面粉",
+                    category="干货",
+                    default_unit="克",
+                    unit_conversions=[],
+                    default_storage="常温",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                # 2. Only unconvertible batch (1 盒) on default_unit="克" with default_low_stock_threshold=500 克:
+                # must NOT falsely compare 1 盒 <= 500 克!
+                butter = Ingredient(
+                    id="ingredient-unconv-only-butter",
+                    family_id=self.family.id,
+                    name="黄油",
+                    category="乳制品",
+                    default_unit="克",
+                    unit_conversions=[],
+                    default_storage="冷藏",
+                    default_expiry_mode=IngredientExpiryMode.NONE,
+                    default_low_stock_threshold=Decimal("500"),
+                    notes="",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+                db.add_all(
+                    [
+                        flour,
+                        butter,
+                        InventoryItem(
+                            id="inv-flour-gram",
+                            family_id=self.family.id,
+                            ingredient_id=flour.id,
+                            quantity=Decimal("500"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="克",
+                            entered_quantity=Decimal("500"),
+                            entered_unit="克",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=30),
+                            storage_location="常温",
+                            low_stock_threshold=Decimal("0"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-flour-box",
+                            family_id=self.family.id,
+                            ingredient_id=flour.id,
+                            quantity=Decimal("2"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="盒",
+                            entered_quantity=Decimal("2"),
+                            entered_unit="盒",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=40),
+                            storage_location="常温",
+                            low_stock_threshold=Decimal("1"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                        InventoryItem(
+                            id="inv-butter-box",
+                            family_id=self.family.id,
+                            ingredient_id=butter.id,
+                            quantity=Decimal("1"),
+                            consumed_quantity=Decimal("0"),
+                            disposed_quantity=Decimal("0"),
+                            unit="盒",
+                            entered_quantity=Decimal("1"),
+                            entered_unit="盒",
+                            status=InventoryStatus.FRESH,
+                            purchase_date=today,
+                            expiry_date=today + timedelta(days=20),
+                            storage_location="冷藏",
+                            low_stock_threshold=Decimal("0"),
+                            created_by=self.user.id,
+                            updated_by=self.user.id,
+                        ),
+                    ]
+                )
+                db.flush()
+                executor = ToolExecutor(
+                    build_workspace_tool_registry(),
+                    ToolContext(
+                        db=db,
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        conversation_id="conversation-unconv-units",
+                        run_id="run-unconv-units",
+                    ),
+                )
+                summary = executor.call("inventory.read", {"view": "summary", "days": 7})
+                low_stock = executor.call("inventory.read", {"view": "low_stock", "limit": 50})
+
+            flour_row = next(item for item in summary["items"] if item.get("ingredientId") == flour.id)
+            self.assertEqual(flour_row["quantity"], "500")
+            self.assertEqual(flour_row["unit"], "克")
+            butter_row = next(item for item in summary["items"] if item.get("ingredientId") == butter.id)
+            self.assertEqual(butter_row["quantity"], "1")
+            self.assertEqual(butter_row["unit"], "盒")
+            low_ids = {item.get("ingredientId") for item in low_stock["items"]}
+            self.assertNotIn(flour.id, low_ids)
+            self.assertNotIn(butter.id, low_ids)
+
         def test_presence_low_state_appears_in_low_stock_query_and_summary(self) -> None:
             from app.core.enums import InventoryAvailabilityLevel
             from app.models.domain import IngredientInventoryState

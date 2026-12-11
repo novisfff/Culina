@@ -775,3 +775,214 @@ class AIRecipeCookRevertTest(AIAgentInfraTestCase):
             _validate_recipe_cook_approval_value(
                 legacy_original, {**legacy_original, "allowPartialInventoryDeduction": True}
             )
+
+    def test_recipe_cook_partial_available_stock_deducts_available_reverts_and_blocks_concurrent_restock(self) -> None:
+        from app.core.enums import IngredientExpiryMode, IngredientQuantityTrackingMode, InventoryAvailabilityLevel, InventoryStatus
+        from app.models.domain import Ingredient, IngredientInventoryState
+        from app.services.ai_contracts.errors import AIConflictError
+
+        # 1. Partial available stock (0 < available=2 < required=5): deducts available 2, commits, and reverts 2 back!
+        with self.SessionLocal() as db:
+            recipe, plan_item, inv_item = self._seed_recipe_and_plan(
+                db, suffix="partial-avail", with_ingredient=True, with_plan=True
+            )
+            assert inv_item is not None and plan_item is not None
+            inv_item.quantity = Decimal("2")
+            inv_item.consumed_quantity = Decimal("0")
+            db.commit()
+
+            # Recipe default servings=2 needs 2 tomatoes; cooking servings=5 needs 5 tomatoes -> available=2, missing=3.
+            payload = normalize_recipe_cook_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "draftType": "recipe_cook",
+                    "schemaVersion": "recipe_cook_operation.v2",
+                    "recipeId": recipe.id,
+                    "servings": 5,
+                    "date": date(2026, 8, 24).isoformat(),
+                    "mealType": "dinner",
+                    "planItemId": plan_item.id,
+                    "allowPartialInventoryDeduction": True,
+                },
+                phase="proposal",
+            )
+            self.assertEqual(len(payload["previewItems"]), 1)
+            self.assertEqual(payload["previewItems"][0]["batches"][0]["quantity"], 2.0)
+            self.assertIn("库存不足", payload["previewItems"][0]["deduction_note"])
+            self.assertEqual(len(payload["shortages"]), 1)
+            self.assertEqual(payload["shortages"][0]["available_quantity"], 2.0)
+            self.assertEqual(payload["shortages"][0]["missing_quantity"], 3.0)
+
+            op, cook_log_id, _ = self._execute_and_persist(
+                db, payload=payload, suffix="partial-avail"
+            )
+            db.expire_all()
+            inv_after = db.get(InventoryItem, inv_item.id)
+            assert inv_after is not None
+            self.assertEqual(inv_after.quantity - inv_after.consumed_quantity, Decimal("0"))
+            cook_row = db.get(RecipeCookLog, cook_log_id)
+            assert cook_row is not None and cook_row.meal_log_id is not None
+            meal_log_id = cook_row.meal_log_id
+
+            reverted = AIRevertCoordinator.revert(
+                db,
+                family_id=self.family.id,
+                actor_user_id=self.user.id,
+                actor_role=self.membership.role,
+                operation_id=op.id,
+                client_request_id="req-partial-avail-revert",
+                now=NOW + timedelta(minutes=10),
+            )
+            self.assertEqual(reverted.projection.result_status, "reverted")
+            db.expire_all()
+            inv_restored = db.get(InventoryItem, inv_item.id)
+            assert inv_restored is not None
+            self.assertEqual(inv_restored.quantity - inv_restored.consumed_quantity, Decimal("2"))
+            self.assertIsNone(db.get(MealLog, meal_log_id))
+
+        # 2. Concurrent restock of 0-stock ingredient + concurrent presence update between proposal and execute
+        # MUST raise AIConflictError via OCC boundaries & preview/shortage expectation validation!
+        with self.SessionLocal() as db:
+            ginger = Ingredient(
+                id="ingredient-occ-restock-ginger",
+                family_id=self.family.id,
+                name="生姜",
+                category="调料",
+                default_unit="克",
+                unit_conversions=[],
+                default_storage="冷藏",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            coriander = Ingredient(
+                id="ingredient-occ-presence-coriander",
+                family_id=self.family.id,
+                name="香菜",
+                category="配料",
+                default_unit="把",
+                unit_conversions=[],
+                quantity_tracking_mode=IngredientQuantityTrackingMode.NOT_TRACK_QUANTITY,
+                default_storage="冷藏",
+                default_expiry_mode=IngredientExpiryMode.NONE,
+                created_by=self.user.id,
+                updated_by=self.user.id,
+            )
+            db.add_all([ginger, coriander])
+            db.flush()
+
+            recipe_occ, _, _ = self._seed_recipe_and_plan(
+                db, suffix="occ-restock", with_ingredient=False, with_plan=False
+            )
+            db.add_all(
+                [
+                    RecipeIngredient(
+                        recipe_id=recipe_occ.id,
+                        ingredient_id=ginger.id,
+                        ingredient_name="生姜",
+                        quantity=Decimal("5"),
+                        unit="克",
+                        note="",
+                    ),
+                    RecipeIngredient(
+                        recipe_id=recipe_occ.id,
+                        ingredient_id=coriander.id,
+                        ingredient_name="香菜",
+                        quantity=Decimal("1"),
+                        unit="把",
+                        note="",
+                    ),
+                ]
+            )
+            db.commit()
+
+            draft_payload = normalize_recipe_cook_draft(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                payload={
+                    "draftType": "recipe_cook",
+                    "schemaVersion": "recipe_cook_operation.v2",
+                    "recipeId": recipe_occ.id,
+                    "servings": 2,
+                    "date": date(2026, 8, 24).isoformat(),
+                    "mealType": "dinner",
+                    "allowPartialInventoryDeduction": True,
+                },
+                phase="proposal",
+            )
+
+            # Simulate concurrent restock of 0-stock ginger before approval executes.
+            db.add(
+                InventoryItem(
+                    id="inv-occ-restock-ginger",
+                    family_id=self.family.id,
+                    ingredient_id=ginger.id,
+                    quantity=Decimal("50"),
+                    consumed_quantity=Decimal("0"),
+                    disposed_quantity=Decimal("0"),
+                    unit="克",
+                    entered_quantity=Decimal("50"),
+                    entered_unit="克",
+                    status=InventoryStatus.FRESH,
+                    purchase_date=date(2026, 8, 24),
+                    expiry_date=None,
+                    storage_location="冷藏",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
+            db.commit()
+
+            with self.assertRaises(AIConflictError):
+                draft_operation_registry.execute(
+                    DraftExecuteContext(
+                        db=db,
+                        draft_type="recipe_cook",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        payload=draft_payload,
+                        operation_idempotency_key="ai-draft:occ-restock-ginger",
+                        conversation_id="conv-occ-restock",
+                        committed_at=NOW,
+                        revertible_until=NOW + timedelta(hours=1),
+                    )
+                )
+            db.rollback()
+
+            # Now remove ginger batch and simulate concurrent presence state becoming sufficient.
+            extra_batch = db.get(InventoryItem, "inv-occ-restock-ginger")
+            if extra_batch is not None:
+                db.delete(extra_batch)
+            db.add(
+                IngredientInventoryState(
+                    id="state-occ-coriander",
+                    family_id=self.family.id,
+                    ingredient_id=coriander.id,
+                    availability_level=InventoryAvailabilityLevel.SUFFICIENT,
+                    inventory_status=InventoryStatus.FRESH,
+                    purchase_date=date(2026, 8, 24),
+                    expiry_date=None,
+                    storage_location="冷藏",
+                    created_by=self.user.id,
+                    updated_by=self.user.id,
+                )
+            )
+            db.commit()
+
+            with self.assertRaises(AIConflictError):
+                draft_operation_registry.execute(
+                    DraftExecuteContext(
+                        db=db,
+                        draft_type="recipe_cook",
+                        family_id=self.family.id,
+                        user_id=self.user.id,
+                        payload=draft_payload,
+                        operation_idempotency_key="ai-draft:occ-presence-coriander",
+                        conversation_id="conv-occ-presence",
+                        committed_at=NOW,
+                        revertible_until=NOW + timedelta(hours=1),
+                    )
+                )

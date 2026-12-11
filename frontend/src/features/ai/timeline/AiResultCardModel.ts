@@ -466,10 +466,13 @@ export function formatInventoryCardQuantity(
     return rawQuantity;
   }
   if (!rawUnit) return rawQuantity;
-  const repeatedUnitPattern = new RegExp(`(?:\\s*${escapeRegExp(rawUnit)})+$`, 'i');
-  if (repeatedUnitPattern.test(rawQuantity)) {
-    const baseNumber = rawQuantity.replace(repeatedUnitPattern, '').trim();
-    return baseNumber ? `${baseNumber} ${rawUnit}` : rawQuantity;
+  const numberWithUnitPattern = new RegExp(`^([+-]?\\d+(?:\\.\\d+)?)(?:\\s*${escapeRegExp(rawUnit)})+$`, 'i');
+  const unitMatch = rawQuantity.match(numberWithUnitPattern);
+  if (unitMatch) {
+    return `${unitMatch[1]} ${rawUnit}`;
+  }
+  if (!/^[+-]?\d+(?:\.\d+)?$/.test(rawQuantity)) {
+    return rawQuantity;
   }
   return `${rawQuantity} ${rawUnit}`;
 }

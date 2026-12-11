@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -376,7 +377,7 @@ def _recommendation_evidence(raw_items: Any) -> list[dict[str, Any]]:
         raw_qty = str(raw.get("quantity")).strip() if raw.get("quantity") is not None else ""
         raw_unit = str(raw.get("unit") or "").strip()
         if raw_qty:
-            if not raw_unit or not any(ch.isdigit() for ch in raw_qty) or raw_qty.lower().endswith(raw_unit.lower()):
+            if not raw_unit or not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", raw_qty):
                 details.append(raw_qty)
             else:
                 details.append(f"{raw_qty}{raw_unit}")

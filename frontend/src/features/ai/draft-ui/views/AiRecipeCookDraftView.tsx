@@ -68,15 +68,43 @@ function recipeCookMealLogSummary(schemaVersion: RecipeCookSchemaVersion) {
   return schemaVersion === 'recipe_cook_operation.v2' ? '完成后会记录这餐' : '这份做菜建议需要刷新后重新确认';
 }
 
+function isPartialDeductedShortage(
+  shortage: Record<string, unknown>,
+  allowPartial: boolean,
+  previewDeductedIngredientIds: Set<string>,
+) {
+  if (!allowPartial) return false;
+  const ingredientId = asText(shortage.ingredient_id).trim();
+  if (ingredientId && previewDeductedIngredientIds.has(ingredientId)) {
+    return true;
+  }
+  return Boolean(ingredientId)
+    && asText(shortage.shortage_type) !== 'presence'
+    && asNumber(shortage.available_quantity, 0) > 0;
+}
+
 function recipeCookSummaryItems(
   draft: Record<string, unknown>,
   previewItems: Record<string, unknown>[],
   shortages: Record<string, unknown>[],
   linkedPlanItem: Record<string, unknown> | undefined,
   schemaVersion: RecipeCookSchemaVersion,
+  partialDeductedCount: number,
+  skippedOnlyCount: number,
 ) {
   const mealType = asText(draft.mealType, 'dinner');
   const allowPartial = draft.allowPartialInventoryDeduction === true;
+  const shortageSummary = (() => {
+    if (shortages.length === 0) return '库存充足';
+    if (!allowPartial) return `还缺 ${shortages.length} 项`;
+    if (partialDeductedCount > 0 && skippedOnlyCount > 0) {
+      return `先扣现有 ${partialDeductedCount} 项 · 跳过 ${skippedOnlyCount} 项`;
+    }
+    if (partialDeductedCount > 0) {
+      return `${partialDeductedCount} 项先扣现有库存`;
+    }
+    return `跳过 ${shortages.length} 项缺料`;
+  })();
   return [
     { label: '菜谱', value: asText(draft.title) || '菜谱' },
     { label: '日期', value: asText(draft.date) || '未填写日期' },
@@ -85,12 +113,7 @@ function recipeCookSummaryItems(
     { label: '库存扣减', value: previewItems.length > 0 ? `${previewItems.length} 种食材` : '没有需要扣减的库存' },
     { label: '餐食记录', value: recipeCookMealLogSummary(schemaVersion) },
     { label: '关联计划', value: recipeCookLinkedPlanSummary(linkedPlanItem) },
-    {
-      label: '缺少食材',
-      value: shortages.length > 0
-        ? (allowPartial ? `跳过 ${shortages.length} 项缺料` : `还缺 ${shortages.length} 项`)
-        : '库存充足',
-    },
+    { label: '缺少食材', value: shortageSummary },
   ];
 }
 
@@ -115,12 +138,32 @@ export function AiRecipeCookDraftView(props: {
   const previewItems = asDraftArray(props.draft.previewItems);
   const shortages = asDraftArray(props.draft.shortages);
   const allowPartial = props.draft.allowPartialInventoryDeduction === true;
+  const previewDeductedIngredientIds = new Set(
+    previewItems
+      .filter((item) => asDraftArray(item.batches).length > 0)
+      .map((item) => asText(item.ingredient_id).trim())
+      .filter(Boolean),
+  );
+  const partialDeductedCount = shortages.filter((item) =>
+    isPartialDeductedShortage(item, allowPartial, previewDeductedIngredientIds),
+  ).length;
+  const skippedOnlyCount = shortages.length - partialDeductedCount;
   const linkedPlanItem = linkedPlanItemFromDraft(props.draft);
-  const summaryItems = recipeCookSummaryItems(props.draft, previewItems, shortages, linkedPlanItem, props.schemaVersion);
+  const summaryItems = recipeCookSummaryItems(
+    props.draft,
+    previewItems,
+    shortages,
+    linkedPlanItem,
+    props.schemaVersion,
+    partialDeductedCount,
+    skippedOnlyCount,
+  );
   const mealLogCopy = recipeCookMealLogSummary(props.schemaVersion);
   const executionCopy = props.schemaVersion === 'recipe_cook_operation.v2'
     ? (allowPartial && shortages.length > 0
-      ? '确认后将跳过缺少食材，仅扣减现有可用库存，并同时保存餐食记录。'
+      ? (partialDeductedCount > 0
+        ? '确认后会按下方预览扣减现有可用库存（缺少部分跳过不补扣），并同时保存餐食记录。'
+        : '确认后将跳过缺少食材，仅扣减其余可用库存，并同时保存餐食记录。')
       : '确认后会按预览扣减库存，并同时保存餐食记录。')
     : '这份做菜建议需要刷新后重新确认；当前不会扣减库存或保存餐食记录。';
   const hasSupplementalNotes = Boolean(
@@ -274,13 +317,26 @@ export function AiRecipeCookDraftView(props: {
             <div className="ai-recipe-draft-section-head ai-recipe-draft-section-head-row">
               <div>
                 <strong>缺少食材提醒</strong>
-                <span>{allowPartial ? '以下缺少食材本次将跳过不扣减，仅扣减其余可用库存。' : '缺少食材时不能直接扣减库存。'}</span>
+                <span>
+                  {allowPartial
+                    ? (partialDeductedCount > 0
+                      ? '现有库存不足的食材将先扣减现有库存，其余 0 库存或缺失项将跳过不扣减。'
+                      : '以下缺少食材本次将跳过不扣减，仅扣减其余可用库存。')
+                    : '缺少食材时不能直接扣减库存。'}
+                </span>
               </div>
               <StatusBadge size="compact" tone="warning">{`${shortages.length} 项缺料`}</StatusBadge>
             </div>
-            <AiDraftImpactNote tone="warning" title={allowPartial ? '将跳过缺料项' : '库存提醒'}>
+            <AiDraftImpactNote
+              tone="warning"
+              title={allowPartial ? (partialDeductedCount > 0 ? '部分扣减与跳过说明' : '将跳过缺料项') : '库存提醒'}
+            >
               {allowPartial
-                ? `确认后将跳过这 ${shortages.length} 项缺少食材（不扣减其库存），其余可用食材按下方预览扣减，并照常保存餐食记录。`
+                ? (partialDeductedCount > 0 && skippedOnlyCount > 0
+                  ? `确认后将按现有库存扣减 ${partialDeductedCount} 项不足食材（缺少部分跳过），并跳过 ${skippedOnlyCount} 项 0 库存/缺失食材（不扣减其库存），其余可用食材按下方预览扣减，并照常保存餐食记录。`
+                  : partialDeductedCount > 0
+                    ? `确认后将对这 ${partialDeductedCount} 项不足食材扣减现有可用库存（缺少部分跳过不补扣），其余可用食材按下方预览扣减，并照常保存餐食记录。`
+                    : `确认后将跳过这 ${shortages.length} 项缺少食材（不扣减其库存），其余可用食材按下方预览扣减，并照常保存餐食记录。`)
                 : '当前安排还不能确认。请先补齐库存或调整份数，再重新生成做菜安排。'}
             </AiDraftImpactNote>
             {shortages.map((item, index) => {
@@ -288,6 +344,7 @@ export function AiRecipeCookDraftView(props: {
                 id: asText(item.ingredient_id),
                 name: asText(item.ingredient_name),
               });
+              const partialDeducted = isPartialDeductedShortage(item, allowPartial, previewDeductedIngredientIds);
               return (
                 <AiDraftItemCard
                   key={`${asText(item.ingredient_name)}-${index}`}
@@ -305,7 +362,11 @@ export function AiRecipeCookDraftView(props: {
                   className="ai-recipe-cook-shortage-card"
                 >
                   <p className="ai-recipe-cook-batch-copy">
-                    {allowPartial ? '本次做菜将跳过该项，不扣减库存。' : '请补齐库存或重新生成做菜安排。'}
+                    {partialDeducted
+                      ? '本次做菜将先扣减现有可用库存，缺少部分跳过不补扣。'
+                      : allowPartial
+                        ? '本次做菜将跳过该项，不扣减库存。'
+                        : '请补齐库存或重新生成做菜安排。'}
                   </p>
                 </AiDraftItemCard>
               );
@@ -344,15 +405,24 @@ export function AiRecipeCookDraftView(props: {
                     className="ai-recipe-cook-preview-card"
                   >
                     <div className="ai-recipe-cook-batch-list">
-                      {batches.length > 0 ? batches.map((batch, batchIndex) => (
-                        <p className="ai-recipe-cook-batch-copy" key={`${asText(batch.inventory_item_id)}-${batchIndex}`}>
-                          库存明细 {batchIndex + 1}：扣减 {formatDraftQuantity(batch.quantity, batch.unit)}
-                          {asText(batch.storage_location) ? ` · ${asText(batch.storage_location)}` : ''}
-                          {asText(batch.purchase_date) ? ` · 购于 ${asText(batch.purchase_date)}` : ''}
-                          {asText(batch.expiry_date) ? ` · 到期 ${asText(batch.expiry_date)}` : ''}
+                      {batches.length > 0 ? (
+                        <>
+                          {batches.map((batch, batchIndex) => (
+                            <p className="ai-recipe-cook-batch-copy" key={`${asText(batch.inventory_item_id)}-${batchIndex}`}>
+                              库存明细 {batchIndex + 1}：扣减 {formatDraftQuantity(batch.quantity, batch.unit)}
+                              {asText(batch.storage_location) ? ` · ${asText(batch.storage_location)}` : ''}
+                              {asText(batch.purchase_date) ? ` · 购于 ${asText(batch.purchase_date)}` : ''}
+                              {asText(batch.expiry_date) ? ` · 到期 ${asText(batch.expiry_date)}` : ''}
+                            </p>
+                          ))}
+                          {asText(item.deduction_note) ? (
+                            <p className="ai-recipe-summary-note">{asText(item.deduction_note)}</p>
+                          ) : null}
+                        </>
+                      ) : (
+                        <p className="ai-recipe-summary-note">
+                          {asText(item.deduction_note) || '还没有具体库存明细，确认前建议重新预览库存。'}
                         </p>
-                      )) : (
-                        <p className="ai-recipe-summary-note">还没有具体库存明细，确认前建议重新预览库存。</p>
                       )}
                     </div>
                   </AiDraftItemCard>
@@ -360,7 +430,11 @@ export function AiRecipeCookDraftView(props: {
               })}
             </div>
           ) : (
-            <p className="ai-recipe-summary-note">没有库存扣减项，确认前建议检查菜谱食材或重新生成做菜安排。</p>
+            <p className="ai-recipe-summary-note">
+              {allowPartial && shortages.length > 0
+                ? '本次无需要扣减的现有库存，确认后将仅记录做菜和餐食。'
+                : '没有库存扣减项，确认前建议检查菜谱食材或重新生成做菜安排。'}
+            </p>
           )}
         </div>
 
