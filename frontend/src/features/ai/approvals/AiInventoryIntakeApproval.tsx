@@ -498,7 +498,7 @@ export function AiInventoryIntakeApproval({
 
       {attentionItems.length > 0 ? (
         <AiDraftImpactNote tone="warning" title="还需要补充" className="ai-inventory-intake-attention">
-          <p>{attentionItems.map((item) => inventoryIntakeItemTitle(item)).join('、')} 仍缺少库存信息。</p>
+          <p>{attentionItems.map((item) => inventoryIntakeItemTitle(item, refProducerByKey)).join('、')} 仍缺少库存信息。</p>
           <p>补齐标记的内容后即可统一加入库存。</p>
         </AiDraftImpactNote>
       ) : null}

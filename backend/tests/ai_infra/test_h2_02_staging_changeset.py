@@ -2431,3 +2431,48 @@ class H202StagingChangesetTestCase(AIAgentInfraTestCase):
             self.assertEqual(norm_food["stockDefaultUnit"], "袋")
             self.assertEqual(norm_food["stockConversionRatio"], "1")
             self.assertEqual(norm_food["stockQuantity"], "1")
+
+            # Also verify blank name & stockUnit are hydrated from foods_by_id in deferred dry-run.
+            blank_payload = {
+                "draftType": "meal_log",
+                "schemaVersion": "meal_log_operation.v1",
+                "action": "create",
+                "payload": {
+                    "date": date.today().isoformat(),
+                    "mealType": "dinner",
+                    "planItemId": "$ref:plan_dinner",
+                    "syncToPlan": False,
+                    "foods": [
+                        {
+                            "foodId": ready_food.id,
+                            "name": "",
+                            "servings": 1,
+                            "note": "",
+                            "deductStock": True,
+                            "stockQuantity": 1,
+                            "stockUnit": "",
+                        }
+                    ],
+                    "participantUserIds": [self.user.id],
+                    "notes": "",
+                    "mood": "",
+                    "mediaIds": [],
+                },
+            }
+            hydrated = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-occ-baseline",
+                draft_type="meal_log",
+                payload=blank_payload,
+                phase="approval",
+                allow_deferred_refs=True,
+                deferred_producers={"plan_dinner": "meal_plan"},
+                deferred_producer_payloads={"plan_dinner": {"draftType": "meal_plan", "operations": [{"action": "create"}]}},
+                upstream_food_intakes={ready_food.id: [(Decimal("2"), "袋")]},
+            )
+            self.assertEqual(hydrated.status, "valid", hydrated.diagnostics)
+            hydrated_food = hydrated.normalized_payload["payload"]["foods"][0]
+            self.assertEqual(hydrated_food["name"], "测试速食水饺")
+            self.assertEqual(hydrated_food["stockUnit"], "袋")

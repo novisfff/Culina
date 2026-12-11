@@ -674,3 +674,115 @@ def test_execution_scope_safe_failure_lease_release_rolls_back_and_enforces_guar
             assert lease_row is not None and lease_row.worker_id is not None
     finally:
         engine.dispose()
+
+
+def test_consume_stream_graph_worker_releases_lease_only_on_safe_precommit_errors(tmp_path):
+    from queue import Queue
+    from sqlalchemy import create_engine
+    from app.ai.harness.workspace_runner import WorkspaceHarnessRunner
+    from app.ai.workflows.runner_support.stream_bridge import consume_stream_graph_worker
+    from app.ai.workspace_service import AIApplicationService
+    from app.db.base import Base
+    from app.models.domain import AIConversation, AIRunExecutionLease, Family, Membership, User
+    from app.services.ai_contracts.errors import ChangesetCommitConflictError
+    from app.services.ai_contracts.resume_claims import clear_stream_resume_claim
+    from app.services.ai_operations.execution_lease import ExecutionLeaseLost
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'stream_bridge_lease.db'}", future=True)
+    Base.metadata.create_all(engine)
+
+    def _seed_run(run_id: str, token: str) -> None:
+        with Session(bind=engine) as session:
+            if session.get(User, "u-sb") is None:
+                session.add(User(id="u-sb", username="u-sb", display_name="SB"))
+                session.add(Family(id="f-sb", name="SB Family"))
+                session.add(Membership(id="m-sb", user_id="u-sb", family_id="f-sb", role="owner", status="active"))
+                session.add(AIConversation(id="c-sb", family_id="f-sb", owner_user_id="u-sb", title="SB", prompt="hi", response="", summary=""))
+            session.add(
+                AIAgentRun(
+                    id=run_id,
+                    family_id="f-sb",
+                    conversation_id="c-sb",
+                    agent_key="workspace_orchestrator",
+                    feature_key="ai_chat",
+                    intent="general_chat",
+                    status="waiting_approval",
+                    context_summary={"_streamResumeClaim": {"token": token, "kind": "approval"}},
+                    created_by="u-sb",
+                )
+            )
+            session.commit()
+
+    def _run_case(run_id: str, token: str, exc_to_raise: BaseException, *, raise_in_handler: bool = False) -> AIRunExecutionLease | None:
+        _seed_run(run_id, token)
+        event_queue: Queue = Queue()
+        done_marker = object()
+
+        def _before_graph(_runner):
+            raise exc_to_raise
+            yield  # pragma: no cover
+
+        def _on_worker_exception(runner: WorkspaceHarnessRunner, _exc: BaseException):
+            if raise_in_handler:
+                raise RuntimeError("persister db down")
+            run = runner.db.get(AIAgentRun, run_id)
+            assert run is not None
+            clear_stream_resume_claim(run)
+            runner.db.commit()
+            return False
+
+        def _make_runner() -> WorkspaceHarnessRunner:
+            db = Session(bind=engine, autoflush=False, autocommit=False, future=True)
+            runner = WorkspaceHarnessRunner(AIApplicationService(db))
+            runner._bind_provider_for_run = lambda **_kwargs: None  # type: ignore[method-assign]
+            return runner
+
+        consume_stream_graph_worker(
+            db_bind=engine,
+            provider_factory=None,
+            event_queue=event_queue,
+            graph_stream=lambda _runner: iter(()),
+            handle_update=lambda _runner, _item: iter(()),
+            enqueue=lambda ev, data: event_queue.put((ev, data)),
+            is_disconnected=lambda: False,
+            before_graph=_before_graph,
+            after_graph=None,
+            on_worker_exception=_on_worker_exception,
+            runner_factory=_make_runner,
+            perf_context={"family_id": "f-sb", "run_id": run_id, "conversation_id": "c-sb", "resume_token": token},
+            stream_done_marker=done_marker,
+        )
+        with Session(bind=engine) as verify_db:
+            return verify_db.get(AIRunExecutionLease, run_id)
+
+    try:
+        # 1. Pre-commit ChangesetCommitConflictError releases lease and allows immediate re-claim.
+        lease_409 = _run_case(
+            "r-sb-409",
+            "tok-sb-1",
+            ChangesetCommitConflictError("草稿校验失败", changeset_id="cs-sb-1", changeset_version=1, conflicts=[]),
+        )
+        assert lease_409 is not None and lease_409.worker_id is None
+        with Session(bind=engine) as session:
+            run = session.get(AIAgentRun, "r-sb-409")
+            assert run is not None
+            api().require_execution_idle(session, run)
+
+        # 2. Unexpected RuntimeError MUST keep lease held for crash reaper.
+        lease_rt = _run_case("r-sb-rt", "tok-sb-2", RuntimeError("unexpected crash"))
+        assert lease_rt is not None and lease_rt.worker_id is not None
+
+        # 3. ExecutionLeaseLost MUST keep lease untouched/held.
+        lease_lost = _run_case("r-sb-lost", "tok-sb-3", ExecutionLeaseLost("lease lost"))
+        assert lease_lost is not None and lease_lost.worker_id is not None
+
+        # 4. Persistence error inside on_worker_exception (persistence_ok=False) MUST keep lease held.
+        lease_persist_err = _run_case(
+            "r-sb-persist",
+            "tok-sb-4",
+            ChangesetCommitConflictError("草稿校验失败", changeset_id="cs-sb-1", changeset_version=1, conflicts=[]),
+            raise_in_handler=True,
+        )
+        assert lease_persist_err is not None and lease_persist_err.worker_id is not None
+    finally:
+        engine.dispose()

@@ -277,19 +277,14 @@ function mealPlanItemRecord(value: Record<string, unknown>) {
 
 function validateMealPlanItemForSubmit(
   item: Record<string, unknown>,
-  foodOptions: readonly AiResourceOption[] = [],
+  _foodOptions: readonly AiResourceOption[] = [],
 ) {
   const record = mealPlanItemRecord(item);
   if (!record.date.trim()) return '每项餐食安排都需要填写日期';
   if (!AI_MEAL_TYPE_OPTIONS.some((option) => option.value === record.mealType)) {
     return '请选择餐食安排的餐别';
   }
-  const hasKnownFoodOption = Boolean(record.foodId.trim())
-    && foodOptions.some((option) => option.id === record.foodId);
-  if (
-    !record.foodId.trim()
-    || (!isRefToken(record.foodId) && !record.title.trim() && !hasKnownFoodOption)
-  ) {
+  if (!record.foodId.trim()) {
     return '请选择餐食安排中的食物；找不到的食物请先添加';
   }
   const invalidMissing = asDraftArray(item.missingIngredientItems ?? item.missing_ingredient_items).find((ingredient) => {
@@ -449,12 +444,7 @@ function validateMealLogDraftForSubmit(
   }
   const foods = mealLogFoodsFromDraft(record.foods);
   if (foods.length === 0) return '餐食记录至少需要 1 项食物';
-  const invalidFood = foods.find((food) => {
-    const fid = asText(food.foodId).trim();
-    if (!fid) return true;
-    if (isRefToken(fid) || asText(food.name).trim()) return false;
-    return !foodOptions.some((option) => option.id === fid);
-  });
+  const invalidFood = foods.find((food) => !asText(food.foodId).trim());
   if (invalidFood) return '请选择餐食记录中的食物；找不到的食物请先添加';
   const invalidServing = foods.find((food) => typeof food.servings !== 'number' || !Number.isFinite(food.servings) || food.servings <= 0);
   if (invalidServing) return '每项食物的份数需要大于 0';
@@ -470,10 +460,12 @@ function validateMealLogDraftForSubmit(
       return '只有成品、速食或包装食品可以在记录餐食时扣减库存';
     }
     const effectiveStockUnit = food.stockUnit.trim() || selectedFood?.unit || '';
-    if (!isDeferredRefFood && !effectiveStockUnit) return `${displayFoodName}未设置库存单位，请先补充。`;
-    // Only enforce current-stock upper bound when the draft explicitly carries stockCurrentQuantity;
-    // in changesets where an upstream inventory_intake restocks a 0-stock food, stockCurrentQuantity is absent.
     const hasCurrentStock = food.stockCurrentQuantity.trim() !== '';
+    // Only require client-side stockUnit when the food's stock snapshot is hydrated (single-card draft)
+    // or explicitly resolved in foodOptions; deferred changeset concrete items resolve default unit server-side.
+    if (!isDeferredRefFood && (hasCurrentStock || selectedFood !== null) && !effectiveStockUnit) {
+      return `${displayFoodName}未设置库存单位，请先补充。`;
+    }
     const currentQuantity = hasCurrentStock ? Number(food.stockCurrentQuantity) : Number.NaN;
     const parsed = parseFoodStockQuantity(
       food.stockQuantity,

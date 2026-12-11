@@ -247,9 +247,6 @@ export function AiMealLogDraftView(props: {
             }
           }
           delete next.food_id;
-          delete next.foodType;
-          delete next.stockCurrentQuantity;
-          delete next.stockAfterQuantity;
           return next;
         }),
       });
@@ -353,7 +350,7 @@ export function AiMealLogDraftView(props: {
                 )) ?? null);
             const foodType = asText(food.foodType) || selectedFood?.foodType || '';
             const isReadyLike = READY_LIKE_FOOD_TYPES.has(foodType);
-            const showStockControl = isReadyLike || (isRefFood && food.deductStock);
+            const showStockControl = isReadyLike || food.deductStock;
             const stockUnit = asText(food.stockUnit) || selectedFood?.unit || '';
             const stockCurrentQuantity = asText(food.stockCurrentQuantity)
               || (selectedFood?.stockQuantity !== null && selectedFood?.stockQuantity !== undefined
@@ -404,9 +401,14 @@ export function AiMealLogDraftView(props: {
                       onSelect={(option) => updateFood(index, {
                         foodId: option.id,
                         name: option.label,
+                        foodType: option.foodType || '',
                         deductStock: false,
                         stockQuantity: undefined,
-                        stockUnit: undefined,
+                        stockUnit: option.unit || undefined,
+                        stockCurrentQuantity: option.stockQuantity !== null && option.stockQuantity !== undefined
+                          ? String(option.stockQuantity)
+                          : undefined,
+                        stockAfterQuantity: undefined,
                         stockDefaultUnit: undefined,
                         stockConversionRatio: undefined,
                       })}
@@ -450,7 +452,10 @@ export function AiMealLogDraftView(props: {
                             updateFood(index, {
                               deductStock: enabled,
                               stockQuantity: enabled ? defaultQuantity : undefined,
-                              stockUnit: enabled && stockUnit ? stockUnit : undefined,
+                              ...(stockUnit ? { stockUnit } : {}),
+                              ...(enabled && hasKnownStock && Number.isFinite(currentStock)
+                                ? { stockAfterQuantity: String(Number(Math.max(0, currentStock - Number(defaultQuantity)).toFixed(2))) }
+                                : { stockAfterQuantity: undefined }),
                             });
                           }}
                         />

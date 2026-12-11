@@ -1628,4 +1628,131 @@ describe('PR-H2-02 Composite Changeset Bundle Approval & Revert', () => {
     expect(submittedFood.stockDefaultUnit).toBe('袋');
     expect(submittedFood.stockConversionRatio).toBe('1');
   });
+
+  it('production foods=[] parity: keeps stock controls alive across edits, preserves stockUnit on toggle, strips OCC keys when deductStock=false, and passes validation', async () => {
+    const bundle: AiChangesetBundle = {
+      schemaVersion: 'changeset_bundle.v1',
+      changesetId: 'cs-prod-empty-foods',
+      changesetVersion: 1,
+      bundleKind: 'generic_ref_dag',
+      summary: '明天午餐安排并记录',
+      items: [
+        {
+          draftId: 'draft-plan-prod',
+          draftVersion: 1,
+          seq: 1,
+          draftType: 'meal_plan',
+          previewSummary: '1 条计划项',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: 'plan_prod',
+          dependsOnRefs: [],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_plan',
+            schemaVersion: 'meal_plan_operation.v1',
+            operations: [
+              {
+                operationId: 'op-p-1',
+                action: 'create',
+                payload: {
+                  date: '2026-12-12',
+                  mealType: 'lunch',
+                  title: '',
+                  foodId: 'food-dumpling-prod',
+                },
+              },
+            ],
+          },
+        },
+        {
+          draftId: 'draft-log-prod',
+          draftVersion: 1,
+          seq: 2,
+          draftType: 'meal_log',
+          previewSummary: '创建餐食记录',
+          selected: true,
+          dryRunStatus: 'valid',
+          diagnostics: [],
+          tempRefKey: null,
+          dependsOnRefs: ['plan_prod'],
+          explicitDependsOnRefs: [],
+          payload: {
+            draftType: 'meal_log',
+            schemaVersion: 'meal_log_operation.v1',
+            action: 'create',
+            payload: {
+              date: '2026-12-12',
+              mealType: 'lunch',
+              planItemId: '$ref:plan_prod',
+              syncToPlan: false,
+              foods: [
+                {
+                  foodId: 'food-dumpling-prod',
+                  name: '',
+                  foodType: 'instant',
+                  servings: 1,
+                  note: '',
+                  deductStock: true,
+                  stockQuantity: 1,
+                  stockUnit: '袋',
+                  stockDefaultUnit: '盒',
+                  stockConversionRatio: 0.5,
+                  stockCurrentQuantity: '4',
+                },
+              ],
+              participantUserIds: ['user-1'],
+              notes: '',
+              mood: '',
+              mediaIds: [],
+            },
+          },
+        },
+      ],
+    };
+
+    const approval = makeChangesetApproval({
+      id: 'app-prod-empty-foods',
+      changeset_id: 'cs-prod-empty-foods',
+      changeset_version: 1,
+      approval_type: 'changeset.generic_ref_dag',
+      initial_values: { changeset: bundle },
+    });
+    const onDecision = vi.fn(async () => undefined);
+    // Exact production rendering: AiConversationThread passes foods=[]!
+    const el = mount(<ApprovalPanel approval={approval} foods={[]} ingredients={[]} onDecision={onDecision} />);
+
+    act(() => {
+      el.querySelector<HTMLButtonElement>('button[aria-label="展开 2. 餐食记录"]')?.click();
+    });
+    const stockCheckbox = el.querySelector<HTMLInputElement>('.ai-meal-log-stock-toggle input[type="checkbox"]');
+    expect(stockCheckbox).toBeTruthy();
+    expect(stockCheckbox?.checked).toBe(true);
+
+    // Unchecking deductStock MUST NOT vanish the stock control panel or disable re-checking.
+    act(() => {
+      stockCheckbox?.click();
+    });
+    const afterUncheckCheckbox = el.querySelector<HTMLInputElement>('.ai-meal-log-stock-toggle input[type="checkbox"]');
+    expect(afterUncheckCheckbox).toBeTruthy();
+    expect(afterUncheckCheckbox?.checked).toBe(false);
+    expect(afterUncheckCheckbox?.disabled).toBe(false);
+
+    // Submit with deductStock=false -> OCC baselines (stockDefaultUnit/stockConversionRatio) MUST be stripped too.
+    const approveBtn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('确认执行'));
+    await act(async () => {
+      approveBtn!.click();
+    });
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(onDecision).toHaveBeenCalledTimes(1);
+    const submittedValues = (onDecision.mock.calls[0] as unknown[])[2] as { changeset: AiChangesetBundle };
+    const submittedFood = (submittedValues.changeset.items[1].payload.payload as { foods: Array<Record<string, unknown>> }).foods[0];
+    expect(submittedFood.deductStock).toBe(false);
+    expect(submittedFood).not.toHaveProperty('foodType');
+    expect(submittedFood).not.toHaveProperty('stockUnit');
+    expect(submittedFood).not.toHaveProperty('stockDefaultUnit');
+    expect(submittedFood).not.toHaveProperty('stockConversionRatio');
+    expect(submittedFood).not.toHaveProperty('stockCurrentQuantity');
+  });
 });

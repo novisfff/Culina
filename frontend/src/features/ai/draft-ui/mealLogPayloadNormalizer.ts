@@ -58,20 +58,27 @@ function normalizeMealLogFoodEntryForSubmit(raw: DraftRecord): DraftRecord {
   delete next.stockCurrentQuantity;
   delete next.stockAfterQuantity;
 
-  // Preserve non-empty OCC conversion baselines (stockDefaultUnit / stockConversionRatio) when present;
-  // drop empty strings so input-envelope validation is not tripped.
-  if (!asText(next.stockDefaultUnit).trim()) {
-    delete next.stockDefaultUnit;
-  }
-  if (!asScalarText(next.stockConversionRatio).trim()) {
-    delete next.stockConversionRatio;
-  }
-
   const deductStock = next.deductStock === true;
   if (!deductStock) {
     delete next.stockQuantity;
     delete next.stockUnit;
+    delete next.stockDefaultUnit;
+    delete next.stockConversionRatio;
   } else {
+    // Preserve non-empty OCC conversion baselines as trimmed strings when deducting stock;
+    // drop empty strings so input-envelope validation is not tripped.
+    const defaultUnitText = asText(next.stockDefaultUnit).trim();
+    if (defaultUnitText) {
+      next.stockDefaultUnit = defaultUnitText;
+    } else {
+      delete next.stockDefaultUnit;
+    }
+    const ratioText = asScalarText(next.stockConversionRatio).trim();
+    if (ratioText) {
+      next.stockConversionRatio = ratioText;
+    } else {
+      delete next.stockConversionRatio;
+    }
     const qtyText = asScalarText(next.stockQuantity).trim();
     if (qtyText) {
       next.stockQuantity = qtyText;

@@ -560,6 +560,9 @@ def _check_meal_plan_create_item(
                 )
             )
             return
+        if not title and food.name:
+            item["title"] = food.name
+            title = food.name
     if recipe_id and not is_ref_token(recipe_id):
         if recipes_by_id is not None:
             recipe = recipes_by_id.get(recipe_id)
@@ -1287,6 +1290,8 @@ def _dry_run_meal_log(
                 )
             )
             continue
+        if not str(entry.get("name") or "").strip() and food_row.name:
+            entry["name"] = food_row.name
         if entry.get("deductStock") is True:
             if not is_food_stock_managed(food_row):
                 diagnostics.append(
@@ -1311,6 +1316,8 @@ def _dry_run_meal_log(
                     )
                 )
                 continue
+            if not str(entry.get("stockUnit") or "").strip():
+                entry["stockUnit"] = effective_unit
             requested_unit = normalize_unit_label(str(entry.get("stockUnit") or "")) or effective_unit
             raw_stock_qty = entry.get("stockQuantity")
             if raw_stock_qty in (None, ""):
@@ -1623,10 +1630,10 @@ def _canonicalize_deferred_payload_aliases(
                             else:
                                 entry.pop("stockUnit", None)
                     else:
-                        if entry.get("stockQuantity") in (None, ""):
-                            entry.pop("stockQuantity", None)
-                        if entry.get("stockUnit") in (None, ""):
-                            entry.pop("stockUnit", None)
+                        entry.pop("stockQuantity", None)
+                        entry.pop("stockUnit", None)
+                        entry.pop("stockDefaultUnit", None)
+                        entry.pop("stockConversionRatio", None)
     elif draft_type == "inventory_intake":
         if not str(cloned.get("clientRequestId") or "").strip():
             cloned["clientRequestId"] = create_id("ai-inventory-intake")
