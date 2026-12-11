@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures/p0App.mjs';
-import { AI_FRESH_SERVER_NOW, installAiAutoExecutionMocks } from './fixtures/aiOperationMocks.mjs';
+import { AI_CONVERSATION_ID, AI_FRESH_SERVER_NOW, installAiAutoExecutionMocks } from './fixtures/aiOperationMocks.mjs';
 import {
   attachCheckpointScreenshot, expectNoHorizontalOverflow, openMealHistory,
   openModelSettings, stabilizeDarwinVisualGutter,
@@ -137,7 +137,7 @@ test('@p0 Owner reverts an AI result and restores it after refresh', async ({ ap
   await expect(surface.locator('.ai-recent-revert-bar')).toContainText('1 项');
   await test.step('刷新恢复撤销结果与服务端截止时间', async () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect(page).toHaveURL(/\/ai$/);
+    await expect(page).toHaveURL(new RegExp(`/ai/${AI_CONVERSATION_ID}$`));
     await expect(surface).toBeVisible();
     await expect(operationCard(surface, '自动收藏结果').locator('.ai-query-card-eyebrow')).toHaveText('已撤销');
     await expect(operationCard(surface, '人工确认结果').locator('.ai-operation-result-revert-note strong'))

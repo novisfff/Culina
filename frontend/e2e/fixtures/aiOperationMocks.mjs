@@ -1,4 +1,4 @@
-const AI_CONVERSATION_ID = 'conversation-auto-execution';
+export const AI_CONVERSATION_ID = 'conversation-auto-execution';
 const AI_AVAILABLE_DEADLINE = '2026-08-24T11:00:00.000Z';
 export const AI_FRESH_SERVER_NOW = '2026-08-24T10:30:00.000Z';
 const AI_STORED_SERVER_NOW = '2026-08-24T09:30:00.000Z';
