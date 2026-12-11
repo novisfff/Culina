@@ -137,8 +137,10 @@ export function encodeNavigationToUrl(state: AppNavigationState): string {
       return '/';
     case 'ingredients':
       return '/ingredients';
-    case 'ai':
-      return '/ai';
+    case 'ai': {
+      const conversationId = state.ai.conversationId?.trim();
+      return conversationId ? `/ai/${encodeURIComponent(conversationId)}` : '/ai';
+    }
     case 'family': {
       const period = parsePeriod(state.family.period);
       if (state.family.view === 'aiServices') return '/family/ai-services';
@@ -255,6 +257,21 @@ export function decodeUrlToNavigation(
         primaryTab: 'family',
         family: { view: 'modelUsageRequests', period },
       });
+    }
+    return makeResult(initialNavigationState, { recognized: false });
+  }
+
+  if (first === 'ai') {
+    if (segments.length === 2 && second) {
+      const conversationId = safeDecodeSegment(second);
+      if (conversationId) {
+        return makeResult({
+          ...initialNavigationState,
+          primaryTab: 'ai',
+          ai: { view: 'conversation', conversationId },
+        });
+      }
+      return makeResult({ ...initialNavigationState, primaryTab: 'ai' });
     }
     return makeResult(initialNavigationState, { recognized: false });
   }

@@ -9,6 +9,7 @@ import type {
   MealType,
 } from '../../../api/types';
 import type { AppNavigationTarget } from '../../../app/appNavigationModel';
+import { parseUtcIsoTimestamp } from '../../../lib/date';
 import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS } from '../../../lib/ui';
 
 export type AiNavigableEntityType =
@@ -60,9 +61,7 @@ export function operationResultEntities(card: AiResultCard): AiOperationResultEn
 }
 
 function parsedFiniteTime(value: string | null) {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : null;
+  return parseUtcIsoTimestamp(value);
 }
 
 export function operationResultProjection(card: AiResultCard): AiOperationResultProjection | null {
@@ -311,11 +310,16 @@ const OPERATION_RESULT_ACTION_LABELS: Record<string, string> = {
   set_done: '更新状态',
   set_favorite: '收藏',
   update_details: '补充详情',
+  update_composition: '调整组成',
+  transition_tracking_mode: '切换管理方式',
   rate_food: '评分',
   cook: '做菜',
   restock: '补货',
+  intake: '加入库存',
   consume: '扣减库存',
   dispose: '丢弃',
+  archive: '停用',
+  restore: '恢复',
   inventory_operation: '库存变更',
 };
 
@@ -367,8 +371,8 @@ export function formatResultTimestamp(value?: string | null): string {
   const trimmed = value?.trim() ?? '';
   if (!trimmed) return '';
   if (!trimmed.includes('T')) return trimmed;
-  const parsed = Date.parse(trimmed);
-  if (!Number.isFinite(parsed)) return trimmed;
+  const parsed = parseUtcIsoTimestamp(trimmed);
+  if (parsed === null) return trimmed;
   const parts = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai',
     month: '2-digit',

@@ -80,11 +80,29 @@ export function daysBetweenDateKeys(laterDateKey: string, earlierDateKey: string
   return Math.floor((parseDateKey(laterDateKey).getTime() - parseDateKey(earlierDateKey).getTime()) / millisecondsPerDay);
 }
 
+const BARE_ISO_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+const EXPLICIT_ISO_TIMEZONE_PATTERN = /(?:[zZ]|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * Parses an ISO-8601 timestamp string into epoch milliseconds.
+ * Bare ISO datetimes without an explicit timezone suffix are normalized as UTC (`Z`)
+ * so legacy naive UTC timestamps do not shift by the local timezone offset.
+ */
+export function parseUtcIsoTimestamp(value: string | null | undefined): number | null {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed) return null;
+  const normalized = BARE_ISO_DATETIME_PATTERN.test(trimmed) && !EXPLICIT_ISO_TIMEZONE_PATTERN.test(trimmed)
+    ? `${trimmed.replace(' ', 'T')}Z`
+    : trimmed;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** Elapsed hours between two ISO instants. Pure — does not call todayKey(). */
 export function hoursBetweenInstants(laterIso: string, earlierIso: string): number {
-  const later = Date.parse(laterIso);
-  const earlier = Date.parse(earlierIso);
-  if (!Number.isFinite(later) || !Number.isFinite(earlier)) {
+  const later = parseUtcIsoTimestamp(laterIso);
+  const earlier = parseUtcIsoTimestamp(earlierIso);
+  if (later === null || earlier === null) {
     return Number.POSITIVE_INFINITY;
   }
   return (later - earlier) / (60 * 60 * 1000);

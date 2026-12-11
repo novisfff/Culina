@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, type KeyboardEvent, type RefObject } from 'react';
+import type { MediaAsset } from '../../../api/types';
+import { AiConversationMediaProvider } from '../draft-ui/AiConversationMediaContext';
 import { MessageBubble } from '../timeline/AiConversationThread';
 import { AiComposerAttachments } from './AiComposerAttachments';
 import { AiComposerQueueTray } from './AiComposerQueueTray';
@@ -69,13 +71,25 @@ export function AiSharedThreadAndComposer({
     () => [...thread.messages].reverse().find((message) => message.role === 'assistant')?.id ?? null,
     [thread.messages],
   );
+  const conversationMediaById = useMemo(() => {
+    const map = new Map<string, MediaAsset>();
+    for (const message of thread.messages) {
+      for (const part of message.parts ?? []) {
+        if (part.type === 'image' && part.image?.media_id && part.image.asset) {
+          map.set(part.image.media_id, part.image.asset);
+        }
+      }
+    }
+    return map;
+  }, [thread.messages]);
   const queuedMessages = composer.queuedMessages ?? [];
   const hasQueueTrayContent = queuedMessages.length > 0 || Boolean(composer.queueUndoNotice);
   const hasAttachments = composer.attachments.length > 0;
   const hasComposerShelf = hasAttachments || hasQueueTrayContent;
   const hasDraftText = Boolean(composer.draft.trim());
   const isEnqueueSubmitMode = composer.isSending && !composer.isComposerPaused && hasDraftText;
-  const isStopButtonMode = composer.isSending && !isEnqueueSubmitMode;
+  const canShowStopButton = composer.canCancelGeneration ?? (composer.isSending && !composer.isComposerPaused);
+  const isStopButtonMode = canShowStopButton && !isEnqueueSubmitMode;
   const hasReadyAttachment = composer.attachments.some((item) => item.status === 'ready');
   const isAttachmentBlocked =
     composer.hasUploadingAttachment
@@ -139,42 +153,46 @@ export function AiSharedThreadAndComposer({
                 </button>
               </p>
             ) : null}
-            {thread.messages.map((message) => {
-              const bubbleState = resolveMessageBubbleState({
-                message,
-                latestAssistantMessageId,
-                activeVisibleRunId: thread.activeAssistantRunId,
-                thinkingRunIds: thread.thinkingRunIds,
-                thinkingMessageIds: thread.thinkingMessageIds,
-              });
-              return (
-                <MessageBubble
-                  key={message.id}
-                  message={message}
-                  user={thread.currentUser}
-                  resourceOptionLoader={thread.resourceOptionLoader}
-                  isThinking={bubbleState.isThinking}
-                  isLatestAssistant={bubbleState.isLatestAssistant}
-                  activeStreamRunId={thread.activeStreamRunId}
-                  submittingApprovalId={thread.submittingApprovalId}
-                  isAssistantResponseActive={bubbleState.isAssistantResponseActive}
-                  onApprovalDecision={thread.onApprovalDecision}
-                  onHumanInputResponse={thread.onHumanInputResponse}
-                  onAddRecommendationToPlan={thread.onAddRecommendationToPlan}
-                  onInventoryAction={thread.onInventoryAction}
-                  isInventoryActionPending={thread.isInventoryActionPending}
-                  onPromptAction={thread.onPromptAction}
-                  onProductLoopPrompt={thread.onProductLoopPrompt}
-                  isPromptActionPending={thread.isPromptActionPending}
-                  onRetryRun={thread.onRetryRun}
-                  isRetryingRun={Boolean(message.run_id && thread.retryingRunIds?.has(message.run_id))}
-                  isRetryDisabled={thread.isRetryDisabled}
-                  onOpenRunDebug={thread.onOpenRunDebug}
-                  onNavigate={thread.onNavigate}
-                  onResultCard={thread.onResultCard}
-                />
-              );
-            })}
+            <AiConversationMediaProvider mediaById={conversationMediaById}>
+              {thread.messages.map((message) => {
+                const bubbleState = resolveMessageBubbleState({
+                  message,
+                  latestAssistantMessageId,
+                  activeVisibleRunId: thread.activeAssistantRunId,
+                  thinkingRunIds: thread.thinkingRunIds,
+                  thinkingMessageIds: thread.thinkingMessageIds,
+                });
+                return (
+                  <MessageBubble
+                    key={message.id}
+                    message={message}
+                    user={thread.currentUser}
+                    resourceOptionLoader={thread.resourceOptionLoader}
+                    isThinking={bubbleState.isThinking}
+                    isLatestAssistant={bubbleState.isLatestAssistant}
+                    activeStreamRunId={thread.activeStreamRunId}
+                    submittingApprovalId={thread.submittingApprovalId}
+                    isAssistantResponseActive={bubbleState.isAssistantResponseActive}
+                    onApprovalDecision={thread.onApprovalDecision}
+                    onHumanInputResponse={thread.onHumanInputResponse}
+                    onCancelRun={thread.onCancelRun}
+                    isCancellingRun={thread.isCancellingRun}
+                    onAddRecommendationToPlan={thread.onAddRecommendationToPlan}
+                    onInventoryAction={thread.onInventoryAction}
+                    isInventoryActionPending={thread.isInventoryActionPending}
+                    onPromptAction={thread.onPromptAction}
+                    onProductLoopPrompt={thread.onProductLoopPrompt}
+                    isPromptActionPending={thread.isPromptActionPending}
+                    onRetryRun={thread.onRetryRun}
+                    isRetryingRun={Boolean(message.run_id && thread.retryingRunIds?.has(message.run_id))}
+                    isRetryDisabled={thread.isRetryDisabled}
+                    onOpenRunDebug={thread.onOpenRunDebug}
+                    onNavigate={thread.onNavigate}
+                    onResultCard={thread.onResultCard}
+                  />
+                );
+              })}
+            </AiConversationMediaProvider>
           </>
         ) : thread.messagesError ? (
           <div className="ai-query-empty ai-message-load-error">

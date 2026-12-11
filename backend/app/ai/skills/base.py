@@ -117,6 +117,7 @@ class SkillContext:
     conversation_summary: dict[str, Any] | None = None
     audience_scope: str = "family"
     family_memories: list[dict[str, Any]] = field(default_factory=list)
+    reverted_operations: list[dict[str, Any]] = field(default_factory=list)
     plan_state: dict[str, Any] | None = None
     active_changeset: dict[str, Any] | None = None
     stream_writer: Callable[[dict[str, Any]], None] | None = None

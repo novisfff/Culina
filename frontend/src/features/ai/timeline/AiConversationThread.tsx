@@ -19,6 +19,7 @@ import {
   modelUsageFallbackCodeFromMessageMetadata,
 } from '../../model-usage/ModelUsageDegradationNotice';
 import { resolveAssetUrl } from '../../../lib/assets';
+import { parseUtcIsoTimestamp } from '../../../lib/date';
 import { avatarColor, initials } from '../../../lib/ui';
 import { MediaWithPlaceholder } from '../../../components/MediaPlaceholder';
 import type { AiApprovalDecisionSubmit, AiResourceOptionLoader } from '../approvals/AiApprovalPanel';
@@ -81,9 +82,9 @@ function resolveAiAvatarUrl(url: string | null | undefined) {
 }
 
 function formatMessageTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const parsed = parseUtcIsoTimestamp(value);
+  if (parsed === null) return '';
+  return new Date(parsed).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 const isDraftToolEvent = isDraftRunActivityEvent;
@@ -439,6 +440,8 @@ export const MessageBubble = memo(function MessageBubble({
   onProductLoopPrompt,
   isPromptActionPending,
   onHumanInputResponse,
+  onCancelRun,
+  isCancellingRun = false,
   onRetryRun,
   isRetryingRun = false,
   isRetryDisabled = false,
@@ -468,6 +471,8 @@ export const MessageBubble = memo(function MessageBubble({
   onProductLoopPrompt?: (prompt: AiProductLoopPrompt) => void;
   isPromptActionPending?: boolean;
   onHumanInputResponse?: AiHumanInputResponseSubmit;
+  onCancelRun?: () => void;
+  isCancellingRun?: boolean;
   onRetryRun?: (runId: string) => void;
   isRetryingRun?: boolean;
   isRetryDisabled?: boolean;
@@ -481,7 +486,10 @@ export const MessageBubble = memo(function MessageBubble({
   const userName = user?.display_name || user?.username || '我';
   const userAvatarUrl = resolveAiAvatarUrl(user?.avatar_image?.url);
   const messageTime = formatMessageTime(message.created_at);
-  const displayParts = operationResultDisplayParts(message.parts);
+  const rawDisplayParts = operationResultDisplayParts(message.parts);
+  const displayParts: AiMessage['parts'] = rawDisplayParts.length > 0 || !message.content?.trim()
+    ? rawDisplayParts
+    : [{ id: `content-fallback-${message.id}`, type: 'text', text: message.content }];
   const hasRenderableParts = displayParts.some((part) => {
     if (part.type === 'text' || part.type === 'reasoning') return Boolean(part.text?.trim());
     if (part.type === 'run_activity') return Boolean(part.activity);
@@ -759,7 +767,7 @@ export const MessageBubble = memo(function MessageBubble({
               const submitDisabledReason = isPendingApproval && part.approval.id !== firstPendingApprovalId
                   ? '请先完成上一个草稿的确认，再处理这一项。'
                   : isPendingApproval && !isApprovalResumeReady
-                    ? '确认功能暂时不可用，请稍后再试。'
+                    ? '草稿生成中，完成后即可确认…'
                   : !isLatestAssistant && isPendingApproval
                     ? '请先处理最新的待确认草稿。'
                     : undefined;
@@ -857,6 +865,8 @@ export const MessageBubble = memo(function MessageBubble({
                       isPending={isPendingHumanInput}
                       isCancelled={isCancelledHumanInput}
                       onResponse={onHumanInputResponse}
+                      onCancelRun={onCancelRun}
+                      isCancellingRun={isCancellingRun}
                     />
                   </Suspense>
                 </AiHumanInputHost>

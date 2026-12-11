@@ -10,10 +10,13 @@ from app.ai.observability.tracer import AIRunTracer
 from app.ai.tools import ToolContext, ToolExecutor, build_workspace_tool_registry
 from app.ai.workflows.conversation_summary import validated_conversation_summary
 from app.ai.workflows.runner_support.attachments import provider_images_for_attachments
+from app.ai.workflows.time_localization import format_family_local_timestamp
 from app.ai.workflows.timeline import build_orchestrator_conversation
 from app.core.utils import create_id
-from app.models.domain import AIAgentRun, AIConversation, AIRunTraceSpan
+from app.models.domain import AIAgentRun, AIConversation, AIOperation, AIRunTraceSpan, AITaskDraft
 from app.services.ai_operations.staging_changeset import StagingChangesetService
+from app.services.ai_revert.adapters.family_memory import private_memory_subject_ids
+from app.services.ai_revert.recent import _standalone_title_and_summary
 from app.services.family_memories import (
     HouseholdMemoryService,
     compact_memory_for_ai,
@@ -43,6 +46,7 @@ class OrchestratorExecutionContext:
     conversation_summary: dict[str, Any] | None
     audience_scope: str
     family_memories: list[dict[str, Any]]
+    reverted_operations: list[dict[str, Any]]
     plan_state: dict[str, Any] | None
     active_changeset: dict[str, Any] | None
     current_run_artifacts: list[dict[str, Any]]
@@ -101,6 +105,12 @@ class OrchestratorContextBuilder:
                 limit=30,
             )
         ]
+        reverted_operations = self._load_reverted_operations(
+            family_id=state["family_id"],
+            conversation_id=state["conversation_id"],
+            audience_scope=audience.scope,
+            subject_user_id=audience.subject_user_id,
+        )
         run_row = runner.db.get(AIAgentRun, state["run_id"])
         raw_plan_state = (
             (run_row.execution_state or {}).get("planState")
@@ -169,6 +179,7 @@ class OrchestratorContextBuilder:
             conversation_summary=conversation_summary,
             audience_scope=audience.scope,
             family_memories=family_memories,
+            reverted_operations=reverted_operations,
             plan_state=plan_state,
             active_changeset=active_changeset,
             current_run_artifacts=current_run_artifacts,
@@ -231,3 +242,69 @@ class OrchestratorContextBuilder:
         ):
             current_run_artifacts.append(last_human_input_result)
         return last_human_input_result
+
+    def _load_reverted_operations(
+        self,
+        *,
+        family_id: str,
+        conversation_id: str,
+        audience_scope: str,
+        subject_user_id: str | None,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        rows = list(
+            self.runner.db.execute(
+                select(AIOperation, AITaskDraft)
+                .join(AITaskDraft, AIOperation.draft_id == AITaskDraft.id)
+                .where(
+                    AITaskDraft.family_id == family_id,
+                    AITaskDraft.conversation_id == conversation_id,
+                    AIOperation.family_id == family_id,
+                    AIOperation.status == "reverted",
+                )
+                .order_by(AIOperation.reverted_at.desc(), AIOperation.id.desc())
+                .limit(limit * 3)
+            ).all()
+        )
+        summaries: list[dict[str, Any]] = []
+        for operation, draft in rows:
+            involves_private, subjects = private_memory_subject_ids(operation.revert_context_json)
+            if not involves_private and draft.draft_type == "family_memory":
+                draft_payload = draft.payload if isinstance(draft.payload, dict) else {}
+                candidates = [draft_payload]
+                if isinstance(draft_payload.get("payload"), dict):
+                    candidates.append(draft_payload["payload"])
+                if isinstance(draft_payload.get("before"), dict):
+                    candidates.append(draft_payload["before"])
+                for entry in candidates:
+                    if entry.get("scope") == "member":
+                        involves_private = True
+                        raw_subject = entry.get("subject_user_id") or entry.get("subjectUserId")
+                        if isinstance(raw_subject, str) and raw_subject.strip():
+                            subjects.add(raw_subject.strip())
+            if involves_private:
+                if (
+                    audience_scope != "private"
+                    or not subject_user_id
+                    or not subjects
+                    or subjects != {subject_user_id}
+                ):
+                    continue
+                summary_text = "个人记忆"
+            else:
+                summary_text, _ = _standalone_title_and_summary(operation, draft)
+            reverted_at_local = format_family_local_timestamp(
+                operation.reverted_at or operation.updated_at,
+                family_id=family_id,
+            )
+            summaries.append(
+                {
+                    "operationId": operation.id,
+                    "operationType": operation.operation_type,
+                    "summary": summary_text,
+                    "revertedAt": reverted_at_local,
+                }
+            )
+            if len(summaries) >= limit:
+                break
+        return summaries

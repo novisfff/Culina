@@ -696,6 +696,14 @@ function AiRouteComposer({
       isLoading={queries.aiConversationsQuery.isLoading}
       currentUser={session.user}
       isPhoneViewport={shell.isPhoneViewport}
+      routeConversationId={navigation.state.ai.conversationId}
+      onSyncConversationUrl={(conversationId) => {
+        navigation.navigate(
+          { workspace: 'ai', view: 'conversation', conversationId },
+          null,
+          { replace: true },
+        );
+      }}
       createFoodPlanItem={(payload) => mutations.createFoodPlanItemMutation.mutateAsync(payload)}
       isCreatingFoodPlanItem={mutations.createFoodPlanItemMutation.isPending}
       onBackHome={() => navigation.navigate({ workspace: 'home' })}

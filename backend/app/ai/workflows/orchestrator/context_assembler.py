@@ -428,6 +428,10 @@ class ContextAssembler:
         runtime_ctx["audienceScope"] = "private" if audience_scope == "private" else "family"
         if isinstance(getattr(context, "family_memories", None), list) and context.family_memories:
             runtime_ctx["familyMemories"] = [dict(item) for item in context.family_memories if isinstance(item, dict)]
+        if isinstance(getattr(context, "reverted_operations", None), list) and context.reverted_operations:
+            runtime_ctx["revertedOperations"] = [
+                dict(item) for item in context.reverted_operations if isinstance(item, dict)
+            ]
         if isinstance(context.plan_state, dict) and context.plan_state.get("steps"):
             runtime_ctx["planState"] = dict(context.plan_state)
         if isinstance(context.active_changeset, dict) and context.active_changeset.get("changesetId"):

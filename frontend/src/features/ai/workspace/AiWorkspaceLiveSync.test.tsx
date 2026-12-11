@@ -1131,7 +1131,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await vi.waitFor(() => {
       expect(desktopView.textContent).toContain('确认创建菜谱');
     });
-    expect(desktopView.textContent).toContain('确认功能暂时不可用，请稍后再试。');
+    expect(desktopView.textContent).toContain('草稿生成中，完成后即可确认…');
     expect(desktopView.querySelector('.ai-approval-actions .solid-button')).toBeNull();
     expect(desktopView.querySelector('.ai-conversation-item.is-waiting .ai-history-waiting-icon')).not.toBeNull();
     expect(desktopView.querySelector('.ai-conversation-item.is-waiting .ai-history-spinner')).toBeNull();
@@ -2087,7 +2087,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     });
     const rendered = await renderWithQuery(<AiWorkspace conversations={[shared, mine]} isLoading={false} />);
     await flushAsync();
-    expect(rendered.container.textContent).toContain('该会话已取消公开');
+    expect(rendered.container.textContent).toContain('该会话不存在或无权访问');
     expect(rendered.container.querySelector('.ai-conversation-item.active')?.textContent).toContain('帮我生成菜谱');
     expect(rendered.queryClient.getQueryData(queryKeys.aiMessages('shared'))).toBeUndefined();
     rendered.unmount();
@@ -2138,7 +2138,7 @@ describe('AiWorkspace live sync and conversation migration', () => {
     await flushAsync();
 
     expect(streamSignal?.aborted).toBe(true);
-    expect(rendered.container.textContent).toContain('该会话已取消公开');
+    expect(rendered.container.textContent).toContain('该会话不存在或无权访问');
     expect(rendered.queryClient.getQueryData(queryKeys.aiMessages('shared'))).toBeUndefined();
     rendered.unmount();
   });

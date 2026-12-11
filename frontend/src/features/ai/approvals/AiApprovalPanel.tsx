@@ -631,7 +631,6 @@ export function ApprovalPanel({
 
   const isQueuedLocked = Boolean(queuePosition?.isQueuedLocked);
   const [isExpanded, setIsExpanded] = useState(isLatest && approval.status === 'pending' && !isQueuedLocked);
-  const foldTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bodyWrapperRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -647,14 +646,6 @@ export function ApprovalPanel({
       wrapper.setAttribute('inert', '');
     }
   }, [isExpanded]);
-
-  useEffect(() => {
-    return () => {
-      if (foldTimeoutRef.current) {
-        clearTimeout(foldTimeoutRef.current);
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (approval.status !== 'pending') {
@@ -880,9 +871,6 @@ export function ApprovalPanel({
     try {
       setIsSubmitting(true);
       await onDecision(currentApproval, decision, values, comment);
-      foldTimeoutRef.current = setTimeout(() => {
-        setIsExpanded(false);
-      }, 300);
     } catch (reason) {
       const parsedConflict = aiChangesetCommitConflictFromError(reason);
       if (parsedConflict) {

@@ -72,7 +72,8 @@ const STATUS_LABELS: Record<string, string> = {
   partially_completed: '部分完成',
 };
 
-function statusLabel(status: string) {
+function statusLabel(status: string, options?: { isTerminalRun?: boolean }) {
+  if (status === 'waiting' && options?.isTerminalRun) return '等待确认';
   return STATUS_LABELS[status] ?? '状态未知';
 }
 
@@ -195,8 +196,27 @@ function formatDebugErrorMessage(message: string | null | undefined): string | n
 }
 
 const SUMMARY_VALUE_LABELS: Record<string, Record<string, string>> = {
-  sideEffect: { read: '只读取', write: '会保存', update: '会更新', delete: '会删除' },
-  permission: { member: '家庭成员', owner: '家庭主理人', admin: '家庭管理员' },
+  sideEffect: {
+    read: '只读取',
+    draft: '生成草稿',
+    control: '流程控制',
+    write: '会保存',
+    update: '会更新',
+    delete: '会删除',
+    none: '无副作用',
+  },
+  permission: {
+    member: '家庭成员',
+    owner: '家庭主理人',
+    admin: '家庭管理员',
+    'family:read': '读取家庭数据',
+    'family:write': '写入家庭数据',
+    'family:draft': '生成家庭草稿',
+    'family:control': '会话流程控制',
+    'owner:write': '主理人配置权限',
+    'member:read': '读取成员数据',
+    'member:write': '写入成员数据',
+  },
   routeStatus: {
     waiting_approval: '等待人工确认',
     auto_executed: '自动执行完成',
@@ -339,10 +359,98 @@ const TOOL_NAME_LABELS: Record<string, string> = {
   'workspace.read_tape_entry': '读取会话记录',
 };
 
+const TOOL_NAME_UNDERSCORE_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(TOOL_NAME_LABELS).map(([dotName, label]) => [dotName.replace(/\./g, '_'), label]),
+);
+
+const IO_KEY_LABELS: Record<string, string> = {
+  query: '关键词',
+  q: '关键词',
+  limit: '数量上限',
+  offset: '偏移量',
+  items: '条目列表',
+  total: '总数',
+  count: '数量',
+  summary: '概览',
+  draft: '草稿',
+  draft_id: '草稿记录',
+  draftId: '草稿记录',
+  approval_id: '确认记录',
+  approvalId: '确认记录',
+  operations: '变更列表',
+  action: '操作类型',
+  date: '日期',
+  start_date: '开始日期',
+  end_date: '结束日期',
+  target_date: '目标日期',
+  targetDate: '目标日期',
+  meal_type: '餐别',
+  mealType: '餐别',
+  food_id: '食物',
+  foodId: '食物',
+  food_ids: '食物列表',
+  recipe_id: '菜谱',
+  recipeId: '菜谱',
+  ingredient_id: '食材',
+  ingredientId: '食材',
+  ingredient_ids: '食材列表',
+  servings: '份数',
+  shortages: '缺料清单',
+  allow_partial_deduction: '允许按现有库存扣减',
+  allowPartialInventoryDeduction: '允许按现有库存扣减',
+  storage_location: '存放位置',
+  status: '状态',
+  cards: '结果卡片',
+  card: '结果卡片',
+  question: '确认问题',
+  options: '候选项',
+  steps: '步骤列表',
+  title: '标题',
+  skills: '专项能力',
+  skill_names: '专项能力',
+  names: '名称列表',
+  candidates: '候选列表',
+  matched: '已匹配',
+  unmatched: '未匹配',
+  memories: '家庭记忆',
+  scope: '可见范围',
+  content: '内容',
+  notes: '备注',
+  mood: '心情',
+  rating: '评分',
+  reason: '原因',
+  message: '提示信息',
+  message_id: '消息记录',
+  run_id: '运行记录',
+  changeset_id: '组合方案',
+  intent_clarity: '意图清晰度',
+  intentClarity: '意图清晰度',
+  intent_evidence: '意图证据',
+  intentEvidence: '意图证据',
+  include_expired: '包含已过期',
+  days_ahead: '提前天数',
+  low_stock_only: '仅低库存',
+  category: '分类',
+  food_type: '食物类型',
+  warnings: '提示',
+  errors: '错误',
+  recommendations: '推荐结果',
+  inventory: '库存',
+  meal_plans: '餐食计划',
+  meal_logs: '餐食记录',
+  shopping_items: '待买项',
+};
+
+function localizeIoKey(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  return IO_KEY_LABELS[trimmed] ?? SUMMARY_KEY_LABELS[trimmed] ?? trimmed;
+}
+
 function localizeSkillOrToolName(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return value;
-  return TOOL_NAME_LABELS[trimmed] ?? SKILL_NAME_LABELS[trimmed] ?? trimmed;
+  return TOOL_NAME_LABELS[trimmed] ?? TOOL_NAME_UNDERSCORE_LABELS[trimmed] ?? SKILL_NAME_LABELS[trimmed] ?? trimmed;
 }
 
 const TOOL_SPAN_TYPES = new Set(['tool_call', 'script_call', 'skill_execution', 'skill_injection']);
@@ -483,8 +591,8 @@ const LOCALIZABLE_SUMMARY_KEYS = new Set([
   'functionName',
 ]);
 
-function formatSummaryValue(value: unknown, key?: string): string {
-  if (key === 'status' || key === 'terminalStatus') return statusLabel(String(value));
+function formatSummaryValue(value: unknown, key?: string, options?: { isTerminalRun?: boolean }): string {
+  if (key === 'status' || key === 'terminalStatus') return statusLabel(String(value), options);
   if (key && /(?:Id|ID|_id)$/.test(key)) return value ? '已关联' : '无';
   if (key && typeof value === 'string' && SUMMARY_VALUE_LABELS[key]?.[value]) return SUMMARY_VALUE_LABELS[key][value];
   if (typeof value === 'boolean') return value ? '是' : '否';
@@ -502,6 +610,7 @@ function formatSummaryValue(value: unknown, key?: string): string {
       return simpleItems
         .map((item) => {
           if (typeof item === 'string' && key) {
+            if (key === 'inputKeys' || key === 'outputKeys') return localizeIoKey(item);
             if (SUMMARY_VALUE_LABELS[key]?.[item]) return SUMMARY_VALUE_LABELS[key][item];
             if (LOCALIZABLE_SUMMARY_KEYS.has(key)) return localizeSkillOrToolName(item);
           }
@@ -515,7 +624,7 @@ function formatSummaryValue(value: unknown, key?: string): string {
   return '无';
 }
 
-function summaryItems(summary: Record<string, unknown>) {
+function summaryItems(summary: Record<string, unknown>, options?: { isTerminalRun?: boolean }) {
   // Iterate canonical `SUMMARY_KEY_LABELS` order rather than `Object.entries(summary)`
   // because MySQL JSON columns reorder object keys by `(len(key), key)`, which would
   // otherwise push longer policy telemetry keys (e.g. `policyReasonCodes`) past `.slice(0, 6)`.
@@ -527,7 +636,7 @@ function summaryItems(summary: Record<string, unknown>) {
     .map(([key, value]) => ({
       key,
       label: SUMMARY_KEY_LABELS[key] ?? key,
-      value: formatSummaryValue(value, key),
+      value: formatSummaryValue(value, key, options),
     }));
 }
 
@@ -582,9 +691,17 @@ function JsonBlock({ title, value }: { title: string; value: unknown }) {
   );
 }
 
-function TraceSummary({ inputSummary, outputSummary }: { inputSummary: Record<string, unknown>; outputSummary: Record<string, unknown> }) {
-  const inputItems = summaryItems(inputSummary);
-  const outputItems = summaryItems(outputSummary);
+function TraceSummary({
+  inputSummary,
+  outputSummary,
+  isTerminalRun = false,
+}: {
+  inputSummary: Record<string, unknown>;
+  outputSummary: Record<string, unknown>;
+  isTerminalRun?: boolean;
+}) {
+  const inputItems = summaryItems(inputSummary, { isTerminalRun });
+  const outputItems = summaryItems(outputSummary, { isTerminalRun });
   if (inputItems.length === 0 && outputItems.length === 0) return null;
   return (
     <div className="ai-debug-step-summary">
@@ -612,12 +729,16 @@ function TraceSummary({ inputSummary, outputSummary }: { inputSummary: Record<st
   );
 }
 
-function ToolSpanSummary({ node }: { node: AiRunTraceTreeNode }) {
-  const inputKeys = Array.isArray(node.inputSummary['inputKeys']) ? node.inputSummary['inputKeys'].map(String) : [];
-  const outputKeys = Array.isArray(node.outputSummary['outputKeys']) ? node.outputSummary['outputKeys'].map(String) : [];
-  const sideEffect = formatSummaryValue(node.inputSummary['sideEffect'], 'sideEffect');
-  const permission = formatSummaryValue(node.inputSummary['permission'], 'permission');
-  const status = formatSummaryValue(node.outputSummary['status'] ?? node.status, 'status');
+function ToolSpanSummary({ node, isTerminalRun = false }: { node: AiRunTraceTreeNode; isTerminalRun?: boolean }) {
+  const inputKeys = Array.isArray(node.inputSummary['inputKeys'])
+    ? node.inputSummary['inputKeys'].map((item) => localizeIoKey(String(item)))
+    : [];
+  const outputKeys = Array.isArray(node.outputSummary['outputKeys'])
+    ? node.outputSummary['outputKeys'].map((item) => localizeIoKey(String(item)))
+    : [];
+  const sideEffect = formatSummaryValue(node.inputSummary['sideEffect'], 'sideEffect', { isTerminalRun });
+  const permission = formatSummaryValue(node.inputSummary['permission'], 'permission', { isTerminalRun });
+  const status = formatSummaryValue(node.outputSummary['status'] ?? node.status, 'status', { isTerminalRun });
   return (
     <div className="ai-debug-tool-run" aria-label={`${traceStepTitle(node)} 自动处理信息`}>
       <span>{node.spanType === 'script_call' ? '自动处理' : node.spanType === 'skill_injection' ? '功能' : '工具处理'}：{localizeSkillOrToolName(node.name)}</span>
@@ -639,11 +760,21 @@ function computeRunDurationMs(roots: AiRunTraceTreeNode[], spans: AiRunTraceTree
   return Math.max(rootDurationSum, maxSpanDuration);
 }
 
-function TraceOverview({ roots, spans, exchanges }: { roots: AiRunTraceTreeNode[]; spans: AiRunTraceTreeNode[]; exchanges: AiRunLLMExchange[] }) {
+function TraceOverview({
+  roots,
+  spans,
+  exchanges,
+  isTerminalRun = false,
+}: {
+  roots: AiRunTraceTreeNode[];
+  spans: AiRunTraceTreeNode[];
+  exchanges: AiRunLLMExchange[];
+  isTerminalRun?: boolean;
+}) {
   const failedSpanCount = spans.filter((span) => span.status === 'failed' || span.errorCode || span.errorMessage).length;
   const failedExchangeCount = exchanges.filter((exchange) => exchange.status === 'failed' || exchange.errorCode || exchange.errorMessage).length;
   const failedCount = failedSpanCount + failedExchangeCount;
-  const waitingCount = spans.filter((span) => span.status === 'waiting').length;
+  const waitingCount = isTerminalRun ? 0 : spans.filter((span) => span.status === 'waiting').length;
   const toolCount = spans.filter((span) => span.spanType === 'tool_call' || span.spanType === 'script_call').length;
   const tokenSummary = summarizeUsage(exchanges);
   const runDuration = computeRunDurationMs(roots, spans);
@@ -690,6 +821,7 @@ function TraceNode({
   node,
   exchangesBySpanId,
   exchangeDisplayById,
+  isTerminalRun = false,
   depth = 0,
 }: {
   runId: string;
@@ -697,20 +829,23 @@ function TraceNode({
   node: AiRunTraceTreeNode;
   exchangesBySpanId: Map<string, AiRunLLMExchange[]>;
   exchangeDisplayById: Map<string, ExchangeDisplayInfo>;
+  isTerminalRun?: boolean;
   depth?: number;
 }) {
   const linkedExchanges = exchangesBySpanId.get(node.spanId) ?? [];
   const hasDetails = Object.keys(node.inputSummary ?? {}).length > 0 || Object.keys(node.outputSummary ?? {}).length > 0;
   const isErrorNode = Boolean(node.status === 'failed' || node.errorCode || node.errorMessage);
+  const isHistoricalWaiting = isTerminalRun && node.status === 'waiting';
+  const dotStatusClass = isHistoricalWaiting ? 'is-historical-waiting' : `is-${node.status}`;
   return (
-    <li className={`ai-debug-span is-${node.status}${isErrorNode ? ' is-error-node' : ''}`} style={{ '--ai-debug-depth': depth } as CSSProperties}>
+    <li className={`ai-debug-span is-${node.status}${isHistoricalWaiting ? ' is-historical-waiting' : ''}${isErrorNode ? ' is-error-node' : ''}`} style={{ '--ai-debug-depth': depth } as CSSProperties}>
       <div className="ai-debug-span-main">
-        <span className={`ai-debug-status-dot is-${node.status}`} aria-hidden="true" />
+        <span className={`ai-debug-status-dot ${dotStatusClass}`} aria-hidden="true" />
         <div>
           <strong>{traceStepTitle(node)}</strong>
           <span>{spanMeta(node)}</span>
         </div>
-        <em>{statusLabel(node.status)}</em>
+        <em>{statusLabel(node.status, { isTerminalRun })}</em>
       </div>
       {node.errorCode || node.errorMessage ? (
         <p className="ai-debug-error-line">
@@ -727,8 +862,8 @@ function TraceNode({
             </svg>
           </summary>
           <div className="ai-debug-span-details">
-            {isToolSpan(node) ? <ToolSpanSummary node={node} /> : null}
-            <TraceSummary inputSummary={node.inputSummary} outputSummary={node.outputSummary} />
+            {isToolSpan(node) ? <ToolSpanSummary node={node} isTerminalRun={isTerminalRun} /> : null}
+            <TraceSummary inputSummary={node.inputSummary} outputSummary={node.outputSummary} isTerminalRun={isTerminalRun} />
             <div className="ai-debug-span-json">
               <JsonBlock title="触发信息" value={node.inputSummary} />
               <JsonBlock title="结果信息" value={node.outputSummary} />
@@ -741,7 +876,7 @@ function TraceNode({
           {linkedExchanges.map((exchange) => (
             <details key={exchange.id} className={`ai-debug-inline-exchange is-${exchange.status}`}>
               <summary>
-                <span>{exchangeDisplayById.get(exchange.id)?.compactLabel ?? `模型处理 · ${statusLabel(exchange.status)}`}</span>
+                <span>{exchangeDisplayById.get(exchange.id)?.compactLabel ?? `模型处理 · ${statusLabel(exchange.status, { isTerminalRun })}`}</span>
                 <em>展开明细</em>
               </summary>
               <ExchangeCard
@@ -757,7 +892,7 @@ function TraceNode({
       {node.children.length > 0 ? (
         <ol className="ai-debug-tree">
           {node.children.map((child) => (
-            <TraceNode key={child.id} runId={runId} familyScope={familyScope} node={child} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} depth={depth + 1} />
+            <TraceNode key={child.id} runId={runId} familyScope={familyScope} node={child} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} isTerminalRun={isTerminalRun} depth={depth + 1} />
           ))}
         </ol>
       ) : null}
@@ -945,6 +1080,8 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
   const error = traceQuery.error ?? null;
   const isPermissionDenied = isApiError(error) && error.status === 403;
   const exchangeError = exchangesQuery.error ?? null;
+  const normalizedRunStatus = (traceQuery.data?.status ?? '').toLowerCase();
+  const isTerminalRun = normalizedRunStatus === 'completed' || normalizedRunStatus === 'failed' || normalizedRunStatus === 'cancelled';
   const tracePayload = {
     runId,
     exportedAt: new Date().toISOString(),
@@ -1015,7 +1152,7 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
         ) : activeTab === 'timeline' ? (
           (traceQuery.data?.tree.length || reasoningEntries.length > 0) ? (
             <div className="ai-debug-timeline">
-              {traceQuery.data?.tree.length ? <TraceOverview roots={traceQuery.data.tree} spans={spans} exchanges={exchanges} /> : null}
+              {traceQuery.data?.tree.length ? <TraceOverview roots={traceQuery.data.tree} spans={spans} exchanges={exchanges} isTerminalRun={isTerminalRun} /> : null}
               {(failedSpans.length > 0 || failedExchanges.length > 0) ? (
                 <div className="ai-debug-error-pin" role="alert">
                   <span>
@@ -1066,7 +1203,7 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
                   <ModelTraceSummaryState loading={exchangesQuery.isLoading} error={exchangeError} />
                   <ol className="ai-debug-tree">
                     {traceQuery.data.tree.map((node) => (
-                      <TraceNode key={node.id} runId={runId} familyScope={familyScope} node={node} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} />
+                      <TraceNode key={node.id} runId={runId} familyScope={familyScope} node={node} exchangesBySpanId={exchangesBySpanId} exchangeDisplayById={exchangeDisplayById} isTerminalRun={isTerminalRun} />
                     ))}
                   </ol>
                 </>

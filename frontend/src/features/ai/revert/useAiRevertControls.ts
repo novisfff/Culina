@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { parseUtcIsoTimestamp } from '../../../lib/date';
 
-export const HIGH_IMPACT_REVERT_CONFIRM_RESET_MS = 5_000;
+export const HIGH_IMPACT_REVERT_CONFIRM_RESET_MS = 20_000;
 
 export function computeNextRevertClockDelayMs(
   deadlines: readonly (string | null | undefined)[],
@@ -10,8 +11,8 @@ export function computeNextRevertClockDelayMs(
   let nextDelay = Number.POSITIVE_INFINITY;
   for (const deadline of deadlines) {
     if (!deadline) continue;
-    const deadlineMs = Date.parse(deadline);
-    if (!Number.isFinite(deadlineMs)) continue;
+    const deadlineMs = parseUtcIsoTimestamp(deadline);
+    if (deadlineMs === null) continue;
     const remaining = deadlineMs - effectiveNowMs;
     if (remaining < 0) continue;
     if (remaining === 0) {
@@ -41,11 +42,11 @@ export function useAiRevertClock(
   const fallbackToClientNow = options?.fallbackToClientNow ?? false;
 
   const [clock, setClock] = useState(() => {
-    const parsed = Date.parse(serverNow);
+    const parsed = parseUtcIsoTimestamp(serverNow);
     const clientNowMs = Date.now();
     return {
       serverNow,
-      offsetMs: Number.isFinite(parsed)
+      offsetMs: parsed !== null
         ? parsed - clientNowMs
         : (fallbackToClientNow ? 0 : Number.NaN),
       clientNowMs,
@@ -54,11 +55,11 @@ export function useAiRevertClock(
   });
 
   useEffect(() => {
-    const parsed = Date.parse(serverNow);
+    const parsed = parseUtcIsoTimestamp(serverNow);
     const clientNowMs = Date.now();
     setClock((current) => ({
       serverNow,
-      offsetMs: Number.isFinite(parsed)
+      offsetMs: parsed !== null
         ? parsed - clientNowMs
         : (fallbackToClientNow ? 0 : Number.NaN),
       clientNowMs,
@@ -66,10 +67,10 @@ export function useAiRevertClock(
     }));
   }, [fallbackToClientNow, serverNow]);
 
-  const parsedCurrentServerNow = Date.parse(serverNow);
+  const parsedCurrentServerNow = parseUtcIsoTimestamp(serverNow);
   const effectiveNowMs = clock.serverNow === serverNow
     ? clock.clientNowMs + clock.offsetMs
-    : (Number.isFinite(parsedCurrentServerNow)
+    : (parsedCurrentServerNow !== null
       ? parsedCurrentServerNow
       : (fallbackToClientNow ? Date.now() : Number.NaN));
 

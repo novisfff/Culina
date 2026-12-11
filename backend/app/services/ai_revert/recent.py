@@ -178,6 +178,149 @@ def _standalone_title_and_summary(operation: AIOperation, draft: AITaskDraft) ->
             preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
             return f"{verb}：{preview}", ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
         return verb, ("自动执行" if operation.execution_mode == "policy_auto" else "手动确认")
+    if adapter_key == "meal_log.rating.v1":
+        nested_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else {}
+        before = payload.get("before") if isinstance(payload.get("before"), dict) else {}
+        before_foods = before.get("foods") if isinstance(before.get("foods"), list) else []
+        food_name_by_id: dict[str, str] = {}
+        for entry in before_foods:
+            if not isinstance(entry, dict):
+                continue
+            entry_id = str(entry.get("id") or "").strip()
+            candidate = str(entry.get("name") or entry.get("food_name") or entry.get("foodName") or "").strip()
+            if entry_id and candidate:
+                food_name_by_id[entry_id] = candidate
+        summary_label = "自动执行" if operation.execution_mode == "policy_auto" else "手动确认"
+        entry_ratings = nested_payload.get("foodEntryRatings") if isinstance(nested_payload.get("foodEntryRatings"), list) else []
+        if entry_ratings:
+            rated_names: list[str] = []
+            single_rating: Any = None
+            has_non_null_rating = False
+            for item in entry_ratings:
+                if not isinstance(item, dict):
+                    continue
+                item_id = str(item.get("id") or "").strip()
+                item_name = str(
+                    item.get("foodName")
+                    or item.get("food_name")
+                    or item.get("name")
+                    or food_name_by_id.get(item_id)
+                    or ""
+                ).strip()
+                if item_name and item_name not in rated_names:
+                    rated_names.append(item_name)
+                if item.get("rating") is not None:
+                    has_non_null_rating = True
+                    single_rating = item.get("rating")
+            if rated_names:
+                preview = "、".join(rated_names[:2]) + (f"等 {len(rated_names)} 项" if len(rated_names) > 2 else "")
+                if not has_non_null_rating:
+                    return f"清除餐食评分：{preview}", summary_label
+                if len(entry_ratings) == 1 and single_rating is not None:
+                    rating_text = (
+                        str(int(single_rating))
+                        if isinstance(single_rating, (int, float)) and float(single_rating).is_integer()
+                        else str(single_rating)
+                    )
+                    return f"评价餐食：{preview}（{rating_text} 分）", summary_label
+                return f"评价餐食：{preview}", summary_label
+        food_name = str(
+            nested_payload.get("foodName")
+            or nested_payload.get("food_name")
+            or nested_payload.get("name")
+            or before.get("foodName")
+            or before.get("food_name")
+            or before.get("name")
+            or ""
+        ).strip()
+        if not food_name and before_foods:
+            target_entry_id = str(
+                nested_payload.get("mealLogFoodId")
+                or nested_payload.get("meal_log_food_id")
+                or ""
+            ).strip()
+            for entry in before_foods:
+                if not isinstance(entry, dict):
+                    continue
+                if target_entry_id and str(entry.get("id") or "").strip() != target_entry_id:
+                    continue
+                candidate = str(entry.get("name") or entry.get("food_name") or entry.get("foodName") or "").strip()
+                if candidate:
+                    food_name = candidate
+                    break
+        rating = nested_payload.get("rating")
+        if food_name:
+            if rating is None:
+                return f"清除餐食评分：{food_name}", summary_label
+            rating_text = str(int(rating)) if isinstance(rating, (int, float)) and float(rating).is_integer() else str(rating)
+            return f"评价餐食：{food_name}（{rating_text} 分）", summary_label
+        return default_title, summary_label
+    if adapter_key == "inventory.operation_ref.v1":
+        summary_label = "自动执行" if operation.execution_mode == "policy_auto" else "手动确认"
+        intake_items = payload.get("items") if isinstance(payload.get("items"), list) else None
+        if intake_items is not None:
+            names = []
+            for item in intake_items:
+                if not isinstance(item, dict) or str(item.get("action") or "") == "skip":
+                    continue
+                name = str(
+                    item.get("targetName")
+                    or item.get("ingredientName")
+                    or item.get("foodName")
+                    or item.get("name")
+                    or item.get("title")
+                    or item.get("rawName")
+                    or item.get("sourceTitle")
+                    or ""
+                ).strip()
+                if name and name not in names:
+                    names.append(name)
+            if names:
+                preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
+                return f"加入库存：{preview}", summary_label
+            return "加入库存", summary_label
+        inv_ops = payload.get("operations") if isinstance(payload.get("operations"), list) else None
+        if inv_ops is not None:
+            names = []
+            actions: set[str] = set()
+            for op in inv_ops:
+                if not isinstance(op, dict):
+                    continue
+                act = str(op.get("action") or "").strip()
+                if act:
+                    actions.add(act)
+                before = op.get("before") if isinstance(op.get("before"), dict) else {}
+                op_payload = op.get("payload") if isinstance(op.get("payload"), dict) else {}
+                name = str(
+                    op.get("targetName")
+                    or op.get("ingredientName")
+                    or op.get("foodName")
+                    or op.get("name")
+                    or op.get("title")
+                    or op_payload.get("targetName")
+                    or op_payload.get("ingredientName")
+                    or op_payload.get("foodName")
+                    or op_payload.get("name")
+                    or before.get("targetName")
+                    or before.get("name")
+                    or before.get("ingredientName")
+                    or before.get("foodName")
+                    or ""
+                ).strip()
+                if name and name not in names:
+                    names.append(name)
+            verb = (
+                "消耗库存"
+                if actions == {"consume"}
+                else "丢弃库存"
+                if actions == {"dispose"}
+                else "调整库存"
+            )
+            if names:
+                preview = "、".join(names[:2]) + (f"等 {len(names)} 项" if len(names) > 2 else "")
+                return f"{verb}：{preview}", summary_label
+            return verb, summary_label
+        return default_title, summary_label
     if adapter_key == "recipe_cook.v1":
         recipe_name = str(payload.get("recipeName") or payload.get("title") or "").strip()
         return (f"完成做菜：{recipe_name}" if recipe_name else default_title), "手动确认"

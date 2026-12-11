@@ -178,6 +178,8 @@ def enqueue_run_steer(
                 conversation_id=run.conversation_id,
                 role="user",
                 content=normalized_content,
+                content_type="parts",
+                parts=[{"id": create_id("part"), "type": "text", "text": normalized_content}],
                 run_id=run.id,
                 status="completed",
                 metadata={"steer": True, "steerRunId": run.id},

@@ -9,6 +9,7 @@ import {
   hoursBetweenInstants,
   isWithinHours,
   parseDateKey,
+  parseUtcIsoTimestamp,
   todayKey,
   toDateKey,
 } from './date';
@@ -68,5 +69,16 @@ describe('date helpers', () => {
     expect(hoursBetweenInstants('2026-07-12T08:00:00.000Z', '2026-07-11T08:00:00.000Z')).toBe(24);
     expect(isWithinHours('2026-07-11T08:00:00.000Z', '2026-07-12T08:00:00.000Z', 24)).toBe(true);
     expect(isWithinHours('2026-07-11T08:00:00.000Z', '2026-07-12T08:00:00.001Z', 24)).toBe(false);
+  });
+
+  it('normalizes naive ISO datetimes as UTC in parseUtcIsoTimestamp', () => {
+    const expected = Date.parse('2026-08-24T04:15:30Z');
+    expect(parseUtcIsoTimestamp('2026-08-24T04:15:30')).toBe(expected);
+    expect(parseUtcIsoTimestamp('2026-08-24 04:15:30')).toBe(expected);
+    expect(parseUtcIsoTimestamp('2026-08-24T04:15:30Z')).toBe(expected);
+    expect(parseUtcIsoTimestamp('2026-08-24T12:15:30+08:00')).toBe(expected);
+    expect(parseUtcIsoTimestamp('')).toBeNull();
+    expect(parseUtcIsoTimestamp(null)).toBeNull();
+    expect(parseUtcIsoTimestamp('not-a-date')).toBeNull();
   });
 });

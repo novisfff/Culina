@@ -117,9 +117,27 @@ describe('appNavigationModel', () => {
     expect(restored).toEqual({
       primaryTab: 'eat',
       eat: { baseView: 'discover', task: null, discoverSection: 'selfMade' },
-      ai: { view: 'conversation' },
+      ai: { view: 'conversation', conversationId: null },
       family: { view: 'profile', period: null },
     });
+  });
+
+  it('tracks ai conversationId in navigation state without persisting it to localStorage', () => {
+    const withConv = reduceNavigation(initialNavigationState, {
+      type: 'navigate',
+      target: { workspace: 'ai', view: 'conversation', conversationId: 'conv-42' },
+    });
+    expect(withConv.primaryTab).toBe('ai');
+    expect(withConv.ai).toEqual({ view: 'conversation', conversationId: 'conv-42' });
+    const persisted = persistedNavigationFromState(withConv);
+    expect(JSON.stringify(persisted)).not.toContain('conv-42');
+    expect(parsePersistedNavigation(JSON.stringify(persisted)).ai.conversationId).toBeNull();
+
+    const cleared = reduceNavigation(withConv, {
+      type: 'navigate',
+      target: { workspace: 'ai', conversationId: null },
+    });
+    expect(cleared.ai.conversationId).toBeNull();
   });
 
   it('persists only scalar navigation state without task ids', () => {
