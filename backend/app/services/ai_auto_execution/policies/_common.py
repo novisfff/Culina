@@ -72,7 +72,7 @@ def resolution_source_matches_live_version(
             return False
     if not matching_versions:
         return True
-    return any(version == int(live_row_version) for version in matching_versions)
+    return all(version == int(live_row_version) for version in matching_versions)
 
 
 def decimal_value(value: Any) -> Decimal | None:

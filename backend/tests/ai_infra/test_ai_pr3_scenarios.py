@@ -1166,14 +1166,20 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                 self.assertNotIn("action_not_allowed", draft_m.policy_reason_codes, msg=f"Unexpected action_not_allowed for {label}")
 
         # [A5] Batch shopping update MUST block unbound/cross-item reason smuggling, while accepting item-bound reason
+        with self.SessionLocal() as db:
+            live_egg = db.get(ShoppingListItem, "shop-r1-egg")
+            live_towel = db.get(ShoppingListItem, "shop-r1-towel")
+            assert live_egg is not None and live_towel is not None
+            egg_row_version = int(live_egg.row_version)
+            towel_row_version = int(live_towel.row_version)
         trusted_r1_shop = trusted_sources_from_tool_output(
             tool_name="shopping.read",
             tool_call_id="call-r1-shop",
             family_id=self.family.id,
             output={
                 "items": [
-                    {"id": "shop-r1-egg", "title": "鸡蛋", "rowVersion": 1},
-                    {"id": "shop-r1-towel", "title": "厨房纸", "rowVersion": 1},
+                    {"id": "shop-r1-egg", "title": "鸡蛋", "rowVersion": egg_row_version},
+                    {"id": "shop-r1-towel", "title": "厨房纸", "rowVersion": towel_row_version},
                 ]
             },
         )
@@ -1186,7 +1192,7 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     "operationId": "op-r1-1",
                     "action": "update",
                     "targetId": "shop-r1-egg",
-                    "expectedRowVersion": 1,
+                    "expectedRowVersion": egg_row_version,
                     "before": {"quantity": 6, "unit": "个", "reason": ""},
                     "payload": {
                         "title": "鸡蛋",
@@ -1203,7 +1209,7 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                     "operationId": "op-r1-2",
                     "action": "update",
                     "targetId": "shop-r1-towel",
-                    "expectedRowVersion": 1,
+                    "expectedRowVersion": towel_row_version,
                     "before": {"quantity": 1, "unit": "卷", "reason": ""},
                     "payload": {
                         "title": "厨房纸",
@@ -1239,8 +1245,8 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                             {"fields": ["operations[0].payload.reason", "operations[1].payload.reason"], "text": "备注改成加厚款"},
                         ],
                         "resolutionSources": [
-                            {"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-egg", "rowVersion": 1},
-                            {"fields": ["operations[1].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-towel", "rowVersion": 1},
+                            {"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-egg", "rowVersion": egg_row_version},
+                            {"fields": ["operations[1].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-towel", "rowVersion": towel_row_version},
                         ],
                         "defaultedFields": [],
                         "ambiguityCodes": [],
@@ -1287,8 +1293,8 @@ class AIPr3ScenariosTestCase(AIAgentInfraTestCase):
                             {"fields": ["operations[1].payload.reason"], "text": "厨房纸备注改成加厚款"},
                         ],
                         "resolutionSources": [
-                            {"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-egg", "rowVersion": 1},
-                            {"fields": ["operations[1].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-towel", "rowVersion": 1},
+                            {"fields": ["operations[0].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-egg", "rowVersion": egg_row_version},
+                            {"fields": ["operations[1].targetId"], "kind": "tool_result", "referenceId": "call-r1-shop", "entityId": "shop-r1-towel", "rowVersion": towel_row_version},
                         ],
                         "defaultedFields": [],
                         "ambiguityCodes": [],

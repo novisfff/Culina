@@ -28,7 +28,7 @@ describe('AI result card styles', () => {
 
   it('uses an inline-size container query placed after tablet max-width rules so narrow cards stack cleanly', () => {
     expect(styles).toMatch(/\.ai-query-result-card\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*ai-query-card;/);
-    const tabletMediaIdx = styles.indexOf('@media (max-width: 1023px)');
+    const tabletMediaIdx = styles.indexOf('@media (max-width: 1023px) {');
     const containerIdx = styles.indexOf('@container ai-query-card (max-width: 520px)');
     expect(tabletMediaIdx).toBeGreaterThan(-1);
     expect(containerIdx).toBeGreaterThan(tabletMediaIdx);

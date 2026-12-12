@@ -608,6 +608,84 @@ def test_shopping_update_omitting_reason_preserves_existing_and_passes_safe_writ
     assert stale_eval.allowed is False
     assert "resolution_source_untrusted" in stale_eval.reason_codes
 
+    # Split-source bypass guard (shopping.delete): citing BOTH stale v1 ("厨房纸")
+    # AND fresh v2 ("擦手纸") in the same run MUST still fail closed (`all(...)`,
+    # never `any(...)`) even when validate_intent_evidence accepted v1 grounding.
+    dual_trusted = {
+        **trusted,
+        "call-shop-v2": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-shop-v2",
+            family_id=family.id,
+            entity_versions={item.id: 2},
+            entity_values={item.id: {"entity_id": item.id, "text": "擦手纸"}},
+        ),
+    }
+    delete_normalized = normalize_shopping_list_draft(
+        db,
+        family_id=family.id,
+        conversation_id=conv.id,
+        payload={
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {
+                    "action": "delete",
+                    "targetId": item.id,
+                    "expectedRowVersion": 2,
+                    "payload": {"reason": ""},
+                }
+            ],
+        },
+    )
+    delete_reqs = policy.evidence_requirements(
+        db=db,
+        family_id=family.id,
+        actor_user_id=user.id,
+        payload=delete_normalized,
+    )
+    dual_validation = validate_intent_evidence(
+        evidence={
+            "intentClarity": "explicit_complete",
+            "sourceQuotes": [
+                {"text": "把购物清单里的厨房纸删掉", "fields": ["operations[0].action"]},
+            ],
+            "resolutionSources": [
+                {"kind": "tool_result", "fields": ["operations[0].targetId"], "entityId": item.id, "referenceId": "call-shop"},
+                {"kind": "tool_result", "fields": ["operations[0].targetId"], "entityId": item.id, "referenceId": "call-shop-v2"},
+            ],
+            "defaultedFields": [],
+            "ambiguityCodes": [],
+        },
+        current_message="把购物清单里的厨房纸删掉",
+        family_id=family.id,
+        requirements=delete_reqs,
+        trusted_sources=dual_trusted,
+        draft_type="shopping_list",
+    )
+    assert dual_validation.reason_codes == ()
+    dual_eval = policy.evaluate(
+        AutoExecutionPolicyContext(
+            db=db,
+            family_id=family.id,
+            actor_user_id=user.id,
+            draft_type="shopping_list",
+            payload=delete_normalized,
+            evidence=dual_validation,
+            authorization=EffectiveAuthorization(
+                enabled=True,
+                source="user_override",
+                snapshot={"userOverride": True},
+                reason_codes=(),
+            ),
+            auto_execution_attempted=False,
+            has_continuation=False,
+            registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+        )
+    )
+    assert dual_eval.allowed is False
+    assert "resolution_source_untrusted" in dual_eval.reason_codes
+
 
 def test_tool_gateway_resets_rehydrated_tape_sources_across_approval_outcome(model_usage_db: Session) -> None:
     db = model_usage_db
