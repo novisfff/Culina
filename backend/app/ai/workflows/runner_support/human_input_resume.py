@@ -16,6 +16,45 @@ from app.services.ai_contracts.human_input import (
 )
 
 
+def effective_intent_message_for_run(
+    base_message: Any,
+    run_artifacts: Any,
+) -> str:
+    """Combine the turn's initial user message with same-run completed human_input answers.
+
+    Strictly reads only `run_artifacts` belonging to the active run (never prior-run
+    `task_state.lastHumanInputResult`). Returns `str(base_message or "")` verbatim
+    when no completed same-run human input answer is present.
+    """
+    raw_base = str(base_message or "")
+    if not isinstance(run_artifacts, list) or not run_artifacts:
+        return raw_base
+    answer_parts: list[str] = []
+    for artifact in run_artifacts:
+        if not isinstance(artifact, dict):
+            continue
+        if artifact.get("type") != "human.input_result" or artifact.get("status") != "completed":
+            continue
+        payload = artifact.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        selected = payload.get("selectedOptionIds")
+        has_selected = isinstance(selected, list) and any(str(item).strip() for item in selected)
+        raw_text = str(payload.get("text") or "").strip()
+        if not has_selected and not raw_text:
+            continue
+        summary = str(payload.get("summary") or "").strip()
+        if summary and summary not in answer_parts:
+            answer_parts.append(summary)
+        if raw_text and raw_text not in summary and raw_text not in answer_parts:
+            answer_parts.append(raw_text)
+    if not answer_parts:
+        return raw_base
+    if not raw_base.strip():
+        return "\n".join(answer_parts)
+    return "\n".join([raw_base, *answer_parts])
+
+
 def human_input_resume_state_patch(
     *,
     state: WorkspaceRunState,
@@ -36,6 +75,7 @@ def human_input_resume_state_patch(
 __all__ = [
     "cancelled_human_input_request_parts",
     "completed_human_input_request_parts",
+    "effective_intent_message_for_run",
     "human_input_answer_summary",
     "human_input_conversation_context",
     "human_input_message_metadata",

@@ -28,6 +28,7 @@ from app.services.ai_auto_execution.policies._common import (
     denied,
     enum_value,
     requirements_verified,
+    resolution_source_matches_live_version,
 )
 from app.services.ai_auto_execution.policy_types import (
     ActionPolicyEvaluation,
@@ -757,6 +758,23 @@ class ShoppingSafeWritePolicy:
         if not isinstance(operations, list):
             return allowed()
         action = str((operations[0] if operations else {}).get("action") or "")
+        requires_live_version = action in {"update", "delete"} or (
+            action == "set_done"
+            and bool(((operations[0] if operations else {}).get("payload") or {}).get("done")) is True
+        )
+        if requires_live_version:
+            for index, operation in enumerate(operations):
+                target_id = str(operation.get("targetId") or "")
+                target = targets.shopping_items.get(target_id)
+                if target is None:
+                    return denied()
+                if not resolution_source_matches_live_version(
+                    context,
+                    field=f"operations[{index}].targetId",
+                    entity_id=target.id,
+                    live_row_version=target.row_version,
+                ):
+                    return denied("resolution_source_untrusted")
         if action == "update":
             satisfied = [
                 (

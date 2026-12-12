@@ -80,4 +80,29 @@ describe('AiWorkspace quality diagnostics', () => {
     expect(qualitySpy).toHaveBeenCalledTimes(1);
     rendered.unmount();
   });
+
+  it('localizes cancelled and timeout diagnostic labels in Chinese', async () => {
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
+    const baseMetrics = qualityMetrics();
+    vi.spyOn(api, 'getAiQualityMetrics').mockResolvedValue({
+      ...baseMetrics,
+      trace_metrics: {
+        ...baseMetrics.trace_metrics,
+        errorCodes: { cancelled: 4, timeout: 1 },
+      },
+    });
+
+    const rendered = await renderWithQuery(<AiWorkspace conversations={[conversation()]} isLoading={false} />);
+    await flushAsync();
+
+    await act(async () => {
+      rendered.container.querySelector<HTMLButtonElement>('.ai-quality-trigger')?.click();
+    });
+    await flushAsync();
+
+    const text = rendered.container.textContent ?? '';
+    expect(text).toContain('用户已取消 · 4');
+    expect(text).not.toContain('cancelled · 4');
+    rendered.unmount();
+  });
 });

@@ -395,13 +395,55 @@ describe('AiExecutionProcessBlock', () => {
 
     expect(rendered.container.querySelector('.ai-process-block')?.className).toContain('is-interrupted');
     expect(rendered.container.querySelector('.ai-process-summary-icon.is-completed')).toBeNull();
-    expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理已中断 · 已完成 1 步');
+    expect(rendered.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理已取消 · 已完成 1 步');
 
     await act(async () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle')?.click();
     });
-    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('思考已中断');
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('思考已取消');
     await rendered.unmount();
+  });
+
+  it('clears active waiting state when a human_input message is cancelled or failed', async () => {
+    const waitingSteps: AiProcessStep[] = [
+      makeActivityStep({ id: 'evt-1', user_message: '已查询可用库存', status: 'completed' }),
+      makeActivityStep({ id: 'evt-wait', user_message: '等待用户补充信息', status: 'waiting' }),
+    ];
+
+    const cancelledView = await mount(
+      <AiExecutionProcessBlock
+        steps={waitingSteps}
+        isMessageRunning={false}
+        hasFollowingContent
+        messageStatus="cancelled"
+      />,
+    );
+    expect(cancelledView.container.querySelector('.ai-process-block')?.className).toContain('is-interrupted');
+    expect(cancelledView.container.querySelector('.ai-process-block')?.className).not.toContain('is-waiting');
+    expect(cancelledView.container.querySelector('.ai-process-body')).toBeNull();
+    expect(cancelledView.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理已取消 · 已完成 1/2 步');
+    expect(cancelledView.container.textContent).not.toContain('等你补充');
+
+    await act(async () => {
+      cancelledView.container.querySelector<HTMLButtonElement>('.ai-process-toggle')?.click();
+    });
+    expect(cancelledView.container.querySelector('.ai-process-body')?.textContent).toContain('已取消：等待用户补充信息');
+    expect(cancelledView.container.querySelector('.ai-process-step-icon.icon-waiting')).toBeNull();
+    expect(cancelledView.container.querySelector('.ai-process-step-icon.icon-interrupted')).not.toBeNull();
+    await cancelledView.unmount();
+
+    const failedView = await mount(
+      <AiExecutionProcessBlock
+        steps={waitingSteps}
+        isMessageRunning={false}
+        hasFollowingContent
+        messageStatus="failed"
+      />,
+    );
+    expect(failedView.container.querySelector('.ai-process-block')?.className).toContain('is-interrupted');
+    expect(failedView.container.querySelector('.ai-process-block')?.className).not.toContain('is-waiting');
+    expect(failedView.container.querySelector('.ai-process-toggle')?.textContent).toContain('处理已中断 · 已完成 1/2 步');
+    await failedView.unmount();
   });
 
   it('de-escalates recovered local failures into a calm settled summary with transparent retry/skip tags', async () => {

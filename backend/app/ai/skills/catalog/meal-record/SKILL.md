@@ -54,7 +54,7 @@ description: 记录或修改已经发生的早餐、午餐、晚餐和加餐，�
 ## 审批规则
 
 - 创建、补充详情、组成纠错和评分只通过 `meal_log.create_draft`；模型始终只生成 Draft。draft_then_confirm 等待真实用户决定；draft_then_policy 只生成 Draft，服务端在 evidence/authorization/allowlist/limits/version/revert-adapter 全通过才提交，否则降级人工确认。Composite/Continuation 始终人工确认。
-- 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息（仅最后一条，不摘抄历史轮消息）并只覆盖动作与原话值；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact 并只覆盖实体 ID（严禁编造 `runtime:timeContext`）。精确字段路径：
+- 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息（不摘抄历史轮消息；经 `human.request_input` 追问恢复时，可同时引用本轮初始消息与本次选答）并只覆盖动作与原话值；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact（含追问前同 run 读工具结果）并只覆盖实体 ID（严禁编造 `runtime:timeContext`）。`meal_log_operation.v1` 为顶层 `action` + `payload` 结构（禁止写成 `operations[0].*`），精确字段路径：
   - 新增记录（`action="create"`）：`sourceQuotes` 覆盖 `action`、`payload.date`、`payload.mealType`、`payload.foods[0].servings`；`resolutionSources` 覆盖 `payload.foods[0].foodId`（以及可选 `payload.planItemId`、`payload.participantUserIds[i]`）。
   - 餐食评分（`action="rate_food"`）：`sourceQuotes` 覆盖 `action`、`payload.foodEntryRatings[0].rating`；`resolutionSources` 分别覆盖 `targetId`（真实 `mealLogId`）与 `payload.foodEntryRatings[0].id`（真实 `mealLogFoodId`）。
   - 歧义与默认值分别放入明确数组，不编造缺失事实。

@@ -262,6 +262,7 @@
   bottom: 10px;
   color: var(--text-faint);
   font-size: 0.78rem;
+  pointer-events: none;
 }
 
 .recipe-editor-ingredient-table {
@@ -473,6 +474,10 @@
   height: auto;
   min-height: 96px;
   padding: 12px 14px;
+}
+
+.recipe-editor-workbench .recipe-editor-tips-field textarea.text-input {
+  padding-bottom: var(--space-9);
 }
 
 .recipe-editor-ingredient-row .text-input {

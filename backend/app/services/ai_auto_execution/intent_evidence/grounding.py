@@ -55,6 +55,7 @@ from app.services.ai_auto_execution.intent_evidence.clauses import (
     _parse_rating_token,
     _quote_allowed_in_action_clause,
     _quote_in_clause,
+    _verified_target_entity_names,
     participant_mentioned_in_message,
 )
 from app.services.ai_auto_execution.intent_evidence.matchers import (
@@ -120,6 +121,11 @@ def validate_intent_evidence(
         if trusted is None:
             _append_reason(reason_codes, "resolution_source_untrusted")
 
+    trusted_entity_names = _verified_target_entity_names(
+        family_id=family_id,
+        requirements=requirements,
+        trusted_sources=eligible_trusted_sources,
+    )
     verified_values: dict[str, Any] = {}
     for requirement in requirements:
         if requirement.field in defaulted_fields:
@@ -188,6 +194,7 @@ def validate_intent_evidence(
                     family_id=family_id,
                     requirements=requirements,
                     draft_type=draft_type,
+                    trusted_entity_names=trusted_entity_names,
                 ):
                     _append_reason(unverifiable_reasons, "source_value_unverifiable")
                     continue
@@ -309,11 +316,17 @@ def _canonical_from_quote(
     draft_type: str | None = None,
 ) -> Any:
     clause_source = raw_message if raw_message is not None else current_message
+    trusted_entity_names = _verified_target_entity_names(
+        family_id=family_id,
+        requirements=requirements,
+        trusted_sources=trusted_sources,
+    )
     if matcher_key == "explicit_action":
         return _explicit_action_value(
             quote,
             str(expected_value),
             request_context=clause_source,
+            trusted_entity_names=trusted_entity_names,
         )
     if matcher_key == "entity_id":
         return _UNVERIFIABLE
@@ -322,6 +335,7 @@ def _canonical_from_quote(
             quote=quote,
             current_message=clause_source,
             requirements=requirements,
+            trusted_entity_names=trusted_entity_names,
         ):
             return _UNVERIFIABLE
         expected_name = normalize_intent_text(expected_value)
@@ -412,13 +426,18 @@ def _canonical_from_quote(
         if expected_value is None:
             return (
                 None
-                if _is_explicit_rating_cancellation(quote, request_context=clause_source)
+                if _is_explicit_rating_cancellation(
+                    quote,
+                    request_context=clause_source,
+                    trusted_entity_names=trusted_entity_names,
+                )
                 else _UNVERIFIABLE
             )
         if not _quote_allowed_in_action_clause(
             quote=quote,
             current_message=clause_source,
             requirements=requirements,
+            trusted_entity_names=trusted_entity_names,
         ):
             return _UNVERIFIABLE
         parsed_rating = _parse_rating_token(quote)
@@ -429,6 +448,7 @@ def _canonical_from_quote(
                 quote=quote,
                 current_message=clause_source,
                 requirements=requirements,
+                trusted_entity_names=trusted_entity_names,
             ):
                 return _UNVERIFIABLE
             return _canonical_from_bound_item_tuple(
@@ -449,6 +469,7 @@ def _canonical_from_quote(
                 quote=quote,
                 current_message=clause_source,
                 requirements=requirements,
+                trusted_entity_names=trusted_entity_names,
             ):
                 return _UNVERIFIABLE
             return _canonical_from_bound_item_tuple(
@@ -497,6 +518,7 @@ def _canonical_from_quote(
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
+            trusted_entity_names=trusted_entity_names,
         )
         if not allowed_clauses:
             return _UNVERIFIABLE
@@ -540,6 +562,7 @@ def _canonical_from_quote(
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
+            trusted_entity_names=trusted_entity_names,
         ):
             return _UNVERIFIABLE
         return _meal_type_value(quote)
@@ -551,6 +574,7 @@ def _canonical_from_quote(
             family_id=family_id,
             requirements=requirements,
             draft_type=draft_type,
+            trusted_entity_names=trusted_entity_names,
         ):
             return _UNVERIFIABLE
         matches = {
@@ -564,6 +588,7 @@ def _canonical_from_quote(
             quote=quote,
             current_message=clause_source,
             requirements=requirements,
+            trusted_entity_names=trusted_entity_names,
         ):
             return _UNVERIFIABLE
         plan_update_dest: str | None = None

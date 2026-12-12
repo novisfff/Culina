@@ -169,10 +169,12 @@ function ProcessStepIcon({
   step,
   isActive,
   isInterrupted,
+  isCompleted,
 }: {
   step: AiProcessStep;
   isActive: boolean;
   isInterrupted?: boolean;
+  isCompleted?: boolean;
 }) {
   if (step.kind === 'reasoning') {
     if (isActive) {
@@ -236,15 +238,6 @@ function ProcessStepIcon({
     );
   }
 
-  if (step.event.status === 'waiting') {
-    return (
-      <svg className="ai-process-step-icon icon-waiting" viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7.5v4.75l3 1.75" />
-      </svg>
-    );
-  }
-
   if (isInterrupted) {
     return (
       <svg className="ai-process-step-icon icon-interrupted" viewBox="0 0 24 24" aria-hidden="true">
@@ -254,10 +247,19 @@ function ProcessStepIcon({
     );
   }
 
-  if (step.event.status === 'completed') {
+  if (isCompleted || step.event.status === 'completed') {
     return (
       <svg className="ai-process-step-icon icon-completed" viewBox="0 0 24 24" aria-hidden="true">
         <polyline points="20 6 9 17 4 12" />
+      </svg>
+    );
+  }
+
+  if (step.event.status === 'waiting') {
+    return (
+      <svg className="ai-process-step-icon icon-waiting" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v4.75l3 1.75" />
       </svg>
     );
   }
@@ -396,6 +398,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
   const activitySteps = steps.filter((step): step is Extract<AiProcessStep, { kind: 'activity' }> => step.kind === 'activity');
   const hasPlan = Boolean(plan && Array.isArray(plan.steps) && plan.steps.length > 0);
   const normalizedMessageStatus = (messageStatus ?? '').toLowerCase();
+  const isMessageCancelled = !isMessageRunning && normalizedMessageStatus === 'cancelled';
   const isMessageInterrupted = !isMessageRunning && (normalizedMessageStatus === 'failed' || normalizedMessageStatus === 'cancelled');
 
   const isStepRunning = (step: AiProcessStep): boolean => {
@@ -419,9 +422,15 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
     const recovery = failureRecoveryByKey.get(step.key);
     return recovery === 'retried' || recovery === 'skipped';
   });
-  const waitingSteps = activitySteps.filter((step) => step.event.status === 'waiting');
+  const waitingSteps = !isMessageInterrupted
+    ? activitySteps.filter((step) => step.event.status === 'waiting')
+    : [];
   const interruptedSteps = !isMessageRunning
-    ? activitySteps.filter((step) => step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status))
+    ? activitySteps.filter(
+        (step) =>
+          step.activityKind !== 'skill'
+          && (isActiveRunEventStatus(step.event.status) || (isMessageInterrupted && step.event.status === 'waiting')),
+      )
     : [];
   const hasInterruptedReasoning = isMessageInterrupted && reasoningSteps.some((step) => step.durationMs == null);
 
@@ -497,16 +506,18 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
     const preferredWaiting = nonSkillWaiting.length > 0 ? nonSkillWaiting : waitingSteps;
     summaryTitle = preferredWaiting[preferredWaiting.length - 1].label;
   } else if (hasInterruptedStep) {
+    const interruptedPrefix = isMessageCancelled ? '处理已取消' : '处理已中断';
+    const singlePrefix = isMessageCancelled ? '已取消' : '已中断';
     if (completedActivityCount > 0 && completedActivityCount < activitySteps.length) {
-      summaryTitle = `处理已中断 · 已完成 ${completedActivityCount}/${activitySteps.length} 步`;
+      summaryTitle = `${interruptedPrefix} · 已完成 ${completedActivityCount}/${activitySteps.length} 步`;
     } else if (completedActivityCount > 0) {
-      summaryTitle = `处理已中断 · 已完成 ${completedActivityCount} 步`;
+      summaryTitle = `${interruptedPrefix} · 已完成 ${completedActivityCount} 步`;
     } else if (activitySteps.length === 1) {
-      summaryTitle = `已中断：${activitySteps[0].event.user_message.trim() || '处理步骤'}`;
+      summaryTitle = `${singlePrefix}：${activitySteps[0].event.user_message.trim() || '处理步骤'}`;
     } else if (activitySteps.length > 1) {
-      summaryTitle = `处理已中断（共 ${activitySteps.length} 步）`;
+      summaryTitle = `${interruptedPrefix}（共 ${activitySteps.length} 步）`;
     } else {
-      summaryTitle = '思考已中断';
+      summaryTitle = isMessageCancelled ? '思考已取消' : '思考已中断';
     }
   } else {
     const totalReasoningDurationMs = computeTotalReasoningDurationMs(steps);
@@ -634,7 +645,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
             if (step.kind === 'reasoning') {
               const isThinking = isMessageRunning && step.status !== 'done';
               const isStepInterrupted = !isThinking && isMessageInterrupted && step.durationMs == null;
-              const stepLabel = isThinking ? activeReasoningLabel : '思考已中断';
+              const stepLabel = isThinking ? activeReasoningLabel : isMessageCancelled ? '思考已取消' : '思考已中断';
               return (
                 <div
                   key={step.key}
@@ -673,7 +684,10 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
 
             const failureRecovery = failureRecoveryByKey.get(step.key) ?? 'none';
             const isRecoveredFailure = step.event.status === 'failed' && failureRecovery !== 'none';
-            const isRowInterrupted = !isMessageRunning && step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status);
+            const isInterruptedWaiting = isMessageInterrupted && step.event.status === 'waiting';
+            const isRowInterrupted = !isMessageRunning
+              && step.activityKind !== 'skill'
+              && (isActiveRunEventStatus(step.event.status) || isInterruptedWaiting);
             const displayStatus = step.activityKind === 'skill'
               ? 'called'
               : isRowInterrupted
@@ -681,6 +695,9 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
                 : isRecoveredFailure
                   ? 'recovered-failure'
                   : step.event.status;
+            const rowLabel = isInterruptedWaiting
+              ? `${isMessageCancelled ? '已取消' : '已中断'}：${step.event.user_message.trim() || '等待用户补充信息'}`
+              : step.label;
             const isRowActive = isMessageRunning && step.activityKind !== 'skill' && isActiveRunEventStatus(step.event.status);
             const recoveryTagLabel = failureRecovery === 'retried'
               ? '已重试'
@@ -693,8 +710,13 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
                 className={`ai-process-step kind-${step.activityKind} status-${displayStatus}${isRowActive ? ' is-active' : ''}`}
               >
                 <div className={`ai-process-step-row${recoveryTagLabel ? ' has-tag' : ''}`}>
-                  <ProcessStepIcon step={step} isActive={isRowActive} isInterrupted={isRowInterrupted} />
-                  <span className="ai-process-step-label" title={step.label}>{step.label}</span>
+                  <ProcessStepIcon
+                    step={step}
+                    isActive={isRowActive}
+                    isInterrupted={isRowInterrupted}
+                    isCompleted={displayStatus === 'completed'}
+                  />
+                  <span className="ai-process-step-label" title={rowLabel}>{rowLabel}</span>
                   {recoveryTagLabel ? (
                     <span className="ai-process-step-tag">{recoveryTagLabel}</span>
                   ) : null}

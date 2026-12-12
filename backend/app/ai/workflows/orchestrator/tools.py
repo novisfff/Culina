@@ -4,6 +4,8 @@ import hashlib
 import logging
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.services.ai_contracts.errors import ApprovalRequired, ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tooling import build_model_tool_parameters
@@ -89,6 +91,140 @@ class OrchestratorToolGateway:
                         family_id=context.family_id,
                     )
                 )
+        self._rehydrate_same_run_read_tool_sources()
+
+    def _rehydrate_same_run_read_tool_sources(self) -> None:
+        """Rehydrate trusted resolution sources from completed read tools persisted in this run's tape.
+
+        Enables resumed rounds (for example after `human.request_input`) to keep
+        verifying server-grounded tool_call_ids produced earlier in the exact same
+        run and family, without widening trust across runs, families, or prior
+        approval commit boundaries.
+        """
+        db = getattr(self.context, "db", None)
+        family_id = str(getattr(self.context, "family_id", "") or "").strip()
+        run_id = str(getattr(self.context, "run_id", "") or "").strip()
+        if not isinstance(db, Session) or not family_id or not run_id:
+            return
+        from app.ai.harness.tape import load_run_tape
+
+        rehydrated: dict[str, Any] = {}
+        for entry in load_run_tape(db, family_id=family_id, run_id=run_id):
+            if entry.entry_type == "approval_outcome":
+                # A formal approval decision mutated/committed state; do not reuse
+                # pre-approval read snapshots after an approval boundary.
+                rehydrated.clear()
+                continue
+            if entry.entry_type != "tool_result":
+                continue
+            tool_name = str(entry.tool_name or "").strip()
+            tool_call_id = str(entry.tool_call_id or "").strip()
+            content = entry.content_json if isinstance(entry.content_json, dict) else None
+            if not tool_name or not tool_call_id or not content:
+                continue
+            if str(content.get("status") or "") != "completed":
+                continue
+            output = content.get("output")
+            if not isinstance(output, dict) or output.get("error"):
+                continue
+            rehydrated.update(
+                trusted_sources_from_tool_output(
+                    tool_name=tool_name,
+                    tool_call_id=tool_call_id,
+                    output=output,
+                    family_id=family_id,
+                )
+            )
+        if rehydrated:
+            filtered = self._filter_fresh_rehydrated_sources(
+                db=db,
+                family_id=family_id,
+                sources=rehydrated,
+            )
+            if filtered:
+                self.state.trusted_resolution_sources.update(filtered)
+
+    @staticmethod
+    def _filter_fresh_rehydrated_sources(
+        *,
+        db: Session,
+        family_id: str,
+        sources: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Drop any rehydrated entity whose live DB row was deleted/archived or bumped row_version."""
+        from dataclasses import replace
+
+        from sqlalchemy import select
+
+        from app.models.domain import (
+            Food,
+            FoodPlanItem,
+            Ingredient,
+            MealLog,
+            MealLogFood,
+            ShoppingListItem,
+        )
+
+        versioned_ids: set[str] = set()
+        for source in sources.values():
+            for entity_id, version in (source.entity_versions or {}).items():
+                if version is not None and not isinstance(version, bool):
+                    versioned_ids.add(str(entity_id))
+        if not versioned_ids:
+            return sources
+
+        live_versions: dict[str, int] = {}
+        id_list = sorted(versioned_ids)
+        for model_cls, extra_where in (
+            (ShoppingListItem, ()),
+            (Food, (Food.archived_at.is_(None),)),
+            (Ingredient, (Ingredient.archived_at.is_(None),)),
+            (FoodPlanItem, ()),
+            (MealLog, ()),
+        ):
+            rows = db.execute(
+                select(model_cls.id, model_cls.row_version).where(
+                    model_cls.family_id == family_id,
+                    model_cls.id.in_(id_list),
+                    *extra_where,
+                )
+            ).all()
+            for row_id, row_version in rows:
+                live_versions[str(row_id)] = int(row_version)
+
+        meal_food_rows = db.execute(
+            select(MealLogFood.id, MealLog.row_version)
+            .join(MealLog, MealLogFood.meal_log_id == MealLog.id)
+            .where(
+                MealLog.family_id == family_id,
+                MealLogFood.id.in_(id_list),
+            )
+        ).all()
+        for entry_id, meal_row_version in meal_food_rows:
+            live_versions[str(entry_id)] = int(meal_row_version)
+
+        fresh_sources: dict[str, Any] = {}
+        for ref_id, source in sources.items():
+            next_versions: dict[str, int | str | None] = {}
+            next_values: dict[str, dict[str, Any]] = {}
+            for entity_id, declared in (source.entity_versions or {}).items():
+                if declared is not None and not isinstance(declared, bool):
+                    try:
+                        expected_int = int(declared)
+                    except (TypeError, ValueError):
+                        continue
+                    if live_versions.get(str(entity_id)) != expected_int:
+                        continue
+                next_versions[entity_id] = declared
+                if entity_id in source.entity_values:
+                    next_values[entity_id] = source.entity_values[entity_id]
+            if next_versions or source.missing_names:
+                fresh_sources[ref_id] = replace(
+                    source,
+                    entity_versions=next_versions,
+                    entity_values=next_values,
+                )
+        return fresh_sources
 
     def refresh_tools(self, execution_state: dict[str, Any] | None = None) -> list[ToolDefinition]:
         self.context.ensure_active()
@@ -752,7 +888,11 @@ class OrchestratorToolGateway:
             output=output,
             continuation=continuation,
             progressive_draft_publisher=self.context.progressive_draft_publisher,
-            current_message=self.context.current_message,
+            current_message=(
+                self.context.intent_evidence_message
+                if self.context.intent_evidence_message is not None
+                else self.context.current_message
+            ),
             family_id=self.context.family_id,
             trusted_resolution_sources=self.state.trusted_resolution_sources,
             tool_call_id=tool_call_id,

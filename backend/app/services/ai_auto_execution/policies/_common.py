@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.enums import MembershipStatus
 from app.models.domain import Membership
+from app.services.ai_auto_execution.intent_evidence.constants import _claimed_fields
 from app.services.ai_auto_execution.policy_types import (
     ActionPolicyEvaluation,
     AutoExecutionPolicyContext,
@@ -38,6 +39,40 @@ def requirements_verified(
     requirements: tuple[CriticalEvidenceRequirement, ...],
 ) -> bool:
     return all(requirement.field in context.evidence.verified_fields for requirement in requirements)
+
+
+def resolution_source_matches_live_version(
+    context: AutoExecutionPolicyContext,
+    *,
+    field: str,
+    entity_id: str,
+    live_row_version: int,
+) -> bool:
+    """Fail closed when versioned resolution sources for `(field, entity_id)` are stale vs live DB."""
+    normalized = context.evidence.normalized_evidence
+    if not isinstance(normalized, dict):
+        return True
+    raw_sources = normalized.get("resolutionSources")
+    if not isinstance(raw_sources, list):
+        return True
+    matching_versions: list[int] = []
+    for source in raw_sources:
+        if not isinstance(source, dict):
+            continue
+        if str(source.get("entityId") or "").strip() != entity_id:
+            continue
+        if field not in _claimed_fields(source):
+            continue
+        raw_version = source.get("rowVersion")
+        if raw_version is None or isinstance(raw_version, bool):
+            continue
+        try:
+            matching_versions.append(int(raw_version))
+        except (TypeError, ValueError):
+            return False
+    if not matching_versions:
+        return True
+    return all(version == int(live_row_version) for version in matching_versions)
 
 
 def decimal_value(value: Any) -> Decimal | None:

@@ -104,6 +104,7 @@ class SkillContext:
     conversation: list[dict[str, Any]]
     current_message: str
     tool_executor: ToolExecutor
+    intent_evidence_message: str | None = None
     assistant_message_id: str = ""
     subject: dict[str, Any] = field(default_factory=dict)
     orchestrator_profile: dict[str, Any] = field(default_factory=dict)
