@@ -4,6 +4,8 @@ import hashlib
 import logging
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.services.ai_contracts.errors import ApprovalRequired, ToolBudgetHardStop, ToolExecutionError
 from app.ai.observability import error_codes
 from app.ai.runtime.tooling import build_model_tool_parameters
@@ -89,6 +91,43 @@ class OrchestratorToolGateway:
                         family_id=context.family_id,
                     )
                 )
+        self._rehydrate_same_run_read_tool_sources()
+
+    def _rehydrate_same_run_read_tool_sources(self) -> None:
+        """Rehydrate trusted resolution sources from completed read tools persisted in this run's tape.
+
+        Enables resumed rounds (for example after `human.request_input`) to keep
+        verifying server-grounded tool_call_ids produced earlier in the exact same
+        run and family, without widening trust across runs or families.
+        """
+        db = getattr(self.context, "db", None)
+        family_id = str(getattr(self.context, "family_id", "") or "").strip()
+        run_id = str(getattr(self.context, "run_id", "") or "").strip()
+        if not isinstance(db, Session) or not family_id or not run_id:
+            return
+        from app.ai.harness.tape import load_run_tape
+
+        for entry in load_run_tape(db, family_id=family_id, run_id=run_id):
+            if entry.entry_type != "tool_result":
+                continue
+            tool_name = str(entry.tool_name or "").strip()
+            tool_call_id = str(entry.tool_call_id or "").strip()
+            content = entry.content_json if isinstance(entry.content_json, dict) else None
+            if not tool_name or not tool_call_id or not content:
+                continue
+            if str(content.get("status") or "") != "completed":
+                continue
+            output = content.get("output")
+            if not isinstance(output, dict) or output.get("error"):
+                continue
+            self.state.trusted_resolution_sources.update(
+                trusted_sources_from_tool_output(
+                    tool_name=tool_name,
+                    tool_call_id=tool_call_id,
+                    output=output,
+                    family_id=family_id,
+                )
+            )
 
     def refresh_tools(self, execution_state: dict[str, Any] | None = None) -> list[ToolDefinition]:
         self.context.ensure_active()
@@ -752,7 +791,11 @@ class OrchestratorToolGateway:
             output=output,
             continuation=continuation,
             progressive_draft_publisher=self.context.progressive_draft_publisher,
-            current_message=self.context.current_message,
+            current_message=(
+                self.context.intent_evidence_message
+                if self.context.intent_evidence_message is not None
+                else self.context.current_message
+            ),
             family_id=self.context.family_id,
             trusted_resolution_sources=self.state.trusted_resolution_sources,
             tool_call_id=tool_call_id,

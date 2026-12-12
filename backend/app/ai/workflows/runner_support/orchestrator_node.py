@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.skills import SkillContext, SkillResult
 from app.ai.workflows.orchestrator import WorkspaceOrchestratorAgent
+from app.ai.workflows.runner_support.human_input_resume import effective_intent_message_for_run
 from app.ai.workflows.runner_support.orchestrator_context import OrchestratorContextBuilder
 from app.ai.workflows.runner_support.orchestrator_next_state import OrchestratorNextStateResolver
 from app.ai.harness.workspace_state import WorkspaceRunState
@@ -57,6 +58,10 @@ class OrchestratorNode:
                         assistant_message_id=state["assistant_message_id"],
                         conversation=execution_context.timeline,
                         current_message=state["message"],
+                        intent_evidence_message=effective_intent_message_for_run(
+                            state.get("message"),
+                            state.get("run_artifacts"),
+                        ),
                         subject=state.get("subject") or {},
                         orchestrator_profile=state.get("orchestrator_profile") or {},
                         current_message_attachments=execution_context.current_message_attachments,

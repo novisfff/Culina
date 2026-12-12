@@ -73,7 +73,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 function statusLabel(status: string, options?: { isTerminalRun?: boolean }) {
-  if (status === 'waiting' && options?.isTerminalRun) return '等待确认';
+  if (status === 'waiting' && options?.isTerminalRun) return '曾等待确认';
   return STATUS_LABELS[status] ?? '状态未知';
 }
 
@@ -90,7 +90,11 @@ const TRACE_SPAN_TYPE_LABELS: Record<string, string> = {
   run: '整次处理',
   graph_node: '处理入口',
   orchestrator_round: '决策步骤',
+  approval_wait: '等待用户确认',
+  approval_resume: '确认后继续',
   approval_followup: '确认后的处理',
+  human_input_wait: '等待补充信息',
+  human_input_resume: '补充后继续',
   draft_publish: '生成确认内容',
   skill_execution: '能力处理',
   tool_call: '工具处理',
@@ -359,6 +363,30 @@ const TOOL_NAME_LABELS: Record<string, string> = {
   'workspace.read_tape_entry': '读取会话记录',
 };
 
+const OPERATION_AND_APPROVAL_NAME_LABELS: Record<string, string> = {
+  'changeset.generic_ref_dag': '组合方案单',
+  'approval.decision.followup': '确认后的回复',
+  'meal_log.create': '创建餐食记录',
+  'meal_log.update_details': '更新餐食详情',
+  'meal_log.rate_food': '评价餐食',
+  'meal_log.update_composition': '修正餐食内容',
+  'food_profile.create': '创建食物档案',
+  'food_profile.update': '更新食物档案',
+  'food_profile.set_favorite': '更新食物收藏',
+  'ingredient_profile.create': '创建食材档案',
+  'ingredient_profile.update': '更新食材档案',
+  'meal_plan.create': '安排餐食计划',
+  'meal_plan.update': '调整餐食计划',
+  'meal_plan.apply': '更新餐食计划',
+  'shopping_list.create': '更新购物清单',
+  'shopping_list.apply': '更新购物清单',
+  'inventory_intake.create': '入库与库存更新',
+  'inventory_operation.create': '库存变更',
+  'recipe_cook.create': '按菜谱做菜',
+  'recipe_draft.create': '保存菜谱',
+  'family_memory.create': '保存家庭记忆',
+};
+
 const TOOL_NAME_UNDERSCORE_LABELS: Record<string, string> = Object.fromEntries(
   Object.entries(TOOL_NAME_LABELS).map(([dotName, label]) => [dotName.replace(/\./g, '_'), label]),
 );
@@ -450,7 +478,14 @@ function localizeIoKey(value: string) {
 function localizeSkillOrToolName(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return value;
-  return TOOL_NAME_LABELS[trimmed] ?? TOOL_NAME_UNDERSCORE_LABELS[trimmed] ?? SKILL_NAME_LABELS[trimmed] ?? trimmed;
+  if (/^human_input[-_]/i.test(trimmed)) return '补充信息确认';
+  return (
+    TOOL_NAME_LABELS[trimmed]
+    ?? OPERATION_AND_APPROVAL_NAME_LABELS[trimmed]
+    ?? TOOL_NAME_UNDERSCORE_LABELS[trimmed]
+    ?? SKILL_NAME_LABELS[trimmed]
+    ?? trimmed
+  );
 }
 
 const TOOL_SPAN_TYPES = new Set(['tool_call', 'script_call', 'skill_execution', 'skill_injection']);
@@ -559,7 +594,11 @@ function traceStepTitle(span: AiRunTraceTreeNode) {
   if (span.spanType === 'run') return span.name === 'initialize' ? '初始化处理' : '整次处理';
   if (span.spanType === 'graph_node') return `${round ? `${round} ` : ''}${span.name === 'orchestrator' ? '处理入口' : friendlyName}`;
   if (span.spanType === 'orchestrator_round') return `${round ? `${round} ` : ''}AI 决策`;
+  if (span.spanType === 'approval_wait') return `等待用户确认：${friendlyName}`;
+  if (span.spanType === 'approval_resume') return `确认后继续：${friendlyName}`;
   if (span.spanType === 'approval_followup') return '确认后的回复';
+  if (span.spanType === 'human_input_wait') return '等待补充信息';
+  if (span.spanType === 'human_input_resume') return '补充后继续处理';
   if (span.spanType === 'draft_publish') return '生成确认内容';
   if (span.spanType === 'tool_call') return `工具处理：${friendlyName}`;
   if (span.spanType === 'script_call') return `自动处理：${friendlyName}`;

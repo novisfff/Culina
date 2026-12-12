@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.services.ai_contracts.draft_contracts import default_draft_schema_version
 from app.services.ai_contracts.errors import AIExecutionCancelled
 from app.ai.observability.tracer import AIRunTracer
+from app.ai.workflows.runner_support.human_input_resume import effective_intent_message_for_run
 from app.ai.workflows.runner_support.message_parts import (
     append_progressive_draft_metadata,
     approval_request_message_part,
@@ -116,7 +117,10 @@ class ProgressiveDraftPublisher:
                     skill_approval_policy=str(
                         draft_payload.get("skill_approval_policy") or "draft_then_confirm"
                     ),
-                    current_message=str(state.get("message") or ""),
+                    current_message=effective_intent_message_for_run(
+                        state.get("message"),
+                        state.get("run_artifacts"),
+                    ),
                     trusted_resolution_sources=dict(
                         draft_payload.get("trusted_resolution_sources") or {}
                     ),

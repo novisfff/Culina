@@ -8120,6 +8120,8 @@ div.ai-recipe-danger-impact p {
 }
 
 .ai-query-result-card {
+  container-type: inline-size;
+  container-name: ai-query-card;
   border-color: var(--line-soft);
   background: var(--surface);
   gap: var(--space-3);
@@ -9688,6 +9690,27 @@ button.ai-human-input-option:focus-visible {
   width: 84px;
   height: 64px;
   border-radius: var(--radius-sm);
+}
+
+@container ai-query-card (max-width: 520px) {
+  .ai-query-recommendation {
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  .ai-query-recommendation .ai-query-card-image,
+  .ai-query-recommendation .ai-query-card-image.ai-query-card-placeholder {
+    width: 68px;
+    height: 54px;
+    border-radius: var(--radius-xs);
+  }
+
+  .ai-query-recommendation .ai-query-item-action {
+    grid-column: 1 / -1;
+    justify-self: end;
+    padding-top: 0;
+  }
 }
 
 .ai-approval-panel.is-expanded {

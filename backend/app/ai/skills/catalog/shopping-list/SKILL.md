@@ -56,7 +56,7 @@ description: 查询、创建、修改、删除或恢复购物清单项；不创�
 - 普通 create/update/delete/restore 仅通过 `shopping.create_draft` 生成 `shopping_list` Draft；模型始终只生成 Draft。draft_then_confirm 等待真实用户决定；draft_then_policy 只生成 Draft，服务端在 evidence/authorization/allowlist/limits/version/revert-adapter 全通过才提交，否则降级人工确认。Composite/Continuation 始终人工确认。
 - 调用 Draft Tool 时，只在顶层 `arguments.intentEvidence`（与 `arguments.draft` 平级）填写可选的四档证据，不能放进 `arguments.draft` 或 `arguments.draft.payload`。`sourceQuotes` 只引用当前用户消息并只覆盖动作与原话值；`resolutionSources` 只使用当前 UI、本轮 Tool 输出或成功读取的 Artifact 并只覆盖实体 ID。精确字段路径：
   - 新增待买项（`action="create"`）：`sourceQuotes` 覆盖 `operations[0].action`、`operations[0].payload.quantity`、`operations[0].payload.unit`（数量和单位摘录须包含绑定商品名的连续短语，如 `买 2 盒牛奶` 或 `把 2 盒牛奶加入购物清单`；自由文本缺失项同时覆盖 `operations[0].payload.title`）；`resolutionSources` 覆盖 `operations[0].payload.ingredient_id` 或 `operations[0].payload.food_id`。
-  - 修改/删除/恢复（`update` / `delete` / `set_done`）：`resolutionSources` 覆盖 `operations[0].targetId`，`sourceQuotes` 覆盖 `operations[0].action` 及变更值（如 `operations[0].payload.quantity` / `unit` / `done`）。
+  - 修改/删除/恢复（`update` / `delete` / `set_done`）：`resolutionSources` 覆盖 `operations[0].targetId`，`sourceQuotes` 覆盖 `operations[0].action` 及变更值（如 `operations[0].payload.quantity` / `unit` / `done`）。`action="update"` 时若用户未要求修改原因/备注，务必省略 `payload.reason`（服务端自动保留原值），不要自行写入“用户改为……”触发无依据字段变更。
   - 歧义与默认值分别放入明确数组，不编造缺失事实。
 - 事实陈述、称赞或可能的未来打算不等于写入请求；不要因为草稿合理就把它标记为执行请求。四档定义以 Tool schema 中的 `INTENT_CLARITY_MODEL_DESCRIPTION` 为准。
 - 采购完成与入库由 `inventory_analysis` 通过一份 `inventory_intake` 审批在一个事务中处理。

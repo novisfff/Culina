@@ -563,7 +563,121 @@ describe('AiRunDebugDrawer', () => {
     // Terminal run must exclude historical waiting spans from active overview count and label statically.
     expect(overview?.textContent).not.toContain('等待 1');
     expect(rendered.container.querySelector('.ai-debug-status-dot.is-historical-waiting')).not.toBeNull();
-    expect(text).toContain('等待确认');
+    expect(text).toContain('曾等待确认');
+    rendered.unmount();
+  });
+
+  it('localizes approval_wait, approval_resume, human_input_wait, and changeset/operation span names', async () => {
+    vi.spyOn(api, 'getAiRunTraceTree').mockResolvedValue({
+      runId: 'run-debug-1',
+      traceId: 'trace-debug-1',
+      status: 'completed',
+      tree: [
+        {
+          id: 'span-run',
+          runId: 'run-debug-1',
+          conversationId: 'conversation-1',
+          traceId: 'trace-debug-1',
+          spanId: 'span-run',
+          parentSpanId: null,
+          spanType: 'run',
+          name: 'initialize',
+          status: 'completed',
+          roundIndex: null,
+          attemptIndex: null,
+          startedAt: '2026-06-28T00:00:00Z',
+          endedAt: '2026-06-28T00:00:04Z',
+          durationMs: 4000,
+          inputSummary: {},
+          outputSummary: {},
+          errorCode: null,
+          errorMessage: null,
+          exceptionType: null,
+          payload: {},
+          children: [
+            {
+              id: 'span-aw',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-aw',
+              parentSpanId: 'span-run',
+              spanType: 'approval_wait',
+              name: 'changeset.generic_ref_dag',
+              status: 'waiting',
+              roundIndex: null,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:01Z',
+              endedAt: '2026-06-28T00:00:02Z',
+              durationMs: 1000,
+              inputSummary: {},
+              outputSummary: {},
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+            {
+              id: 'span-ar',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-ar',
+              parentSpanId: 'span-run',
+              spanType: 'approval_resume',
+              name: 'meal_log.create',
+              status: 'completed',
+              roundIndex: null,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:02Z',
+              endedAt: '2026-06-28T00:00:03Z',
+              durationMs: 1000,
+              inputSummary: {},
+              outputSummary: {},
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+            {
+              id: 'span-hi',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-hi',
+              parentSpanId: 'span-run',
+              spanType: 'human_input_wait',
+              name: 'human_input-6a0bcdf655f0',
+              status: 'waiting',
+              roundIndex: null,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:03Z',
+              endedAt: '2026-06-28T00:00:04Z',
+              durationMs: 1000,
+              inputSummary: {},
+              outputSummary: {},
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(api, 'getAiRunLlmExchanges').mockResolvedValue({ ...llmExchanges, exchanges: [] });
+
+    const rendered = await renderDrawer();
+    const text = rendered.container.textContent ?? '';
+    expect(text).toContain('等待用户确认：组合方案单');
+    expect(text).toContain('确认后继续：创建餐食记录');
+    expect(text).toContain('等待补充信息');
+    expect(text).not.toContain('changeset.generic_ref_dag');
+    expect(text).not.toContain('meal_log.create');
+    expect(text).not.toContain('human_input-6a0bcdf655f0');
     rendered.unmount();
   });
 });

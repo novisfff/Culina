@@ -34,6 +34,9 @@ export const AI_DIAGNOSTIC_LABELS: Record<string, string> = {
   'recipe_draft:invalid recipe steps': '菜谱步骤信息不完整',
   'meal_plan:missing food ids': '餐食计划缺少食物信息',
   execution_outcome_unknown: '执行结果待确认',
+  cancelled: '用户已取消',
+  run_cancelled: '用户已取消',
+  timeout: '处理超时',
 };
 
 export const AI_TRACE_ERROR_LABELS: Record<string, string> = {
@@ -46,6 +49,9 @@ export const AI_TRACE_ERROR_LABELS: Record<string, string> = {
   skill_failed: '处理步骤失败',
   model_usage_settlement_failed: '用量记录暂时失败',
   execution_outcome_unknown: '执行结果待确认',
+  cancelled: '用户已取消',
+  run_cancelled: '用户已取消',
+  timeout: '处理超时',
 };
 
 export const AI_CLARIFICATION_LABELS: Record<string, string> = {

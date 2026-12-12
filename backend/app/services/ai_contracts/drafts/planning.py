@@ -150,7 +150,11 @@ class ShoppingOperationInputPayloadDraftModel(DraftContractModel):
         description="计量方式：track_quantity（精确计量）或 not_track_quantity（仅记有/无状态）。",
     )
     displayLabel: str | None = Field(default=None, max_length=80, description="仅 quantityMode=not_track_quantity 时可选的展示说明（如需要补充、买一瓶）。")
-    reason: str | None = Field(default=None, max_length=255, description="可选：采购原因、修改、恢复待买或删除的备注。")
+    reason: str | None = Field(
+        default=None,
+        max_length=255,
+        description="可选：采购原因或删除备注；action=update 且用户未要求修改原因/备注时请省略此字段以保留原值，不要自动填写修改说明。",
+    )
     done: bool | None = Field(
         default=None,
         description="仅 action=set_done 时使用：传 false 表示恢复待买；仅纯自由文本杂项（未绑定食材/食物）允许传 true 标记已完成，目录食材/成品食物的采购完成请改用 inventory.create_intake_draft。",

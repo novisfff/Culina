@@ -256,12 +256,17 @@
   grid-column: 1 / -1;
 }
 
+.recipe-editor-tips-field textarea {
+  padding-bottom: var(--space-7);
+}
+
 .recipe-editor-tips-field small {
   position: absolute;
   right: 14px;
   bottom: 10px;
   color: var(--text-faint);
   font-size: 0.78rem;
+  pointer-events: none;
 }
 
 .recipe-editor-ingredient-table {

@@ -29,6 +29,7 @@ from app.services.ai_auto_execution.intent_evidence.clauses import (
     _imperative_patterns_for_expected_action,
     _matching_action_clause_indices,
     _split_message_clauses,
+    _verified_target_entity_names,
 )
 
 
@@ -194,6 +195,7 @@ def _matched_action_clauses_for_key(
     raw_message: str,
     action_key: str,
     allow_prev_anaphoric_clause: bool = False,
+    trusted_entity_names: tuple[str, ...] = (),
 ) -> list[str]:
     patterns = _imperative_patterns_for_expected_action(action_key)
     if patterns is None:
@@ -203,6 +205,7 @@ def _matched_action_clauses_for_key(
         full_message=raw_message,
         imperative_patterns=patterns,
         allow_recent_meal_temporal=action_key in _RECENT_MEAL_TEMPORAL_ALLOWED_ACTIONS,
+        trusted_entity_names=trusted_entity_names,
     )
     matched = [clauses[idx] for idx in indices if 0 <= idx < len(clauses)]
     if (
@@ -234,9 +237,15 @@ def _resolve_meal_plan_update_split(
     scope = _concrete_item_scope(field)
     if scope is None:
         return None
+    trusted_entity_names = _verified_target_entity_names(
+        family_id=family_id,
+        requirements=requirements,
+        trusted_sources=trusted_sources,
+    )
     matched_clauses = _matched_action_clauses_for_key(
         raw_message=raw_message,
         action_key="meal_plan.update",
+        trusted_entity_names=trusted_entity_names,
     )
     if not matched_clauses:
         return None
@@ -377,6 +386,11 @@ def _target_id_grounded_in_message(
             )
             is not None
         )
+    trusted_entity_names = _verified_target_entity_names(
+        family_id=family_id,
+        requirements=requirements,
+        trusted_sources=trusted_sources,
+    )
     if action_key in {"shopping_list.delete", "set_done:true"}:
         facts = trusted.entity_values.get(entity_id) or {}
         target_name = normalize_intent_text(facts.get("text"))
@@ -386,6 +400,7 @@ def _target_id_grounded_in_message(
             raw_message=raw_message,
             action_key=action_key,
             allow_prev_anaphoric_clause=True,
+            trusted_entity_names=trusted_entity_names,
         )
         if not matched_clauses:
             return False
@@ -414,6 +429,7 @@ def _target_id_grounded_in_message(
             raw_message=raw_message,
             action_key=action_key,
             allow_prev_anaphoric_clause=True,
+            trusted_entity_names=trusted_entity_names,
         )
         if not matched_clauses:
             return False
