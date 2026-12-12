@@ -3590,3 +3590,169 @@ def test_pr6_meal_log_natural_phrases_and_verified_meta_entity_names(monkeypatch
             draft_type="food_profile",
         )
         assert "action" not in denied.verified_fields, f"Expected action fail-closed for {msg!r}, got {denied}"
+
+
+def test_pr6_r1_audit_fail_closed_regressions(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.ai_auto_execution.intent_evidence.today_for_family",
+        lambda _family_id: date(2026, 12, 11),
+    )
+    trusted_foods = {
+        "call-food": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-food",
+            family_id="family-ai",
+            entity_versions={
+                "food-egg": 1,
+                "food-test-once": 1,
+                "food-mom": 1,
+                "user-xm": None,
+                "user-xh": None,
+            },
+            entity_values={
+                "food-egg": {"entity_id": "food-egg", "text": "番茄炒蛋"},
+                "food-test-once": {"entity_id": "food-test-once", "text": "测试一下"},
+                "food-mom": {"entity_id": "food-mom", "text": "妈妈说的水饺"},
+                "user-xm": {"entity_id": "user-xm", "text": "小明"},
+                "user-xh": {"entity_id": "user-xh", "text": "小红"},
+            },
+        )
+    }
+
+    # 1. Short cancel / refusal human_input answers MUST fail closed!
+    for reply in ("取消", "不记了", "不用记了", "不要", "不用", "放弃", "不是这餐"):
+        msg = f"我刚才中午吃了 1 份番茄炒蛋，帮我记一餐\n{reply}"
+        denied = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["action"], "text": "帮我记一餐"},
+                    {"fields": ["payload.date", "payload.mealType", "payload.foods[0].servings"], "text": "我刚才中午吃了 1 份番茄炒蛋"},
+                ],
+                sources=[{"fields": ["payload.foods[0].foodId"], "kind": "tool_result", "referenceId": "call-food", "entityId": "food-egg"}],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+                CriticalEvidenceRequirement("payload.date", "2026-12-11", "date"),
+                CriticalEvidenceRequirement("payload.mealType", "lunch", "meal_type"),
+                CriticalEvidenceRequirement("payload.foods[0].foodId", "food-egg", "entity_id"),
+                CriticalEvidenceRequirement("payload.foods[0].servings", Decimal("1"), "servings"),
+            ),
+            trusted_sources=trusted_foods,
+            draft_type="meal_log",
+        )
+        assert "action" not in denied.verified_fields, f"Expected cancel fail-closed for {reply!r}, got {denied}"
+
+    for reply in ("取消", "不打了", "不用打了", "都不打", "不要", "不用", "放弃", "不是这顿"):
+        msg = f"给今天晚餐那顿记录打 4.5 分\n{reply}"
+        denied = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": "给今天晚餐那顿记录打 4.5 分"}]
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+                CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("4.5"), "rating"),
+            ),
+            trusted_sources={},
+            draft_type="meal_log",
+        )
+        assert "action" not in denied.verified_fields, f"Expected rating cancel fail-closed for {reply!r}, got {denied}"
+
+    # 2. Non-contiguous multi-meal commands MUST NOT smuggle participants or drop the second meal!
+    smuggled_participant = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "帮我记一餐"},
+                {"fields": ["payload.date", "payload.mealType", "payload.foods[0].servings"], "text": "今天中午我和小明吃了1份番茄炒蛋"},
+            ],
+            sources=[
+                {"fields": ["payload.foods[0].foodId"], "kind": "tool_result", "referenceId": "call-food", "entityId": "food-egg"},
+                {"fields": ["payload.participantUserIds[0]"], "kind": "tool_result", "referenceId": "call-food", "entityId": "user-xh"},
+            ],
+        ),
+        current_message="今天中午我和小明吃了1份番茄炒蛋，帮我记一餐；今天中午我和小红吃了1份牛肉面，帮我记一餐",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+            CriticalEvidenceRequirement("payload.date", "2026-12-11", "date"),
+            CriticalEvidenceRequirement("payload.mealType", "lunch", "meal_type"),
+            CriticalEvidenceRequirement("payload.foods[0].foodId", "food-egg", "entity_id"),
+            CriticalEvidenceRequirement("payload.foods[0].servings", Decimal("1"), "servings"),
+            CriticalEvidenceRequirement("payload.participantUserIds[0]", "user-xh", "entity_id"),
+        ),
+        trusted_sources=trusted_foods,
+        draft_type="meal_log",
+    )
+    assert "payload.date" not in smuggled_participant.verified_fields
+    assert "payload.participantUserIds[0]" not in smuggled_participant.verified_fields
+
+    # 3. Historical / non-meal 刚才 / 没吃 in prev_clause MUST fail closed!
+    for msg, ctx_quote, expected_meal in (
+        ("我刚才翻相册看到上次午饭吃的1份番茄炒蛋，帮我记一餐", "我刚才翻相册看到上次午饭吃的1份番茄炒蛋", "lunch"),
+        ("我刚才翻到以前午饭吃的1份番茄炒蛋，帮我记一餐", "我刚才翻到以前午饭吃的1份番茄炒蛋", "lunch"),
+        ("我刚才点外卖的晚餐1份番茄炒蛋，帮我记一餐", "我刚才点外卖的晚餐1份番茄炒蛋", "dinner"),
+        ("我刚才没吃午饭1份番茄炒蛋，帮我记一餐", "我刚才没吃午饭1份番茄炒蛋", "lunch"),
+    ):
+        denied = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["action"], "text": "帮我记一餐"},
+                    {"fields": ["payload.date", "payload.mealType", "payload.foods[0].servings"], "text": ctx_quote},
+                ],
+                sources=[{"fields": ["payload.foods[0].foodId"], "kind": "tool_result", "referenceId": "call-food", "entityId": "food-egg"}],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),
+                CriticalEvidenceRequirement("payload.date", "2026-12-11", "date"),
+                CriticalEvidenceRequirement("payload.mealType", expected_meal, "meal_type"),
+                CriticalEvidenceRequirement("payload.foods[0].foodId", "food-egg", "entity_id"),
+                CriticalEvidenceRequirement("payload.foods[0].servings", Decimal("1"), "servings"),
+            ),
+            trusted_sources=trusted_foods,
+            draft_type="meal_log",
+        )
+        assert "payload.date" not in denied.verified_fields, f"Expected date fail-closed for {msg!r}, got {denied}"
+
+    # 4. Non-meal compound words (记餐费/记餐补) and subject-first completed aspect MUST fail closed!
+    for msg in (
+        "今天中午吃了1份番茄炒蛋花了25元，帮我记餐费",
+        "今天中午吃了1份番茄炒蛋，帮我记餐补",
+        "我今天中午记一餐1份番茄炒蛋了",
+        "我今天中午记一顿1份番茄炒蛋了",
+    ):
+        denied = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(CriticalEvidenceRequirement("action", "meal_log.simple_create", "explicit_action"),),
+            trusted_sources=trusted_foods,
+            draft_type="meal_log",
+        )
+        assert "action" not in denied.verified_fields, f"Expected action fail-closed for {msg!r}, got {denied}"
+
+    # 5. Entity named "测试一下" or containing reported-speech stems MUST NOT unmask meta/reported talk!
+    for msg, entity_id in (
+        ("帮我测试一下加入收藏", "food-test-once"),
+        ("妈妈说的水饺帮我加入收藏", "food-mom"),
+    ):
+        denied = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[{"fields": ["action", "payload.favorite"], "text": "加入收藏"}],
+                sources=[{"fields": ["targetId"], "kind": "tool_result", "referenceId": "call-food", "entityId": entity_id}],
+            ),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "set_favorite:true", "explicit_action"),
+                CriticalEvidenceRequirement("targetId", entity_id, "entity_id"),
+                CriticalEvidenceRequirement("payload.favorite", True, "boolean_direction"),
+            ),
+            trusted_sources=trusted_foods,
+            draft_type="food_profile",
+        )
+        assert "action" not in denied.verified_fields, f"Expected meta/reported fail-closed for {msg!r}, got {denied}"

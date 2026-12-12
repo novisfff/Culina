@@ -14,6 +14,7 @@ from app.services.ai_auto_execution.policies._common import (
     decimal_value,
     denied,
     requirements_verified,
+    resolution_source_matches_live_version,
 )
 from app.services.ai_auto_execution.policy_types import (
     ActionPolicyEvaluation,
@@ -144,6 +145,22 @@ class MealRatingPolicy:
         )
         if not requirements_verified(context, requirements):
             return denied("intent_evidence_missing")
+        if not resolution_source_matches_live_version(
+            context,
+            field="targetId",
+            entity_id=meal_log.id,
+            live_row_version=meal_log.row_version,
+        ):
+            return denied("resolution_source_untrusted")
+        for index, item in enumerate(ratings):
+            entry_id = str(item.get("id") or "")
+            if not resolution_source_matches_live_version(
+                context,
+                field=f"payload.foodEntryRatings[{index}].id",
+                entity_id=entry_id,
+                live_row_version=meal_log.row_version,
+            ):
+                return denied("resolution_source_untrusted")
         clear_check_recipe_ids: dict[str, str] = {}
         for entry_id, rating in requested.items():
             if rating is None and canonicalize_meal_rating(entries[entry_id].rating) is None:

@@ -9692,27 +9692,6 @@ button.ai-human-input-option:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-@container ai-query-card (max-width: 520px) {
-  .ai-query-recommendation {
-    grid-template-columns: 68px minmax(0, 1fr);
-    gap: var(--space-3);
-    padding: var(--space-3);
-  }
-
-  .ai-query-recommendation .ai-query-card-image,
-  .ai-query-recommendation .ai-query-card-image.ai-query-card-placeholder {
-    width: 68px;
-    height: 54px;
-    border-radius: var(--radius-xs);
-  }
-
-  .ai-query-recommendation .ai-query-item-action {
-    grid-column: 1 / -1;
-    justify-self: end;
-    padding-top: 0;
-  }
-}
-
 .ai-approval-panel.is-expanded {
   box-shadow: var(--shadow-sm);
 }
@@ -11049,6 +11028,27 @@ button.ai-human-input-option:focus-visible {
   .ai-query-inventory-actions .ghost-button {
     width: auto;
     min-height: 32px;
+  }
+}
+
+@container ai-query-card (max-width: 520px) {
+  .ai-query-recommendation {
+    grid-template-columns: 68px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  .ai-query-recommendation .ai-query-card-image,
+  .ai-query-recommendation .ai-query-card-image.ai-query-card-placeholder {
+    width: 68px;
+    height: 54px;
+    border-radius: var(--radius-xs);
+  }
+
+  .ai-query-recommendation .ai-query-item-action {
+    grid-column: 1 / -1;
+    justify-self: end;
+    padding-top: 0;
   }
 }
 

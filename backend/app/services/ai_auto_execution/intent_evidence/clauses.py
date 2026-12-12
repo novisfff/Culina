@@ -75,6 +75,12 @@ def _split_message_clauses(text: str) -> list[str]:
     return [clause for clause, _, _ in _split_message_clause_spans(text)]
 
 _DISALLOWED_META_ENTITY_CHARS = frozenset("「」『』“”\"‘’':：?？")
+_BARE_META_ENTITY_PATTERN = re.compile(
+    r"^(?:复述|总结|翻译|解释|举例|比如|例如|测试|演示)(?:一下|一遍|下|用|功能|模式)?$"
+)
+_REPORTED_SPEECH_ENTITY_STEM_PATTERN = re.compile(
+    r"妈妈|爸爸|老婆|老公|孩子|朋友|同事|别人|微信|消息|网上|书上|说|问|写|发|提到|讲|看到"
+)
 
 
 def _verified_target_entity_names(
@@ -86,10 +92,9 @@ def _verified_target_entity_names(
     """Return normalized DB entity names referenced by draft `entity_id` requirements.
 
     Only entities resolved from server-trusted tool/artifact sources belonging to
-    the same family are included, and bare meta-keyword names (matching
-    `_ACTION_META_OR_REPORTED_PATTERN` in full) or names containing quote/colon/
-    question characters are excluded so DB entity names can never mask meta-talk
-    such as "帮我测试一下".
+    the same family are included, and bare meta-keyword names, names containing
+    quote/colon/question characters, or reported-speech stems are excluded so DB
+    entity names can never mask meta-talk such as "帮我测试一下" or "妈妈说…".
     """
     if not trusted_sources or not requirements:
         return ()
@@ -113,7 +118,9 @@ def _verified_target_entity_names(
                 continue
             if any(ch in _DISALLOWED_META_ENTITY_CHARS for ch in name):
                 continue
-            if _ACTION_META_OR_REPORTED_PATTERN.fullmatch(name):
+            if _BARE_META_ENTITY_PATTERN.fullmatch(name) or _ACTION_META_OR_REPORTED_PATTERN.fullmatch(name):
+                continue
+            if _REPORTED_SPEECH_ENTITY_STEM_PATTERN.search(name):
                 continue
             names.add(name)
     return tuple(sorted(names, key=len, reverse=True))
@@ -440,33 +447,37 @@ def _allowed_clauses_for_meal_context(
     )
     if not is_meal_log or not action_indices:
         return ()
+    # Only allow a single contiguous anaphoric action chain (for example one
+    # initial "帮我记一餐" followed directly by a resumed clarification reply
+    # "记录并同步"); non-contiguous action clauses indicate multiple separate
+    # meal commands and MUST fail closed so context/participants cannot leak.
+    if action_indices != list(range(action_indices[0], action_indices[0] + len(action_indices))):
+        return ()
+    first_action_idx = action_indices[0]
+    if first_action_idx == 0:
+        return ()
+    prev_clause, prev_start, _ = clause_spans[first_action_idx - 1]
     if not all(
         _is_compatible_anaphoric_meal_log_clause(
             clause_spans[idx][0],
-            clause_spans[idx - 1][0] if idx > 0 else None,
+            prev_clause if idx == first_action_idx else None,
             family_id=family_id,
         )
         for idx in action_indices
     ):
         return ()
-    anaphoric_windows: list[str] = []
-    for action_idx in action_indices:
-        if action_idx == 0:
-            continue
-        _, _, action_end = clause_spans[action_idx]
-        prev_clause, prev_start, _ = clause_spans[action_idx - 1]
-        if ":" in prev_clause or "：" in prev_clause:
-            continue
-        if _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause):
-            continue
-        # Quote MUST fall strictly inside the exact character span covering only
-        # the immediately preceding meal clause and the pure anaphoric action clause.
-        allowed_window = normalize_intent_text(current_message[prev_start:action_end])
-        if _quote_in_clause(quote, allowed_window):
-            anaphoric_windows.append(allowed_window)
-    if len(anaphoric_windows) != 1:
+    if ":" in prev_clause or "：" in prev_clause:
         return ()
-    allowed_window = anaphoric_windows[0]
+    if _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause):
+        return ()
+    if _has_disallowed_state_description(prev_clause, allow_recent_meal_temporal=True):
+        return ()
+    _, _, action_end = clause_spans[first_action_idx]
+    # Quote MUST fall strictly inside the exact character span covering only
+    # the immediately preceding meal clause and the first anaphoric action clause.
+    allowed_window = normalize_intent_text(current_message[prev_start:action_end])
+    if not _quote_in_clause(quote, allowed_window):
+        return ()
     normalized_full = normalize_intent_text(current_message)
     if matcher_key == "date":
         if _date_value(normalized_full, family_id=family_id) is _UNVERIFIABLE:
@@ -724,25 +735,29 @@ def _allowed_meal_participant_clauses(
         for req in requirements
     )
     allowed: list[str] = []
-    if is_meal_log and action_indices and all(
-        _is_compatible_anaphoric_meal_log_clause(
-            clause_spans[idx][0],
-            clause_spans[idx - 1][0] if idx > 0 else None,
-            family_id=family_id,
-        )
-        for idx in action_indices
+    if (
+        is_meal_log
+        and action_indices
+        and action_indices == list(range(action_indices[0], action_indices[0] + len(action_indices)))
+        and action_indices[0] > 0
     ):
-        for action_idx in action_indices:
-            if action_idx == 0:
-                continue
-            prev_clause = clause_spans[action_idx - 1][0]
-            if (
-                ":" not in prev_clause
-                and "：" not in prev_clause
-                and not _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause)
-                and prev_clause not in allowed
-            ):
-                allowed.append(prev_clause)
+        first_action_idx = action_indices[0]
+        prev_clause = clause_spans[first_action_idx - 1][0]
+        if (
+            all(
+                _is_compatible_anaphoric_meal_log_clause(
+                    clause_spans[idx][0],
+                    prev_clause if idx == first_action_idx else None,
+                    family_id=family_id,
+                )
+                for idx in action_indices
+            )
+            and ":" not in prev_clause
+            and "：" not in prev_clause
+            and not _INVENTORY_OR_SHOPPING_BACKGROUND_PATTERN.search(prev_clause)
+            and not _has_disallowed_state_description(prev_clause, allow_recent_meal_temporal=True)
+        ):
+            allowed.append(prev_clause)
     for idx in action_indices:
         cleaned = _strip_disallowed_colon(clause_spans[idx][0])
         if cleaned:

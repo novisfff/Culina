@@ -256,10 +256,6 @@
   grid-column: 1 / -1;
 }
 
-.recipe-editor-tips-field textarea {
-  padding-bottom: var(--space-7);
-}
-
 .recipe-editor-tips-field small {
   position: absolute;
   right: 14px;
@@ -478,6 +474,10 @@
   height: auto;
   min-height: 96px;
   padding: 12px 14px;
+}
+
+.recipe-editor-workbench .recipe-editor-tips-field textarea.text-input {
+  padding-bottom: var(--space-9);
 }
 
 .recipe-editor-ingredient-row .text-input {

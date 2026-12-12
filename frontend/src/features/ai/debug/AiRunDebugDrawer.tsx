@@ -365,26 +365,35 @@ const TOOL_NAME_LABELS: Record<string, string> = {
 
 const OPERATION_AND_APPROVAL_NAME_LABELS: Record<string, string> = {
   'changeset.generic_ref_dag': '组合方案单',
+  'changeset.plan_and_shopping': '餐食计划与采购组合单',
   'approval.decision.followup': '确认后的回复',
+  recorded_approval_decision: '记录确认结果',
   'meal_log.create': '创建餐食记录',
+  'meal_log.update': '更新餐食记录',
   'meal_log.update_details': '更新餐食详情',
   'meal_log.rate_food': '评价餐食',
   'meal_log.update_composition': '修正餐食内容',
   'food_profile.create': '创建食物档案',
-  'food_profile.update': '更新食物档案',
-  'food_profile.set_favorite': '更新食物收藏',
+  'food.update': '更新食物档案',
+  'food.favorite': '更新食物收藏',
   'ingredient_profile.create': '创建食材档案',
-  'ingredient_profile.update': '更新食材档案',
+  'ingredient.create': '创建食材档案',
+  'ingredient.update': '更新食材档案',
+  'ingredient.transition_tracking_mode': '切换食材库存计量方式',
   'meal_plan.create': '安排餐食计划',
   'meal_plan.update': '调整餐食计划',
   'meal_plan.apply': '更新餐食计划',
   'shopping_list.create': '更新购物清单',
   'shopping_list.apply': '更新购物清单',
-  'inventory_intake.create': '入库与库存更新',
-  'inventory_operation.create': '库存变更',
-  'recipe_cook.create': '按菜谱做菜',
-  'recipe_draft.create': '保存菜谱',
+  'inventory_intake.apply': '入库与库存更新',
+  'inventory.operation': '库存变更',
+  'recipe.create': '保存菜谱',
+  'recipe.update': '更新菜谱',
+  'recipe.delete': '删除菜谱',
+  'recipe.cook': '按菜谱做菜',
   'family_memory.create': '保存家庭记忆',
+  'family_memory.update': '更新家庭记忆',
+  'family_memory.delete': '删除家庭记忆',
 };
 
 const TOOL_NAME_UNDERSCORE_LABELS: Record<string, string> = Object.fromEntries(
@@ -478,7 +487,12 @@ function localizeIoKey(value: string) {
 function localizeSkillOrToolName(value: string) {
   const trimmed = value.trim();
   if (!trimmed) return value;
-  if (/^human_input[-_]/i.test(trimmed)) return '补充信息确认';
+  if (/^human_input(?:[-_]|$)/i.test(trimmed)) return '补充信息确认';
+  if (trimmed.endsWith('.retry')) {
+    const base = trimmed.slice(0, -'.retry'.length);
+    const baseLabel = OPERATION_AND_APPROVAL_NAME_LABELS[base];
+    if (baseLabel) return `重试${baseLabel}`;
+  }
   return (
     TOOL_NAME_LABELS[trimmed]
     ?? OPERATION_AND_APPROVAL_NAME_LABELS[trimmed]

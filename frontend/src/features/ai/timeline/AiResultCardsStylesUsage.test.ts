@@ -26,14 +26,22 @@ describe('AI result card styles', () => {
     expect(styles).toMatch(/\.ai-query-result-card:has\(>\s*\.ai-query-inventory-list,\s*>\s*\.ai-query-recommendation-list\)\s*\.ai-query-card-head\s*\{[^}]*border-bottom:\s*0;/);
   });
 
-  it('uses an inline-size container query so recommendation actions stack cleanly when desktop sidebars squeeze the card', () => {
+  it('uses an inline-size container query placed after tablet max-width rules so narrow cards stack cleanly', () => {
     expect(styles).toMatch(/\.ai-query-result-card\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*ai-query-card;/);
-    expect(styles).toMatch(/@container ai-query-card \(max-width:\s*520px\)\s*\{[\s\S]*?\.ai-query-recommendation \.ai-query-item-action\s*\{[^}]*grid-column:\s*1 \/ -1;/);
+    const tabletMediaIdx = styles.indexOf('@media (max-width: 1023px)');
+    const containerIdx = styles.indexOf('@container ai-query-card (max-width: 520px)');
+    expect(tabletMediaIdx).toBeGreaterThan(-1);
+    expect(containerIdx).toBeGreaterThan(tabletMediaIdx);
+    expect(styles.slice(containerIdx)).toMatch(/@container ai-query-card \(max-width:\s*520px\)\s*\{[\s\S]*?\.ai-query-recommendation \.ai-query-item-action\s*\{[^}]*grid-column:\s*1 \/ -1;/);
   });
 
-  it('reserves bottom padding on recipe editor tips textarea so the character counter never overlaps text', () => {
+  it('reserves bottom padding on recipe editor tips textarea with higher specificity after base textarea rules', () => {
     const recipeStyles = readFileSync(resolve(__dirname, '../../../styles/03-recipe-workspace.css'), 'utf8');
-    expect(recipeStyles).toMatch(/\.recipe-editor-tips-field textarea\s*\{[^}]*padding-bottom:\s*var\(--space-7\);/);
+    const baseTextareaIdx = recipeStyles.indexOf('.recipe-editor-workbench textarea.text-input');
+    const tipsTextareaIdx = recipeStyles.indexOf('.recipe-editor-workbench .recipe-editor-tips-field textarea.text-input');
+    expect(baseTextareaIdx).toBeGreaterThan(-1);
+    expect(tipsTextareaIdx).toBeGreaterThan(baseTextareaIdx);
+    expect(recipeStyles.slice(tipsTextareaIdx)).toMatch(/\.recipe-editor-workbench \.recipe-editor-tips-field textarea\.text-input\s*\{[^}]*padding-bottom:\s*var\(--space-9\);/);
     expect(recipeStyles).toMatch(/\.recipe-editor-tips-field small\s*\{[^}]*pointer-events:\s*none;/);
   });
 });

@@ -645,7 +645,7 @@ export const AiExecutionProcessBlock = memo(function AiExecutionProcessBlock({
             if (step.kind === 'reasoning') {
               const isThinking = isMessageRunning && step.status !== 'done';
               const isStepInterrupted = !isThinking && isMessageInterrupted && step.durationMs == null;
-              const stepLabel = isThinking ? activeReasoningLabel : '思考已中断';
+              const stepLabel = isThinking ? activeReasoningLabel : isMessageCancelled ? '思考已取消' : '思考已中断';
               return (
                 <div
                   key={step.key}

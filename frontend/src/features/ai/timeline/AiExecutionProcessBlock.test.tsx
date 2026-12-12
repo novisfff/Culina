@@ -400,7 +400,7 @@ describe('AiExecutionProcessBlock', () => {
     await act(async () => {
       rendered.container.querySelector<HTMLButtonElement>('.ai-process-toggle')?.click();
     });
-    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('思考已中断');
+    expect(rendered.container.querySelector('.ai-process-body')?.textContent).toContain('思考已取消');
     await rendered.unmount();
   });
 

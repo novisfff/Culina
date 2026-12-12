@@ -14,7 +14,9 @@ from app.ai.workflows.orchestrator.state import OrchestratorRunState
 from app.ai.workflows.orchestrator.tools import OrchestratorToolGateway
 from app.ai.workflows.runner_support.human_input_resume import effective_intent_message_for_run
 from app.core.enums import (
+    FoodType,
     IngredientQuantityTrackingMode,
+    MealType,
     MembershipStatus,
     UserRole,
 )
@@ -23,6 +25,9 @@ from app.models.domain import (
     AIConversation,
     AIRunTapeEntry,
     Family,
+    Food,
+    MealLog,
+    MealLogFood,
     Membership,
     ShoppingListItem,
     User,
@@ -157,6 +162,58 @@ def test_tool_gateway_rehydrates_same_run_read_tool_tape_entries_only(model_usag
         status="completed",
     )
     db.add(same_family_other_run)
+    food_1 = Food(
+        id="food-1",
+        family_id=family.id,
+        name="测试装牛肉水饺",
+        type=FoodType.INSTANT,
+        category="主食",
+        default_unit="袋",
+        default_storage="冷冻",
+        row_version=1,
+        created_by=user.id,
+        updated_by=user.id,
+    )
+    food_2 = Food(
+        id="food-2",
+        family_id=family.id,
+        name="白味噌豆腐汤",
+        type=FoodType.SELF_MADE,
+        category="汤羹",
+        default_unit="份",
+        default_storage="冷藏",
+        row_version=1,
+        created_by=user.id,
+        updated_by=user.id,
+    )
+    meal_log = MealLog(
+        id="meal-17b23de12668",
+        family_id=family.id,
+        date=date(2026, 12, 11),
+        meal_type=MealType.DINNER,
+        participant_user_ids=[user.id],
+        notes="",
+        mood="",
+        created_by=user.id,
+        updated_by=user.id,
+    )
+    meal_food_1 = MealLogFood(
+        id="meal-food-1",
+        meal_log_id=meal_log.id,
+        food_id=food_1.id,
+        servings=Decimal("1"),
+        note="",
+    )
+    meal_food_2 = MealLogFood(
+        id="meal-food-2",
+        meal_log_id=meal_log.id,
+        food_id=food_2.id,
+        servings=Decimal("1"),
+        note="",
+    )
+    db.add_all([food_1, food_2, meal_log, meal_food_1, meal_food_2])
+    db.flush()
+    meal_log.row_version = 4
     db.flush()
 
     # 1. Valid same-run completed read tool (meal_log.read_recent)
@@ -474,3 +531,218 @@ def test_shopping_update_omitting_reason_preserves_existing_and_passes_safe_writ
     _, denied_eval = _eval({"quantity": 2, "unit": "提", "reason": "用户改为买 2 提"})
     assert denied_eval.allowed is False
     assert "intent_evidence_missing" in denied_eval.reason_codes
+
+    # Stale read snapshot (item mutated & bumped to row_version=2 while paused) MUST fail closed
+    # even when the update draft omits expectedRowVersion and re-normalizes against live DB!
+    item.title = "擦手纸"
+    item.quantity = Decimal("5")
+    item.row_version = 2
+    db.flush()
+    stale_normalized = normalize_shopping_list_draft(
+        db,
+        family_id=family.id,
+        conversation_id=conv.id,
+        payload={
+            "draftType": "shopping_list",
+            "schemaVersion": "shopping_list_operation.v1",
+            "operations": [
+                {
+                    "action": "update",
+                    "targetId": item.id,
+                    "payload": {"quantity": 2, "unit": "提"},
+                }
+            ],
+        },
+    )
+    stale_reqs = policy.evidence_requirements(
+        db=db,
+        family_id=family.id,
+        actor_user_id=user.id,
+        payload=stale_normalized,
+    )
+    stale_validation = validate_intent_evidence(
+        evidence={
+            "intentClarity": "explicit_complete",
+            "sourceQuotes": [
+                {
+                    "text": "把购物清单里的厨房纸改成 2 提",
+                    "fields": ["operations[0].action", "operations[0].payload.quantity", "operations[0].payload.unit"],
+                }
+            ],
+            "resolutionSources": [
+                {
+                    "kind": "tool_result",
+                    "fields": ["operations[0].targetId"],
+                    "entityId": item.id,
+                    "referenceId": "call-shop",
+                }
+            ],
+            "defaultedFields": [],
+            "ambiguityCodes": [],
+        },
+        current_message="把购物清单里的厨房纸改成 2 提",
+        family_id=family.id,
+        requirements=stale_reqs,
+        trusted_sources=trusted,
+        draft_type="shopping_list",
+    )
+    stale_eval = policy.evaluate(
+        AutoExecutionPolicyContext(
+            db=db,
+            family_id=family.id,
+            actor_user_id=user.id,
+            draft_type="shopping_list",
+            payload=stale_normalized,
+            evidence=stale_validation,
+            authorization=EffectiveAuthorization(
+                enabled=True,
+                source="user_override",
+                snapshot={"userOverride": True},
+                reason_codes=(),
+            ),
+            auto_execution_attempted=False,
+            has_continuation=False,
+            registered_revert_adapters=frozenset({"shopping_list.safe_write.v1"}),
+        )
+    )
+    assert stale_eval.allowed is False
+    assert "resolution_source_untrusted" in stale_eval.reason_codes
+
+
+def test_tool_gateway_resets_rehydrated_tape_sources_across_approval_outcome(model_usage_db: Session) -> None:
+    db = model_usage_db
+    family, user, conv, run = _seed_family_and_run(db, suffix="approval-boundary")
+    shop_old = ShoppingListItem(
+        id="shop-old",
+        family_id=family.id,
+        title="旧厨房纸",
+        quantity=Decimal("1"),
+        unit="提",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        reason="",
+        done=False,
+        row_version=1,
+        created_by=user.id,
+        updated_by=user.id,
+    )
+    shop_fresh = ShoppingListItem(
+        id="shop-fresh",
+        family_id=family.id,
+        title="厨房纸",
+        quantity=Decimal("1"),
+        unit="提",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        reason="",
+        done=False,
+        row_version=2,
+        created_by=user.id,
+        updated_by=user.id,
+    )
+    shop_mutated = ShoppingListItem(
+        id="shop-mutated",
+        family_id=family.id,
+        title="擦手纸",
+        quantity=Decimal("5"),
+        unit="提",
+        quantity_mode=IngredientQuantityTrackingMode.TRACK_QUANTITY,
+        reason="",
+        done=False,
+        row_version=2,
+        created_by=user.id,
+        updated_by=user.id,
+    )
+    db.add_all([shop_old, shop_fresh, shop_mutated])
+    db.flush()
+    shop_fresh.row_version = 2
+    shop_mutated.row_version = 2
+    db.flush()
+    db.add_all([
+        AIRunTapeEntry(
+            id="tape-before-approval",
+            family_id=family.id,
+            run_id=run.id,
+            conversation_id=conv.id,
+            seq=1,
+            step_index=1,
+            entry_type="tool_result",
+            role="tool",
+            tool_call_id="call-before-approval",
+            tool_name="shopping.read",
+            content_json={
+                "status": "completed",
+                "output": {"items": [{"id": "shop-old", "title": "旧厨房纸", "rowVersion": 1}]},
+            },
+        ),
+        AIRunTapeEntry(
+            id="tape-approval-outcome",
+            family_id=family.id,
+            run_id=run.id,
+            conversation_id=conv.id,
+            seq=2,
+            step_index=1,
+            entry_type="approval_outcome",
+            role="user",
+            content_json={"approvalId": "appr-1", "decision": "approved"},
+        ),
+        AIRunTapeEntry(
+            id="tape-after-approval",
+            family_id=family.id,
+            run_id=run.id,
+            conversation_id=conv.id,
+            seq=3,
+            step_index=2,
+            entry_type="tool_result",
+            role="tool",
+            tool_call_id="call-after-approval",
+            tool_name="shopping.read",
+            content_json={
+                "status": "completed",
+                "output": {
+                    "items": [
+                        {"id": "shop-fresh", "title": "厨房纸", "rowVersion": 2},
+                        {"id": "shop-mutated", "title": "厨房纸", "rowVersion": 1},
+                    ]
+                },
+            },
+        ),
+    ])
+    db.flush()
+
+    tool_executor = ToolExecutor(
+        build_workspace_tool_registry(),
+        ToolContext(db=db, family_id=family.id, user_id=user.id, conversation_id=conv.id, run_id=run.id),
+    )
+    skill_context = SkillContext(
+        db=db,
+        family_id=family.id,
+        user_id=user.id,
+        conversation_id=conv.id,
+        run_id=run.id,
+        conversation=[],
+        current_message="把购物清单里的厨房纸改成 2 提",
+        tool_executor=tool_executor,
+    )
+    budget = OrchestratorBudgetConfig()
+    state = OrchestratorRunState(
+        active_skill_keys=[],
+        profile_key="default",
+        response_style="default",
+        capability_policy=OrchestratorCapabilityPolicy(),
+        base_budget_config=budget,
+        budget_config=budget,
+        injection_history=[],
+        trace_round_index=2,
+        message_id="msg-pr6-boundary",
+        part_id="part-pr6-boundary",
+        historical_tool_signatures=[],
+    )
+    OrchestratorToolGateway(
+        context=skill_context,
+        injection_manager=SkillInjectionManager(build_workspace_skill_registry()),
+        state=state,
+    )
+    assert "call-before-approval" not in state.trusted_resolution_sources
+    assert "call-after-approval" in state.trusted_resolution_sources
+    rehydrated = state.trusted_resolution_sources["call-after-approval"]
+    assert "shop-fresh" in rehydrated.entity_versions
+    assert "shop-mutated" not in rehydrated.entity_versions

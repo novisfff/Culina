@@ -664,6 +664,52 @@ describe('AiRunDebugDrawer', () => {
               payload: {},
               children: [],
             },
+            {
+              id: 'span-retry',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-retry',
+              parentSpanId: 'span-run',
+              spanType: 'approval_wait',
+              name: 'inventory_intake.apply.retry',
+              status: 'waiting',
+              roundIndex: null,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:04Z',
+              endedAt: '2026-06-28T00:00:05Z',
+              durationMs: 500,
+              inputSummary: {},
+              outputSummary: {},
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
+            {
+              id: 'span-recorded',
+              runId: 'run-debug-1',
+              conversationId: 'conversation-1',
+              traceId: 'trace-debug-1',
+              spanId: 'span-recorded',
+              parentSpanId: 'span-run',
+              spanType: 'approval_resume',
+              name: 'recorded_approval_decision',
+              status: 'completed',
+              roundIndex: null,
+              attemptIndex: null,
+              startedAt: '2026-06-28T00:00:05Z',
+              endedAt: '2026-06-28T00:00:06Z',
+              durationMs: 500,
+              inputSummary: {},
+              outputSummary: {},
+              errorCode: null,
+              errorMessage: null,
+              exceptionType: null,
+              payload: {},
+              children: [],
+            },
           ],
         },
       ],
@@ -674,9 +720,13 @@ describe('AiRunDebugDrawer', () => {
     const text = rendered.container.textContent ?? '';
     expect(text).toContain('等待用户确认：组合方案单');
     expect(text).toContain('确认后继续：创建餐食记录');
+    expect(text).toContain('等待用户确认：重试入库与库存更新');
+    expect(text).toContain('确认后继续：记录确认结果');
     expect(text).toContain('等待补充信息');
     expect(text).not.toContain('changeset.generic_ref_dag');
     expect(text).not.toContain('meal_log.create');
+    expect(text).not.toContain('inventory_intake.apply.retry');
+    expect(text).not.toContain('recorded_approval_decision');
     expect(text).not.toContain('human_input-6a0bcdf655f0');
     rendered.unmount();
   });
