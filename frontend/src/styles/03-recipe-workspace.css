@@ -2389,7 +2389,7 @@
 
 /* Rich Active Step Hero Card */
 .recipe-cook-current-step {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
   border-radius: 18px;
@@ -2557,7 +2557,7 @@
   display: flex;
   flex-direction: column;
   gap: 13px;
-  flex: 1 1 auto;
+  flex: 1 0 auto;
 }
 
 .recipe-cook-instruction-text {
@@ -2605,7 +2605,9 @@
 .recipe-cook-step-ing-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
   padding: 5px 11px 5px 5px;
   border-radius: 12px;
   border: 1px solid var(--line-soft);
@@ -2613,6 +2615,7 @@
   color: var(--text);
   font-size: var(--text-sm);
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
 }
@@ -2677,7 +2680,14 @@
   place-items: center;
 }
 
+.recipe-cook-chip-name {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .recipe-cook-chip-qty {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-weight: 700;
   color: var(--accent-strong);
   font-variant-numeric: tabular-nums;
@@ -2688,12 +2698,15 @@
 }
 
 .recipe-cook-chip-note {
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 8px;
   background: var(--surface-muted);
   color: var(--text-soft);
   font-size: 0.6875rem;
   font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
 }
 
 .recipe-cook-chip-short {

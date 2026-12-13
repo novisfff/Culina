@@ -127,4 +127,11 @@ describe('Recipe legacy style cleanup', () => {
     expect(overlayStyles).toContain('.recipe-scene-generate-card.has-image {\n  min-height: 0;');
     expect(foodStyles).not.toContain('.recipe-scene-generate-card');
   });
+
+  it('keeps active cook step card non-shrinking so mobile and desktop step stage can scroll long content', () => {
+    const recipeStyles = readFileSync(resolve(repoRoot, 'src/styles/03-recipe-workspace.css'), 'utf8');
+
+    expect(recipeStyles).toMatch(/\.recipe-cook-current-step\s*\{[^}]*flex:\s*1\s+0\s+auto;/s);
+    expect(recipeStyles).toMatch(/\.recipe-cook-step-body\s*\{[^}]*flex:\s*1\s+0\s+auto;/s);
+  });
 });

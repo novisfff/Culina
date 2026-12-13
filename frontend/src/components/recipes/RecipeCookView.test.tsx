@@ -417,4 +417,27 @@ describe('RecipeCookView redesigned cooking workbench', () => {
     await userEvent.click(view.getByRole('button', { name: '增加份量' }));
     expect(onUpdateServings).toHaveBeenCalledWith(2);
   });
+
+  it('resets stage scroll position back to top when switching steps', () => {
+    const props = makeProps({
+      isPhoneViewport: true,
+      cookSession: makeSession({ currentStepIndex: 0 }),
+    });
+    const view = render(<RecipeCookView {...props} />);
+    const scroller = view.container.querySelector('.recipe-cook-stage-scroll') as HTMLDivElement;
+    expect(scroller).not.toBeNull();
+    scroller.scrollTop = 180;
+    expect(scroller.scrollTop).toBe(180);
+
+    view.rerender(
+      <RecipeCookView
+        {...makeProps({
+          isPhoneViewport: true,
+          cookSession: makeSession({ currentStepIndex: 1 }),
+        })}
+      />,
+    );
+
+    expect(scroller.scrollTop).toBe(0);
+  });
 });
