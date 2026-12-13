@@ -108,7 +108,7 @@ INTENT_EVIDENCE_SCHEMA: dict[str, Any] = {
         "defaultedFields": {
             "type": "array",
             "maxItems": 24,
-            "description": "默认字段",
+            "description": "仅填未提及默认字段",
             "items": {"type": "string", "minLength": 1, "maxLength": 80},
         },
     },

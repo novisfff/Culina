@@ -42,6 +42,10 @@
   transform-origin: left;
 }
 
+.ai-tablet-sidebar-backdrop {
+  display: none;
+}
+
 .ai-mobile-page {
   display: none;
 }
@@ -7301,6 +7305,10 @@ div.ai-recipe-danger-impact p {
 }
 
 .ai-main-panel,
+.ai-tablet-sidebar-backdrop {
+  display: none;
+}
+
 .ai-mobile-page {
   --floating-menu-bottom-inset: 120px;
 }
@@ -8082,6 +8090,8 @@ div.ai-recipe-danger-impact p {
 
 .ai-result-card {
   display: grid;
+  min-width: 0;
+  max-width: 100%;
   border: 1px solid var(--line-soft);
   transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
   position: relative;
@@ -8111,6 +8121,7 @@ div.ai-recipe-danger-impact p {
   display: grid;
   gap: var(--space-2);
   width: 100%;
+  min-width: 0;
 }
 
 .ai-approval-host,
@@ -11006,6 +11017,46 @@ button.ai-human-input-option:focus-visible {
 }
 
 @media (min-width: 768px) and (max-width: 1023px) {
+  .ai-workspace-shell,
+  .ai-workspace-shell.is-collapsed {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .ai-workspace-shell .ai-side-panel {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: calc(var(--z-sidebar) - 20);
+    width: min(280px, calc(100% - var(--space-5)));
+    box-shadow: var(--shadow-lg);
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  .ai-workspace-shell.is-collapsed .ai-side-panel {
+    width: 0;
+    padding: 0;
+    margin: 0;
+    border-width: 0;
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+    transform: translateX(calc(-1 * var(--space-4)));
+  }
+
+  .ai-tablet-sidebar-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: calc(var(--z-sidebar) - 21);
+    border: 0;
+    border-radius: var(--radius-md);
+    padding: 0;
+    background: var(--overlay-backdrop);
+    cursor: pointer;
+  }
+
   .ai-message {
     width: min(96%, 900px);
   }
@@ -11165,7 +11216,11 @@ button.ai-human-input-option:focus-visible {
     display: none;
   }
 
-  .ai-mobile-page {
+  .ai-tablet-sidebar-backdrop {
+  display: none;
+}
+
+.ai-mobile-page {
     --ai-mobile-header-height: calc(56px + env(safe-area-inset-top, 0px));
     display: flex;
     flex-direction: column;

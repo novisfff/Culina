@@ -3756,3 +3756,135 @@ def test_pr6_r1_audit_fail_closed_regressions(monkeypatch) -> None:
             draft_type="food_profile",
         )
         assert "action" not in denied.verified_fields, f"Expected meta/reported fail-closed for {msg!r}, got {denied}"
+
+
+def test_pr7_rating_verb_gei_after_resume_and_safety_guards() -> None:
+    trusted_meal = {
+        "call-meal": TrustedResolutionSource(
+            kind="tool_result",
+            reference_id="call-meal",
+            family_id="family-ai",
+            entity_values={
+                "meal-1": {"text": "昨天晚餐", "rowVersion": 6},
+                "mf-1": {"text": "测试装牛肉水饺", "rowVersion": 6},
+                "mf-2": {"text": "白味噌豆腐汤", "rowVersion": 6},
+            },
+            entity_versions={"meal-1": 6, "mf-1": 6, "mf-2": 6},
+        )
+    }
+    requirements = (
+        CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+        CriticalEvidenceRequirement("targetId", "meal-1", "entity_id"),
+        CriticalEvidenceRequirement("payload.foodEntryRatings[0].id", "mf-1", "entity_id"),
+        CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("4.5"), "rating"),
+        CriticalEvidenceRequirement("payload.foodEntryRatings[1].id", "mf-2", "entity_id"),
+        CriticalEvidenceRequirement("payload.foodEntryRatings[1].rating", Decimal("4.5"), "rating"),
+    )
+
+    # 1. Live TC-20 exact combined message: initial request + human.request_input answer using "给 4.5 分".
+    ok = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "给昨天晚餐那顿记录打 4.5 分"},
+                {
+                    "fields": ["payload.foodEntryRatings[0].rating", "payload.foodEntryRatings[1].rating"],
+                    "text": "两道菜都给 4.5 分",
+                },
+            ],
+            sources=[
+                {"fields": ["targetId"], "kind": "tool_result", "referenceId": "call-meal", "entityId": "meal-1", "rowVersion": 6},
+                {"fields": ["payload.foodEntryRatings[0].id"], "kind": "tool_result", "referenceId": "call-meal", "entityId": "mf-1", "rowVersion": 6},
+                {"fields": ["payload.foodEntryRatings[1].id"], "kind": "tool_result", "referenceId": "call-meal", "entityId": "mf-2", "rowVersion": 6},
+            ],
+        ),
+        current_message="给昨天晚餐那顿记录打 4.5 分\n两道菜都给 4.5 分",
+        family_id="family-ai",
+        requirements=requirements,
+        trusted_sources=trusted_meal,
+        draft_type="meal_log",
+    )
+    assert ok.reason_codes == ()
+    assert ok.verified_fields == {req.field for req in requirements}
+
+    # 2. Standalone natural rating phrases using "给 X 分" verify both action and rating.
+    for msg in ("番茄炒蛋给 4.5 分", "两道菜都给 4.5 分", "给番茄炒蛋给 4.5 分", "给 4.5 分吧"):
+        passed = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+                CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("4.5"), "rating"),
+            ),
+            trusted_sources=trusted_meal,
+            draft_type="meal_log",
+        )
+        assert passed.reason_codes == (), f"Expected pass for {msg!r}, got {passed}"
+
+    # 3. Completed aspect, negation, refusal, and non-rating tokens (分钟/分钱/分享) MUST fail closed.
+    for msg in (
+        "两道菜都给了 4.5 分",
+        "两道菜都给 4.5 分了",
+        "两道菜都给 4.5 分过",
+        "给 4.5 分了吧",
+        "不要给 4.5 分",
+        "不给 4.5 分",
+        "别给 4.5 分",
+        "没给 4.5 分",
+        "两道菜都不给 4.5 分",
+        "白味噌豆腐汤别给 4.5 分",
+        "两道菜都给 4.5 分，别给了",
+        "两道菜都给 4.5 分\n算了都不给",
+        "给 5 分钟",
+        "给我 5 分钟",
+        "给 5 分钱",
+        "给 5 分享",
+    ):
+        denied = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+                CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("4.5"), "rating"),
+            ),
+            trusted_sources=trusted_meal,
+            draft_type="meal_log",
+        )
+        assert "action" not in denied.verified_fields or "payload.foodEntryRatings[0].rating" not in denied.verified_fields, (
+            f"Expected fail-closed for {msg!r}, got {denied}"
+        )
+
+    # 4. Negated second clause ("别给豆腐汤给 3 分") MUST NOT leak rating into action_indices.
+    neg_second = validate_intent_evidence(
+        evidence=_evidence(
+            quotes=[
+                {"fields": ["action"], "text": "给昨天晚餐打 4.5 分"},
+                {"fields": ["payload.foodEntryRatings[0].rating"], "text": "别给豆腐汤给 3 分"},
+            ]
+        ),
+        current_message="给昨天晚餐打 4.5 分，别给豆腐汤给 3 分",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("3"), "rating"),
+        ),
+        trusted_sources=trusted_meal,
+        draft_type="meal_log",
+    )
+    assert "payload.foodEntryRatings[0].rating" not in neg_second.verified_fields
+
+    # 5. Cancellation with leading "给..." MUST still work (not broken by "给" in _RATING_ACTION_PATTERN).
+    cancel_ok = validate_intent_evidence(
+        evidence=_evidence(quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": "给番茄炒蛋取消评分"}]),
+        current_message="给番茄炒蛋取消评分",
+        family_id="family-ai",
+        requirements=(
+            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", None, "rating"),
+        ),
+        trusted_sources=trusted_meal,
+        draft_type="meal_log",
+    )
+    assert cancel_ok.reason_codes == ()
+    assert cancel_ok.verified_fields == {"action", "payload.foodEntryRatings[0].rating"}

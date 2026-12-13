@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useTabletViewport } from '../../../hooks/useViewportTier';
 import { AiDesktopConversationHistory } from './AiConversationHistory';
 import { AiSharedThreadAndComposer, useAiSharedThreadAutoScroll } from './AiSharedThreadAndComposer';
 import type {
@@ -34,9 +35,21 @@ export function AiDesktopWorkspaceView({
   headerTitle,
   headerSharedOwner,
 }: AiDesktopWorkspaceViewProps) {
+  const isTabletViewport = useTabletViewport();
   const threadAutoScroll = useAiSharedThreadAutoScroll(thread);
   const mainPanelRef = useRef<HTMLElement | null>(null);
   const composerDockRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isTabletViewport || isSidebarCollapsed) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      onToggleSidebar(true);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isSidebarCollapsed, isTabletViewport, onToggleSidebar]);
 
   useLayoutEffect(() => {
     const panel = mainPanelRef.current;
@@ -75,12 +88,35 @@ export function AiDesktopWorkspaceView({
         waitingConversationKeys={history.waitingConversationKeys}
         updatingConversationId={history.updatingConversationId}
         onToggleSidebar={onToggleSidebar}
-        onStartNewConversation={history.onStartNewConversation}
-        onSelectConversation={history.onSelectConversation}
+        onStartNewConversation={() => {
+          history.onStartNewConversation();
+          if (isTabletViewport) {
+            onToggleSidebar(true);
+          }
+        }}
+        onSelectConversation={(conversationKey) => {
+          history.onSelectConversation(conversationKey);
+          if (isTabletViewport) {
+            onToggleSidebar(true);
+          }
+        }}
         onChangeVisibility={history.onChangeVisibility}
         onDeleteConversation={history.onDeleteConversation}
-        onOpenMemories={status.onOpenMemories}
+        onOpenMemories={status.onOpenMemories ? () => {
+          if (isTabletViewport) {
+            onToggleSidebar(true);
+          }
+          status.onOpenMemories?.();
+        } : undefined}
       />
+      {isTabletViewport && !isSidebarCollapsed ? (
+        <button
+          type="button"
+          className="ai-tablet-sidebar-backdrop"
+          aria-label="收起历史会话栏"
+          onClick={() => onToggleSidebar(true)}
+        />
+      ) : null}
       <section className="ai-main-panel" ref={mainPanelRef}>
         <div className="ai-main-head">
           <div className="ai-hero-bar">

@@ -23,4 +23,24 @@ describe('AI sidebar state', () => {
     act(() => result.current.toggleSidebar(false));
     expect(localStorage.getItem('ai_sidebar_collapsed')).toBe('false');
   });
+
+  it('auto-collapses when resizing from desktop into tablet width and restores desktop preference when returning', () => {
+    localStorage.setItem('ai_sidebar_collapsed', 'false');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    const { result } = renderHook(() => useAiSidebarState());
+    expect(result.current.isSidebarCollapsed).toBe(false);
+
+    act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 768 });
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(result.current.isSidebarCollapsed).toBe(true);
+    expect(localStorage.getItem('ai_sidebar_collapsed')).toBe('false');
+
+    act(() => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(result.current.isSidebarCollapsed).toBe(false);
+  });
 });

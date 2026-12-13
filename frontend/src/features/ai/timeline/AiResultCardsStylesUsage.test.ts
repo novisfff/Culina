@@ -35,13 +35,22 @@ describe('AI result card styles', () => {
     expect(styles.slice(containerIdx)).toMatch(/@container ai-query-card \(max-width:\s*520px\)\s*\{[\s\S]*?\.ai-query-recommendation \.ai-query-item-action\s*\{[^}]*grid-column:\s*1 \/ -1;/);
   });
 
-  it('reserves bottom padding on recipe editor tips textarea with higher specificity after base textarea rules', () => {
+  it('renders recipe editor tips counter in normal document flow below the textarea so scrolling never overlaps it', () => {
     const recipeStyles = readFileSync(resolve(__dirname, '../../../styles/03-recipe-workspace.css'), 'utf8');
-    const baseTextareaIdx = recipeStyles.indexOf('.recipe-editor-workbench textarea.text-input');
-    const tipsTextareaIdx = recipeStyles.indexOf('.recipe-editor-workbench .recipe-editor-tips-field textarea.text-input');
-    expect(baseTextareaIdx).toBeGreaterThan(-1);
-    expect(tipsTextareaIdx).toBeGreaterThan(baseTextareaIdx);
-    expect(recipeStyles.slice(tipsTextareaIdx)).toMatch(/\.recipe-editor-workbench \.recipe-editor-tips-field textarea\.text-input\s*\{[^}]*padding-bottom:\s*var\(--space-9\);/);
-    expect(recipeStyles).toMatch(/\.recipe-editor-tips-field small\s*\{[^}]*pointer-events:\s*none;/);
+    const tipsSmallMatch = recipeStyles.match(/\.recipe-editor-tips-field small\s*\{[^}]*\}/);
+    expect(tipsSmallMatch).not.toBeNull();
+    expect(tipsSmallMatch?.[0]).not.toMatch(/position:\s*absolute/);
+    expect(tipsSmallMatch?.[0]).toMatch(/justify-self:\s*end;/);
+  });
+
+  it('keeps tablet AI workspace single-column with overlay history drawer and horizontal overflow guards on result cards', () => {
+    expect(styles).toMatch(/\.ai-result-card\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
+    expect(styles).toMatch(/\.ai-message-part\s*\{[^}]*min-width:\s*0;/);
+    const tabletRangeIdx = styles.indexOf('@media (min-width: 768px) and (max-width: 1023px) {');
+    expect(tabletRangeIdx).toBeGreaterThan(-1);
+    const tabletSection = styles.slice(tabletRangeIdx);
+    expect(tabletSection).toMatch(/\.ai-workspace-shell,\s*\.ai-workspace-shell\.is-collapsed\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(tabletSection).toMatch(/\.ai-workspace-shell \.ai-side-panel\s*\{[^}]*position:\s*absolute;/);
+    expect(tabletSection).toMatch(/\.ai-tablet-sidebar-backdrop\s*\{[^}]*display:\s*block;/);
   });
 });
