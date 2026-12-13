@@ -10,12 +10,20 @@ from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Ingredient
 from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.schemas.deletion import IngredientDeletionCheckOut
 from app.schemas.ingredients import (
     CreateIngredientRequest,
     IngredientArchiveRequest,
     IngredientOut,
     IngredientTrackingModeTransitionRequest,
     UpdateIngredientRequest,
+)
+from app.services.entity_deletion import (
+    EntityDeletionConflictError,
+    EntityDeletionNotFoundError,
+    check_ingredient_deletion,
+    delete_ingredient_with_guard,
+    entity_deletion_conflict_detail,
 )
 from app.services.ingredient_inventory_state import tracking_transition_required_detail
 from app.services.ingredient_units import UnitConversionError
@@ -360,3 +368,57 @@ def restore_ingredient(
         )
     )
     return serialize_ingredient(ingredient, media_map)
+
+
+@router.get("/api/ingredients/{ingredient_id}/deletion-check", response_model=IngredientDeletionCheckOut)
+def get_ingredient_deletion_check(
+    ingredient_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> IngredientDeletionCheckOut:
+    _, membership = auth
+    try:
+        return check_ingredient_deletion(
+            db,
+            family_id=membership.family_id,
+            ingredient_id=ingredient_id,
+        )
+    except EntityDeletionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found") from exc
+
+
+@router.delete("/api/ingredients/{ingredient_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+def delete_ingredient(
+    ingredient_id: str,
+    expected_row_version: int = Query(..., ge=1),
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> None:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        delete_ingredient_with_guard(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            ingredient_id=ingredient_id,
+            expected_row_version=expected_row_version,
+        )
+        commit_session(db)
+    except EntityDeletionNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingredient not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _inventory_conflict_http(exc) from exc
+    except EntityDeletionConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=entity_deletion_conflict_detail(exc),
+        ) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=STALE_INVENTORY_DETAIL) from exc
+    return None

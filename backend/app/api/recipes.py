@@ -59,6 +59,8 @@ from app.services.recipe_cook_revert import (
     RecipeCookRevertPermissionError,
     revert_recipe_cook_log,
 )
+from app.schemas.deletion import FoodRecipeDeletionCheckOut
+from app.services.entity_deletion import EntityDeletionNotFoundError, check_recipe_deletion
 from app.services.recipe_deletion import RecipeHasHistoryError, delete_recipe_with_guard, recipe_has_history_detail
 from app.services.recipe_ingredient_refs import RecipeIngredientReferenceError, recipe_ingredient_reference_error_detail
 from app.services.recipe_versions import (
@@ -480,6 +482,23 @@ def update_recipe(
     )
     availability = _safe_recipe_availability(db, family_id=family_id, recipe=recipe)
     return serialize_recipe(recipe, media_map, user_id=user_id, user_role=user_role, now=utcnow(), availability=availability)
+
+
+@router.get("/api/recipes/{recipe_id}/deletion-check", response_model=FoodRecipeDeletionCheckOut)
+def get_recipe_deletion_check(
+    recipe_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> FoodRecipeDeletionCheckOut:
+    _, membership = auth
+    try:
+        return check_recipe_deletion(
+            db,
+            family_id=membership.family_id,
+            recipe_id=recipe_id,
+        )
+    except EntityDeletionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Recipe not found") from exc
 
 
 @router.delete("/api/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

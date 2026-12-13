@@ -1037,3 +1037,85 @@ def delete_shopping_item(
     if locked_targets is not None:
         locked_targets.shopping_items.pop(item.id, None)
     return snapshot
+
+
+def clear_completed_shopping_items(
+    db: Session,
+    *,
+    family_id: str,
+    user_id: str,
+) -> int:
+    """Lock and delete all completed ShoppingListItem rows for the family. Never commits."""
+    if (
+        not db.in_nested_transaction()
+        and db.in_transaction()
+        and not db.new
+        and not db.dirty
+        and not db.deleted
+    ):
+        db.rollback()
+
+    done_id_stmt = select(ShoppingListItem.id).where(
+        ShoppingListItem.family_id == family_id,
+        ShoppingListItem.done.is_(True),
+    )
+    from app.services.inventory_operation_locking import probe_committed_mysql_ids
+
+    probed, probed_ids = probe_committed_mysql_ids(db, done_id_stmt)
+    if probed:
+        candidate_ids = sorted(
+            {
+                *(str(item_id) for item_id in db.scalars(done_id_stmt) if item_id),
+                *probed_ids,
+            }
+        )
+        locked_items = (
+            list(
+                db.scalars(
+                    select(ShoppingListItem)
+                    .with_hint(ShoppingListItem, "FORCE INDEX (PRIMARY)", "mysql")
+                    .where(
+                        ShoppingListItem.family_id == family_id,
+                        ShoppingListItem.id.in_(candidate_ids),
+                    )
+                    .order_by(ShoppingListItem.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if candidate_ids
+            else []
+        )
+    else:
+        locked_items = list(
+            db.scalars(
+                select(ShoppingListItem)
+                .where(
+                    ShoppingListItem.family_id == family_id,
+                    ShoppingListItem.done.is_(True),
+                )
+                .order_by(ShoppingListItem.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+
+    items_to_delete = [item for item in locked_items if item.done]
+    deleted_count = len(items_to_delete)
+    if deleted_count == 0:
+        return 0
+
+    for item in items_to_delete:
+        db.delete(item)
+    db.flush()
+
+    log_activity(
+        db,
+        family_id=family_id,
+        actor_id=user_id,
+        action=ActivityAction.DELETE,
+        entity_type="ShoppingListItem",
+        entity_id=family_id,
+        summary=f"清空 {deleted_count} 项已购清单",
+    )
+    return deleted_count

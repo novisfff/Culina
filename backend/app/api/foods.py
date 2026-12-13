@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, MealLog, MealLogFood, Recipe, RecipeCookLog
 from app.repos.media import get_food_media_map
+from app.schemas.deletion import FoodRecipeDeletionCheckOut
 from app.schemas.foods import (
     CreateFoodRequest,
     FoodArchiveRequest,
@@ -25,6 +26,13 @@ from app.schemas.foods import (
     FoodStockChangeRequest,
     UpdateFoodFavoriteRequest,
     UpdateFoodRequest,
+)
+from app.services.entity_deletion import (
+    EntityDeletionConflictError,
+    EntityDeletionNotFoundError,
+    check_food_deletion,
+    delete_food_with_guard,
+    entity_deletion_conflict_detail,
 )
 from app.services.clock import now_for_family, today_for_family
 from app.services.dietary_avoidances import (
@@ -1143,3 +1151,54 @@ def restore_food(
     media_map = get_food_media_map(db, family_id=family_id, food_ids=[food.id], foods=[food])
     stock_summary = load_food_stock_summary(db, family_id=family_id, food=food)
     return serialize_food(food, media_map, stock_summary=stock_summary)
+
+
+@router.get("/api/foods/{food_id}/deletion-check", response_model=FoodRecipeDeletionCheckOut)
+def get_food_deletion_check(
+    food_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> FoodRecipeDeletionCheckOut:
+    _, membership = auth
+    try:
+        return check_food_deletion(
+            db,
+            family_id=membership.family_id,
+            food_id=food_id,
+        )
+    except EntityDeletionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+
+
+@router.delete("/api/foods/{food_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+def delete_food(
+    food_id: str,
+    expected_row_version: int = Query(..., ge=1),
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> None:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        delete_food_with_guard(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            food_id=food_id,
+            expected_row_version=expected_row_version,
+        )
+    except EntityDeletionNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Food not found") from exc
+    except InventoryConflictError as exc:
+        db.rollback()
+        raise _food_conflict_http(exc) from exc
+    except EntityDeletionConflictError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=entity_deletion_conflict_detail(exc),
+        ) from exc
+    _commit_food_session(db)
+    return None
