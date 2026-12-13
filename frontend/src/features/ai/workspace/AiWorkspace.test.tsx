@@ -214,6 +214,105 @@ describe('AiWorkspace pending approval restore', () => {
     rendered.unmount();
   });
 
+  it('operates tablet history sidebar as an accessible overlay drawer with focus management, Escape, backdrop, and selection close', async () => {
+    setViewportWidth(768);
+    window.localStorage.setItem('ai_sidebar_collapsed', 'false');
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes('768px') && query.includes('1023px'),
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+    vi.spyOn(api, 'getAiMessages').mockResolvedValue(messagesSnapshot([]));
+
+    const conv1 = conversation({ id: 'conversation-1', title: '今晚吃什么' });
+    const conv2 = conversation({ id: 'conversation-2', title: '周末采购清单' });
+
+    try {
+      const rendered = await renderWithQuery(<AiWorkspace conversations={[conv1, conv2]} isLoading={false} />);
+      await flushAsync();
+
+      const shell = rendered.container.querySelector('.ai-workspace-shell');
+      const mainPanel = rendered.container.querySelector<HTMLElement>('.ai-main-panel');
+      const sidePanel = rendered.container.querySelector<HTMLElement>('.ai-side-panel');
+      expect(shell?.classList.contains('is-collapsed')).toBe(true);
+      expect(rendered.container.querySelector('.ai-tablet-sidebar-backdrop')).toBeNull();
+      expect(sidePanel?.getAttribute('role')).toBeNull();
+
+      // Open drawer via trigger button -> dialog semantics, focus inside drawer, main panel inert/hidden, backdrop visible.
+      const trigger = rendered.container.querySelector<HTMLButtonElement>('.ai-sidebar-trigger-btn');
+      expect(trigger).not.toBeNull();
+      await act(async () => {
+        trigger?.click();
+      });
+      await flushAsync();
+
+      expect(shell?.classList.contains('is-collapsed')).toBe(false);
+      expect(sidePanel?.getAttribute('role')).toBe('dialog');
+      expect(sidePanel?.getAttribute('aria-modal')).toBe('true');
+      expect(mainPanel?.getAttribute('aria-hidden')).toBe('true');
+      expect((mainPanel as HTMLElement & { inert?: boolean })?.inert).toBe(true);
+      expect(rendered.container.querySelector('.ai-tablet-sidebar-backdrop')).not.toBeNull();
+      expect(sidePanel?.contains(document.activeElement)).toBe(true);
+
+      // Escape closes drawer and restores focus to trigger button.
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      await flushAsync();
+
+      expect(shell?.classList.contains('is-collapsed')).toBe(true);
+      expect(mainPanel?.getAttribute('aria-hidden')).toBeNull();
+      expect((mainPanel as HTMLElement & { inert?: boolean })?.inert).toBe(false);
+      expect(document.activeElement).toBe(rendered.container.querySelector('.ai-sidebar-trigger-btn'));
+
+      // Reopen and close via backdrop click.
+      await act(async () => {
+        rendered.container.querySelector<HTMLButtonElement>('.ai-sidebar-trigger-btn')?.click();
+      });
+      await flushAsync();
+      expect(shell?.classList.contains('is-collapsed')).toBe(false);
+      await act(async () => {
+        rendered.container.querySelector<HTMLElement>('.ai-tablet-sidebar-backdrop')?.click();
+      });
+      await flushAsync();
+      expect(shell?.classList.contains('is-collapsed')).toBe(true);
+      expect(document.activeElement).toBe(rendered.container.querySelector('.ai-sidebar-trigger-btn'));
+
+      // Reopen and select another conversation -> auto-closes tablet drawer.
+      await act(async () => {
+        rendered.container.querySelector<HTMLButtonElement>('.ai-sidebar-trigger-btn')?.click();
+      });
+      await flushAsync();
+      const secondConvButton = Array.from(
+        rendered.container.querySelectorAll<HTMLButtonElement>('.ai-conversation-main'),
+      ).find((button) => button.textContent?.includes('周末采购清单'));
+      expect(secondConvButton).not.toBeNull();
+      await act(async () => {
+        secondConvButton?.click();
+      });
+      await flushAsync();
+      expect(shell?.classList.contains('is-collapsed')).toBe(true);
+
+      rendered.unmount();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
   it('unlocks an embedded pending approval when the restored message is still marked running', async () => {
     await act(async () => {
       await import('../entries/AiApprovalEntry');

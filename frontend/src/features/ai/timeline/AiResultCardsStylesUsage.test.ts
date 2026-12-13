@@ -44,6 +44,8 @@ describe('AI result card styles', () => {
   });
 
   it('keeps tablet AI workspace single-column with overlay history drawer and horizontal overflow guards on result cards', () => {
+    expect(styles).not.toMatch(/\.ai-main-panel,\s*\.ai-tablet-sidebar-backdrop\s*\{[^}]*display:\s*none;/);
+    expect(styles).toMatch(/\.ai-main-panel,\s*\.ai-mobile-page\s*\{[^}]*--floating-menu-bottom-inset:\s*120px;/);
     expect(styles).toMatch(/\.ai-result-card\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
     expect(styles).toMatch(/\.ai-message-part\s*\{[^}]*min-width:\s*0;/);
     const tabletRangeIdx = styles.indexOf('@media (min-width: 768px) and (max-width: 1023px) {');
@@ -52,5 +54,6 @@ describe('AI result card styles', () => {
     expect(tabletSection).toMatch(/\.ai-workspace-shell,\s*\.ai-workspace-shell\.is-collapsed\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     expect(tabletSection).toMatch(/\.ai-workspace-shell \.ai-side-panel\s*\{[^}]*position:\s*absolute;/);
     expect(tabletSection).toMatch(/\.ai-tablet-sidebar-backdrop\s*\{[^}]*display:\s*block;/);
+    expect(tabletSection).toMatch(/\.ai-sidebar-toggle-btn,\s*\.ai-sidebar-trigger-btn\s*\{[^}]*min-width:\s*var\(--tap-min\);[^}]*min-height:\s*var\(--tap-min\);/);
   });
 });

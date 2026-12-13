@@ -7305,10 +7305,6 @@ div.ai-recipe-danger-impact p {
 }
 
 .ai-main-panel,
-.ai-tablet-sidebar-backdrop {
-  display: none;
-}
-
 .ai-mobile-page {
   --floating-menu-bottom-inset: 120px;
 }
@@ -11057,6 +11053,17 @@ button.ai-human-input-option:focus-visible {
     cursor: pointer;
   }
 
+  .ai-sidebar-toggle-btn,
+  .ai-sidebar-trigger-btn {
+    flex: 0 0 var(--tap-min);
+    width: var(--tap-min);
+    min-width: var(--tap-min);
+    max-width: var(--tap-min);
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+    max-height: var(--tap-min);
+  }
+
   .ai-message {
     width: min(96%, 900px);
   }
@@ -11216,11 +11223,7 @@ button.ai-human-input-option:focus-visible {
     display: none;
   }
 
-  .ai-tablet-sidebar-backdrop {
-  display: none;
-}
-
-.ai-mobile-page {
+  .ai-mobile-page {
     --ai-mobile-header-height: calc(56px + env(safe-area-inset-top, 0px));
     display: flex;
     flex-direction: column;

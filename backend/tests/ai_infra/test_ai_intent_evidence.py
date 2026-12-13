@@ -3821,7 +3821,7 @@ def test_pr7_rating_verb_gei_after_resume_and_safety_guards() -> None:
         )
         assert passed.reason_codes == (), f"Expected pass for {msg!r}, got {passed}"
 
-    # 3. Completed aspect, negation, refusal, and non-rating tokens (分钟/分钱/分享) MUST fail closed.
+    # 3a. Completed aspect, negation, and refusal MUST fail closed on action.
     for msg in (
         "两道菜都给了 4.5 分",
         "两道菜都给 4.5 分了",
@@ -3835,10 +3835,11 @@ def test_pr7_rating_verb_gei_after_resume_and_safety_guards() -> None:
         "白味噌豆腐汤别给 4.5 分",
         "两道菜都给 4.5 分，别给了",
         "两道菜都给 4.5 分\n算了都不给",
-        "给 5 分钟",
-        "给我 5 分钟",
-        "给 5 分钱",
-        "给 5 分享",
+        "两道菜都给 4.5 分，不给",
+        "两道菜都给 4.5 分，不给吧",
+        "两道菜都给 4.5 分，那不给",
+        "两道菜都给 4.5 分，别给吧",
+        "给昨天晚餐打 4.5 分\n不给吧",
     ):
         denied = validate_intent_evidence(
             evidence=_evidence(quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": msg}]),
@@ -3851,28 +3852,76 @@ def test_pr7_rating_verb_gei_after_resume_and_safety_guards() -> None:
             trusted_sources=trusted_meal,
             draft_type="meal_log",
         )
-        assert "action" not in denied.verified_fields or "payload.foodEntryRatings[0].rating" not in denied.verified_fields, (
-            f"Expected fail-closed for {msg!r}, got {denied}"
+        assert "action" not in denied.verified_fields, f"Expected action fail-closed for {msg!r}, got {denied}"
+
+    # 3b. Non-rating tokens (分钟/分钱/分熟/分糖/分饱/分辣/分装/分成/分之/分享) MUST fail closed on BOTH action and rating
+    #     even when expected_rating matches the literal number in the text.
+    for msg, expected_rating in (
+        ("给 5 分钟", Decimal("5")),
+        ("给我 5 分钟", Decimal("5")),
+        ("给 5 分钱", Decimal("5")),
+        ("给 5 分享", Decimal("5")),
+        ("牛排给 5 分熟", Decimal("5")),
+        ("冰美式给 5 分冰", Decimal("5")),
+        ("奶茶给 3 分糖", Decimal("3")),
+        ("奶茶给 3 分甜", Decimal("3")),
+        ("晚餐给 3 分饱", Decimal("3")),
+        ("给 3 分辣", Decimal("3")),
+        ("给 3 分多钟", Decimal("3")),
+        ("番茄炒蛋给 3 分成两份", Decimal("3")),
+        ("给 1 分半钟", Decimal("1")),
+        ("给 1 分之 2", Decimal("1")),
+        ("给 2 分装", Decimal("2")),
+    ):
+        denied = validate_intent_evidence(
+            evidence=_evidence(quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": msg}]),
+            current_message=msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+                CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", expected_rating, "rating"),
+            ),
+            trusted_sources=trusted_meal,
+            draft_type="meal_log",
+        )
+        assert "action" not in denied.verified_fields, f"Expected action fail-closed for {msg!r}, got {denied}"
+        assert "payload.foodEntryRatings[0].rating" not in denied.verified_fields, (
+            f"Expected rating fail-closed for {msg!r}, got {denied}"
         )
 
-    # 4. Negated second clause ("别给豆腐汤给 3 分") MUST NOT leak rating into action_indices.
-    neg_second = validate_intent_evidence(
-        evidence=_evidence(
-            quotes=[
-                {"fields": ["action"], "text": "给昨天晚餐打 4.5 分"},
-                {"fields": ["payload.foodEntryRatings[0].rating"], "text": "别给豆腐汤给 3 分"},
-            ]
-        ),
-        current_message="给昨天晚餐打 4.5 分，别给豆腐汤给 3 分",
-        family_id="family-ai",
-        requirements=(
-            CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
-            CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", Decimal("3"), "rating"),
-        ),
-        trusted_sources=trusted_meal,
-        draft_type="meal_log",
-    )
-    assert "payload.foodEntryRatings[0].rating" not in neg_second.verified_fields
+    # 4. Negated second clause (别/无需/放弃/停止/取消) MUST NOT leak rating into action_indices, and cross-verb
+    #    partial refusals MUST fail closed on full_message polarity as well.
+    for full_msg, action_quote, rating_quote, expected_rating in (
+        ("给昨天晚餐打 4.5 分，别给豆腐汤给 3 分", "给昨天晚餐打 4.5 分", "别给豆腐汤给 3 分", Decimal("3")),
+        ("给昨天晚餐打 4.5 分，无需给豆腐汤给 3 分", "给昨天晚餐打 4.5 分", "无需给豆腐汤给 3 分", Decimal("3")),
+        ("给昨天晚餐打 4.5 分，放弃给豆腐汤给 3 分", "给昨天晚餐打 4.5 分", "放弃给豆腐汤给 3 分", Decimal("3")),
+        ("给昨天晚餐打 4.5 分，停止给豆腐汤给 3 分", "给昨天晚餐打 4.5 分", "停止给豆腐汤给 3 分", Decimal("3")),
+        ("给昨天晚餐打 4.5 分，取消给豆腐汤给 3 分", "给昨天晚餐打 4.5 分", "取消给豆腐汤给 3 分", Decimal("3")),
+        ("给昨天晚餐那顿记录打 4.5 分\n白味噌豆腐汤别给 4.5 分", "给昨天晚餐那顿记录打 4.5 分", "给昨天晚餐那顿记录打 4.5 分", Decimal("4.5")),
+        ("给昨天晚餐那顿记录打 4.5 分\n白味噌豆腐汤不给 4.5 分", "给昨天晚餐那顿记录打 4.5 分", "给昨天晚餐那顿记录打 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分\n白味噌豆腐汤别打 4.5 分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分，但豆腐汤别给4.5分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("牛排给 5 分熟，昨天晚餐的番茄炒蛋打 4 分", "昨天晚餐的番茄炒蛋打 4 分", "牛排给 5 分熟", Decimal("5")),
+    ):
+        denied_multi = validate_intent_evidence(
+            evidence=_evidence(
+                quotes=[
+                    {"fields": ["action"], "text": action_quote},
+                    {"fields": ["payload.foodEntryRatings[0].rating"], "text": rating_quote},
+                ]
+            ),
+            current_message=full_msg,
+            family_id="family-ai",
+            requirements=(
+                CriticalEvidenceRequirement("action", "meal_log.rate_food", "explicit_action"),
+                CriticalEvidenceRequirement("payload.foodEntryRatings[0].rating", expected_rating, "rating"),
+            ),
+            trusted_sources=trusted_meal,
+            draft_type="meal_log",
+        )
+        assert not ({"action", "payload.foodEntryRatings[0].rating"} <= denied_multi.verified_fields), (
+            f"Expected multi-clause fail-closed for {full_msg!r}, got {denied_multi}"
+        )
 
     # 5. Cancellation with leading "给..." MUST still work (not broken by "给" in _RATING_ACTION_PATTERN).
     cancel_ok = validate_intent_evidence(

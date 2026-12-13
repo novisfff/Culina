@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
 import type { AiConversation, AiConversationVisibility, AiMessage } from '../../../api/types';
 import { EmptyState } from '../../../components/ui-kit';
 import { AiConversationActions, AiConversationSharingMeta } from './AiConversationActions';
@@ -164,6 +164,10 @@ export function AiDesktopConversationHistory(props: {
   onChangeVisibility: (conversation: AiConversation, visibility: AiConversationVisibility) => void;
   onDeleteConversation: (conversation: AiConversation) => void;
   onOpenMemories?: () => void;
+  isCollapsed?: boolean;
+  isTabletDrawerOpen?: boolean;
+  panelRef?: RefObject<HTMLElement>;
+  closeButtonRef?: RefObject<HTMLButtonElement>;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<AiHistoryFilter>('all');
@@ -191,7 +195,15 @@ export function AiDesktopConversationHistory(props: {
   const hasActiveFilter = hasSearchQuery || activeFilter !== 'all';
 
   return (
-    <aside className="ai-side-panel">
+    <aside
+      ref={props.panelRef}
+      className="ai-side-panel"
+      role={props.isTabletDrawerOpen ? 'dialog' : undefined}
+      aria-modal={props.isTabletDrawerOpen ? true : undefined}
+      aria-label={props.isTabletDrawerOpen ? '历史会话' : undefined}
+      aria-hidden={props.isCollapsed ? true : undefined}
+      tabIndex={props.isTabletDrawerOpen ? -1 : undefined}
+    >
       <div className="ai-side-head">
         <button className="ai-new-chat" type="button" onClick={props.onStartNewConversation}>
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
@@ -200,6 +212,7 @@ export function AiDesktopConversationHistory(props: {
           <span>新会话</span>
         </button>
         <button
+          ref={props.closeButtonRef}
           className="ai-sidebar-toggle-btn"
           type="button"
           title="收起侧边栏"

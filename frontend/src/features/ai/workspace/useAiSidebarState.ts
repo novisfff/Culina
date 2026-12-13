@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readStringStorage, writeStringStorage } from '../../../lib/storage';
 
+const TABLET_OVERLAY_MAX_WIDTH = 1023;
 const TABLET_COLLAPSE_MAX_WIDTH = 1280;
+const TABLET_OVERLAY_QUERY = `(max-width: ${TABLET_OVERLAY_MAX_WIDTH}px)`;
 const TABLET_COLLAPSE_QUERY = `(max-width: ${TABLET_COLLAPSE_MAX_WIDTH}px)`;
 const STORAGE_KEY = 'ai_sidebar_collapsed';
 
+type AiSidebarViewportBucket = 'tablet_overlay' | 'compact_desktop' | 'wide_desktop';
+
+function resolveAiSidebarViewportBucket(): AiSidebarViewportBucket {
+  if (typeof window === 'undefined') return 'wide_desktop';
+  if (window.innerWidth <= TABLET_OVERLAY_MAX_WIDTH) return 'tablet_overlay';
+  if (window.innerWidth <= TABLET_COLLAPSE_MAX_WIDTH) return 'compact_desktop';
+  return 'wide_desktop';
+}
+
 export function isTabletAiWorkspaceViewport() {
-  return typeof window !== 'undefined' && window.innerWidth <= TABLET_COLLAPSE_MAX_WIDTH;
+  return resolveAiSidebarViewportBucket() !== 'wide_desktop';
 }
 
 function readPersistedDesktopAiSidebarCollapsed() {
@@ -33,26 +44,32 @@ export function persistAiSidebarCollapsed(collapsed: boolean) {
 
 export function useAiSidebarState() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(resolveInitialAiSidebarCollapsed);
-  const prevIsTabletRef = useRef(isTabletAiWorkspaceViewport());
+  const prevBucketRef = useRef<AiSidebarViewportBucket>(resolveAiSidebarViewportBucket());
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
     const syncViewportState = () => {
-      const nextIsTablet = isTabletAiWorkspaceViewport();
-      if (nextIsTablet === prevIsTabletRef.current) return;
-      prevIsTabletRef.current = nextIsTablet;
-      setIsSidebarCollapsed(nextIsTablet ? true : readPersistedDesktopAiSidebarCollapsed());
+      const nextBucket = resolveAiSidebarViewportBucket();
+      if (nextBucket === prevBucketRef.current) return;
+      prevBucketRef.current = nextBucket;
+      setIsSidebarCollapsed(
+        nextBucket === 'wide_desktop' ? readPersistedDesktopAiSidebarCollapsed() : true,
+      );
     };
 
     window.addEventListener('resize', syncViewportState);
-    const mediaQuery =
+    const overlayMediaQuery =
+      typeof window.matchMedia === 'function' ? window.matchMedia(TABLET_OVERLAY_QUERY) : null;
+    const compactMediaQuery =
       typeof window.matchMedia === 'function' ? window.matchMedia(TABLET_COLLAPSE_QUERY) : null;
-    mediaQuery?.addEventListener?.('change', syncViewportState);
+    overlayMediaQuery?.addEventListener?.('change', syncViewportState);
+    compactMediaQuery?.addEventListener?.('change', syncViewportState);
 
     return () => {
       window.removeEventListener('resize', syncViewportState);
-      mediaQuery?.removeEventListener?.('change', syncViewportState);
+      overlayMediaQuery?.removeEventListener?.('change', syncViewportState);
+      compactMediaQuery?.removeEventListener?.('change', syncViewportState);
     };
   }, []);
 

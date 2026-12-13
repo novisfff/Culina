@@ -11,6 +11,13 @@ import type {
 
 const DEFAULT_DESKTOP_COMPOSER_CLEARANCE_PX = 148;
 const DESKTOP_COMPOSER_BOTTOM_OFFSET_PX = 18;
+const FOCUSABLE_DRAWER_SELECTOR =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+function setElementInert(element: HTMLElement | null, inert: boolean) {
+  if (!element) return;
+  (element as HTMLElement & { inert: boolean }).inert = inert;
+}
 
 export type AiDesktopWorkspaceViewProps = {
   history: AiWorkspaceHistorySlice;
@@ -36,20 +43,84 @@ export function AiDesktopWorkspaceView({
   headerSharedOwner,
 }: AiDesktopWorkspaceViewProps) {
   const isTabletViewport = useTabletViewport();
+  const isTabletDrawerOpen = isTabletViewport && !isSidebarCollapsed;
   const threadAutoScroll = useAiSharedThreadAutoScroll(thread);
   const mainPanelRef = useRef<HTMLElement | null>(null);
+  const sidePanelRef = useRef<HTMLElement | null>(null);
+  const closeSidebarBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openSidebarBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasTabletDrawerOpenRef = useRef(false);
+  const suppressFocusRestoreRef = useRef(false);
   const composerDockRef = useRef<HTMLDivElement | null>(null);
 
+  useLayoutEffect(() => {
+    setElementInert(mainPanelRef.current, isTabletDrawerOpen);
+    setElementInert(sidePanelRef.current, isSidebarCollapsed);
+
+    if (isTabletDrawerOpen && !wasTabletDrawerOpenRef.current) {
+      wasTabletDrawerOpenRef.current = true;
+      (closeSidebarBtnRef.current ?? sidePanelRef.current)?.focus({ preventScroll: true });
+    } else if (!isTabletDrawerOpen && wasTabletDrawerOpenRef.current) {
+      wasTabletDrawerOpenRef.current = false;
+      const shouldRestoreFocus = !suppressFocusRestoreRef.current;
+      suppressFocusRestoreRef.current = false;
+      if (shouldRestoreFocus && isSidebarCollapsed) {
+        const externalDialog = Array.from(document.querySelectorAll('[role="dialog"]')).some(
+          (node) => node !== sidePanelRef.current,
+        );
+        if (!externalDialog) {
+          openSidebarBtnRef.current?.focus({ preventScroll: true });
+        }
+      }
+    }
+
+    return () => {
+      setElementInert(mainPanelRef.current, false);
+      setElementInert(sidePanelRef.current, false);
+    };
+  }, [isSidebarCollapsed, isTabletDrawerOpen]);
+
   useEffect(() => {
-    if (!isTabletViewport || isSidebarCollapsed) return undefined;
+    if (!isTabletDrawerOpen) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (document.querySelector('[role="dialog"]')) return;
-      onToggleSidebar(true);
+      if (event.defaultPrevented) return;
+      const externalDialog = Array.from(document.querySelectorAll('[role="dialog"]')).some(
+        (node) => node !== sidePanelRef.current,
+      );
+      if (externalDialog) return;
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onToggleSidebar(true);
+        return;
+      }
+
+      if (event.key === 'Tab' && sidePanelRef.current) {
+        const focusables = Array.from(
+          sidePanelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_DRAWER_SELECTOR),
+        ).filter((node) => !node.hasAttribute('disabled'));
+        if (focusables.length === 0) {
+          event.preventDefault();
+          sidePanelRef.current.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+        if (event.shiftKey) {
+          if (!active || !sidePanelRef.current.contains(active) || active === first) {
+            event.preventDefault();
+            last.focus({ preventScroll: true });
+          }
+        } else if (!active || !sidePanelRef.current.contains(active) || active === last) {
+          event.preventDefault();
+          first.focus({ preventScroll: true });
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSidebarCollapsed, isTabletViewport, onToggleSidebar]);
+  }, [isTabletDrawerOpen, onToggleSidebar]);
 
   useLayoutEffect(() => {
     const panel = mainPanelRef.current;
@@ -87,6 +158,10 @@ export function AiDesktopWorkspaceView({
         runningConversationKeys={history.runningConversationKeys}
         waitingConversationKeys={history.waitingConversationKeys}
         updatingConversationId={history.updatingConversationId}
+        isCollapsed={isSidebarCollapsed}
+        isTabletDrawerOpen={isTabletDrawerOpen}
+        panelRef={sidePanelRef}
+        closeButtonRef={closeSidebarBtnRef}
         onToggleSidebar={onToggleSidebar}
         onStartNewConversation={() => {
           history.onStartNewConversation();
@@ -104,29 +179,31 @@ export function AiDesktopWorkspaceView({
         onDeleteConversation={history.onDeleteConversation}
         onOpenMemories={status.onOpenMemories ? () => {
           if (isTabletViewport) {
+            suppressFocusRestoreRef.current = true;
             onToggleSidebar(true);
           }
           status.onOpenMemories?.();
         } : undefined}
       />
-      {isTabletViewport && !isSidebarCollapsed ? (
-        <button
-          type="button"
+      {isTabletDrawerOpen ? (
+        <div
           className="ai-tablet-sidebar-backdrop"
-          aria-label="收起历史会话栏"
+          aria-hidden="true"
           onClick={() => onToggleSidebar(true)}
         />
       ) : null}
-      <section className="ai-main-panel" ref={mainPanelRef}>
+      <section className="ai-main-panel" ref={mainPanelRef} aria-hidden={isTabletDrawerOpen || undefined}>
         <div className="ai-main-head">
           <div className="ai-hero-bar">
             <div className="ai-hero-bar-lead">
               {isSidebarCollapsed && (
                 <button
+                  ref={openSidebarBtnRef}
                   className="ai-sidebar-trigger-btn"
                   type="button"
                   title="展开侧边栏"
                   aria-label="展开侧边栏"
+                  aria-expanded={false}
                   onClick={() => onToggleSidebar(false)}
                 >
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
