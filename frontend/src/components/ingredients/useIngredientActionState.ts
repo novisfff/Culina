@@ -1,6 +1,4 @@
 import type { Dispatch, FormEvent, MutableRefObject, SetStateAction } from 'react';
-import type { QueryClient } from '@tanstack/react-query';
-import { invalidateAfterInventoryOperation, invalidateAfterShoppingChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
   CorrectInventoryExpiryDateRequest,
@@ -45,7 +43,8 @@ import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { resolveShoppingFormSubmission } from './shoppingFormSubmission';
 
 type UseIngredientActionStateArgs = {
-  queryClient?: QueryClient;
+  invalidateInventoryOperation?: () => Promise<void>;
+  invalidateShopping?: () => Promise<void>;
   ingredientOptions: Ingredient[];
   foodOptions: Food[];
   summaries: IngredientSummaryViewModel[];
@@ -157,7 +156,6 @@ function messageOf(reason: unknown, fallback: string) {
 }
 
 export function useIngredientActionState(args: UseIngredientActionStateArgs) {
-  const queryClient = args.queryClient;
   const localLocks = { shopping: false, inventory: false, consume: false };
   const getLocks = () => args.inFlightSubmissionsRef?.current ?? localLocks;
 
@@ -691,8 +689,8 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     } catch (reason) {
       const message = args.resolveErrorMessage(reason, '登记丢弃损耗失败，请刷新后重试');
       if (isApiError(reason) && reason.status === 409) {
-        if (queryClient) {
-          await invalidateAfterInventoryOperation(queryClient);
+        if (args.invalidateInventoryOperation) {
+          await args.invalidateInventoryOperation();
         }
         args.closeOverlay();
         args.showNotice({ tone: 'warning', title: '库存批次已更新', message });
@@ -728,8 +726,8 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     } catch (reason) {
       const message = args.resolveErrorMessage(reason, '删除采购项失败，请刷新后重试');
       if (isApiError(reason) && reason.status === 409) {
-        if (queryClient) {
-          await invalidateAfterShoppingChanged(queryClient);
+        if (args.invalidateShopping) {
+          await args.invalidateShopping();
         }
         args.setShoppingForm(buildShoppingForm());
         args.closeOverlay();

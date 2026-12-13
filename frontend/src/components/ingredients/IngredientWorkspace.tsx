@@ -1,5 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { QueryClientContext } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
@@ -114,6 +113,7 @@ import { useIngredientWorkspaceSearch } from './useIngredientWorkspaceSearch';
 import {
   useIngredientInventoryRefresh,
   useIngredientInventoryOperationInvalidation,
+  useIngredientShoppingInvalidation,
 } from './useIngredientInventoryRefresh';
 import { useIngredientFoodLookup } from './useIngredientFoodLookup';
 import { useIngredientFoodStockNavigation } from './useIngredientFoodStockNavigation';
@@ -142,9 +142,9 @@ const CATALOG_STATUS_FILTERS: Array<{ value: CatalogStatusFilter; label: string 
 ];
 
 export function IngredientWorkspace(props: IngredientWorkspaceProps) {
-  const queryClient = useContext(QueryClientContext);
   const lookupFood = useIngredientFoodLookup();
   const invalidateInventoryOperation = useIngredientInventoryOperationInvalidation();
+  const invalidateShopping = useIngredientShoppingInvalidation();
   const todayDate = todayKey();
   const mealBusinessDate = createMealBusinessDate();
   const foodStockRecordDateOptions = useMemo(
@@ -538,7 +538,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,
   } = useIngredientActionState({
-    queryClient,
+    invalidateInventoryOperation,
+    invalidateShopping,
     ingredientOptions,
     foodOptions: readyFoodOptions,
     summaries,
