@@ -970,8 +970,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-2);
   white-space: nowrap;
+}
+
+.model-usage-table-bar-cell > .model-usage-number {
+  min-width: 3.75rem;
+  text-align: right;
 }
 
 .model-usage-mini-bar {
@@ -1389,6 +1394,10 @@
 
   .model-usage-mini-bar {
     display: none;
+  }
+
+  .model-usage-table-bar-cell > .model-usage-number {
+    min-width: 0;
   }
 }
 
