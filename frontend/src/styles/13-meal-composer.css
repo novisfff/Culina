@@ -635,6 +635,38 @@
   color: var(--text-soft);
 }
 
+.meal-quick-record-stock-fallback {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+}
+
+.meal-quick-record-stock-fallback-copy {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.meal-quick-record-stock-fallback-copy strong {
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.meal-quick-record-stock-fallback-copy span {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.meal-quick-record-stock-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 @media (min-width: 768px) and (max-width: 1023px) {
   .meal-composer-modal.workspace-modal {
     width: min(520px, calc(100vw - 64px));

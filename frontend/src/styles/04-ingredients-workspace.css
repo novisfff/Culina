@@ -8400,3 +8400,80 @@
   line-height: 1.45;
   font-weight: 500;
 }
+
+.ingredients-consume-mode-switch {
+  display: flex;
+  align-items: center;
+}
+
+.ingredients-dispose-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ingredients-dispose-batch-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ingredients-dispose-batch-card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  min-height: var(--control-height-touch);
+}
+
+.ingredients-dispose-batch-card strong {
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+.ingredients-dispose-batch-card span {
+  font-size: var(--text-meta);
+  color: var(--text-soft);
+}
+
+.ingredients-dispose-batch-card.is-active {
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+}
+
+.ingredients-dispose-qty-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-meta);
+  color: var(--text-soft);
+}
+
+.ingredients-food-stock-dispose-extras {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.mobile-ingredient-operation-banner {
+  margin-top: var(--space-3);
+}
+
+.mobile-ingredient-shopping-history-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.mobile-ingredient-shopping-history-bar .mobile-ingredient-shopping-history-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mobile-ingredient-shopping-history-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}

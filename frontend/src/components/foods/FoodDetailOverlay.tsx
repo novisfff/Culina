@@ -35,6 +35,7 @@ export type FoodDetailOverlayProps = {
   foods?: Food[];
   isQuickAdding?: boolean;
   isArchiving?: boolean;
+  isRevertingCookLog?: boolean;
   isRestoreLoading?: boolean;
   restoreUnavailableMessage?: string | null;
   overlayRootClassName?: string;
@@ -42,6 +43,7 @@ export type FoodDetailOverlayProps = {
   onEdit: DrawerProps['onEdit'];
   onArchive?: DrawerProps['onArchive'];
   onRestore?: DrawerProps['onRestore'];
+  onRevertCookLog?: DrawerProps['onRevertCookLog'];
   onEditRecipe: DrawerProps['onEditRecipe'];
   onOpenPlanDialog: DrawerProps['onOpenPlanDialog'];
   onStartCook: DrawerProps['onStartCook'];
@@ -96,6 +98,7 @@ export function buildFoodDetailDrawerProps(
     isOutsideFood: isOutsideFood(food),
     isQuickAdding: props.isQuickAdding,
     isArchiving: props.isArchiving,
+    isRevertingCookLog: props.isRevertingCookLog,
     isRestoreLoading: props.isRestoreLoading,
     restoreUnavailableMessage: props.restoreUnavailableMessage,
     isReadyLikeFood: isReadyLikeFood(food),
@@ -113,6 +116,7 @@ export function buildFoodDetailDrawerProps(
     onEdit: props.onEdit,
     onArchive: props.onArchive,
     onRestore: props.onRestore,
+    onRevertCookLog: props.onRevertCookLog,
     onEditRecipe: props.onEditRecipe,
     onOpenPlanDialog: props.onOpenPlanDialog,
     onStartCook: props.onStartCook,

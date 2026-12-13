@@ -401,4 +401,33 @@ describe('MealEnrichmentModal', () => {
     expect(alert?.textContent).toContain('网络异常，保存失败');
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('renders embedded bottom danger zone when onTriggerDelete is provided', () => {
+    const onTriggerDelete = vi.fn();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <MealEnrichmentModal
+          open
+          meal={meal}
+          members={members}
+          isUpdating={false}
+          updateMealLog={vi.fn(async () => undefined)}
+          onTriggerDelete={onTriggerDelete}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+
+    const deleteButton = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
+      button.textContent?.includes('删除这顿记录'),
+    );
+    expect(deleteButton).toBeDefined();
+    act(() => {
+      deleteButton?.click();
+    });
+    expect(onTriggerDelete).toHaveBeenCalledTimes(1);
+  });
 });

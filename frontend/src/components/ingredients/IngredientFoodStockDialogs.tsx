@@ -4,7 +4,7 @@ import { addDateKeyDays } from '../../lib/date';
 import { formatDate } from '../../lib/ui';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { DatePickerField, FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
+import { ActionButton, DatePickerField, FormActions, OptionChipGroup, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import type {
   FoodStockAdjustDialogState,
   FoodStockDeductDialogState,
@@ -14,6 +14,7 @@ import type {
 const QUANTITY_PRESETS = ['1', '2', '5', '10'];
 const EXPIRY_PRESETS = [{ value: 7, label: '7 天' }, { value: 30, label: '30 天' }, { value: 90, label: '90 天' }];
 const SOURCE_PRESETS = ['超市', '便利店', '网购', '盒马'];
+const FOOD_DISPOSE_REASONS = ['变质过期', '开封久了', '弄洒损耗', '不再需要'] as const;
 
 type IngredientFoodStockDialogsProps = {
   todayDate: string;
@@ -63,16 +64,98 @@ export function IngredientFoodStockDialogs(props: IngredientFoodStockDialogsProp
         </form>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>}
-    {props.foodStockDeductDialog && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" busy={mealBusy} closeOnBackdrop={!mealBusy} onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }}>
-      <WorkspaceModal eyebrow="成品库存" title="扣减库存" description="只扣库存，不保存餐食记录。" className="ingredients-food-stock-modal ingredients-food-stock-quick-modal" closeLabel="关闭" busy={mealBusy} onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }} footerActions={<FormActions primaryLabel="确认扣减" primaryType="submit" primaryForm="ingredients-food-stock-deduct-form" isSubmitting={mealBusy} secondaryLabel="取消" onSecondary={() => props.setFoodStockDeductDialog(null)} />}>
-        <form id="ingredients-food-stock-deduct-form" className="ingredients-food-stock-form ingredients-food-stock-quick-form" onSubmit={props.submitFoodStockDeductDialog}>
-          <ItemHero item={props.foodStockDeductDialog.item} label="库存" />
-          <div className="ingredients-food-stock-no-record-note"><strong>不保存餐食记录</strong><span>这次只从成品库存里扣掉数量，适合清点、丢失或已经记录过的情况。</span></div>
-          <label className="ingredients-food-stock-field"><span>扣减数量</span><QuantityInput value={props.foodStockDeductDialog.stockQuantity} unit={props.foodStockDeductDialog.item.unit || '份'} disabled={mealBusy} onChange={(value) => props.setFoodStockDeductDialog({ ...props.foodStockDeductDialog!, stockQuantity: value, error: null })} /></label>
-          {props.foodStockDeductDialog.error && <p className="form-error ingredients-food-stock-error" role="alert">{props.foodStockDeductDialog.error}</p>}
-        </form>
-      </WorkspaceModal>
-    </WorkspaceOverlayFrame>}
+    {props.foodStockDeductDialog && (() => {
+      const deductMode = props.foodStockDeductDialog.mode ?? 'consume';
+      const isDispose = deductMode === 'dispose';
+      const disposeReason = props.foodStockDeductDialog.disposeReason ?? FOOD_DISPOSE_REASONS[0];
+      const maxQuantity = props.foodStockDeductDialog.item.quantity;
+      return <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" busy={mealBusy} closeOnBackdrop={!mealBusy} onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }}>
+        <WorkspaceModal
+          eyebrow="成品库存"
+          title={isDispose ? '丢弃成品库存' : '扣减库存'}
+          description={isDispose ? '登记变质、开封过期或不再需要的损耗；1 小时内可在变更记录中撤回。' : '只扣库存，不保存餐食记录。'}
+          className="ingredients-food-stock-modal ingredients-food-stock-quick-modal"
+          closeLabel="关闭"
+          busy={mealBusy}
+          onClose={() => { if (!mealBusy) props.setFoodStockDeductDialog(null); }}
+          footerActions={
+            <FormActions
+              primaryLabel={isDispose ? '确认丢弃损耗' : '确认扣减'}
+              primaryTone={isDispose ? 'danger' : 'primary'}
+              primaryType="submit"
+              primaryForm="ingredients-food-stock-deduct-form"
+              isSubmitting={mealBusy}
+              secondaryLabel="取消"
+              onSecondary={() => props.setFoodStockDeductDialog(null)}
+            />
+          }
+        >
+          <form id="ingredients-food-stock-deduct-form" className="ingredients-food-stock-form ingredients-food-stock-quick-form" onSubmit={props.submitFoodStockDeductDialog}>
+            <ItemHero item={props.foodStockDeductDialog.item} label="库存" />
+            <OptionChipGroup
+              ariaLabel="选择成品扣减方式"
+              value={deductMode}
+              options={[
+                { value: 'consume', label: '常规扣减' },
+                { value: 'dispose', label: '丢弃损耗' },
+              ]}
+              onChange={(nextMode) =>
+                props.setFoodStockDeductDialog({
+                  ...props.foodStockDeductDialog!,
+                  mode: nextMode as 'consume' | 'dispose',
+                  disposeReason: props.foodStockDeductDialog!.disposeReason ?? FOOD_DISPOSE_REASONS[0],
+                  stockQuantity:
+                    nextMode === 'dispose' && maxQuantity != null && maxQuantity > 0
+                      ? String(maxQuantity)
+                      : props.foodStockDeductDialog!.stockQuantity,
+                  error: null,
+                })
+              }
+            />
+            <div className="ingredients-food-stock-no-record-note">
+              <strong>{isDispose ? '登记损耗不保存餐食记录' : '不保存餐食记录'}</strong>
+              <span>
+                {isDispose
+                  ? '本次丢弃会记录到库存变更历史，1 小时内支持一键撤回。'
+                  : '这次只从成品库存里扣掉数量，适合清点、丢失或已经记录过的情况。'}
+              </span>
+            </div>
+            <label className="ingredients-food-stock-field">
+              <span>{isDispose ? '丢弃数量' : '扣减数量'}</span>
+              <QuantityInput
+                value={props.foodStockDeductDialog.stockQuantity}
+                unit={props.foodStockDeductDialog.item.unit || '份'}
+                disabled={mealBusy}
+                onChange={(value) => props.setFoodStockDeductDialog({ ...props.foodStockDeductDialog!, stockQuantity: value, error: null })}
+              />
+            </label>
+            {isDispose && maxQuantity != null && maxQuantity > 0 ? (
+              <div className="ingredients-food-stock-dispose-extras">
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  type="button"
+                  disabled={mealBusy}
+                  onClick={() => props.setFoodStockDeductDialog({ ...props.foodStockDeductDialog!, stockQuantity: String(maxQuantity), error: null })}
+                >
+                  填入全部（{maxQuantity} {props.foodStockDeductDialog.item.unit || '份'}）
+                </ActionButton>
+                <div className="ingredients-food-stock-field">
+                  <span>损耗原因</span>
+                  <OptionChipGroup
+                    ariaLabel="成品损耗原因"
+                    value={disposeReason}
+                    options={FOOD_DISPOSE_REASONS.map((reason) => ({ value: reason, label: reason }))}
+                    onChange={(reason) => props.setFoodStockDeductDialog({ ...props.foodStockDeductDialog!, disposeReason: reason, error: null })}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {props.foodStockDeductDialog.error && <p className="form-error ingredients-food-stock-error" role="alert">{props.foodStockDeductDialog.error}</p>}
+          </form>
+        </WorkspaceModal>
+      </WorkspaceOverlayFrame>;
+    })()}
     {props.foodStockAdjustDialog && <WorkspaceOverlayFrame rootClassName="ingredient-workspace-overlay-root ingredients-food-stock-overlay-root" busy={adjustBusy} closeOnBackdrop={!adjustBusy} onClose={() => { if (!adjustBusy) props.setFoodStockAdjustDialog(null); }}>
       <WorkspaceModal eyebrow="成品库存" title="补充库存" description="补充数量和到期信息；存放位置统一在食物信息中设置。" className="ingredients-food-stock-modal ingredients-food-stock-restock-modal" closeLabel="关闭" busy={adjustBusy} onClose={() => { if (!adjustBusy) props.setFoodStockAdjustDialog(null); }} footerActions={<FormActions primaryLabel="确认补充" primaryType="submit" primaryForm="ingredients-food-stock-adjust-form" isSubmitting={adjustBusy} secondaryLabel="取消" onSecondary={() => props.setFoodStockAdjustDialog(null)} />}>
         <form id="ingredients-food-stock-adjust-form" className="ingredients-food-stock-form ingredients-food-stock-restock-form" onSubmit={props.submitFoodStockAdjustDialog}>

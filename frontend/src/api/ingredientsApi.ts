@@ -7,12 +7,14 @@ import {
   requestWithHeaders,
 } from './request';
 import type {
+  ClearCompletedShoppingResponse,
   ConsumeInventoryResponse,
   CorrectInventoryExpiryDateRequest,
   DisposeExpiredInventoryRequest,
   DisposeInventoryResponse,
   DisposeExpiredInventoryResponse,
   Ingredient,
+  IngredientDeletionCheck,
   IngredientTrackingModeTransitionRequest,
   InventoryOverview,
   InventoryOverviewScope,
@@ -146,6 +148,15 @@ export const ingredientsApi = {
       method: 'POST',
       body: JSON.stringify({ expected_row_version: expectedRowVersion }),
     }),
+  getIngredientDeletionCheck: (ingredientId: string) =>
+    request<IngredientDeletionCheck>(`/api/ingredients/${ingredientId}/deletion-check`),
+  deleteIngredient: (ingredientId: string, expectedRowVersion: number) =>
+    request<void>(
+      `/api/ingredients/${ingredientId}?expected_row_version=${encodeURIComponent(String(expectedRowVersion))}`,
+      {
+        method: 'DELETE',
+      },
+    ),
   getInventoryPage: async (params: InventoryQueryParams = {}): Promise<InventoryPage> => {
     const { data, headers } = await requestWithHeaders<InventoryItem[]>(buildInventoryPath(params));
     const meta = parsePaginationHeaders(headers, data.length);
@@ -249,5 +260,9 @@ export const ingredientsApi = {
   deleteShoppingItem: (itemId: string, expectedRowVersion: number) =>
     request<void>(`/api/shopping-list/${itemId}?expected_row_version=${expectedRowVersion}`, {
       method: 'DELETE',
+    }),
+  clearCompletedShopping: () =>
+    request<ClearCompletedShoppingResponse>('/api/shopping-list/clear-completed', {
+      method: 'POST',
     }),
 };

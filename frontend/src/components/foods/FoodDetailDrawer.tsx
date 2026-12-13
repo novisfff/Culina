@@ -7,7 +7,7 @@ import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, formatDate } from '../../lib/ui';
 import { normalizeMultilineText, parseStructuredNote } from '../../lib/noteText';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import type { RecipeCardViewModel } from '../recipes/workspaceModel';
-import { ActionButton, Badge, ConfirmDialog, FormActions, WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
+import { ActionButton, Badge, FormActions, WorkspaceDrawer, WorkspaceOverlayFrame } from '../ui-kit';
 import type { FoodInventoryConfirmationView } from './FoodWorkspaceHelpers';
 import { FoodIconName, FoodUiIcon } from './FoodWorkspacePrimitives';
 
@@ -72,12 +72,40 @@ type Props = {
   onEdit: (food: Food) => void;
   onArchive?: (food: Food) => Promise<unknown> | void;
   onRestore?: (food: Food) => Promise<unknown> | void;
+  onRevertCookLog?: (cookLogId: string) => Promise<unknown> | void;
   isArchiving?: boolean;
+  isRevertingCookLog?: boolean;
   isRestoreLoading?: boolean;
   restoreUnavailableMessage?: string | null;
   resolveAssetUrl: (url: string) => string;
   overlayRootClassName?: string;
 };
+
+const PERMANENT_COOK_REVERT_BLOCK_CODES = new Set([
+  'recipe_cook_revert_expired',
+  'recipe_cook_not_revertible',
+  'recipe_cook_revert_forbidden',
+  'recipe_cook_log_not_found',
+  'recipe_cook_inventory_changed',
+  'recipe_cook_target_changed',
+]);
+
+function extractCookRevertErrorCode(reason: unknown): string | null {
+  if (!isApiError(reason) || !reason.payload || typeof reason.payload !== 'object') {
+    return null;
+  }
+  const payload = reason.payload as { detail?: unknown; code?: unknown };
+  if (typeof payload.code === 'string' && payload.code.trim()) {
+    return payload.code.trim();
+  }
+  if (payload.detail && typeof payload.detail === 'object') {
+    const detail = payload.detail as { code?: unknown };
+    if (typeof detail.code === 'string' && detail.code.trim()) {
+      return detail.code.trim();
+    }
+  }
+  return null;
+}
 
 
 function getFactIcon(label: string): FoodIconName {
@@ -120,17 +148,40 @@ function getFactTone(label: string, value: string): 'warning' | 'success' | 'dan
 }
 
 export function FoodDetailDrawer(props: Props) {
-  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchivePending, setIsArchivePending] = useState(false);
   const [notesExpanded, setNotesExpanded] = useState(false);
+  const [revertError, setRevertError] = useState<string | null>(null);
+  const [revertNotice, setRevertNotice] = useState<string | null>(null);
+  const [revertingCookLogId, setRevertingCookLogId] = useState<string | null>(null);
+  const [blockedCookLogIds, setBlockedCookLogIds] = useState<Record<string, boolean>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const recipeCookLogs = props.recipe?.cook_logs ?? [];
+  const hasServerRevertibleCook = recipeCookLogs.some((log) => Boolean(log.can_revert && log.revertible_until));
 
   useEffect(() => {
-    setConfirmArchiveOpen(false);
     setArchiveError(null);
     setIsArchivePending(false);
     setNotesExpanded(false);
+    setRevertError(null);
+    setRevertNotice(null);
+    setRevertingCookLogId(null);
   }, [props.food.id]);
+
+  useEffect(() => {
+    if (!hasServerRevertibleCook) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [hasServerRevertibleCook]);
+
+  const revertibleCookLog = props.onRevertCookLog
+    ? recipeCookLogs.find((log) => {
+        if (log.status === 'reverted' || !log.can_revert || blockedCookLogIds[log.id]) return false;
+        const deadlineMs = log.revertible_until ? Date.parse(log.revertible_until) : Number.NaN;
+        return !Number.isNaN(deadlineMs) && deadlineMs >= nowMs;
+      }) ?? null
+    : null;
 
   const linkedRecipeCard = props.relation.linkedRecipeCard;
   const isLinkedAvailabilityKnown = linkedRecipeCard ? (linkedRecipeCard.availabilityKnown ?? true) : false;
@@ -140,8 +191,8 @@ export function FoodDetailDrawer(props: Props) {
   const isArchived = Boolean(props.food.archived_at);
   const canStartCook = !isArchived && props.normalizedType === 'selfMade' && Boolean(props.food.recipe_id);
   const isArchiveBusy = Boolean(props.isArchiving || isArchivePending);
-  const isBusy = Boolean(props.isQuickAdding || isArchiveBusy);
-  const canArchiveFood = Boolean(props.onArchive && !isArchived);
+  const isRevertBusy = Boolean(props.isRevertingCookLog || revertingCookLogId);
+  const isBusy = Boolean(props.isQuickAdding || isArchiveBusy || isRevertBusy);
   const canRestoreFood = Boolean(props.onRestore && isArchived);
 
   function extractError(reason: unknown, fallback: string): string {
@@ -150,18 +201,22 @@ export function FoodDetailDrawer(props: Props) {
     return fallback;
   }
 
-  async function handleConfirmArchive() {
-    if (!props.onArchive || isArchiveBusy) return;
-    setArchiveError(null);
-    setIsArchivePending(true);
+  async function handleRevertCookLog(cookLogId: string) {
+    if (!props.onRevertCookLog || isRevertBusy) return;
+    setRevertError(null);
+    setRevertNotice(null);
+    setRevertingCookLogId(cookLogId);
     try {
-      await props.onArchive(props.food);
-      setConfirmArchiveOpen(false);
+      await props.onRevertCookLog(cookLogId);
+      setRevertNotice('已撤销本次做菜，库存扣减、餐食记录与关联计划已还原。');
     } catch (reason) {
-      setArchiveError(extractError(reason, '归档食物失败，请检查库存、待买清单或菜单计划后重试。'));
-      setConfirmArchiveOpen(false);
+      const code = extractCookRevertErrorCode(reason);
+      if (code && PERMANENT_COOK_REVERT_BLOCK_CODES.has(code)) {
+        setBlockedCookLogIds((current) => ({ ...current, [cookLogId]: true }));
+      }
+      setRevertError(extractError(reason, '撤销做菜失败，请刷新后重试。'));
     } finally {
-      setIsArchivePending(false);
+      setRevertingCookLogId(null);
     }
   }
 
@@ -322,17 +377,6 @@ export function FoodDetailDrawer(props: Props) {
             </div>
             <div className="food-detail-status-side">
               <Badge>{isArchived ? '已归档' : props.food.favorite ? '已收藏' : props.getRepurchaseLabel(props.food)}</Badge>
-              {canArchiveFood ? (
-                <ActionButton
-                  tone="danger-soft"
-                  type="button"
-                  className="food-detail-archive-trigger"
-                  onClick={() => setConfirmArchiveOpen(true)}
-                  disabled={isBusy}
-                >
-                  归档
-                </ActionButton>
-              ) : null}
             </div>
           </div>
         </div>
@@ -590,6 +634,26 @@ export function FoodDetailDrawer(props: Props) {
                 <ActionButton tone="secondary" size="compact" type="button" onClick={() => props.onEditRecipe(props.food)} disabled={isBusy}>
                   编辑菜谱
                 </ActionButton>
+                {revertibleCookLog ? (
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleRevertCookLog(revertibleCookLog.id)}
+                  >
+                    {revertingCookLogId === revertibleCookLog.id ? '正在撤销…' : '撤销最近做菜'}
+                  </ActionButton>
+                ) : null}
+              </div>
+            ) : null}
+            {revertNotice ? (
+              <div className="ui-inline-banner ui-inline-banner-success" role="status" aria-live="polite">
+                <span className="ui-inline-banner-body">{revertNotice}</span>
+              </div>
+            ) : null}
+            {revertError ? (
+              <div className="ui-inline-banner ui-inline-banner-danger" role="alert">
+                <span className="ui-inline-banner-body">{revertError}</span>
               </div>
             ) : null}
           </section>
@@ -724,19 +788,6 @@ export function FoodDetailDrawer(props: Props) {
         </section>
 
       </WorkspaceDrawer>
-      <ConfirmDialog
-        open={confirmArchiveOpen}
-        title={`归档「${props.food.name}」？`}
-        description={
-          props.food.recipe_id
-            ? '归档后这道菜谱和对应家常食物将一并归档，不会出现在默认列表和推荐中，历史记录仍会保留，随时可以恢复。'
-            : '归档后不会出现在默认列表和推荐中，历史用餐记录仍会保留，随时可以恢复。'
-        }
-        confirmLabel="确认归档"
-        isSubmitting={isArchiveBusy}
-        onCancel={() => setConfirmArchiveOpen(false)}
-        onConfirm={() => void handleConfirmArchive()}
-      />
     </WorkspaceOverlayFrame>
   );
 }

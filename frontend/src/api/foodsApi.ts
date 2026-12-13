@@ -5,6 +5,7 @@ import type {
   ActivityLogQuery,
   CreateFoodPlanItemPayload,
   Food,
+  FoodRecipeDeletionCheck,
   FoodStockChangePayload,
   FoodPlanItem,
   FoodPayload,
@@ -115,6 +116,15 @@ export const foodsApi = {
       method: 'POST',
       body: JSON.stringify({ expected_row_version: expectedRowVersion }),
     }),
+  getFoodDeletionCheck: (foodId: string) =>
+    request<FoodRecipeDeletionCheck>(`/api/foods/${foodId}/deletion-check`),
+  deleteFood: (foodId: string, expectedRowVersion: number) =>
+    request<void>(
+      `/api/foods/${foodId}?expected_row_version=${encodeURIComponent(String(expectedRowVersion))}`,
+      {
+        method: 'DELETE',
+      },
+    ),
   restockFoodStock: (foodId: string, payload: FoodStockChangePayload) =>
     request<Food>(`/api/foods/${foodId}/stock/restock`, {
       method: 'POST',

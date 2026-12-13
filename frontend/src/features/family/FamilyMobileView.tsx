@@ -164,6 +164,22 @@ export function FamilyMobileView(props: {
         </button>
       </section>
 
+      <section className="mobile-family-panel mobile-family-archived-panel" aria-labelledby="mobile-family-archived-heading">
+        <div className="mobile-family-section-head">
+          <h2 id="mobile-family-archived-heading">已归档条目</h2>
+        </div>
+        <button
+          className="mobile-family-memories-entry"
+          type="button"
+          onClick={() => props.onOverlayChange('archived')}
+        >
+          <span aria-hidden="true"><DashboardIcon name="list" /></span>
+          <strong>查看已隐藏的食物与食材</strong>
+          <small>随时可恢复，无历史引用也可彻底删除</small>
+          <i className="mobile-family-entry-chevron" aria-hidden="true"><DashboardIcon name="chevron" /></i>
+        </button>
+      </section>
+
       {props.currentUser && (
         <section className="mobile-family-panel mobile-family-me-card">
           <div className="mobile-family-section-head">

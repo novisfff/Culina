@@ -16,6 +16,8 @@ import { MealDetailPreview } from './MealDetailPreview';
 import { MealEnrichmentModal } from './MealEnrichmentModal';
 import { MealHistorySurface } from './MealHistorySurface';
 import { MealInlineRating } from './MealInlineRating';
+import { MealLogDeletionDialog } from './MealLogDeletionDialog';
+import { useMealLogDeletion, type MealLogDeletionOutcome } from './useMealLogDeletion';
 import { MealPhotoLightbox } from './MealLogEnrichment';
 import { MealLogIcon } from './MealLogIcons';
 import {
@@ -58,10 +60,15 @@ type Props = {
   mealInsightsStatus?: MealMemoryStripStatus;
   onRetryMealInsights?: () => void;
   isUpdatingMeal: boolean;
+  isDeletingMeal?: boolean;
   notificationCenter?: ReactNode;
   /** When set, select this meal log (e.g. meal-detail eat task). */
   focusMealLogId?: string | null;
   updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
+  deleteMealLog?: (mealLogId: string, expectedRowVersion: number) => Promise<unknown>;
+  revertMealRecordOperation?: (operationId: string) => Promise<unknown>;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<unknown>;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onBackHome: () => void;
   onBackToEat: () => void;
   onRecordMeal?: () => void;
@@ -94,6 +101,22 @@ export function MealLogWorkspace(props: Props) {
   const [mealFilter, setMealFilter] = useState<MealLogMealFilter>('all');
   const [inlineRateError, setInlineRateError] = useState<string | null>(null);
   const [compositionFooter, setCompositionFooter] = useState({ busy: false, primaryLabel: '保存这顿' });
+  const mealDeletion = useMealLogDeletion();
+
+  function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome, targetMeal: MealLog) {
+    closeMealModal();
+    if (props.recordResult?.mealLogId === targetMeal.id) {
+      props.onDismissRecord?.();
+    }
+    props.onNotify?.({
+      tone: 'success',
+      title: outcome === 'reverted' ? '已撤回餐食记录' : '已删除餐食记录',
+      message:
+        outcome === 'reverted'
+          ? '已撤回本次记录，关联的库存与餐食计划已同步还原。'
+          : '已删除这条餐食记录。',
+    });
+  }
 
   const foodsById = useMemo(
     () => new Map((props.foods ?? []).map((food) => [food.id, food])),
@@ -649,8 +672,16 @@ export function MealLogWorkspace(props: Props) {
           members={props.members}
           availableFoods={props.foods}
           isUpdating={props.isUpdatingMeal}
+          isDeleting={Boolean(props.isDeletingMeal || mealDeletion.isLoadingCheck)}
           updateMealLog={handleModalUpdateMealLog}
           onMealChanged={setPinnedModalMeal}
+          onTriggerDelete={
+            props.deleteMealLog
+              ? () => {
+                  void mealDeletion.openCheck(activeModalMeal);
+                }
+              : undefined
+          }
           onClose={closeMealModal}
           formId={mealEnrichmentFormId}
         />
@@ -708,11 +739,48 @@ export function MealLogWorkspace(props: Props) {
                 setPinnedModalMeal(saved);
                 setModalMode('detail');
               }}
+              onRequestDeleteMeal={
+                props.deleteMealLog
+                  ? () => {
+                      void mealDeletion.openCheck(activeModalMeal);
+                    }
+                  : undefined
+              }
               onClose={closeCompositionIfAllowed}
             />
           </WorkspaceModal>
         </WorkspaceOverlayFrame>
       ) : null}
+
+      <MealLogDeletionDialog
+        open={mealDeletion.open}
+        portal
+        meal={mealDeletion.meal}
+        check={mealDeletion.check}
+        isLoadingCheck={mealDeletion.isLoadingCheck}
+        checkError={mealDeletion.checkError}
+        isSubmitting={mealDeletion.isSubmitting}
+        submittingAction={mealDeletion.submittingAction}
+        actionError={mealDeletion.actionError}
+        isStaleConflict={mealDeletion.isStaleConflict}
+        onConfirmDelete={() =>
+          void mealDeletion.confirmDelete({
+            deleteMealLog: props.deleteMealLog,
+            onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
+          })
+        }
+        onRevertInstead={
+          props.revertMealRecordOperation || props.revertRecipeCookLog
+            ? (revertKind, operationId) =>
+                void mealDeletion.revertInstead(revertKind, operationId, {
+                  revertMealRecordOperation: props.revertMealRecordOperation,
+                  revertRecipeCookLog: props.revertRecipeCookLog,
+                  onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
+                })
+            : undefined
+        }
+        onCancel={mealDeletion.close}
+      />
 
       {activePreviewPhoto && activeModalMeal && (
         <MealPhotoLightbox

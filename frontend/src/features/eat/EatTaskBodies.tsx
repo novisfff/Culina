@@ -17,6 +17,7 @@ import type {
   MealLog,
   RecordMealPayload,
   RecordMealResponse,
+  UpdateMealCompositionPayload,
   UpdateMealLogPayload,
 } from '../../api/types/meal';
 import type {
@@ -56,11 +57,14 @@ export function buildEatTaskBodies(args: {
   isCreatingShopping?: boolean;
   isSavingFood?: boolean;
   isArchivingFood?: boolean;
+  isDeletingFood?: boolean;
   isUpdatingRecipe?: boolean;
   isArchivingRecipe?: boolean;
+  isDeletingRecipe?: boolean;
   isRecipesFallbackLoading?: boolean;
   isRecipesFallbackError?: boolean;
   isUpdatingMeal?: boolean;
+  isDeletingMeal?: boolean;
   cookRecipe: (recipeId: string, payload: CookRecipeRequest) => Promise<CookRecipeResponse>;
   previewCookRecipe: (recipeId: string, payload: CookRecipePreviewRequest) => Promise<CookRecipePreviewResponse>;
   revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../api/types/recipe').RevertRecipeCookLogResponse>;
@@ -78,10 +82,15 @@ export function buildEatTaskBodies(args: {
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<unknown>;
   archiveFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
   restoreFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
+  deleteFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  deleteRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
+  deleteMealLog?: (mealLogId: string, expectedRowVersion: number) => Promise<unknown>;
+  updateMealComposition?: (mealLogId: string, payload: UpdateMealCompositionPayload) => Promise<MealLog>;
+  revertMealRecordOperation?: (operationId: string) => Promise<unknown>;
   createShoppingItem: (payload: {
     title: string;
     quantity?: number | null;
@@ -102,6 +111,7 @@ export function buildEatTaskBodies(args: {
   onQuickAdd: (food: Food, mealType: MealType) => void;
   onCookCompleted: () => void;
   onCookReverted?: (recipeId: string) => void;
+  onMealDeleted?: (mealLogId: string) => void;
   onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onViewMealLog?: (mealLogId: string) => void;
   onCookResumePromptChange?: (open: boolean) => void;
@@ -131,15 +141,22 @@ export function buildEatTaskBodies(args: {
           isQuickAdding={args.isRecordingMeal}
           isSavingFood={args.isSavingFood}
           isArchivingFood={args.isArchivingFood}
+          isDeletingFood={args.isDeletingFood}
           isArchivingRecipe={args.isArchivingRecipe}
+          isDeletingRecipe={args.isDeletingRecipe}
+          isRevertingCookLog={args.isRevertingCookLog}
           isRecipesFallbackLoading={args.isRecipesFallbackLoading}
           isRecipesFallbackError={args.isRecipesFallbackError}
           isUpdatingPlan={args.isUpdatingPlan}
           updateFood={args.updateFood}
           archiveFood={args.archiveFood}
           restoreFood={args.restoreFood}
+          deleteFood={args.deleteFood}
           archiveRecipe={args.archiveRecipe}
           restoreRecipe={args.restoreRecipe}
+          deleteRecipe={args.deleteRecipe}
+          revertRecipeCookLog={args.revertRecipeCookLog}
+          onNotify={args.onNotify}
           createFoodPlanItem={args.createFoodPlanItem}
           onClose={args.onClose}
           onEditRecipe={(food) => {
@@ -169,11 +186,14 @@ export function buildEatTaskBodies(args: {
           members={args.members}
           isUpdatingRecipe={args.isUpdatingRecipe}
           isArchivingRecipe={args.isArchivingRecipe}
+          isDeletingRecipe={args.isDeletingRecipe}
           isRevertingCookLog={args.isRevertingCookLog}
           updateRecipe={args.updateRecipe}
           archiveRecipe={args.archiveRecipe}
           restoreRecipe={args.restoreRecipe}
+          deleteRecipe={args.deleteRecipe}
           revertRecipeCookLog={args.revertRecipeCookLog}
+          onNotify={args.onNotify}
           onClose={args.onClose}
           onCook={(foodId, recipeId) => args.onStartCookWithFood(foodId, recipeId)}
           onEdit={(recipeId) => args.onNavigateRecipe(recipeId, 'edit')}
@@ -269,7 +289,14 @@ export function buildEatTaskBodies(args: {
           foods={args.foods}
           members={args.members}
           isUpdatingMeal={args.isUpdatingMeal}
+          isDeletingMeal={args.isDeletingMeal}
           updateMealLog={args.updateMealLog}
+          deleteMealLog={args.deleteMealLog}
+          updateMealComposition={args.updateMealComposition}
+          revertMealRecordOperation={args.revertMealRecordOperation}
+          revertRecipeCookLog={args.revertRecipeCookLog}
+          onMealDeleted={args.onMealDeleted}
+          onNotify={args.onNotify}
           onClose={args.onClose}
         />
       ),

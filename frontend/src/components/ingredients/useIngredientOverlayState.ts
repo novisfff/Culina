@@ -201,6 +201,7 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
   const [shoppingForm, setShoppingForm] = useState<ShoppingDialogFormState>(buildShoppingForm());
   const [editingShoppingItemId, setEditingShoppingItemId] = useState<string | null>(null);
   const [editingShoppingItemRowVersion, setEditingShoppingItemRowVersion] = useState<number | null>(null);
+  const [editingShoppingItemDone, setEditingShoppingItemDone] = useState(false);
   const [inventoryActionIngredientId, setInventoryActionIngredientId] = useState<string | null>(null);
   const [inventoryActionBusy, setInventoryActionBusy] = useState(false);
   const [inventoryActionError, setInventoryActionError] = useState<string | null>(null);
@@ -351,10 +352,12 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
         : null;
       setEditingShoppingItemId(options.shoppingItem.id);
       setEditingShoppingItemRowVersion(options.shoppingItem.row_version);
+      setEditingShoppingItemDone(Boolean(options.shoppingItem.done));
       setShoppingForm(buildShoppingFormFromItem(options.shoppingItem, matchedIngredient, matchedFood));
     } else {
       setEditingShoppingItemId(null);
       setEditingShoppingItemRowVersion(null);
+      setEditingShoppingItemDone(false);
       setShoppingForm(buildShoppingForm(options?.ingredient, options?.reason, options?.food));
     }
     setOverlayMode('shopping');
@@ -378,6 +381,7 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
       getActionGroupTargetType(group) === 'food' ? group.id : group.ingredientId;
     setEditingShoppingItemId(null);
     setEditingShoppingItemRowVersion(null);
+    setEditingShoppingItemDone(false);
     setInventoryActionIngredientId(targetSelectionKey);
     setInventoryActionBusy(false);
     setInventoryActionError(null);
@@ -392,6 +396,7 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
     setOverlayMode(null);
     setEditingShoppingItemId(null);
     setEditingShoppingItemRowVersion(null);
+    setEditingShoppingItemDone(false);
     clearInventoryActionSelection();
     setInventoryAdvancedOpen(false);
     setConsumeForm(defaultConsumeForm());
@@ -421,6 +426,7 @@ export function useIngredientOverlayState(args: UseIngredientOverlayStateArgs) {
     setShoppingForm,
     editingShoppingItemId,
     editingShoppingItemRowVersion,
+    editingShoppingItemDone,
     inventoryActionIngredientId,
     inventoryActionGroup,
     inventoryActionBusy,

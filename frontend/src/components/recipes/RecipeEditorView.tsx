@@ -4,6 +4,7 @@ import { resolveAssetUrl } from '../../lib/assets';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { useIngredientResourceSearch } from '../../hooks/useIngredientResourceSearch';
 import { ActionButton, DropdownSelect, ImageComposer, QuantityUnitField, SearchableResourceSelect, StateBlock, WorkspaceSubpageShell } from '../ui-kit';
+import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
 import {
   MAX_STEP_INGREDIENTS,
   MAX_STEP_KEY_POINTS,
@@ -748,6 +749,17 @@ export function RecipeEditorView({
                   clearLabel="清空图片"
                 />
               </section>
+
+              {showDeleteAction && isEditing && selectedRecipeId ? (
+                <EntityDeletionDangerZone
+                  title={`删除${entityLabel}`}
+                  description="会同步检查关联的家常食物与家庭历史记录。若存在历史记录，可改为归档隐藏并在「我的家庭 → 已归档条目」中随时恢复。"
+                  actionLabel={deleteLabel ?? `删除${entityLabel}`}
+                  disabled={Boolean(isCreatingRecipe || isUpdatingRecipe || isDeletingRecipe)}
+                  isLoading={Boolean(isDeletingRecipe)}
+                  onTrigger={() => void onDelete()}
+                />
+              ) : null}
             </div>
 
             <aside className="recipe-editor-side-column">
@@ -793,11 +805,6 @@ export function RecipeEditorView({
                   <ActionButton tone="primary" type="submit" disabled={submitDisabled}>
                     {isCreatingRecipe || isUpdatingRecipe ? '保存中…' : (submitLabel ?? `保存${entityLabel}`)}
                   </ActionButton>
-                  {showDeleteAction && isEditing && selectedRecipeId && (
-                    <ActionButton tone="tertiary" type="button" onClick={() => void onDelete()} disabled={isDeletingRecipe}>
-                      {isDeletingRecipe ? '删除中…' : (deleteLabel ?? `删除${entityLabel}`)}
-                    </ActionButton>
-                  )}
                   <ActionButton tone="secondary" type="button" onClick={() => onBack()} disabled={isCreatingRecipe || isUpdatingRecipe}>
                     {previewLabel ?? '取消'}
                   </ActionButton>

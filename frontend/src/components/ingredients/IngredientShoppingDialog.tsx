@@ -21,8 +21,11 @@ type IngredientShoppingDialogProps = {
   shoppingForm: ShoppingDialogFormState;
   setShoppingForm: (next: ShoppingDialogFormState) => void;
   submitShopping: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  onDeleteShopping?: () => Promise<void>;
   isCreatingShopping?: boolean;
+  isDeletingShopping?: boolean;
   isEditing?: boolean;
+  isEditingCompleted?: boolean;
   errorMessage?: string | null;
 };
 
@@ -69,8 +72,9 @@ export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
     props.shoppingForm.unit || '个',
     'quantity',
   );
+  const isBusy = Boolean(props.isCreatingShopping || props.isDeletingShopping);
   const closeIfAllowed = () => {
-    if (!props.isCreatingShopping) {
+    if (!isBusy) {
       props.closeOverlay();
     }
   };
@@ -78,8 +82,8 @@ export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
   return (
     <WorkspaceOverlayFrame
       rootClassName="ingredient-workspace-overlay-root"
-      closeOnBackdrop={!props.isCreatingShopping}
-      busy={Boolean(props.isCreatingShopping)}
+      closeOnBackdrop={!isBusy}
+      busy={isBusy}
       onClose={closeIfAllowed}
     >
       <IngredientShoppingOverlay
@@ -99,8 +103,11 @@ export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
         shoppingQuantityStep={shoppingQuantityStep}
         shoppingQuantityQuickValues={shoppingQuantityQuickValues}
         submitShopping={props.submitShopping}
+        onDeleteShopping={props.onDeleteShopping}
         isCreatingShopping={props.isCreatingShopping}
+        isDeletingShopping={props.isDeletingShopping}
         isEditing={props.isEditing}
+        isEditingCompleted={props.isEditingCompleted}
         errorMessage={props.errorMessage}
       />
     </WorkspaceOverlayFrame>

@@ -5,6 +5,8 @@ import { addDateKeyDays } from '../../lib/date';
 export type FoodStockDeductDialogState = {
   item: InventoryOverviewItem;
   stockQuantity: string;
+  mode?: 'consume' | 'dispose';
+  disposeReason?: string;
   error: string | null;
 };
 

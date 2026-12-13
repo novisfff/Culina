@@ -6,6 +6,7 @@ import {
   invalidateAfterInventoryChanged,
   invalidateAfterMealCompositionChanged,
   invalidateAfterMealLogChanged,
+  invalidateAfterMealLogDeleted,
   invalidateAfterMealRecorded,
   invalidateAfterMealRecordReverted,
 } from '../../api/cacheInvalidation';
@@ -72,5 +73,18 @@ export function useMealMutations() {
     },
     onError: refreshMealAndInventoryOnRevertConflict,
   });
-  return { updateMealMutation, recordMealMutation, updateMealCompositionMutation, revertMealRecordMutation };
+  const deleteMealMutation = useMutation({
+    mutationFn: ({ mealLogId, expectedRowVersion }: { mealLogId: string; expectedRowVersion: number }) =>
+      api.deleteMealLog(mealLogId, expectedRowVersion),
+    retry: false,
+    onSuccess: async () => invalidateAfterMealLogDeleted(queryClient),
+    onError: refreshMealAndPlanOnConflict,
+  });
+  return {
+    updateMealMutation,
+    recordMealMutation,
+    updateMealCompositionMutation,
+    revertMealRecordMutation,
+    deleteMealMutation,
+  };
 }

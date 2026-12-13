@@ -1,7 +1,8 @@
-import { useMemo, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import type { Food, Ingredient, IngredientUnitConversion } from '../../api/types';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton, Badge, FormActions, InlineBanner, OperationLoadingOverlay, QuantityUnitField, SearchableResourceSelect, WorkspaceModal } from '../ui-kit';
+import { ActionButton, Badge, ConfirmDialog, FormActions, InlineBanner, OperationLoadingOverlay, QuantityUnitField, SearchableResourceSelect, WorkspaceModal } from '../ui-kit';
+import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
 import { resolvePreferredIngredientUnit } from '../../lib/ingredientUnits';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { resolveMediaUrl } from '../../lib/assets';
@@ -25,13 +26,18 @@ type IngredientShoppingOverlayProps = {
   shoppingQuantityStep: number;
   shoppingQuantityQuickValues: number[];
   submitShopping: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  onDeleteShopping?: () => Promise<void>;
   isCreatingShopping?: boolean;
+  isDeletingShopping?: boolean;
   isEditing?: boolean;
+  isEditingCompleted?: boolean;
   errorMessage?: string | null;
 };
 
 export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps) {
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const shoppingFormId = 'ingredient-shopping-overlay-form';
+  const isBusy = Boolean(props.isCreatingShopping || props.isDeletingShopping);
   const shoppingUnitOptions = buildUnitPresetOptions(props.shoppingForm.unit || '个');
   const selectedTarget = props.selectedShoppingFood ?? props.selectedShoppingIngredient;
   const tracksQuantity = props.selectedShoppingFood
@@ -87,16 +93,30 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
 
   const isFreeText = props.shoppingForm.targetType === 'free_text' || !selectedTarget;
   const canSubmit = Boolean(selectedTarget) || (isFreeText && props.shoppingForm.title.trim().length > 0);
+  const deleteTitle = props.shoppingForm.title.trim() || selectedTarget?.name || '该采购项';
+
+  async function handleConfirmDelete() {
+    if (!props.onDeleteShopping || isBusy) return;
+    await props.onDeleteShopping();
+    setConfirmDeleteOpen(false);
+  }
 
   return (
+    <>
     <WorkspaceModal
-      title={props.isEditing ? '修改待买内容' : '新增采购内容'}
+      title={
+        props.isEditing
+          ? props.isEditingCompleted
+            ? '修改已购记录'
+            : '修改待买内容'
+          : '新增采购内容'
+      }
       description={props.isEditing ? '调整数量、单位或备注后即可保存。' : '可从已有食材或成品速食中选择，也可以直接添加其他采购。'}
       closeLabel="关闭"
       closeAriaLabel="关闭"
       className="workspace-modal-wide shopping-quick-modal"
       onClose={props.closeOverlay}
-      busy={Boolean(props.isCreatingShopping)}
+      busy={isBusy}
       footerActions={
         <FormActions
           className="shopping-quick-actions"
@@ -104,7 +124,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
           primaryType="submit"
           primaryForm={shoppingFormId}
           primaryDisabled={!canSubmit}
-          isSubmitting={Boolean(props.isCreatingShopping)}
+          isSubmitting={isBusy}
           secondaryLabel="取消"
           onSecondary={props.closeOverlay}
         />
@@ -297,8 +317,35 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
             />
           </section>
 
+          {props.isEditing && props.onDeleteShopping ? (
+            <EntityDeletionDangerZone
+              title="删除这条采购项"
+              description="删除后将从采购清单移除，不会影响已有库存。"
+              actionLabel="删除采购项"
+              loadingLabel="删除中…"
+              disabled={isBusy}
+              isLoading={Boolean(props.isDeletingShopping)}
+              onTrigger={() => setConfirmDeleteOpen(true)}
+            />
+          ) : null}
+
         </div>
       </form>
     </WorkspaceModal>
+    <ConfirmDialog
+      open={confirmDeleteOpen}
+      portal
+      tone="danger"
+      title="确认删除采购项？"
+      description={`删除后将从采购清单移除「${deleteTitle}」，不会改动已有库存。`}
+      confirmLabel={props.isDeletingShopping ? '删除中…' : '确认删除'}
+      cancelLabel="保留"
+      closeLabel="关闭"
+      isSubmitting={Boolean(props.isDeletingShopping)}
+      rootClassName="ingredient-workspace-overlay-root"
+      onConfirm={() => void handleConfirmDelete()}
+      onCancel={() => setConfirmDeleteOpen(false)}
+    />
+    </>
   );
 }

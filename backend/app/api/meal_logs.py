@@ -15,11 +15,17 @@ from app.db.transactions import commit_session
 from app.ai.images.jobs import attach_image_generation_job_to_entity
 from app.models.domain import AIImageGenerationJob, Food, MealLog, MealLogFood
 from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
+from app.schemas.deletion import MealLogDeletionCheckOut
 from app.schemas.meal_logs import (
     CreateMealLogRequest,
     MealLogOut,
     UpdateMealCompositionRequest,
     UpdateMealLogRequest,
+)
+from app.services.entity_deletion import (
+    EntityDeletionNotFoundError,
+    check_meal_log_deletion,
+    delete_meal_log_with_guard,
 )
 from app.services.activity import ActivityHighlight, log_activity
 from app.services.clock import today_for_family
@@ -562,3 +568,71 @@ def update_meal_log(
     media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="meal_log", entity_ids=[meal_log.id]))
     food_media_map = _load_meal_food_media_map(db, family_id=membership.family_id, logs=[meal_log])
     return serialize_meal_log(meal_log, media_map, food_media_map=food_media_map)
+
+
+@router.get("/api/meal-logs/{meal_log_id}/deletion-check", response_model=MealLogDeletionCheckOut)
+def get_meal_log_deletion_check(
+    meal_log_id: str,
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> MealLogDeletionCheckOut:
+    user, membership = auth
+    try:
+        return check_meal_log_deletion(
+            db,
+            family_id=membership.family_id,
+            meal_log_id=meal_log_id,
+            actor_user_id=user.id,
+            user_role=membership.role,
+        )
+    except EntityDeletionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="餐食记录不存在或不属于当前家庭",
+        ) from exc
+
+
+@router.delete("/api/meal-logs/{meal_log_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+def delete_meal_log(
+    meal_log_id: str,
+    expected_row_version: int = Query(..., ge=1),
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> None:
+    user, membership = auth
+    user_id = user.id
+    family_id = membership.family_id
+    try:
+        delete_meal_log_with_guard(
+            db,
+            family_id=family_id,
+            actor_user_id=user_id,
+            meal_log_id=meal_log_id,
+            expected_row_version=expected_row_version,
+        )
+    except MealLogConflictError as exc:
+        db.rollback()
+        _raise_meal_log_conflict(
+            db,
+            family_id=family_id,
+            meal_log_id=meal_log_id,
+            exc=exc,
+        )
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=build_meal_log_conflict_detail(
+                db,
+                family_id=family_id,
+                meal_log_id=meal_log_id,
+                code=MEAL_LOG_STALE_CODE,
+                recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
+            ),
+        ) from exc
+    _commit_versioned_meal_log_session(
+        db,
+        family_id=family_id,
+        meal_log_id=meal_log_id,
+    )
+    return None

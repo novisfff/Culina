@@ -45,7 +45,7 @@ def cleanup_stale_vector_points(
     )
     if vector_store is not None and len(profiles) > 1:
         raise ValueError("an explicit vector store requires exactly one search profile")
-    selected_scopes = scopes or ["ingredient", "food", "recipe"]
+    selected_scopes = scopes or ["ingredient", "food", "recipe", "meal_plan"]
     stats = {"scanned": 0, "deleted": 0, "failed": 0}
     settings = get_settings()
 

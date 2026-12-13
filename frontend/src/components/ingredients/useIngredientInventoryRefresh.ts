@@ -2,8 +2,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { queryKeys, scopeFamilyQueryKey } from '../../api/queryKeys';
 import { useFamilyIdScope } from '../../auth/AuthContext';
-import { invalidateAfterInventoryChanged } from '../../api/cacheInvalidation';
-import { invalidateAfterInventoryOperation } from '../../api/cacheInvalidation';
+import {
+  invalidateAfterInventoryChanged,
+  invalidateAfterInventoryOperation,
+  invalidateAfterShoppingChanged,
+} from '../../api/cacheInvalidation';
 import type { Recipe } from '../../api/types';
 import {
   getActionGroupTargetType,
@@ -21,6 +24,11 @@ export type IngredientInventoryActionRefreshResult = {
 export function useIngredientInventoryOperationInvalidation() {
   const queryClient = useQueryClient();
   return () => invalidateAfterInventoryOperation(queryClient);
+}
+
+export function useIngredientShoppingInvalidation() {
+  const queryClient = useQueryClient();
+  return () => invalidateAfterShoppingChanged(queryClient);
 }
 
 export function useIngredientInventoryRefresh(args: {

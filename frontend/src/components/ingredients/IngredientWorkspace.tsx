@@ -113,12 +113,19 @@ import { useIngredientWorkspaceSearch } from './useIngredientWorkspaceSearch';
 import {
   useIngredientInventoryRefresh,
   useIngredientInventoryOperationInvalidation,
+  useIngredientShoppingInvalidation,
 } from './useIngredientInventoryRefresh';
 import { useIngredientFoodLookup } from './useIngredientFoodLookup';
 import { useIngredientFoodStockNavigation } from './useIngredientFoodStockNavigation';
 import { useIngredientWorkspaceNavigationEffects } from './useIngredientWorkspaceNavigationEffects';
 import type { IngredientWorkspaceProps } from './IngredientWorkspaceTypes';
 import { useCompactMealRecordController } from '../../features/meals/useCompactMealRecordController';
+import { SmartEntityDeletionDialog } from '../../features/deletion/SmartEntityDeletionDialog';
+import {
+  useSmartEntityDeletion,
+  type SmartDeletionOutcome,
+  type SmartDeletionTarget,
+} from '../../features/deletion/useSmartEntityDeletion';
 
 const PANEL_ITEMS: Array<{ value: IngredientWorkspacePanel; label: string; icon: IngredientWorkspaceIconName }> = [
   { value: 'catalog', label: '食材库', icon: 'archive' },
@@ -137,6 +144,7 @@ const CATALOG_STATUS_FILTERS: Array<{ value: CatalogStatusFilter; label: string 
 export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   const lookupFood = useIngredientFoodLookup();
   const invalidateInventoryOperation = useIngredientInventoryOperationInvalidation();
+  const invalidateShopping = useIngredientShoppingInvalidation();
   const todayDate = todayKey();
   const mealBusinessDate = createMealBusinessDate();
   const foodStockRecordDateOptions = useMemo(
@@ -214,6 +222,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     [props.foods, transientShoppingFood]
   );
   const { notice, showNotice, clearNotice } = useNotice();
+  const smartDelete = useSmartEntityDeletion();
   const {
     workspaceView,
     setWorkspaceView,
@@ -433,6 +442,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setShoppingForm,
     editingShoppingItemId,
     editingShoppingItemRowVersion,
+    editingShoppingItemDone,
     inventoryActionIngredientId,
     inventoryActionGroup,
     inventoryActionBusy,
@@ -522,10 +532,14 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     submitInventory,
     submitShopping,
     submitConsume,
+    disposeInventoryBatch,
+    deleteEditingShoppingItem,
     disposeSelectedInventoryBatches,
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,
   } = useIngredientActionState({
+    invalidateInventoryOperation,
+    invalidateShopping,
     ingredientOptions,
     foodOptions: readyFoodOptions,
     summaries,
@@ -552,12 +566,14 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     correctStateExpiryDate: props.correctStateExpiryDate,
     setInventoryStateAbsent: props.setInventoryStateAbsent,
     consumeInventory: props.consumeInventory,
+    disposeInventory: props.disposeInventory,
     disposeExpiredInventory: props.disposeExpiredInventory,
     snoozeInventoryExpiryAlerts: props.snoozeInventoryExpiryAlerts,
     correctInventoryExpiryDate: props.correctInventoryExpiryDate,
     refreshInventoryActionGroup,
     createShoppingItem: props.createShoppingItem,
     updateShoppingItem: props.updateShoppingItem,
+    deleteShoppingItem: props.deleteShoppingItem,
     showNotice,
     resolveErrorMessage,
     isSubmittingShopping,
@@ -614,6 +630,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     overlayFormError,
     clearOverlayFormError: () => setOverlayFormError(null),
     isEditingShopping: Boolean(editingShoppingItemId),
+    isEditingCompletedShopping: Boolean(editingShoppingItemId && editingShoppingItemDone),
     ingredients: ingredientOptions,
     foods: readyFoodOptions,
     ingredientSummaries: summaries,
@@ -621,12 +638,16 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     submitInventory,
     submitConsume,
     submitShopping,
+    disposeInventoryBatch: props.disposeInventory ? disposeInventoryBatch : undefined,
+    deleteEditingShoppingItem: editingShoppingItemId ? deleteEditingShoppingItem : undefined,
     disposeSelectedInventoryBatches,
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,
     isCreatingInventory: props.isCreatingInventory,
     isConsumingInventory: props.isConsumingInventory,
+    isDisposingInventory: props.isDisposingInventory,
     isCreatingShopping: Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping)),
+    isDeletingShopping: Boolean(props.isDeletingShopping),
   } as const;
 
   const {
@@ -759,7 +780,23 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         },
         openShoppingIntake: props.openShoppingIntake,
         openReconciliation: props.openReconciliation,
+        openOperationHistory: props.openOperationHistory,
         operationBanner: props.operationBanner,
+        onClearCompletedShopping: props.clearCompletedShopping
+          ? async () => {
+              const result = await props.clearCompletedShopping?.();
+              const count =
+                result && typeof result === 'object' && 'deleted_count' in result
+                  ? Number((result as { deleted_count?: number }).deleted_count ?? 0)
+                  : null;
+              showNotice({
+                tone: 'success',
+                title: '已清空已购买记录',
+                message: count !== null ? `已清理 ${count} 条已购买记录。` : '已清空所有已购买记录。',
+              });
+            }
+          : undefined,
+        isClearingCompletedShopping: props.isClearingCompletedShopping,
         openFoodStockMeal: handleRecordFoodStockMeal,
         openFoodStockEditor: handleOpenFoodStockFromInventory,
         openFoodShopping: handleAddFoodShopping,
@@ -945,6 +982,27 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     );
   }
 
+  const editingIngredientTarget = editingIngredientId
+    ? ingredientOptions.find((item) => item.id === editingIngredientId)
+      ?? props.ingredients.find((item) => item.id === editingIngredientId)
+      ?? null
+    : null;
+
+  function handleIngredientSmartDeleteSuccess(outcome: SmartDeletionOutcome, target: SmartDeletionTarget) {
+    if (target.kind !== 'ingredient') return;
+    setEditingIngredientId(null);
+    setSelectedIngredientId(null);
+    setWorkspaceView('hub');
+    showNotice({
+      tone: 'success',
+      title: outcome === 'hard_deleted' ? '已删除食材' : '已归档食材',
+      message:
+        outcome === 'hard_deleted'
+          ? `已彻底删除「${target.ingredient.name}」。`
+          : `「${target.ingredient.name}」已归档隐藏，随时可在「我的家庭 → 已归档条目」中恢复。`,
+    });
+  }
+
   return (
     <>
       <IngredientWorkspaceHubRoute
@@ -960,7 +1018,49 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         editorState={editorState}
         isCreatingIngredient={props.isCreatingIngredient}
         isUpdatingIngredient={props.isUpdatingIngredient}
+        isDeletingIngredient={Boolean(props.isDeletingIngredient || smartDelete.isLoadingCheck)}
+        onTriggerDelete={
+          editorState.isEditingIngredient &&
+          editingIngredientTarget &&
+          Boolean(props.deleteIngredient || props.archiveIngredient)
+            ? () => {
+                void smartDelete.openCheck({
+                  kind: 'ingredient',
+                  ingredient: editingIngredientTarget,
+                });
+              }
+            : undefined
+        }
         onClose={closeIngredientFormIfAllowed}
+      />
+
+      <SmartEntityDeletionDialog
+        open={smartDelete.open}
+        portal
+        entityLabel={smartDelete.entityLabel}
+        entityName={smartDelete.entityName}
+        check={smartDelete.check}
+        isLoadingCheck={smartDelete.isLoadingCheck}
+        checkError={smartDelete.checkError}
+        isSubmitting={smartDelete.isSubmitting}
+        actionError={smartDelete.actionError}
+        isStaleConflict={smartDelete.isStaleConflict}
+        onConfirmHardDelete={() =>
+          void smartDelete.confirmHardDelete({
+            deleteIngredient: props.deleteIngredient,
+            onSuccess: handleIngredientSmartDeleteSuccess,
+          })
+        }
+        onConfirmArchive={
+          props.archiveIngredient
+            ? () =>
+                void smartDelete.confirmArchive({
+                  archiveIngredient: props.archiveIngredient,
+                  onSuccess: handleIngredientSmartDeleteSuccess,
+                })
+            : undefined
+        }
+        onCancel={smartDelete.close}
       />
 
       <IngredientFoodStockRecordController

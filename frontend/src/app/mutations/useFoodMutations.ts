@@ -1,6 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { invalidateAfterFoodArchived, invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
+import {
+  invalidateAfterFoodArchived,
+  invalidateAfterFoodChanged,
+  invalidateAfterFoodDeleted,
+} from '../../api/cacheInvalidation';
 import { isApiError } from '../../api/request';
 
 export function useFoodMutations() {
@@ -42,5 +46,22 @@ export function useFoodMutations() {
     onSuccess: onArchiveSuccess,
     onError: onArchiveError,
   });
-  return { createFoodMutation, updateFoodMutation, toggleFavoriteMutation, archiveFoodMutation, restoreFoodMutation };
+  const deleteFoodMutation = useMutation({
+    mutationFn: ({ foodId, expectedRowVersion }: { foodId: string; expectedRowVersion: number }) => api.deleteFood(foodId, expectedRowVersion),
+    retry: false,
+    onSuccess: async () => invalidateAfterFoodDeleted(queryClient),
+    onError: async (reason: unknown) => {
+      if (isApiError(reason) && reason.status === 409) {
+        await invalidateAfterFoodDeleted(queryClient);
+      }
+    },
+  });
+  return {
+    createFoodMutation,
+    updateFoodMutation,
+    toggleFavoriteMutation,
+    archiveFoodMutation,
+    restoreFoodMutation,
+    deleteFoodMutation,
+  };
 }

@@ -4,6 +4,7 @@ import { FormActions, OperationLoadingOverlay, WorkspaceModal, WorkspaceOverlayF
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealEnrichmentForm } from './MealLogEnrichment';
 import type { MealComposerFoodType } from './MealComposerModel';
+import { EntityDeletionDangerZone } from '../deletion/EntityDeletionDangerZone';
 
 export type MealEnrichmentModalProps = {
   open: boolean;
@@ -26,6 +27,8 @@ export type MealEnrichmentModalProps = {
   onCreateFood?: (input: { name: string; type: MealComposerFoodType }) => Promise<RecordMealResponse>;
   onRevertRecord?: (operationId: string) => Promise<RevertMealRecordResponse>;
   onMealChanged?: (meal: MealLog) => void;
+  onTriggerDelete?: () => void;
+  isDeleting?: boolean;
 };
 
 export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
@@ -44,7 +47,7 @@ export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
   const formId = props.formId ?? 'meal-log-enrichment-overlay-form';
   const isSaving = props.isUpdating || formBusy.saving;
   const isUploadingPhotos = formBusy.uploadingPhotos;
-  const isBusy = isSaving || isUploadingPhotos;
+  const isBusy = isSaving || isUploadingPhotos || Boolean(props.isDeleting);
   const closeIfAllowed = () => {
     if (!isBusy) {
       props.onClose();
@@ -105,6 +108,16 @@ export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
             onRevertRecord={props.onRevertRecord}
             onMealChanged={props.onMealChanged}
           />
+          {props.onTriggerDelete ? (
+            <EntityDeletionDangerZone
+              title="删除这顿餐食记录"
+              description="删除整条记录并解绑餐食照片；若关联已完成计划将还原为待完成，已扣减库存不自动退回。"
+              actionLabel="删除这顿记录"
+              disabled={isBusy}
+              isLoading={Boolean(props.isDeleting)}
+              onTrigger={props.onTriggerDelete}
+            />
+          ) : null}
         </div>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>

@@ -19,6 +19,7 @@ from app.core.deps import get_current_auth
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import ShoppingListItem
+from app.schemas.deletion import ClearCompletedShoppingResponse
 from app.schemas.shopping import CreateShoppingListItemRequest, ShoppingListItemOut, UpdateShoppingListItemRequest
 from app.services.inventory_versions import STALE_INVENTORY_DETAIL, InventoryConflictError, conflict_detail
 from app.services.serializers import serialize_shopping_item
@@ -26,6 +27,7 @@ from app.services.shopping_writes import (
     ShoppingItemNotFoundError,
     ShoppingTargetNotFoundError,
     ShoppingWriteValidationError,
+    clear_completed_shopping_items,
     create_or_merge_shopping_item,
     delete_shopping_item as delete_shopping_item_record,
     update_shopping_item as update_shopping_item_record,
@@ -233,3 +235,25 @@ def delete_shopping_item(
         raise _shopping_conflict_http(exc) from exc
     _commit_shopping_session(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/api/shopping-list/clear-completed", response_model=ClearCompletedShoppingResponse)
+def clear_completed_shopping(
+    auth: tuple = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+) -> ClearCompletedShoppingResponse:
+    user, membership = auth
+    try:
+        deleted_count = clear_completed_shopping_items(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+        )
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=STALE_INVENTORY_DETAIL,
+        ) from exc
+    _commit_shopping_session(db)
+    return ClearCompletedShoppingResponse(deleted_count=deleted_count)

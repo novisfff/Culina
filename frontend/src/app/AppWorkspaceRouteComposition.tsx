@@ -194,6 +194,8 @@ function HomeRouteComposer({
       onViewRecord={() => resultState.viewMeal()}
       onRateRecord={(rating) => resultState.rate(rating)}
       onDismissRecord={() => resultState.dismiss()}
+      revertRecipeCookLog={(cookLogId) => mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId)}
+      isRevertingCookLog={mutations.revertRecipeCookLogMutation.isPending}
       onNavigate={navigation.navigate}
       onOpenGlobalSearch={shell.openGlobalSearch}
       onNextDesktopRecommendations={home.showNextDesktopRecommendations}
@@ -280,11 +282,14 @@ function EatRouteComposer({
       isCreatingShopping: mutations.createShoppingMutation.isPending,
       isSavingFood: mutations.updateFoodMutation.isPending,
       isArchivingFood: mutations.archiveFoodMutation.isPending || mutations.restoreFoodMutation.isPending,
+      isDeletingFood: mutations.deleteFoodMutation.isPending,
       isUpdatingRecipe: mutations.updateRecipeMutation.isPending,
       isArchivingRecipe: mutations.archiveRecipeMutation.isPending || mutations.restoreRecipeMutation.isPending,
+      isDeletingRecipe: mutations.deleteRecipeMutation.isPending,
       isRecipesFallbackLoading: queries.eatTaskRecipesQuery.isLoading,
       isRecipesFallbackError: queries.eatTaskRecipesQuery.isError,
       isUpdatingMeal: mutations.updateMealMutation.isPending,
+      isDeletingMeal: mutations.deleteMealMutation.isPending,
     },
     actions: {
       cookRecipe: (recipeId, payload) =>
@@ -303,14 +308,24 @@ function EatRouteComposer({
         mutations.archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
       restoreFood: (foodId, expectedRowVersion) =>
         mutations.restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
+      deleteFood: (foodId, expectedRowVersion) =>
+        mutations.deleteFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
       updateRecipe: (recipeId, payload) =>
         mutations.updateRecipeMutation.mutateAsync({ recipeId, payload }),
       archiveRecipe: (recipeId, expectedRowVersion) =>
         mutations.archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
       restoreRecipe: (recipeId, expectedRowVersion) =>
         mutations.restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
+      deleteRecipe: (recipeId, expectedRowVersion) =>
+        mutations.deleteRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
       updateMealLog: (mealLogId, payload) =>
         mutations.updateMealMutation.mutateAsync({ mealLogId, payload }),
+      deleteMealLog: (mealLogId, expectedRowVersion) =>
+        mutations.deleteMealMutation.mutateAsync({ mealLogId, expectedRowVersion }),
+      updateMealComposition: (mealLogId, payload) =>
+        mutations.updateMealCompositionMutation.mutateAsync({ mealLogId, payload }),
+      revertMealRecordOperation: (operationId) =>
+        mutations.revertMealRecordMutation.mutateAsync(operationId),
       createShoppingItem: (payload) => mutations.createShoppingMutation.mutateAsync(payload),
       recordMeal: (payload) => mutations.recordMealMutation.mutateAsync(payload),
       completeFoodPlanItem: (itemId, payload) =>
@@ -337,6 +352,11 @@ function EatRouteComposer({
       },
       onCookReverted: () => {
         navigation.closeTask();
+      },
+      onMealDeleted: (mealLogId) => {
+        if (resultState.result?.mealLogId === mealLogId) {
+          resultState.dismiss();
+        }
       },
       onNotify: shell.showNotice,
       onViewMealLog: (mealLogId) => {
@@ -408,7 +428,11 @@ function EatRouteComposer({
             restoreFood={(foodId, expectedRowVersion) =>
               mutations.restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion })
             }
+            deleteFood={(foodId, expectedRowVersion) =>
+              mutations.deleteFoodMutation.mutateAsync({ foodId, expectedRowVersion })
+            }
             isArchivingFood={mutations.archiveFoodMutation.isPending || mutations.restoreFoodMutation.isPending}
+            isDeletingFood={mutations.deleteFoodMutation.isPending}
             createRecipe={(payload) => mutations.createRecipeMutation.mutateAsync(payload)}
             updateRecipe={(recipeId, payload) => mutations.updateRecipeMutation.mutateAsync({ recipeId, payload })}
             archiveRecipe={(recipeId, expectedRowVersion) =>
@@ -417,7 +441,13 @@ function EatRouteComposer({
             restoreRecipe={(recipeId, expectedRowVersion) =>
               mutations.restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
             }
+            deleteRecipe={(recipeId, expectedRowVersion) =>
+              mutations.deleteRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
+            }
+            revertRecipeCookLog={(cookLogId) => mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId)}
             isArchivingRecipe={mutations.archiveRecipeMutation.isPending || mutations.restoreRecipeMutation.isPending}
+            isDeletingRecipe={mutations.deleteRecipeMutation.isPending}
+            isRevertingCookLog={mutations.revertRecipeCookLogMutation.isPending}
             recordMeal={(payload) => mutations.recordMealMutation.mutateAsync(payload)}
             loadMealCandidates={mealRecord.loadMealCandidates}
             onRecordSuccess={(response) => resultState.publishRecordResult(response)}
@@ -504,9 +534,20 @@ function EatRouteComposer({
               void queries.mealInsightsQuery.refetch();
             }}
             isUpdatingMeal={mutations.updateMealMutation.isPending}
+            isDeletingMeal={mutations.deleteMealMutation.isPending}
             notificationCenter={shell.mobileNotificationCenter}
             focusMealLogId={navigation.state.eat.task?.kind === 'meal-detail' ? navigation.state.eat.task.mealLogId : null}
             updateMealLog={(mealLogId, payload) => mutations.updateMealMutation.mutateAsync({ mealLogId, payload })}
+            deleteMealLog={(mealLogId, expectedRowVersion) =>
+              mutations.deleteMealMutation.mutateAsync({ mealLogId, expectedRowVersion })
+            }
+            revertMealRecordOperation={(operationId) =>
+              mutations.revertMealRecordMutation.mutateAsync(operationId)
+            }
+            revertRecipeCookLog={(cookLogId) =>
+              mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId)
+            }
+            onNotify={shell.showNotice}
             onBackHome={() => navigation.navigate({ workspace: 'home' })}
             onBackToEat={() => navigation.navigate({ workspace: 'eat', view: 'discover' })}
             onRecordMeal={() =>
@@ -631,9 +672,13 @@ function IngredientRouteComposer({
       restoreIngredient={(ingredientId, expectedRowVersion) =>
         mutations.restoreIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion })
       }
+      deleteIngredient={(ingredientId, expectedRowVersion) =>
+        mutations.deleteIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion })
+      }
       isArchivingIngredient={
         mutations.archiveIngredientMutation.isPending || mutations.restoreIngredientMutation.isPending
       }
+      isDeletingIngredient={mutations.deleteIngredientMutation.isPending}
       createInventory={(payload) => mutations.createInventoryMutation.mutateAsync(payload)}
       upsertInventoryState={(ingredientId, payload) =>
         mutations.upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })
@@ -648,6 +693,7 @@ function IngredientRouteComposer({
         mutations.setInventoryStateAbsentMutation.mutateAsync({ ingredientId, payload })
       }
       consumeInventory={(payload) => mutations.consumeInventoryMutation.mutateAsync(payload)}
+      disposeInventory={(payload) => mutations.disposeInventoryMutation.mutateAsync(payload)}
       disposeExpiredInventory={(payload) => mutations.disposeExpiredInventoryMutation.mutateAsync(payload)}
       snoozeInventoryExpiryAlerts={(payload) => mutations.snoozeInventoryExpiryAlertsMutation.mutateAsync(payload)}
       correctInventoryExpiryDate={(inventoryItemId, payload) =>
@@ -658,6 +704,7 @@ function IngredientRouteComposer({
       deleteShoppingItem={(itemId, expectedRowVersion) =>
         mutations.deleteShoppingMutation.mutateAsync({ itemId, expectedRowVersion })
       }
+      clearCompletedShopping={() => mutations.clearCompletedShoppingMutation.mutateAsync()}
       isCreatingIngredient={mutations.createIngredientMutation.isPending}
       isUpdatingIngredient={mutations.updateIngredientMutation.isPending}
       isCreatingInventory={
@@ -666,6 +713,7 @@ function IngredientRouteComposer({
         || mutations.setInventoryStateAbsentMutation.isPending
       }
       isConsumingInventory={mutations.consumeInventoryMutation.isPending}
+      isDisposingInventory={mutations.disposeInventoryMutation.isPending}
       isDisposingExpiredInventory={
         mutations.disposeExpiredInventoryMutation.isPending
         || mutations.snoozeInventoryExpiryAlertsMutation.isPending
@@ -678,6 +726,8 @@ function IngredientRouteComposer({
       isUpdatingShopping={
         mutations.updateShoppingMutation.isPending || mutations.deleteShoppingMutation.isPending
       }
+      isDeletingShopping={mutations.deleteShoppingMutation.isPending}
+      isClearingCompletedShopping={mutations.clearCompletedShoppingMutation.isPending}
     />
   );
 }

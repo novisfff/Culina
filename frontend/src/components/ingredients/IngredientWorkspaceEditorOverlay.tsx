@@ -16,6 +16,8 @@ export type IngredientWorkspaceEditorOverlayProps = {
   editorState: EditorState;
   isCreatingIngredient?: boolean;
   isUpdatingIngredient?: boolean;
+  isDeletingIngredient?: boolean;
+  onTriggerDelete?: () => void;
   onClose: () => void;
 };
 
@@ -108,8 +110,10 @@ export function IngredientWorkspaceEditorOverlay(props: IngredientWorkspaceEdito
           onSubmit={editor.handleCreateSubmit}
           onSaveWithoutRestock={() => void editor.submitIngredient(false)}
           onBack={props.onClose}
+          onTriggerDelete={props.onTriggerDelete}
           isCreatingIngredient={props.isCreatingIngredient}
           isUpdatingIngredient={props.isUpdatingIngredient}
+          isDeletingIngredient={props.isDeletingIngredient}
           renderIcon={renderIcon}
           renderStorageIcon={(storage) => <IngredientStorageIcon storage={storage} />}
         />

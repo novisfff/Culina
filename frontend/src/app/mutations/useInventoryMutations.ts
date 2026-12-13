@@ -30,6 +30,7 @@ export function useInventoryMutations() {
   };
   const createInventoryMutation = useMutation({ mutationFn: api.createInventory, onSuccess: changed });
   const consumeInventoryMutation = useMutation({ mutationFn: api.consumeInventory, retry: false, onSuccess: changed, onError: onChangedConflict });
+  const disposeInventoryMutation = useMutation({ mutationFn: api.disposeInventory, retry: false, onSuccess: operation, onError: onOperationConflict });
   const disposeExpiredInventoryMutation = useMutation({ mutationFn: api.disposeExpiredInventory, retry: false, onSuccess: changed, onError: onChangedConflict });
   const snoozeInventoryExpiryAlertsMutation = useMutation({ mutationFn: api.snoozeInventoryExpiryAlerts, retry: false, onSuccess: changed, onError: onChangedConflict });
   const correctInventoryExpiryDateMutation = useMutation({ mutationFn: ({ inventoryItemId, payload }: { inventoryItemId: string; payload: Parameters<typeof api.correctInventoryExpiryDate>[1] }) => api.correctInventoryExpiryDate(inventoryItemId, payload), retry: false, onSuccess: changed, onError: onChangedConflict });
@@ -40,5 +41,5 @@ export function useInventoryMutations() {
   const submitShoppingIntakeMutation = useMutation({ mutationKey: [...queryKeys.shoppingList, 'intake'], mutationFn: api.submitShoppingIntake, retry: false, onSuccess: operation, onError: onOperationConflict });
   const submitInventoryReconciliationMutation = useMutation({ mutationFn: api.submitInventoryReconciliation, retry: false, onSuccess: operation, onError: onOperationConflict });
   const revertInventoryOperationMutation = useMutation({ mutationFn: api.revertInventoryOperation, retry: false, onSuccess: operationReverted, onError: onRevertConflict });
-  return { createInventoryMutation, consumeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation, setInventoryStateAbsentMutation, submitShoppingIntakeMutation, submitInventoryReconciliationMutation, revertInventoryOperationMutation };
+  return { createInventoryMutation, consumeInventoryMutation, disposeInventoryMutation, disposeExpiredInventoryMutation, snoozeInventoryExpiryAlertsMutation, correctInventoryExpiryDateMutation, upsertInventoryStateMutation, snoozeStateExpiryAlertMutation, correctStateExpiryDateMutation, setInventoryStateAbsentMutation, submitShoppingIntakeMutation, submitInventoryReconciliationMutation, revertInventoryOperationMutation };
 }

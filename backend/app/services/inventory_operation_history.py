@@ -52,7 +52,9 @@ from app.services.inventory_versions import (
     bump_food_collection,
     bump_ingredient_collection,
 )
+from app.services.media import replace_media_assets
 from app.services.revert_window import DOMAIN_REVERT_WINDOW
+from app.services.search.indexing import delete_search_document
 from app.services.search.jobs import enqueue_search_index_job
 
 
@@ -1294,10 +1296,26 @@ def revert_inventory_operation(
                             "food_has_history",
                             str(exc),
                         ) from exc
+                    food_id_deleted = food.id
+                    replace_media_assets(
+                        db,
+                        family_id=operation.family_id,
+                        media_ids=[],
+                        entity_type="food",
+                        entity_id=food_id_deleted,
+                    )
                     db.delete(food)
+                    delete_search_document(
+                        db,
+                        family_id=operation.family_id,
+                        entity_type="food",
+                        entity_id=food_id_deleted,
+                        delete_vector=True,
+                        user_id=user_id,
+                    )
                     locked.foods.pop(entity_id, None)
-                    food_ids_to_reindex.discard(food.id)
-                    guarded_food_ids.discard(food.id)
+                    food_ids_to_reindex.discard(food_id_deleted)
+                    guarded_food_ids.discard(food_id_deleted)
                 continue
             raise _conflict(
                 "operation_not_revertible",

@@ -440,13 +440,23 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
     expect(trigger).not.toBeNull();
     fireEvent.click(trigger!);
 
-    const deleteBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mobile-ingredient-shopping-drawer-actions button.danger'))[0];
-    expect(deleteBtn).toBeDefined();
-    fireEvent.click(deleteBtn!);
+    // Level-1 mobile shopping drawer has no raw danger button; delete lives one level deeper inside Edit
+    expect(view.container.querySelector('.mobile-ingredient-shopping-drawer-actions button.danger')).toBeNull();
+    const editBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mobile-ingredient-shopping-drawer-actions button')).find((b) =>
+      b.textContent?.trim() === '修改',
+    );
+    expect(editBtn).toBeDefined();
+    fireEvent.click(editBtn!);
+
+    const deleteTrigger = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.trim() === '删除采购项',
+    );
+    expect(deleteTrigger).toBeDefined();
+    fireEvent.click(deleteTrigger!);
 
     // ConfirmDialog appears instead of immediate delete
     expect(deleteShoppingItem).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('确认删除待买内容');
+    expect(document.body.textContent).toContain('确认删除采购项');
     const confirmDeleteBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
       b.textContent?.trim() === '确认删除',
     );

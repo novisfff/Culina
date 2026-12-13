@@ -102,7 +102,9 @@ export type IngredientWorkspaceProps = {
   ) => Promise<Ingredient>;
   archiveIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
   restoreIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
+  deleteIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<void>;
   isArchivingIngredient?: boolean;
+  isDeletingIngredient?: boolean;
   createInventory: (payload: {
     ingredient_id: string;
     quantity?: number | null;
@@ -119,6 +121,13 @@ export type IngredientWorkspaceProps = {
   correctStateExpiryDate?: (ingredientId: string, payload: CorrectStateExpiryDateRequest) => Promise<unknown>;
   setInventoryStateAbsent?: (ingredientId: string, payload: SetInventoryStateAbsentRequest) => Promise<unknown>;
   consumeInventory: (payload: { ingredient_id: string; quantity?: number | null; unit?: string | null }) => Promise<ConsumeInventoryResponse>;
+  disposeInventory?: (payload: {
+    inventory_item_id: string;
+    expected_row_version: number;
+    quantity?: number;
+    unit?: string;
+    reason: string;
+  }) => Promise<unknown>;
   disposeExpiredInventory: (payload: DisposeExpiredInventoryRequest) => Promise<DisposeExpiredInventoryResponse | unknown>;
   snoozeInventoryExpiryAlerts: (payload: SnoozeExpiryAlertsRequest) => Promise<unknown>;
   correctInventoryExpiryDate: (inventoryItemId: string, payload: CorrectInventoryExpiryDateRequest) => Promise<unknown>;
@@ -148,11 +157,15 @@ export type IngredientWorkspaceProps = {
     };
   }) => Promise<ShoppingListItem>;
   deleteShoppingItem: (itemId: string, expectedRowVersion: number) => Promise<void>;
+  clearCompletedShopping?: () => Promise<import('../../api/types').ClearCompletedShoppingResponse | unknown>;
   isCreatingIngredient?: boolean;
   isUpdatingIngredient?: boolean;
   isCreatingInventory?: boolean;
   isConsumingInventory?: boolean;
+  isDisposingInventory?: boolean;
   isDisposingExpiredInventory?: boolean;
   isCreatingShopping?: boolean;
   isUpdatingShopping?: boolean;
+  isDeletingShopping?: boolean;
+  isClearingCompletedShopping?: boolean;
 };

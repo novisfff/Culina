@@ -307,4 +307,27 @@ describe('MealCompositionEditor', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('listbox', { name: '搜索并添加食物结果' })).not.toBeInTheDocument();
   });
+
+  it('guides user to delete the whole meal when only one food remains', async () => {
+    const user = userEvent.setup();
+    const onRequestDeleteMeal = vi.fn();
+    const singleDishMeal = mealLog({
+      food_entries: [
+        { id: 'entry-1', food_id: 'food-1', food_name: '番茄炒蛋', servings: 1, note: '', rating: null },
+      ],
+    });
+    render(
+      <MealCompositionEditor
+        meal={singleDishMeal}
+        availableFoods={[food('food-1', '番茄炒蛋')]}
+        onSubmit={vi.fn(async () => singleDishMeal)}
+        onRequestDeleteMeal={onRequestDeleteMeal}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('每顿餐食至少保留一道食物')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '删除这餐' }));
+    expect(onRequestDeleteMeal).toHaveBeenCalledTimes(1);
+  });
 });

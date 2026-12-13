@@ -7,6 +7,7 @@ import {
   type CompactMealRecordState,
 } from '../../features/meals/useCompactMealRecordController';
 import type { MealRecordResult } from '../../features/meals/useMealRecordResultState';
+import { formatFoodStockEditableNumber } from '../../lib/foodStockQuantity';
 import { IngredientFoodStockDialogs } from './IngredientFoodStockDialogs';
 import type { useIngredientFoodStockState } from './useIngredientFoodStockState';
 
@@ -80,6 +81,45 @@ export function IngredientFoodStockRecordController(props: IngredientFoodStockRe
               void props.submitCompactFoodRecord();
             },
           })}
+          secondaryStockActions={
+            props.quickRecord.meta
+              ? {
+                  onDirectDeduct: () => {
+                    const item = props.quickRecord?.meta;
+                    if (!item) return;
+                    const defaultDeduct =
+                      item.quantity && item.quantity > 0
+                        ? item.quantity < 1
+                          ? formatFoodStockEditableNumber(item.quantity)
+                          : '1'
+                        : '';
+                    props.onCloseQuickRecord();
+                    setFoodStockDeductDialog({
+                      item,
+                      mode: 'consume',
+                      stockQuantity: defaultDeduct,
+                      error: null,
+                    });
+                  },
+                  onDisposeStock: () => {
+                    const item = props.quickRecord?.meta;
+                    if (!item) return;
+                    const defaultDispose =
+                      item.quantity && item.quantity > 0
+                        ? formatFoodStockEditableNumber(item.quantity)
+                        : '';
+                    props.onCloseQuickRecord();
+                    setFoodStockDeductDialog({
+                      item,
+                      mode: 'dispose',
+                      disposeReason: '变质过期',
+                      stockQuantity: defaultDispose,
+                      error: null,
+                    });
+                  },
+                }
+              : undefined
+          }
         />
       ) : null}
 

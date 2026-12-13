@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Food, Ingredient, Recipe } from '../../api/types';
-import { ApiError } from '../../api/request';
 import { FoodDetailDrawer } from './FoodDetailDrawer';
 import { buildFoodWorkspaceData } from './useFoodWorkspaceData';
 import { IngredientDetailView } from '../ingredients/IngredientDetailView';
@@ -80,16 +79,8 @@ function makeRecipe(overrides: Partial<Recipe> = {}): Recipe {
   };
 }
 
-function makeConflictError(detail: string, path: string): ApiError {
-  return new ApiError({ status: 409, detail, path, payload: { detail } });
-}
-
-describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
-  it('confirms food archive, surfaces 409 conflict error, and renders archived badge + restore action', async () => {
-    const onArchive = vi
-      .fn()
-      .mockRejectedValueOnce(makeConflictError('该食物仍有待完成菜单计划，无法归档', '/api/foods/food-1/archive'))
-      .mockResolvedValueOnce(undefined);
+describe('Soft-archive & restore UI flows (PR-M2-05A + edit-embedded v3)', () => {
+  it('hides Level-1 archive button on active food detail, and renders archived badge + restore action on archived deep links', async () => {
     const onRestore = vi.fn().mockResolvedValue(undefined);
     const baseProps = {
       audienceText: '家庭共享',
@@ -123,20 +114,12 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
       onEditRecipe: vi.fn(),
       onQuickAdd: vi.fn(),
       onEdit: vi.fn(),
-      onArchive,
       onRestore,
       resolveAssetUrl: (url: string) => url,
     };
 
     const { rerender } = render(<FoodDetailDrawer {...baseProps} food={makeFood()} />);
-    fireEvent.click(screen.getByRole('button', { name: '归档' }));
-    fireEvent.click(screen.getByRole('button', { name: '确认归档' }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('该食物仍有待完成菜单计划，无法归档');
-    });
-    expect(screen.getByRole('alert')).toHaveClass('food-detail-archive-error');
-    expect(onArchive).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: '归档' })).not.toBeInTheDocument();
 
     rerender(
       <FoodDetailDrawer
@@ -214,10 +197,7 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     expect(result.foodCardResetKey).toContain('archived');
   });
 
-  it('confirms ingredient archive, surfaces 409 error, and supports restoring archived ingredient', async () => {
-    const onArchiveIngredient = vi
-      .fn()
-      .mockRejectedValueOnce(makeConflictError('该食材仍有可用库存，无法归档', '/api/ingredients/ing-1/archive'));
+  it('hides Level-1 archive button on active ingredient detail and supports restoring archived ingredient', async () => {
     const onRestoreIngredient = vi.fn().mockResolvedValue(undefined);
 
     const makeSummary = (ing: Ingredient) =>
@@ -238,7 +218,6 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
       openConsumeOverlay: vi.fn(),
       openShoppingOverlay: vi.fn(),
       openEditView: vi.fn(),
-      onArchiveIngredient,
       onRestoreIngredient,
       renderIcon: () => null,
       formatExpiryRuleLabel: () => '无',
@@ -248,13 +227,7 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     const { rerender } = render(
       <IngredientDetailView {...baseProps} selectedIngredient={makeSummary(makeIngredient())} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '归档食材' }));
-    fireEvent.click(screen.getByRole('button', { name: '确认归档' }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('该食材仍有可用库存，无法归档');
-    });
-    expect(screen.getByRole('alert')).toHaveClass('ingredient-detail-archive-error');
+    expect(screen.queryByRole('button', { name: '归档食材' })).not.toBeInTheDocument();
 
     rerender(
       <IngredientDetailView
@@ -269,10 +242,7 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
     });
   });
 
-  it('confirms recipe archive, surfaces 409 error, and supports restoring archived recipe', async () => {
-    const onArchive = vi
-      .fn()
-      .mockRejectedValueOnce(makeConflictError('关联食物仍有待完成菜单计划，无法归档', '/api/recipes/rec-1/archive'));
+  it('hides Level-1 archive/delete buttons on active recipe detail and supports restoring archived recipe', async () => {
     const onRestore = vi.fn().mockResolvedValue(undefined);
 
     const makeCard = (recipe: Recipe) => buildRecipeCards([recipe], [], [], [])[0];
@@ -293,19 +263,14 @@ describe('Soft-archive & restore UI flows (PR-M2-05A)', () => {
       onShopping: vi.fn(),
       onEdit: vi.fn(),
       onDelete: vi.fn(),
-      onArchive,
       onRestore,
     };
 
     const { rerender } = render(
       <RecipeDetailView {...baseProps} selectedCard={makeCard(makeRecipe())} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '归档' }));
-    fireEvent.click(screen.getByRole('button', { name: '确认归档' }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('关联食物仍有待完成菜单计划，无法归档');
-    });
+    expect(screen.queryByRole('button', { name: '归档' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除菜谱' })).not.toBeInTheDocument();
 
     rerender(
       <RecipeDetailView
