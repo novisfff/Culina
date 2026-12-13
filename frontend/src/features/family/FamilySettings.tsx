@@ -28,6 +28,7 @@ import { FamilyMobileView } from './FamilyMobileView';
 import { FamilyActivityMobilePage, FamilyActivityModal } from './FamilyActivityViewer';
 import { familyActivityIconName, type FamilyActivityQueryState } from './FamilyActivityViewerModel';
 import { FamilyMemoriesModal } from '../family-memories/FamilyMemoriesModal';
+import { ArchivedItemsModal } from './ArchivedItemsModal';
 
 export type FamilyOverlayMode =
   | 'invite'
@@ -37,6 +38,7 @@ export type FamilyOverlayMode =
   | 'member'
   | 'activity'
   | 'memories'
+  | 'archived'
   | null;
 
 export type FamilyStatCard = {
@@ -444,6 +446,21 @@ export function FamilySettings(props: FamilySettingsProps) {
           </button>
         </section>
 
+        <section className="card family-memories-entry-card family-archived-entry-card" aria-labelledby="family-archived-entry-heading">
+          <div className="family-memories-entry-copy">
+            <h2 id="family-archived-entry-heading">已归档条目</h2>
+            <p>查看已归档隐藏的食物、菜谱与食材，随时可恢复或彻底清理。</p>
+          </div>
+          <button
+            className="ghost-button button-compact family-memories-entry-button"
+            type="button"
+            onClick={() => props.onOverlayChange('archived')}
+          >
+            <DashboardIcon name="list" />
+            查看已归档
+          </button>
+        </section>
+
         <section className="family-section">
           <div className="family-section-head">
             <h2>家庭成员</h2>
@@ -663,6 +680,12 @@ export function FamilySettings(props: FamilySettingsProps) {
 
       <FamilyMemoriesModal
         open={props.overlayMode === 'memories'}
+        familyId={props.family.id}
+        onClose={() => props.onOverlayChange(null)}
+      />
+
+      <ArchivedItemsModal
+        open={props.overlayMode === 'archived'}
         familyId={props.family.id}
         onClose={() => props.onOverlayChange(null)}
       />

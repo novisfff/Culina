@@ -28,6 +28,7 @@ import {
   INVENTORY_STORAGE_PRESETS,
   type IngredientCreateFormState,
 } from './ingredientWorkspaceForms';
+import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
 
 const EXPIRY_DAY_MARKS = [1, 3, 7, 14, 30];
 
@@ -167,8 +168,10 @@ type IngredientEditorViewProps = {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onSaveWithoutRestock: () => void;
   onBack: () => void;
+  onTriggerDelete?: () => void;
   isCreatingIngredient?: boolean;
   isUpdatingIngredient?: boolean;
+  isDeletingIngredient?: boolean;
   embedded?: boolean;
   formId?: string;
   hideInlineFooter?: boolean;
@@ -643,6 +646,19 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
               </div>
             </section>
           </div>
+
+          {props.isEditingIngredient && props.onTriggerDelete ? (
+            <EntityDeletionDangerZone
+              title="删除食材"
+              description="若无历史库存或菜谱引用将彻底删除；有历史记录时可改为归档隐藏，随时在「我的家庭 → 已归档条目」中恢复。"
+              actionLabel="删除食材"
+              disabled={Boolean(
+                props.isCreatingIngredient || props.isUpdatingIngredient || props.isDeletingIngredient,
+              )}
+              isLoading={Boolean(props.isDeletingIngredient)}
+              onTrigger={props.onTriggerDelete}
+            />
+          ) : null}
         </div>
 
         {showSideRail ? (

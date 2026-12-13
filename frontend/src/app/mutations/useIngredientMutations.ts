@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import {
   invalidateAfterIngredientArchived,
   invalidateAfterIngredientChanged,
+  invalidateAfterIngredientDeleted,
   invalidateAfterInventoryOperation,
 } from '../../api/cacheInvalidation';
 import { isApiError } from '../../api/request';
@@ -52,11 +53,23 @@ export function useIngredientMutations() {
     onSuccess: onArchiveSuccess,
     onError: onArchiveError,
   });
+  const deleteIngredientMutation = useMutation({
+    mutationFn: ({ ingredientId, expectedRowVersion }: { ingredientId: string; expectedRowVersion: number }) =>
+      api.deleteIngredient(ingredientId, expectedRowVersion),
+    retry: false,
+    onSuccess: async () => invalidateAfterIngredientDeleted(queryClient),
+    onError: async (reason: unknown) => {
+      if (isApiError(reason) && reason.status === 409) {
+        await invalidateAfterIngredientDeleted(queryClient);
+      }
+    },
+  });
   return {
     createIngredientMutation,
     updateIngredientMutation,
     transitionIngredientTrackingModeMutation,
     archiveIngredientMutation,
     restoreIngredientMutation,
+    deleteIngredientMutation,
   };
 }

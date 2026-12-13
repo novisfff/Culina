@@ -5,6 +5,7 @@ import type {
   CookRecipeRequest,
   CookRecipeResponse,
   CreateRecipePayload,
+  FoodRecipeDeletionCheck,
   Recipe,
   RecipeAvailabilitySummary,
   RecipeDiscovery,
@@ -56,6 +57,8 @@ export const recipesApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  getRecipeDeletionCheck: (recipeId: string) =>
+    request<FoodRecipeDeletionCheck>(`/api/recipes/${recipeId}/deletion-check`),
   deleteRecipe: (recipeId: string, expectedRowVersion: number) =>
     request<void>(
       `/api/recipes/${recipeId}?expected_row_version=${encodeURIComponent(String(expectedRowVersion))}`,

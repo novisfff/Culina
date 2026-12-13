@@ -119,6 +119,12 @@ import { useIngredientFoodStockNavigation } from './useIngredientFoodStockNaviga
 import { useIngredientWorkspaceNavigationEffects } from './useIngredientWorkspaceNavigationEffects';
 import type { IngredientWorkspaceProps } from './IngredientWorkspaceTypes';
 import { useCompactMealRecordController } from '../../features/meals/useCompactMealRecordController';
+import { SmartEntityDeletionDialog } from '../../features/deletion/SmartEntityDeletionDialog';
+import {
+  useSmartEntityDeletion,
+  type SmartDeletionOutcome,
+  type SmartDeletionTarget,
+} from '../../features/deletion/useSmartEntityDeletion';
 
 const PANEL_ITEMS: Array<{ value: IngredientWorkspacePanel; label: string; icon: IngredientWorkspaceIconName }> = [
   { value: 'catalog', label: '食材库', icon: 'archive' },
@@ -214,6 +220,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     [props.foods, transientShoppingFood]
   );
   const { notice, showNotice, clearNotice } = useNotice();
+  const smartDelete = useSmartEntityDeletion();
   const {
     workspaceView,
     setWorkspaceView,
@@ -945,6 +952,27 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     );
   }
 
+  const editingIngredientTarget = editingIngredientId
+    ? ingredientOptions.find((item) => item.id === editingIngredientId)
+      ?? props.ingredients.find((item) => item.id === editingIngredientId)
+      ?? null
+    : null;
+
+  function handleIngredientSmartDeleteSuccess(outcome: SmartDeletionOutcome, target: SmartDeletionTarget) {
+    if (target.kind !== 'ingredient') return;
+    setEditingIngredientId(null);
+    setSelectedIngredientId(null);
+    setWorkspaceView('hub');
+    showNotice({
+      tone: 'success',
+      title: outcome === 'hard_deleted' ? '已删除食材' : '已归档食材',
+      message:
+        outcome === 'hard_deleted'
+          ? `已彻底删除「${target.ingredient.name}」。`
+          : `「${target.ingredient.name}」已归档隐藏，随时可在「我的家庭 → 已归档条目」中恢复。`,
+    });
+  }
+
   return (
     <>
       <IngredientWorkspaceHubRoute
@@ -960,7 +988,48 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         editorState={editorState}
         isCreatingIngredient={props.isCreatingIngredient}
         isUpdatingIngredient={props.isUpdatingIngredient}
+        isDeletingIngredient={Boolean(props.isDeletingIngredient || smartDelete.isLoadingCheck)}
+        onTriggerDelete={
+          editorState.isEditingIngredient &&
+          editingIngredientTarget &&
+          Boolean(props.deleteIngredient || props.archiveIngredient)
+            ? () => {
+                void smartDelete.openCheck({
+                  kind: 'ingredient',
+                  ingredient: editingIngredientTarget,
+                });
+              }
+            : undefined
+        }
         onClose={closeIngredientFormIfAllowed}
+      />
+
+      <SmartEntityDeletionDialog
+        open={smartDelete.open}
+        portal
+        entityLabel={smartDelete.entityLabel}
+        entityName={smartDelete.entityName}
+        check={smartDelete.check}
+        isLoadingCheck={smartDelete.isLoadingCheck}
+        checkError={smartDelete.checkError}
+        isSubmitting={smartDelete.isSubmitting}
+        actionError={smartDelete.actionError}
+        onConfirmHardDelete={() =>
+          void smartDelete.confirmHardDelete({
+            deleteIngredient: props.deleteIngredient,
+            onSuccess: handleIngredientSmartDeleteSuccess,
+          })
+        }
+        onConfirmArchive={
+          props.archiveIngredient
+            ? () =>
+                void smartDelete.confirmArchive({
+                  archiveIngredient: props.archiveIngredient,
+                  onSuccess: handleIngredientSmartDeleteSuccess,
+                })
+            : undefined
+        }
+        onCancel={smartDelete.close}
       />
 
       <IngredientFoodStockRecordController

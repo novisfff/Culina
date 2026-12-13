@@ -40,6 +40,12 @@ import { getMediaIds, getPendingImageJobId } from '../../../lib/aiImages';
 import { resolveAssetUrl } from '../../../lib/assets';
 import { RouteBackedOverlayScope } from '../../../lib/historyBackStack';
 import { getFoodCover, getFoodCoverAsset, splitTags, todayKey } from '../../../lib/ui';
+import { SmartEntityDeletionDialog } from '../../deletion/SmartEntityDeletionDialog';
+import {
+  useSmartEntityDeletion,
+  type SmartDeletionOutcome,
+  type SmartDeletionTarget,
+} from '../../deletion/useSmartEntityDeletion';
 
 const EAT_FOOD_EDITOR_FORM_ID = 'eat-food-editor-form';
 
@@ -65,15 +71,22 @@ export function EatFoodTaskBody(props: {
   isQuickAdding?: boolean;
   isSavingFood?: boolean;
   isArchivingFood?: boolean;
+  isDeletingFood?: boolean;
   isArchivingRecipe?: boolean;
+  isDeletingRecipe?: boolean;
+  isRevertingCookLog?: boolean;
   isRecipesFallbackLoading?: boolean;
   isRecipesFallbackError?: boolean;
   isUpdatingPlan?: boolean;
   updateFood: (foodId: string, payload: UpdateFoodPayload) => Promise<unknown>;
   archiveFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
   restoreFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
+  deleteFood?: (foodId: string, expectedRowVersion: number) => Promise<unknown>;
   archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  deleteRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<unknown>;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   createFoodPlanItem: (payload: {
     food_id: string;
     plan_date: string;
@@ -104,6 +117,22 @@ export function EatFoodTaskBody(props: {
   const [isSceneTagPickerOpen, setIsSceneTagPickerOpen] = useState(false);
   const [newSceneTagName, setNewSceneTagName] = useState('');
   const prevFoodIdRef = useRef(props.food.id);
+  const smartDelete = useSmartEntityDeletion();
+
+  function handleSmartDeleteSuccess(outcome: SmartDeletionOutcome, target: SmartDeletionTarget) {
+    const label = target.kind === 'food' ? target.food.name : target.kind === 'recipe' ? target.recipe.title : target.ingredient.name;
+    setConfirmDiscardEdit(false);
+    setIsEditing(false);
+    props.onClose();
+    props.onNotify?.({
+      tone: 'success',
+      title: outcome === 'hard_deleted' ? '已删除' : '已归档',
+      message:
+        outcome === 'hard_deleted'
+          ? `已彻底删除「${label}」。`
+          : `「${label}」已归档隐藏，随时可在「我的家庭 → 已归档条目」中恢复。`,
+    });
+  }
 
   useEffect(() => {
     const foodSwitched = prevFoodIdRef.current !== props.food.id;
@@ -286,6 +315,8 @@ export function EatFoodTaskBody(props: {
                   : undefined)
           }
           isArchiving={Boolean(props.isArchivingFood || props.isArchivingRecipe)}
+          isRevertingCookLog={props.isRevertingCookLog}
+          onRevertCookLog={props.revertRecipeCookLog}
           isRestoreLoading={Boolean(
             props.food.archived_at
             && props.food.recipe_id
@@ -389,6 +420,7 @@ export function EatFoodTaskBody(props: {
               form={form}
               imageState={imageComposer.state}
               isSavingFood={props.isSavingFood}
+              isDeletingFood={Boolean(props.isDeletingFood || props.isDeletingRecipe || smartDelete.isLoadingCheck)}
               isSceneTagPickerOpen={isSceneTagPickerOpen}
               isSelfMade={isSelfMade}
               isUpdatingScene={false}
@@ -440,6 +472,17 @@ export function EatFoodTaskBody(props: {
                     ? [...new Set([...current.suitableMealTypes, mealType])]
                     : current.suitableMealTypes.filter((item) => item !== mealType),
                 }))
+              }
+              onTriggerDelete={
+                Boolean(props.deleteFood || props.archiveFood || props.deleteRecipe || props.archiveRecipe)
+                  ? () => {
+                      void smartDelete.openCheck({
+                        kind: 'food',
+                        food: props.food,
+                        linkedRecipe: recipe,
+                      });
+                    }
+                  : undefined
               }
               onUploadImage={(files) => {
                 void imageComposer.upload(files);
@@ -508,6 +551,37 @@ export function EatFoodTaskBody(props: {
         getDefaultMealType={getDefaultMealType}
         getPlanDateParts={getFoodPlanDateParts}
         normalizeFoodType={normalizeFoodType}
+      />
+
+      <SmartEntityDeletionDialog
+        open={smartDelete.open}
+        portal
+        entityLabel={smartDelete.entityLabel}
+        entityName={smartDelete.entityName}
+        linkedRecipeNotice={smartDelete.linkedRecipeNotice}
+        check={smartDelete.check}
+        isLoadingCheck={smartDelete.isLoadingCheck}
+        checkError={smartDelete.checkError}
+        isSubmitting={smartDelete.isSubmitting}
+        actionError={smartDelete.actionError}
+        onConfirmHardDelete={() =>
+          void smartDelete.confirmHardDelete({
+            deleteFood: props.deleteFood,
+            deleteRecipe: props.deleteRecipe,
+            onSuccess: handleSmartDeleteSuccess,
+          })
+        }
+        onConfirmArchive={
+          props.archiveFood || props.archiveRecipe
+            ? () =>
+                void smartDelete.confirmArchive({
+                  archiveFood: props.archiveFood,
+                  archiveRecipe: props.archiveRecipe,
+                  onSuccess: handleSmartDeleteSuccess,
+                })
+            : undefined
+        }
+        onCancel={smartDelete.close}
       />
     </>
   );

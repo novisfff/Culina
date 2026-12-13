@@ -102,7 +102,9 @@ export type IngredientWorkspaceProps = {
   ) => Promise<Ingredient>;
   archiveIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
   restoreIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<Ingredient>;
+  deleteIngredient?: (ingredientId: string, expectedRowVersion: number) => Promise<void>;
   isArchivingIngredient?: boolean;
+  isDeletingIngredient?: boolean;
   createInventory: (payload: {
     ingredient_id: string;
     quantity?: number | null;

@@ -13,7 +13,6 @@ import {
 import {
   ActionButton,
   Badge,
-  ConfirmDialog,
   EmptyState,
   OptionChipGroup,
   SectionHeading,
@@ -99,12 +98,10 @@ function inventoryBatchPresentation(item: InventoryItem, referenceDate: string) 
 export function IngredientDetailView(props: IngredientDetailViewProps) {
   const { selectedIngredient } = props;
   const ingredient = selectedIngredient.ingredient;
-  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchivePending, setIsArchivePending] = useState(false);
 
   useEffect(() => {
-    setConfirmArchiveOpen(false);
     setArchiveError(null);
     setIsArchivePending(false);
   }, [ingredient.id]);
@@ -121,27 +118,6 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
     ? 'danger'
     : 'warning';
   const currentPresenceValue = resolvePresenceQuickValue(selectedIngredient);
-
-  async function handleConfirmArchive() {
-    if (!props.onArchiveIngredient || isArchiveBusy) return;
-    setArchiveError(null);
-    setIsArchivePending(true);
-    try {
-      await props.onArchiveIngredient(ingredient);
-      setConfirmArchiveOpen(false);
-    } catch (reason) {
-      const message =
-        isApiError(reason) && reason.detail
-          ? reason.detail
-          : reason instanceof Error && reason.message.trim()
-            ? reason.message
-            : '归档食材失败，请先清空库存或完成待买项后重试';
-      setArchiveError(message);
-      setConfirmArchiveOpen(false);
-    } finally {
-      setIsArchivePending(false);
-    }
-  }
 
   async function handleRestore() {
     if (!props.onRestoreIngredient || isArchiveBusy) return;
@@ -262,18 +238,6 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
                   </span>
                   编辑食材信息
                 </button>
-
-                {props.onArchiveIngredient ? (
-                  <ActionButton
-                    tone="danger-soft"
-                    type="button"
-                    className="ingredient-detail-archive-action"
-                    disabled={isArchiveBusy}
-                    onClick={() => setConfirmArchiveOpen(true)}
-                  >
-                    归档食材
-                  </ActionButton>
-                ) : null}
               </>
             )}
           </div>
@@ -285,16 +249,6 @@ export function IngredientDetailView(props: IngredientDetailViewProps) {
           <span>{archiveError}</span>
         </div>
       ) : null}
-
-      <ConfirmDialog
-        open={confirmArchiveOpen}
-        title={`归档「${ingredient.name}」？`}
-        description="归档后不会出现在默认食材库和库存列表中，历史记录仍会保留，随时可以恢复。"
-        confirmLabel="确认归档"
-        isSubmitting={isArchiveBusy}
-        onCancel={() => setConfirmArchiveOpen(false)}
-        onConfirm={() => void handleConfirmArchive()}
-      />
 
       {/* 2. Hero Section */}
       <article className="ingredient-detail-hero">

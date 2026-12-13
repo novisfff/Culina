@@ -24,6 +24,12 @@ import { getPendingImageJobId } from '../../../lib/aiImages';
 import { resolveAssetUrl } from '../../../lib/assets';
 import { useTaskBackGuard } from '../../../lib/historyBackStack';
 import { getImagePreview, splitTags } from '../../../lib/ui';
+import { SmartEntityDeletionDialog } from '../../deletion/SmartEntityDeletionDialog';
+import {
+  useSmartEntityDeletion,
+  type SmartDeletionOutcome,
+  type SmartDeletionTarget,
+} from '../../deletion/useSmartEntityDeletion';
 
 const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
 
@@ -60,16 +66,35 @@ function EatRecipeEditTaskBody(props: {
   foods: Food[];
   ingredients: Ingredient[];
   isUpdatingRecipe?: boolean;
+  isDeletingRecipe?: boolean;
   isModalOverlay: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
+  deleteRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   saveError: string | null;
   setSaveError: (value: string | null) => void;
   onClose: () => void;
 }) {
   const { editor, selectedCard } = props;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const smartDelete = useSmartEntityDeletion();
   const initialSnapshotRef = useRef<string | null>(null);
   const lastRecipeIdRef = useRef<string | null>(null);
+
+  function handleSmartDeleteSuccess(outcome: SmartDeletionOutcome, target: SmartDeletionTarget) {
+    const label = target.kind === 'recipe' ? target.recipe.title : selectedCard.recipe.title;
+    setConfirmDiscard(false);
+    props.onClose();
+    props.onNotify?.({
+      tone: 'success',
+      title: outcome === 'hard_deleted' ? '已删除' : '已归档',
+      message:
+        outcome === 'hard_deleted'
+          ? `已彻底删除「${label}」。`
+          : `「${label}」已归档隐藏，随时可在「我的家庭 → 已归档条目」中恢复。`,
+    });
+  }
 
   useEffect(() => {
     if (lastRecipeIdRef.current !== props.recipeId) {
@@ -183,8 +208,9 @@ function EatRecipeEditTaskBody(props: {
         recipeDraftButtonLabel={recipeDraftGen.buttonLabel}
         submitDisabled={Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy)}
         isUpdatingRecipe={props.isUpdatingRecipe}
+        isDeletingRecipe={Boolean(props.isDeletingRecipe || smartDelete.isLoadingCheck)}
         showAiDraftAction
-        showDeleteAction={false}
+        showDeleteAction={Boolean(props.deleteRecipe || props.archiveRecipe)}
         compactHeader
         entityLabel="做法"
         submitLabel="保存做法"
@@ -219,7 +245,9 @@ function EatRecipeEditTaskBody(props: {
               props.setSaveError(resolveErrorMessage(reason, '保存做法失败'));
             });
         }}
-        onDelete={async () => undefined}
+        onDelete={() => {
+          void smartDelete.openCheck({ kind: 'recipe', recipe: selectedCard.recipe });
+        }}
         onOpenDraftDialog={recipeDraftGen.openDialog}
         updateIngredientRow={editor.updateIngredientRow}
         selectIngredientRow={editor.selectIngredientRow}
@@ -294,6 +322,35 @@ function EatRecipeEditTaskBody(props: {
           props.onClose();
         }}
       />
+
+      <SmartEntityDeletionDialog
+        open={smartDelete.open}
+        portal
+        entityLabel={smartDelete.entityLabel}
+        entityName={smartDelete.entityName}
+        linkedRecipeNotice={smartDelete.linkedRecipeNotice}
+        check={smartDelete.check}
+        isLoadingCheck={smartDelete.isLoadingCheck}
+        checkError={smartDelete.checkError}
+        isSubmitting={smartDelete.isSubmitting}
+        actionError={smartDelete.actionError}
+        onConfirmHardDelete={() =>
+          void smartDelete.confirmHardDelete({
+            deleteRecipe: props.deleteRecipe,
+            onSuccess: handleSmartDeleteSuccess,
+          })
+        }
+        onConfirmArchive={
+          props.archiveRecipe
+            ? () =>
+                void smartDelete.confirmArchive({
+                  archiveRecipe: props.archiveRecipe,
+                  onSuccess: handleSmartDeleteSuccess,
+                })
+            : undefined
+        }
+        onCancel={smartDelete.close}
+      />
     </>
   );
 }
@@ -311,11 +368,14 @@ export function EatRecipeTaskBody(props: {
   members?: Member[];
   isUpdatingRecipe?: boolean;
   isArchivingRecipe?: boolean;
+  isDeletingRecipe?: boolean;
   isRevertingCookLog?: boolean;
   updateRecipe: (recipeId: string, payload: UpdateRecipePayload) => Promise<unknown>;
   archiveRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   restoreRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
+  deleteRecipe?: (recipeId: string, expectedRowVersion: number) => Promise<unknown>;
   revertRecipeCookLog?: (cookLogId: string) => Promise<import('../../../api/types/recipe').RevertRecipeCookLogResponse>;
+  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onClose: () => void;
   onCook: (foodId: string, recipeId: string) => void;
   onEdit: (recipeId: string) => void;
@@ -381,8 +441,12 @@ export function EatRecipeTaskBody(props: {
         foods={props.foods}
         ingredients={props.ingredients}
         isUpdatingRecipe={props.isUpdatingRecipe}
+        isDeletingRecipe={props.isDeletingRecipe}
         isModalOverlay={isModalOverlay}
         updateRecipe={props.updateRecipe}
+        deleteRecipe={props.deleteRecipe}
+        archiveRecipe={props.archiveRecipe}
+        onNotify={props.onNotify}
         saveError={saveError}
         setSaveError={setSaveError}
         onClose={props.onClose}

@@ -280,8 +280,10 @@ function EatRouteComposer({
       isCreatingShopping: mutations.createShoppingMutation.isPending,
       isSavingFood: mutations.updateFoodMutation.isPending,
       isArchivingFood: mutations.archiveFoodMutation.isPending || mutations.restoreFoodMutation.isPending,
+      isDeletingFood: mutations.deleteFoodMutation.isPending,
       isUpdatingRecipe: mutations.updateRecipeMutation.isPending,
       isArchivingRecipe: mutations.archiveRecipeMutation.isPending || mutations.restoreRecipeMutation.isPending,
+      isDeletingRecipe: mutations.deleteRecipeMutation.isPending,
       isRecipesFallbackLoading: queries.eatTaskRecipesQuery.isLoading,
       isRecipesFallbackError: queries.eatTaskRecipesQuery.isError,
       isUpdatingMeal: mutations.updateMealMutation.isPending,
@@ -303,12 +305,16 @@ function EatRouteComposer({
         mutations.archiveFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
       restoreFood: (foodId, expectedRowVersion) =>
         mutations.restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
+      deleteFood: (foodId, expectedRowVersion) =>
+        mutations.deleteFoodMutation.mutateAsync({ foodId, expectedRowVersion }),
       updateRecipe: (recipeId, payload) =>
         mutations.updateRecipeMutation.mutateAsync({ recipeId, payload }),
       archiveRecipe: (recipeId, expectedRowVersion) =>
         mutations.archiveRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
       restoreRecipe: (recipeId, expectedRowVersion) =>
         mutations.restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
+      deleteRecipe: (recipeId, expectedRowVersion) =>
+        mutations.deleteRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
       updateMealLog: (mealLogId, payload) =>
         mutations.updateMealMutation.mutateAsync({ mealLogId, payload }),
       createShoppingItem: (payload) => mutations.createShoppingMutation.mutateAsync(payload),
@@ -408,7 +414,11 @@ function EatRouteComposer({
             restoreFood={(foodId, expectedRowVersion) =>
               mutations.restoreFoodMutation.mutateAsync({ foodId, expectedRowVersion })
             }
+            deleteFood={(foodId, expectedRowVersion) =>
+              mutations.deleteFoodMutation.mutateAsync({ foodId, expectedRowVersion })
+            }
             isArchivingFood={mutations.archiveFoodMutation.isPending || mutations.restoreFoodMutation.isPending}
+            isDeletingFood={mutations.deleteFoodMutation.isPending}
             createRecipe={(payload) => mutations.createRecipeMutation.mutateAsync(payload)}
             updateRecipe={(recipeId, payload) => mutations.updateRecipeMutation.mutateAsync({ recipeId, payload })}
             archiveRecipe={(recipeId, expectedRowVersion) =>
@@ -417,7 +427,13 @@ function EatRouteComposer({
             restoreRecipe={(recipeId, expectedRowVersion) =>
               mutations.restoreRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
             }
+            deleteRecipe={(recipeId, expectedRowVersion) =>
+              mutations.deleteRecipeMutation.mutateAsync({ recipeId, expectedRowVersion })
+            }
+            revertRecipeCookLog={(cookLogId) => mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId)}
             isArchivingRecipe={mutations.archiveRecipeMutation.isPending || mutations.restoreRecipeMutation.isPending}
+            isDeletingRecipe={mutations.deleteRecipeMutation.isPending}
+            isRevertingCookLog={mutations.revertRecipeCookLogMutation.isPending}
             recordMeal={(payload) => mutations.recordMealMutation.mutateAsync(payload)}
             loadMealCandidates={mealRecord.loadMealCandidates}
             onRecordSuccess={(response) => resultState.publishRecordResult(response)}
@@ -631,9 +647,13 @@ function IngredientRouteComposer({
       restoreIngredient={(ingredientId, expectedRowVersion) =>
         mutations.restoreIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion })
       }
+      deleteIngredient={(ingredientId, expectedRowVersion) =>
+        mutations.deleteIngredientMutation.mutateAsync({ ingredientId, expectedRowVersion })
+      }
       isArchivingIngredient={
         mutations.archiveIngredientMutation.isPending || mutations.restoreIngredientMutation.isPending
       }
+      isDeletingIngredient={mutations.deleteIngredientMutation.isPending}
       createInventory={(payload) => mutations.createInventoryMutation.mutateAsync(payload)}
       upsertInventoryState={(ingredientId, payload) =>
         mutations.upsertInventoryStateMutation.mutateAsync({ ingredientId, payload })

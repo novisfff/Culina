@@ -9,6 +9,7 @@ import type {
   MealInsight,
   MealLog,
   MealLogCandidate,
+  MealLogDeletionCheck,
   MealLogRecordOperationSummary,
   MealType,
   RecordMealPayload,
@@ -89,4 +90,13 @@ export const mealLogsApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  getMealLogDeletionCheck: (mealLogId: string) =>
+    request<MealLogDeletionCheck>(`/api/meal-logs/${mealLogId}/deletion-check`),
+  deleteMealLog: (mealLogId: string, expectedRowVersion: number) =>
+    request<void>(
+      `/api/meal-logs/${mealLogId}?expected_row_version=${encodeURIComponent(String(expectedRowVersion))}`,
+      {
+        method: 'DELETE',
+      },
+    ),
 };

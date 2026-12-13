@@ -31,5 +31,16 @@ export function useShoppingMutations() {
     onSuccess: refreshShopping,
     onError: refreshOnConflict,
   });
-  return { createShoppingMutation, updateShoppingMutation, deleteShoppingMutation };
+  const clearCompletedShoppingMutation = useMutation({
+    mutationKey: queryKeys.shoppingList,
+    mutationFn: () => api.clearCompletedShopping(),
+    retry: false,
+    onSuccess: refreshShopping,
+  });
+  return {
+    createShoppingMutation,
+    updateShoppingMutation,
+    deleteShoppingMutation,
+    clearCompletedShoppingMutation,
+  };
 }

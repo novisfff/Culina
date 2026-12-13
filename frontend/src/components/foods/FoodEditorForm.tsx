@@ -19,6 +19,7 @@ import {
 import type { FoodFormState } from './FoodWorkspaceModel';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
 import type { ImageGenerationUiState } from '../../hooks/useImageComposer';
+import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
 import {
   FoodEditorCompletion,
   FoodEditorRecipeSummary,
@@ -41,6 +42,7 @@ type Props = {
   editorRecipeMeta: string;
   form: FoodFormState;
   isSavingFood?: boolean;
+  isDeletingFood?: boolean;
   isSceneTagPickerOpen: boolean;
   isSelfMade: boolean;
   isUpdatingScene?: boolean;
@@ -63,6 +65,7 @@ type Props = {
   onSceneTagPickerToggle: () => void;
   onSubmit: FormEventHandler<HTMLFormElement>;
   onToggleMealType: (mealType: MealType, checked: boolean) => void;
+  onTriggerDelete?: () => void;
   onUploadImage: (files: FileList | null) => void;
   resolveAssetUrl: (url: string) => string;
   setNewSceneTagName: (value: string) => void;
@@ -388,6 +391,21 @@ export function FoodEditorForm(props: Props) {
                 </section>
               </div>
             </div>
+
+            {props.view === 'edit' && props.onTriggerDelete ? (
+              <EntityDeletionDangerZone
+                title={props.isSelfMade ? '删除这道家常菜' : '删除食物'}
+                description={
+                  props.isSelfMade
+                    ? '会同时检查关联菜谱与家庭记录。若存在历史记录，可改为归档隐藏并在「我的家庭 → 已归档条目」中随时恢复。'
+                    : '若无历史记录将彻底删除；有历史记录时可改为归档隐藏，随时在「我的家庭 → 已归档条目」中恢复。'
+                }
+                actionLabel={props.isSelfMade ? '删除菜谱与食物' : '删除食物'}
+                disabled={Boolean(props.isSavingFood || props.isDeletingFood)}
+                isLoading={Boolean(props.isDeletingFood)}
+                onTrigger={props.onTriggerDelete}
+              />
+            ) : null}
           </section>
 
           {(!props.embedded || showActions) && (

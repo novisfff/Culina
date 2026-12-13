@@ -8,4 +8,5 @@ export type * from './recipe';
 export type * from './search';
 export type * from './food';
 export type * from './meal';
+export type * from './deletion';
 export type * from './ai';

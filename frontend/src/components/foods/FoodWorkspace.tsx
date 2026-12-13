@@ -76,6 +76,12 @@ import { useFoodWorkspaceDialogState } from './useFoodWorkspaceDialogState';
 import { useFoodWorkspaceSearch } from './useFoodWorkspaceSearch';
 import { useFoodWorkspaceState } from './useFoodWorkspaceState';
 import { useCompactMealRecordController } from '../../features/meals/useCompactMealRecordController';
+import { SmartEntityDeletionDialog } from '../../features/deletion/SmartEntityDeletionDialog';
+import {
+  useSmartEntityDeletion,
+  type SmartDeletionOutcome,
+  type SmartDeletionTarget,
+} from '../../features/deletion/useSmartEntityDeletion';
 
 const FOOD_EDITOR_FORM_ID = 'food-editor-form';
 
@@ -156,6 +162,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   const [foodShoppingDialog, setFoodShoppingDialog] = useState<FoodShoppingDialogState | null>(null);
   const [foodShoppingError, setFoodShoppingError] = useState<string | null>(null);
   const [isFoodShoppingSubmitting, setIsFoodShoppingSubmitting] = useState(false);
+  const smartDelete = useSmartEntityDeletion();
 
   const handleNavigateToWeek = useCallback((planDate: string) => {
     if (isPhoneViewport) {
@@ -491,12 +498,32 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
   }
 
   function closeFoodEditorIfAllowed() {
-    if (props.isSavingFood) return;
+    if (props.isSavingFood || smartDelete.isSubmitting) return;
     if (isEditorDirty) {
       setConfirmDiscardEditor(true);
       return;
     }
     setView('list');
+  }
+
+  const editingRecipeTarget = recipeEditor.selectedRecipeId
+    ? props.recipes.find((recipe) => recipe.id === recipeEditor.selectedRecipeId) ?? currentRecipe ?? null
+    : currentRecipe ?? null;
+
+  function handleSmartDeleteSuccess(outcome: SmartDeletionOutcome, target: SmartDeletionTarget) {
+    const label = target.kind === 'recipe' ? target.recipe.title : target.kind === 'food' ? target.food.name : target.ingredient.name;
+    setIsFoodRecipeEditorOpen(false);
+    setConfirmDiscardEditor(false);
+    setView('list');
+    closeDetail();
+    showNotice({
+      tone: 'success',
+      title: outcome === 'hard_deleted' ? '已删除' : '已归档',
+      message:
+        outcome === 'hard_deleted'
+          ? `已彻底删除「${label}」。`
+          : `「${label}」已归档隐藏，随时可在「我的家庭 → 已归档条目」中恢复。`,
+    });
   }
 
   function handleSubmitFood(event: FormEvent<HTMLFormElement>) {
@@ -868,6 +895,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
             form,
             imageState: imageComposer.state,
             isSavingFood: props.isSavingFood,
+            isDeletingFood: Boolean(props.isDeletingFood || props.isDeletingRecipe || smartDelete.isLoadingCheck),
             isSceneTagPickerOpen,
             isSelfMade,
             isUpdatingScene: props.isUpdatingScene,
@@ -886,6 +914,18 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
             onSceneTagPickerToggle: () => setIsSceneTagPickerOpen((current) => !current),
             onSubmit: handleSubmitFood,
             onToggleMealType: toggleMealType,
+            onTriggerDelete:
+              view === 'edit' &&
+              editingFood &&
+              Boolean(props.deleteFood || props.archiveFood || props.deleteRecipe || props.archiveRecipe)
+                ? () => {
+                    void smartDelete.openCheck({
+                      kind: 'food',
+                      food: editingFood,
+                      linkedRecipe: currentRecipe ?? null,
+                    });
+                  }
+                : undefined,
             onUploadImage: (files) => void imageComposer.upload(files),
             resolveAssetUrl: resolveFoodAssetUrl,
             setNewSceneTagName,
@@ -911,9 +951,14 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
             isRecipeDraftBusy: recipeDraftGen.isBusy,
             recipeDraftButtonLabel: recipeDraftGen.buttonLabel,
             showAiDraftAction: true,
-            showDeleteAction: false,
+            showDeleteAction: Boolean(editingRecipeTarget && (props.deleteRecipe || props.archiveRecipe)),
             compactHeader: true,
-            onDelete: () => undefined,
+            isDeletingRecipe: Boolean(props.isDeletingRecipe || smartDelete.isLoadingCheck),
+            onDelete: () => {
+              if (editingRecipeTarget) {
+                void smartDelete.openCheck({ kind: 'recipe', recipe: editingRecipeTarget });
+              }
+            },
             onOpenDraftDialog: recipeDraftGen.openDialog,
             form: recipeEditor.form,
             setForm: recipeEditor.setForm,
@@ -1024,6 +1069,8 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
           todayDate,
           isQuickAdding: props.isQuickAdding,
           isArchiving: Boolean(props.isArchivingFood || props.isArchivingRecipe),
+          isRevertingCookLog: props.isRevertingCookLog,
+          onRevertCookLog: props.revertRecipeCookLog,
           onClose: closeDetail,
           onEdit: handleOpenEdit,
           onArchive: (() => {
@@ -1151,6 +1198,37 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
           onSceneDraftChange: setSceneDraft,
           resolveFoodAssetUrl,
         }}
+      />
+
+      <SmartEntityDeletionDialog
+        open={smartDelete.open}
+        portal
+        entityLabel={smartDelete.entityLabel}
+        entityName={smartDelete.entityName}
+        linkedRecipeNotice={smartDelete.linkedRecipeNotice}
+        check={smartDelete.check}
+        isLoadingCheck={smartDelete.isLoadingCheck}
+        checkError={smartDelete.checkError}
+        isSubmitting={smartDelete.isSubmitting}
+        actionError={smartDelete.actionError}
+        onConfirmHardDelete={() =>
+          void smartDelete.confirmHardDelete({
+            deleteFood: props.deleteFood,
+            deleteRecipe: props.deleteRecipe,
+            onSuccess: handleSmartDeleteSuccess,
+          })
+        }
+        onConfirmArchive={
+          props.archiveFood || props.archiveRecipe
+            ? () =>
+                void smartDelete.confirmArchive({
+                  archiveFood: props.archiveFood,
+                  archiveRecipe: props.archiveRecipe,
+                  onSuccess: handleSmartDeleteSuccess,
+                })
+            : undefined
+        }
+        onCancel={smartDelete.close}
       />
     </div>
   );

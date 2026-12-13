@@ -137,6 +137,23 @@ export async function invalidateAfterIngredientArchived(queryClient: QueryClient
   ]);
 }
 
+export async function invalidateAfterIngredientDeleted(queryClient: QueryClient) {
+  await invalidateMany(queryClient, [
+    queryKeys.ingredients,
+    queryKeys.inventory,
+    queryKeys.inventoryStates,
+    queryKeys.inventoryOverviewRoot,
+    queryKeys.foods,
+    queryKeys.shoppingList,
+    queryKeys.recipes,
+    queryKeys.recipeDiscovery,
+    queryKeys.foodRecommendations,
+    queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
+    queryKeys.activityLogs,
+  ]);
+}
+
 export async function invalidateAfterInventoryChanged(queryClient: QueryClient) {
   await invalidateMany(queryClient, [
     queryKeys.inventory,
@@ -356,6 +373,41 @@ export async function invalidateAfterFoodArchived(queryClient: QueryClient) {
     queryKeys.searchRoot,
     queryKeys.searchIndexJobs,
     queryKeys.activityLogs,
+  ]);
+}
+
+export async function invalidateAfterFoodDeleted(queryClient: QueryClient) {
+  await invalidateMany(queryClient, [
+    queryKeys.foods,
+    queryKeys.foodPlanRoot,
+    queryKeys.inventory,
+    queryKeys.inventoryOverviewRoot,
+    queryKeys.shoppingList,
+    queryKeys.recipeDiscovery,
+    queryKeys.foodRecommendations,
+    queryKeys.mealInsights,
+    queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
+    queryKeys.activityLogs,
+  ]);
+}
+
+export async function invalidateAfterMealLogDeleted(queryClient: QueryClient) {
+  await invalidateMany(queryClient, [
+    queryKeys.mealLogs,
+    queryKeys.mealCandidatesRoot,
+    queryKeys.mealInsights,
+    queryKeys.mealRecordOperations(true),
+    queryKeys.foods,
+    queryKeys.recipes,
+    queryKeys.recipeDiscovery,
+    queryKeys.recipeStats,
+    queryKeys.foodPlanRoot,
+    queryKeys.foodRecommendations,
+    queryKeys.searchRoot,
+    queryKeys.searchIndexJobs,
+    queryKeys.activityLogs,
+    queryKeys.activityHighlights,
   ]);
 }
 
