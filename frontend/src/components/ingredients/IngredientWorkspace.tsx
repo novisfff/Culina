@@ -529,6 +529,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     submitInventory,
     submitShopping,
     submitConsume,
+    disposeInventoryBatch,
+    deleteEditingShoppingItem,
     disposeSelectedInventoryBatches,
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,
@@ -559,12 +561,14 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     correctStateExpiryDate: props.correctStateExpiryDate,
     setInventoryStateAbsent: props.setInventoryStateAbsent,
     consumeInventory: props.consumeInventory,
+    disposeInventory: props.disposeInventory,
     disposeExpiredInventory: props.disposeExpiredInventory,
     snoozeInventoryExpiryAlerts: props.snoozeInventoryExpiryAlerts,
     correctInventoryExpiryDate: props.correctInventoryExpiryDate,
     refreshInventoryActionGroup,
     createShoppingItem: props.createShoppingItem,
     updateShoppingItem: props.updateShoppingItem,
+    deleteShoppingItem: props.deleteShoppingItem,
     showNotice,
     resolveErrorMessage,
     isSubmittingShopping,
@@ -628,12 +632,16 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     submitInventory,
     submitConsume,
     submitShopping,
+    disposeInventoryBatch: props.disposeInventory ? disposeInventoryBatch : undefined,
+    deleteEditingShoppingItem: editingShoppingItemId ? deleteEditingShoppingItem : undefined,
     disposeSelectedInventoryBatches,
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,
     isCreatingInventory: props.isCreatingInventory,
     isConsumingInventory: props.isConsumingInventory,
+    isDisposingInventory: props.isDisposingInventory,
     isCreatingShopping: Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping)),
+    isDeletingShopping: Boolean(editingShoppingItemId && props.isUpdatingShopping),
   } as const;
 
   const {
@@ -766,7 +774,23 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         },
         openShoppingIntake: props.openShoppingIntake,
         openReconciliation: props.openReconciliation,
+        openOperationHistory: props.openOperationHistory,
         operationBanner: props.operationBanner,
+        onClearCompletedShopping: props.clearCompletedShopping
+          ? async () => {
+              const result = await props.clearCompletedShopping?.();
+              const count =
+                result && typeof result === 'object' && 'deleted_count' in result
+                  ? Number((result as { deleted_count?: number }).deleted_count ?? 0)
+                  : null;
+              showNotice({
+                tone: 'success',
+                title: '已清空已购买记录',
+                message: count !== null ? `已清理 ${count} 条已购买记录。` : '已清空所有已购买记录。',
+              });
+            }
+          : undefined,
+        isClearingCompletedShopping: props.isClearingCompletedShopping,
         openFoodStockMeal: handleRecordFoodStockMeal,
         openFoodStockEditor: handleOpenFoodStockFromInventory,
         openFoodShopping: handleAddFoodShopping,

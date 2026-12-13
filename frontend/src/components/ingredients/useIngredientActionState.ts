@@ -96,6 +96,13 @@ type UseIngredientActionStateArgs = {
     quantity?: number | null;
     unit?: string | null;
   }) => Promise<ConsumeInventoryResponse>;
+  disposeInventory?: (payload: {
+    inventory_item_id: string;
+    expected_row_version: number;
+    quantity?: number;
+    unit?: string;
+    reason: string;
+  }) => Promise<unknown>;
   disposeExpiredInventory: (payload: DisposeExpiredInventoryRequest) => Promise<DisposeExpiredInventoryResponse | unknown>;
   snoozeInventoryExpiryAlerts: (payload: SnoozeExpiryAlertsRequest) => Promise<SnoozeExpiryAlertsResponse | unknown>;
   correctInventoryExpiryDate: (
@@ -130,6 +137,7 @@ type UseIngredientActionStateArgs = {
       done?: boolean;
     };
   }) => Promise<ShoppingListItem>;
+  deleteShoppingItem?: (itemId: string, expectedRowVersion: number) => Promise<unknown>;
   showNotice: (notice: { tone: NoticeTone; title: string; message: string }) => void;
   resolveErrorMessage: (reason: unknown, fallback: string) => string;
   isSubmittingShopping?: boolean;
@@ -653,10 +661,65 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     });
   }
 
+  async function disposeInventoryBatch(payload: {
+    inventory_item_id: string;
+    expected_row_version: number;
+    quantity?: number;
+    unit?: string;
+    reason: string;
+  }) {
+    if (!args.disposeInventory) return;
+    args.setOverlayFormError?.(null);
+    try {
+      await args.disposeInventory(payload);
+      args.setOverlayFormError?.(null);
+      if (args.consumeForm.ingredientId) {
+        args.setSelectedIngredientId(args.consumeForm.ingredientId);
+      }
+      args.closeOverlay();
+      args.showNotice({
+        tone: 'success',
+        title: '已登记丢弃损耗',
+        message: '1 小时内可在库存变更记录中一键撤回。',
+      });
+    } catch (reason) {
+      const message = args.resolveErrorMessage(reason, '登记丢弃损耗失败，请刷新后重试');
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'danger', title: '登记丢弃损耗失败', message });
+    }
+  }
+
+  async function deleteEditingShoppingItem() {
+    if (!args.editingShoppingItemId || !args.deleteShoppingItem) return;
+    if (args.editingShoppingItemRowVersion === null) {
+      const message = '采购项版本信息缺失，请刷新后重试。';
+      args.setOverlayFormError?.(message);
+      return;
+    }
+    args.setOverlayFormError?.(null);
+    try {
+      await args.deleteShoppingItem(args.editingShoppingItemId, args.editingShoppingItemRowVersion);
+      args.setOverlayFormError?.(null);
+      args.setShoppingForm(buildShoppingForm());
+      args.closeOverlay();
+      args.showNotice({
+        tone: 'success',
+        title: '已删除采购项',
+        message: '已从采购清单中移除。',
+      });
+    } catch (reason) {
+      const message = args.resolveErrorMessage(reason, '删除采购项失败，请刷新后重试');
+      args.setOverlayFormError?.(message);
+      args.showNotice({ tone: 'danger', title: '删除采购项失败', message });
+    }
+  }
+
   return {
     submitInventory,
     submitShopping,
     submitConsume,
+    disposeInventoryBatch,
+    deleteEditingShoppingItem,
     disposeSelectedInventoryBatches,
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,

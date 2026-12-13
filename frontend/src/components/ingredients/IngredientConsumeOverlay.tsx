@@ -1,10 +1,14 @@
-import type { CSSProperties, FormEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { ActionButton, Badge, FormActions, OperationLoadingOverlay, QuantityUnitField, WorkspaceModal } from '../ui-kit';
+import { ActionButton, Badge, FormActions, OperationLoadingOverlay, OptionChipGroup, QuantityUnitField, WorkspaceModal } from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
+import { getInventoryRemainingQuantity } from '../../lib/ingredientUnits';
+import { formatDate } from '../../lib/ui';
 import type { IngredientSummaryViewModel } from './workspaceModel';
 import type { ConsumeQuickPreset } from './consumeQuickHelpers';
 import { formatNumericString } from './ingredientWorkspaceForms';
+
+const DISPOSAL_REASON_PRESETS = ['发霉变质', '弄洒损耗', '包装破损', '不再需要'] as const;
 
 type ConsumeUnitOption = {
   unit: string;
@@ -33,52 +37,127 @@ type IngredientConsumeOverlayProps = {
   updateConsumeQuantity: (value: number) => void;
   updateConsumeQuantityInput: (value: string) => void;
   submitConsume: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  onDisposeInventoryBatch?: (payload: {
+    inventory_item_id: string;
+    expected_row_version: number;
+    quantity?: number;
+    unit?: string;
+    reason: string;
+  }) => Promise<void>;
   isConsumingInventory?: boolean;
+  isDisposingInventory?: boolean;
   errorMessage?: string | null;
 };
 
 export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
   const consumeFormId = 'ingredient-consume-overlay-form';
+  const availableBatches = props.selectedConsumeSummary.availableInventoryItems;
+  const canSwitchToDispose = Boolean(props.onDisposeInventoryBatch && availableBatches.length > 0);
+  const [mode, setMode] = useState<'consume' | 'dispose'>('consume');
+  const [selectedBatchId, setSelectedBatchId] = useState<string>(() => availableBatches[0]?.id ?? '');
+  const [disposeAll, setDisposeAll] = useState(true);
+  const [disposeQuantity, setDisposeQuantity] = useState('');
+  const [disposeReason, setDisposeReason] = useState<string>(DISPOSAL_REASON_PRESETS[0]);
+
+  useEffect(() => {
+    setMode('consume');
+    const firstBatch = availableBatches[0];
+    setSelectedBatchId(firstBatch?.id ?? '');
+    setDisposeAll(true);
+    setDisposeQuantity(firstBatch ? formatNumericString(getInventoryRemainingQuantity(firstBatch)) : '');
+    setDisposeReason(DISPOSAL_REASON_PRESETS[0]);
+  }, [props.selectedConsumeSummary.ingredient.id]);
+
+  const selectedBatch =
+    availableBatches.find((item) => item.id === selectedBatchId) ?? availableBatches[0] ?? null;
+  const selectedBatchRemaining = selectedBatch ? getInventoryRemainingQuantity(selectedBatch) : 0;
+  const parsedDisposeQuantity = Number(disposeQuantity);
+  const effectiveDisposeQuantity = disposeAll
+    ? selectedBatchRemaining
+    : Number.isFinite(parsedDisposeQuantity)
+      ? parsedDisposeQuantity
+      : 0;
+  const disposeCanSubmit = Boolean(
+    selectedBatch &&
+      effectiveDisposeQuantity > 0 &&
+      effectiveDisposeQuantity <= selectedBatchRemaining + 0.0001 &&
+      disposeReason.trim().length > 0,
+  );
+  const isBusy = Boolean(props.isConsumingInventory || props.isDisposingInventory);
+
   const consumeTracksQuantity = tracksIngredientQuantity(props.selectedConsumeSummary.ingredient);
   const currentUnit = props.selectedConsumeUnit?.unit ?? props.consumeForm.unit;
   const consumeQuantityUnitOptions = [currentUnit, ...props.consumeUnitOptions.map((option) => option.unit)]
     .filter((unit, index, list) => unit && list.indexOf(unit) === index)
     .map((unit) => ({ value: unit, label: unit }));
 
+  async function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
+    if (mode === 'dispose') {
+      event.preventDefault();
+      if (!selectedBatch || !props.onDisposeInventoryBatch || !disposeCanSubmit || isBusy) return;
+      await props.onDisposeInventoryBatch({
+        inventory_item_id: selectedBatch.id,
+        expected_row_version: selectedBatch.row_version,
+        quantity: disposeAll ? undefined : effectiveDisposeQuantity,
+        unit: selectedBatch.unit,
+        reason: disposeReason.trim(),
+      });
+      return;
+    }
+    await props.submitConsume(event);
+  }
+
   return (
     <WorkspaceModal
-      title="快速记录用量"
-      description="输入这次用掉的量，系统自动扣减库存。"
+      title={mode === 'dispose' ? '登记丢弃损耗' : '快速记录用量'}
+      description={
+        mode === 'dispose'
+          ? '登记变质、弄洒或不再需要的批次损耗；1 小时内可在变更记录中撤回。'
+          : '输入这次用掉的量，系统自动扣减库存。'
+      }
       closeLabel="关闭"
       closeAriaLabel="关闭"
       className="consume-quick-modal"
       onClose={props.closeOverlay}
-      busy={Boolean(props.isConsumingInventory)}
+      busy={isBusy}
       footerInfo={
-        <div className="consume-quick-footer-summary">
-          <span>本次将记录用量</span>
-          <strong>
-            {props.selectedConsumeUnit
-              ? `${formatNumericString(props.consumeQuantityValue)} ${props.selectedConsumeUnit.unit}`
-              : '请先选择单位'}
-          </strong>
-          <p>
-            {props.selectedConsumeUnit
-              ? props.consumeIsAllState
-                ? '提交后该单位库存将接近用完。'
-                : `提交后剩余 ${formatNumericString(props.consumeRemainingQuantity)} ${props.selectedConsumeUnit.unit}。`
-              : '系统会优先扣减更早到期的库存。'}
-          </p>
-        </div>
+        mode === 'dispose' ? (
+          <div className="consume-quick-footer-summary">
+            <span>本次将丢弃损耗</span>
+            <strong>
+              {selectedBatch
+                ? `${formatNumericString(effectiveDisposeQuantity)} ${selectedBatch.unit}`
+                : '请选择批次'}
+            </strong>
+            <p>丢弃后 1 小时内可在「变更记录」中一键撤回。</p>
+          </div>
+        ) : (
+          <div className="consume-quick-footer-summary">
+            <span>本次将记录用量</span>
+            <strong>
+              {props.selectedConsumeUnit
+                ? `${formatNumericString(props.consumeQuantityValue)} ${props.selectedConsumeUnit.unit}`
+                : '请先选择单位'}
+            </strong>
+            <p>
+              {props.selectedConsumeUnit
+                ? props.consumeIsAllState
+                  ? '提交后该单位库存将接近用完。'
+                  : `提交后剩余 ${formatNumericString(props.consumeRemainingQuantity)} ${props.selectedConsumeUnit.unit}。`
+                : '系统会优先扣减更早到期的库存。'}
+            </p>
+          </div>
+        )
       }
       footerActions={
         <FormActions
           className="consume-quick-actions"
-          primaryLabel="确认记录用量"
+          primaryLabel={mode === 'dispose' ? '确认丢弃损耗' : '确认记录用量'}
+          primaryTone={mode === 'dispose' ? 'danger' : 'primary'}
           primaryType="submit"
           primaryForm={consumeFormId}
-          primaryDisabled={!props.consumeCanSubmit}
-          isSubmitting={Boolean(props.isConsumingInventory)}
+          primaryDisabled={mode === 'dispose' ? !disposeCanSubmit : !props.consumeCanSubmit}
+          isSubmitting={isBusy}
           secondaryLabel="取消"
           onSecondary={props.closeOverlay}
         />
@@ -89,14 +168,14 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
         className={[
           'consume-quick-form',
           'ui-operation-loading-host',
-          props.isConsumingInventory ? 'is-busy' : '',
+          isBusy ? 'is-busy' : '',
         ].filter(Boolean).join(' ')}
-        aria-busy={Boolean(props.isConsumingInventory)}
-        onSubmit={(event) => void props.submitConsume(event)}
+        aria-busy={isBusy}
+        onSubmit={(event) => void handleFormSubmit(event)}
       >
         <OperationLoadingOverlay
-          active={Boolean(props.isConsumingInventory)}
-          title="正在记录用量"
+          active={isBusy}
+          title={mode === 'dispose' ? '正在登记丢弃损耗' : '正在记录用量'}
         />
         <div className="consume-quick-scroll">
           {props.errorMessage ? (
@@ -134,6 +213,101 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
             </div>
           </section>
 
+          {canSwitchToDispose ? (
+            <div className="consume-quick-mode-switch">
+              <OptionChipGroup
+                ariaLabel="选择库存调整方式"
+                value={mode}
+                options={[
+                  { value: 'consume', label: '记录用量' },
+                  { value: 'dispose', label: '丢弃损耗' },
+                ]}
+                onChange={(nextMode) => setMode(nextMode as 'consume' | 'dispose')}
+              />
+            </div>
+          ) : null}
+
+          {mode === 'dispose' && selectedBatch ? (
+            <section className="ingredients-restock-field-group ingredients-dispose-section">
+              <div className="ingredients-restock-field-head">
+                <span>选择要丢弃的批次</span>
+                <p className="subtle">支持处理变质、弄洒或不再需要的库存批次。</p>
+              </div>
+              <div className="ingredients-dispose-batch-list" role="radiogroup" aria-label="选择要丢弃的库存批次">
+                {availableBatches.map((batch) => {
+                  const remaining = getInventoryRemainingQuantity(batch);
+                  const active = batch.id === selectedBatch.id;
+                  return (
+                    <button
+                      key={batch.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={active ? 'ingredients-dispose-batch-card is-active' : 'ingredients-dispose-batch-card'}
+                      disabled={isBusy}
+                      onClick={() => {
+                        setSelectedBatchId(batch.id);
+                        setDisposeAll(true);
+                        setDisposeQuantity(formatNumericString(remaining));
+                      }}
+                    >
+                      <strong>
+                        剩余 {formatNumericString(remaining)} {batch.unit}
+                      </strong>
+                      <span>
+                        {batch.storage_location || '常温'} · 购于 {formatDate(batch.purchase_date)}
+                        {batch.expiry_date ? ` · 到期 ${formatDate(batch.expiry_date)}` : ''}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="ingredients-restock-field-head">
+                <span>丢弃数量</span>
+              </div>
+              <OptionChipGroup
+                ariaLabel="丢弃数量范围"
+                value={disposeAll ? 'all' : 'partial'}
+                options={[
+                  { value: 'all', label: `丢弃全部 (${formatNumericString(selectedBatchRemaining)} ${selectedBatch.unit})` },
+                  { value: 'partial', label: '丢弃部分' },
+                ]}
+                onChange={(nextScope) => {
+                  const isAll = nextScope === 'all';
+                  setDisposeAll(isAll);
+                  if (isAll) {
+                    setDisposeQuantity(formatNumericString(selectedBatchRemaining));
+                  }
+                }}
+              />
+              {!disposeAll ? (
+                <label className="ingredients-dispose-qty-field">
+                  <span>丢弃数量（最多 {formatNumericString(selectedBatchRemaining)} {selectedBatch.unit}）</span>
+                  <input
+                    className="text-input"
+                    type="number"
+                    min="0.01"
+                    max={selectedBatchRemaining}
+                    step="any"
+                    value={disposeQuantity}
+                    disabled={isBusy}
+                    onChange={(event) => setDisposeQuantity(event.target.value)}
+                  />
+                </label>
+              ) : null}
+
+              <div className="ingredients-restock-field-head">
+                <span>损耗原因</span>
+              </div>
+              <OptionChipGroup
+                ariaLabel="损耗原因"
+                value={disposeReason}
+                options={DISPOSAL_REASON_PRESETS.map((reason) => ({ value: reason, label: reason }))}
+                onChange={(nextReason) => setDisposeReason(nextReason)}
+              />
+            </section>
+          ) : (
           <section
             className={
               props.consumeIsAllState
@@ -241,6 +415,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
               </div>
             )}
           </section>
+          )}
         </div>
 
       </form>

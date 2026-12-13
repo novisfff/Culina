@@ -189,7 +189,7 @@ describe('IngredientWorkspace shared overlay usage', () => {
     expect(workspaceSource).toContain('api.restockFoodStock');
     expect(workspaceSource).toContain('api.consumeFoodStock');
     expect(workspaceSource).toContain('expected_row_version: current.item.row_version');
-    expect(workspaceSource).not.toContain('api.disposeFoodStock');
+    expect(workspaceSource).toContain('api.disposeFoodStock');
     expect(workspaceSource).toContain('step="0.1"');
     expect(workspaceSource).toContain('parseUnifiedFoodStockQuantity');
     expect(workspaceSource).not.toContain('ingredients-food-stock-storage-segments');

@@ -1,7 +1,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
-import { invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
+import { invalidateAfterFoodChanged, invalidateAfterInventoryOperation } from '../../api/cacheInvalidation';
 import { parseUnifiedFoodStockQuantity, resolveUnifiedFoodStockDeductQuantity } from './inventoryOverviewModel';
 import type { FoodStockAdjustDialogState, FoodStockDeductDialogState, FoodStockInventoryFollowUpState } from './useIngredientFoodStockState';
 
@@ -52,9 +52,11 @@ export function useIngredientFoodStockActions(args: Args) {
     event.preventDefault();
     const current = args.foodStockDeductDialog;
     if (!current || args.foodStockSubmitting) return;
-    const parsed = parseUnifiedFoodStockQuantity(current.stockQuantity, '扣减数量', current.item.quantity);
+    const isDispose = current.mode === 'dispose';
+    const label = isDispose ? '丢弃数量' : '扣减数量';
+    const parsed = parseUnifiedFoodStockQuantity(current.stockQuantity, label, current.item.quantity);
     if (parsed.error || parsed.quantity === null) {
-      args.setFoodStockDeductDialog({ ...current, error: parsed.error ?? '请输入大于 0 的扣减数量。' });
+      args.setFoodStockDeductDialog({ ...current, error: parsed.error ?? `请输入大于 0 的${label}。` });
       return;
     }
     const resolved = resolveUnifiedFoodStockDeductQuantity(parsed.quantity, current.item.quantity, current.item.unit || '份');
@@ -64,12 +66,44 @@ export function useIngredientFoodStockActions(args: Args) {
     }
     args.setFoodStockSubmitting('meal');
     try {
-      await api.consumeFoodStock(current.item.source_id, { expected_row_version: current.item.row_version, quantity: resolved.quantity, unit: current.item.unit || '份', note: '从库存页扣减成品库存' });
-      await invalidateAfterFoodChanged(queryClient);
-      args.setFoodStockDeductDialog(null);
-      args.showNotice({ tone: 'success', title: '已扣减库存', message: `${current.item.title} 已扣减 ${resolved.quantity} ${current.item.unit || '份'}。` });
+      const unit = current.item.unit || '份';
+      if (isDispose) {
+        await api.disposeFoodStock(current.item.source_id, {
+          expected_row_version: current.item.row_version,
+          quantity: resolved.quantity,
+          unit,
+          note: current.disposeReason?.trim() || '从库存页丢弃成品损耗',
+        });
+        await Promise.all([
+          invalidateAfterFoodChanged(queryClient),
+          invalidateAfterInventoryOperation(queryClient),
+        ]);
+        args.setFoodStockDeductDialog(null);
+        args.showNotice({
+          tone: 'success',
+          title: '已登记丢弃损耗',
+          message: `${current.item.title} 已丢弃 ${resolved.quantity} ${unit}，1 小时内可在变更记录中撤回。`,
+        });
+      } else {
+        await api.consumeFoodStock(current.item.source_id, {
+          expected_row_version: current.item.row_version,
+          quantity: resolved.quantity,
+          unit,
+          note: '从库存页扣减成品库存',
+        });
+        await invalidateAfterFoodChanged(queryClient);
+        args.setFoodStockDeductDialog(null);
+        args.showNotice({
+          tone: 'success',
+          title: '已扣减库存',
+          message: `${current.item.title} 已扣减 ${resolved.quantity} ${unit}。`,
+        });
+      }
     } catch (error) {
-      args.setFoodStockDeductDialog({ ...current, error: error instanceof Error ? error.message : '扣减库存失败，请稍后再试。' });
+      args.setFoodStockDeductDialog({
+        ...current,
+        error: error instanceof Error ? error.message : (isDispose ? '登记丢弃损耗失败，请稍后再试。' : '扣减库存失败，请稍后再试。'),
+      });
     } finally {
       args.setFoodStockSubmitting(null);
     }

@@ -1125,6 +1125,7 @@ type ShoppingPanelProps = {
   activeShoppingOverview: ShoppingOverviewItem | null;
   showCompletedShopping: boolean;
   isUpdatingShopping?: boolean;
+  isClearingCompletedShopping?: boolean;
   isCreatingInventory?: boolean;
   onShoppingSearchChange: (value: string) => void;
   onShoppingFocusChange: (next: ShoppingCardFocus | ((current: ShoppingCardFocus) => ShoppingCardFocus)) => void;
@@ -1132,6 +1133,7 @@ type ShoppingPanelProps = {
   onEditShopping?: (item: ShoppingListItem) => void;
   onMarkShoppingPurchasedOnly?: (item: ShoppingListItem) => void;
   onDeleteShopping?: (card: ShoppingCardViewModel) => void;
+  onClearCompletedShopping?: () => void;
   onOpenInventoryFromShopping: (item: ShoppingListItem) => void;
   onOpenDetailView: (summary: IngredientSummaryViewModel) => void;
   onToggleCompletedShopping: () => void;
@@ -1240,7 +1242,6 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
                           ? () => props.onMarkShoppingPurchasedOnly?.(card.shoppingItem)
                           : undefined
                       }
-                      onDelete={props.onDeleteShopping ? () => props.onDeleteShopping?.(card) : undefined}
                       onDetail={
                         card.linkedSummary
                           ? () => {
@@ -1295,6 +1296,18 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
             </div>
             <div className="shopping-history-head-actions">
               <Badge>{Math.max(props.completedShoppingCards.length, props.doneShoppingTotalCount ?? 0)} 项</Badge>
+              {props.onClearCompletedShopping ? (
+                <ActionButton
+                  tone="secondary"
+                  size="compact"
+                  type="button"
+                  className="shopping-history-clear-action"
+                  disabled={Boolean(props.isUpdatingShopping || props.isClearingCompletedShopping)}
+                  onClick={props.onClearCompletedShopping}
+                >
+                  {props.isClearingCompletedShopping ? '清空中…' : '清空已购'}
+                </ActionButton>
+              ) : null}
               <ActionButton
                 tone="tertiary"
                 size="compact"
@@ -1325,6 +1338,7 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
                       key={card.shoppingItem.id}
                       card={card}
                       onRestore={() => props.onRestoreShopping(card.shoppingItem)}
+                      onEdit={props.onEditShopping ? () => props.onEditShopping?.(card.shoppingItem) : undefined}
                       onDetail={
                         card.linkedSummary
                           ? () => {

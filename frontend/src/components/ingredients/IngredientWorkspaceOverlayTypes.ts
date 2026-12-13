@@ -44,6 +44,14 @@ export type OverlayLayerProps = {
   submitInventory: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   submitConsume: (event: FormEvent<HTMLFormElement>) => Promise<void>;
   submitShopping: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+  disposeInventoryBatch?: (payload: {
+    inventory_item_id: string;
+    expected_row_version: number;
+    quantity?: number;
+    unit?: string;
+    reason: string;
+  }) => Promise<void>;
+  deleteEditingShoppingItem?: () => Promise<void>;
   disposeSelectedInventoryBatches: (items: VersionedInventoryItemRef[]) => Promise<void>;
   snoozeSelectedInventoryAlerts: (args: {
     action: SnoozeExpiryAlertsRequest['action'];
@@ -57,5 +65,7 @@ export type OverlayLayerProps = {
   }) => Promise<void>;
   isCreatingInventory?: boolean;
   isConsumingInventory?: boolean;
+  isDisposingInventory?: boolean;
   isCreatingShopping?: boolean;
+  isDeletingShopping?: boolean;
 };

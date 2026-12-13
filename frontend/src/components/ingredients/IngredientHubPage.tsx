@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../ui-kit';
 import type { OverlayLayerProps } from './IngredientWorkspaceOverlayTypes';
 import { IngredientHubView } from './IngredientHubView';
 import { IngredientMobileView } from './IngredientMobileView';
+import type { IngredientWorkspaceIconName } from './IngredientWorkspaceIcon';
 import {
   IngredientCatalogPanel,
   IngredientInventoryPanel,
@@ -40,27 +41,6 @@ import type {
   MobileIngredientFilter,
 } from './useIngredientWorkspaceState';
 
-type IngredientWorkspaceIconName =
-  | 'logo'
-  | 'archive'
-  | 'inventory'
-  | 'shopping'
-  | 'search'
-  | 'filter'
-  | 'status'
-  | 'bell'
-  | 'alert'
-  | 'sort'
-  | 'plus'
-  | 'metricList'
-  | 'star'
-  | 'link'
-  | 'metricCircle'
-  | 'reset'
-  | 'chevronDown'
-  | 'stocked'
-  | 'total';
-
 type InventoryStorageIllustrationComponent = ComponentType<{ storage: string }>;
 type InventoryStorageOverviewCardComponent = ComponentType<{
   item: InventoryStorageOverviewViewModel;
@@ -87,6 +67,7 @@ type ShoppingWorkRowComponent = ComponentType<{
 type ShoppingHistoryRowComponent = ComponentType<{
   card: ShoppingCardViewModel;
   onRestore: () => void;
+  onEdit?: () => void;
   onDetail?: () => void;
   isBusy?: boolean;
 }>;
@@ -158,7 +139,10 @@ export type IngredientHubPageProps = {
   openInventoryFromShopping: (item: ShoppingListItem) => void;
   openShoppingIntake?: (args?: { selectedItemId?: string }) => void;
   openReconciliation?: (args?: { scope?: 'suggested' | 'refrigerated' | 'frozen' | 'room_temperature' | 'all' }) => void;
+  openOperationHistory?: (operationId?: string) => void;
   operationBanner?: ReactNode;
+  onClearCompletedShopping?: () => Promise<unknown>;
+  isClearingCompletedShopping?: boolean;
   openFoodStockMeal: (foodId: string, item?: InventoryOverviewItem) => void;
   openFoodStockEditor: (foodId: string, item?: InventoryOverviewItem) => void;
   openFoodShopping: (foodId: string) => void;
@@ -254,7 +238,7 @@ export type IngredientHubPageProps = {
 };
 
 export function IngredientHubPage(props: IngredientHubPageProps) {
-  const [pendingDeleteShoppingCard, setPendingDeleteShoppingCard] = useState<ShoppingCardViewModel | null>(null);
+  const [confirmClearCompletedOpen, setConfirmClearCompletedOpen] = useState(false);
 
   async function handleRestoreShopping(item: ShoppingListItem) {
     try {
@@ -279,15 +263,14 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
     }
   }
 
-  async function confirmDeleteDesktopShopping() {
-    if (!pendingDeleteShoppingCard) return;
-    const card = pendingDeleteShoppingCard;
+  async function confirmClearCompletedShopping() {
+    if (!props.onClearCompletedShopping) return;
     try {
-      await props.onDeleteShoppingItem(card.shoppingItem.id, card.shoppingItem.row_version);
-      setPendingDeleteShoppingCard(null);
+      await props.onClearCompletedShopping();
+      setConfirmClearCompletedOpen(false);
     } catch (reason) {
-      setPendingDeleteShoppingCard(null);
-      props.onShoppingActionError?.('删除待买内容失败', reason);
+      setConfirmClearCompletedOpen(false);
+      props.onShoppingActionError?.('清空已购记录失败', reason);
     }
   }
 
@@ -427,13 +410,16 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
         activeShoppingOverview={props.activeShoppingOverview}
         showCompletedShopping={props.showCompletedShopping}
         isUpdatingShopping={props.isUpdatingShopping}
+        isClearingCompletedShopping={props.isClearingCompletedShopping}
         isCreatingInventory={props.isCreatingInventory}
         onShoppingSearchChange={props.setShoppingSearch}
         onShoppingFocusChange={props.setShoppingFocus}
         onOpenShoppingOverlay={() => props.openShoppingOverlay()}
         onEditShopping={(item) => props.openShoppingOverlay({ shoppingItem: item })}
         onMarkShoppingPurchasedOnly={(item) => void handleMarkShoppingPurchasedOnly(item).catch(() => undefined)}
-        onDeleteShopping={(card) => setPendingDeleteShoppingCard(card)}
+        onClearCompletedShopping={
+          props.onClearCompletedShopping ? () => setConfirmClearCompletedOpen(true) : undefined
+        }
         onOpenInventoryFromShopping={props.openInventoryFromShopping}
         onOpenDetailView={(summary) => props.openDetailView(summary.ingredient.id)}
         onToggleCompletedShopping={() => props.setShowCompletedShopping((current) => !current)}
@@ -507,6 +493,12 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
                 openInventoryFromShopping={props.openInventoryFromShopping}
                 openShoppingIntake={props.openShoppingIntake}
                 openReconciliation={props.openReconciliation}
+                openOperationHistory={props.openOperationHistory}
+                operationBanner={props.operationBanner}
+                onClearCompletedShopping={
+                  props.onClearCompletedShopping ? () => setConfirmClearCompletedOpen(true) : undefined
+                }
+                isClearingCompletedShopping={props.isClearingCompletedShopping}
                 openFoodStockMeal={props.openFoodStockMeal}
                 openFoodStockEditor={props.openFoodStockEditor}
                 openFoodShopping={props.openFoodShopping}
@@ -538,21 +530,18 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
       />
 
       <ConfirmDialog
-        open={Boolean(pendingDeleteShoppingCard)}
-        title="确认删除待买内容"
-        description={
-          pendingDeleteShoppingCard
-            ? `删除后将从采购清单移除“${pendingDeleteShoppingCard.title}”，不会改动已有库存。`
-            : ''
-        }
-        confirmLabel="确认删除"
-        cancelLabel="保留"
+        open={confirmClearCompletedOpen}
+        portal
+        title="清空所有已购买记录？"
+        description="将永久移除全部已完成采购记录，不会影响已有库存和食材档案。"
+        confirmLabel={props.isClearingCompletedShopping ? '清空中…' : '确认清空'}
+        cancelLabel="取消"
         closeLabel="关闭"
         tone="danger"
-        isSubmitting={Boolean(props.isUpdatingShopping)}
+        isSubmitting={Boolean(props.isClearingCompletedShopping)}
         rootClassName="ingredient-workspace-overlay-root"
-        onConfirm={() => void confirmDeleteDesktopShopping()}
-        onCancel={() => setPendingDeleteShoppingCard(null)}
+        onConfirm={() => void confirmClearCompletedShopping()}
+        onCancel={() => setConfirmClearCompletedOpen(false)}
       />
     </IngredientWorkspaceFrame>
   );

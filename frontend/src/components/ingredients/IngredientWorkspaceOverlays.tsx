@@ -119,8 +119,8 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
 
   const isOverlayBusy =
     (isInventoryOverlay && Boolean(props.isCreatingInventory)) ||
-    (isConsumeOverlay && Boolean(props.isConsumingInventory)) ||
-    (isShoppingOverlay && Boolean(props.isCreatingShopping));
+    (isConsumeOverlay && Boolean(props.isConsumingInventory || props.isDisposingInventory)) ||
+    (isShoppingOverlay && Boolean(props.isCreatingShopping || props.isDeletingShopping));
 
   const closeIfAllowed = () => {
     if (!isOverlayBusy) {
@@ -229,7 +229,9 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
         shoppingForm={props.shoppingForm}
         setShoppingForm={setShoppingFormAndClearError}
         submitShopping={props.submitShopping}
+        onDeleteShopping={props.isEditingShopping ? props.deleteEditingShoppingItem : undefined}
         isCreatingShopping={props.isCreatingShopping}
+        isDeletingShopping={props.isDeletingShopping}
         isEditing={props.isEditingShopping}
         errorMessage={props.overlayFormError}
       />
@@ -289,7 +291,9 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
           updateConsumeQuantity={updateConsumeQuantity}
           updateConsumeQuantityInput={updateConsumeQuantityInput}
           submitConsume={props.submitConsume}
+          onDisposeInventoryBatch={props.disposeInventoryBatch}
           isConsumingInventory={props.isConsumingInventory}
+          isDisposingInventory={props.isDisposingInventory}
           errorMessage={props.overlayFormError}
         />
       )}

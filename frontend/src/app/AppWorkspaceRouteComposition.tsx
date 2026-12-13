@@ -686,6 +686,7 @@ function IngredientRouteComposer({
         mutations.setInventoryStateAbsentMutation.mutateAsync({ ingredientId, payload })
       }
       consumeInventory={(payload) => mutations.consumeInventoryMutation.mutateAsync(payload)}
+      disposeInventory={(payload) => mutations.disposeInventoryMutation.mutateAsync(payload)}
       disposeExpiredInventory={(payload) => mutations.disposeExpiredInventoryMutation.mutateAsync(payload)}
       snoozeInventoryExpiryAlerts={(payload) => mutations.snoozeInventoryExpiryAlertsMutation.mutateAsync(payload)}
       correctInventoryExpiryDate={(inventoryItemId, payload) =>
@@ -696,6 +697,7 @@ function IngredientRouteComposer({
       deleteShoppingItem={(itemId, expectedRowVersion) =>
         mutations.deleteShoppingMutation.mutateAsync({ itemId, expectedRowVersion })
       }
+      clearCompletedShopping={() => mutations.clearCompletedShoppingMutation.mutateAsync()}
       isCreatingIngredient={mutations.createIngredientMutation.isPending}
       isUpdatingIngredient={mutations.updateIngredientMutation.isPending}
       isCreatingInventory={
@@ -704,6 +706,7 @@ function IngredientRouteComposer({
         || mutations.setInventoryStateAbsentMutation.isPending
       }
       isConsumingInventory={mutations.consumeInventoryMutation.isPending}
+      isDisposingInventory={mutations.disposeInventoryMutation.isPending}
       isDisposingExpiredInventory={
         mutations.disposeExpiredInventoryMutation.isPending
         || mutations.snoozeInventoryExpiryAlertsMutation.isPending
@@ -716,6 +719,7 @@ function IngredientRouteComposer({
       isUpdatingShopping={
         mutations.updateShoppingMutation.isPending || mutations.deleteShoppingMutation.isPending
       }
+      isClearingCompletedShopping={mutations.clearCompletedShoppingMutation.isPending}
     />
   );
 }
