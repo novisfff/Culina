@@ -35,7 +35,9 @@ from app.services.ai_auto_execution.intent_evidence.constants import (
     _POSITIVE_ACTION_SPECS,
     _RATING_ACTION_PATTERN,
     _RATING_CANCELLATION_PATTERNS,
+    _RATING_DOUBLE_OBJECT_POLARITY_PATTERN,
     _RATING_IMPERATIVE_PATTERNS,
+    _RATING_POSITIVE_POLARITY_PATTERN,
     _RATING_TOKEN_PATTERN,
     _SENTENCE_CLAUSE_DELIMITER_PATTERN,
     _SERVINGS_PATTERN,
@@ -237,7 +239,17 @@ def _clause_matches_imperative(
         return False
     if _COMPLETED_ACTION_IN_CLAUSE_PATTERN.search(body):
         return False
-    return any(re.match(pattern, body) is not None for pattern in imperative_patterns)
+    if not any(re.match(pattern, body) is not None for pattern in imperative_patterns):
+        return False
+    if imperative_patterns is _RATING_IMPERATIVE_PATTERNS and _RATING_TOKEN_PATTERN.search(body):
+        rating_polarity = _command_polarity(
+            body,
+            positive_patterns=(_RATING_POSITIVE_POLARITY_PATTERN,),
+            negative_patterns=(r"(?:取消|撤销)(?:评分|打分)", *_RATING_CANCELLATION_PATTERNS),
+        )
+        if rating_polarity != "positive":
+            return False
+    return True
 
 def _imperative_patterns_for_expected_action(expected: str) -> tuple[str, ...] | None:
     if expected.startswith("set_favorite:"):
@@ -551,6 +563,12 @@ def _explicit_action_value(
         if action_span is None:
             return _UNVERIFIABLE
         positive_rating_patterns = (re.escape(quote[action_span[0] : action_span[1]]),)
+        full_positive_rating_patterns = (
+            *positive_rating_patterns,
+            _RATING_POSITIVE_POLARITY_PATTERN,
+            _RATING_DOUBLE_OBJECT_POLARITY_PATTERN,
+            r"(?:打分|评分|给分)",
+        )
         negative_rating_patterns = (r"(?:取消|撤销)(?:评分|打分)", *_RATING_CANCELLATION_PATTERNS)
         quote_polarity = _command_polarity(
             quote,
@@ -559,7 +577,7 @@ def _explicit_action_value(
         )
         full_polarity = _command_polarity(
             full_message,
-            positive_patterns=positive_rating_patterns,
+            positive_patterns=full_positive_rating_patterns,
             negative_patterns=negative_rating_patterns,
         )
         return expected if quote_polarity == "positive" and full_polarity == "positive" else _UNVERIFIABLE
