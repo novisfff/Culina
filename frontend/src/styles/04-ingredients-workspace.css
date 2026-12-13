@@ -8421,7 +8421,7 @@
   gap: var(--space-1);
   padding: var(--space-3);
   border: 1px solid var(--line-soft);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface-warm);
   color: var(--text);
   text-align: left;
@@ -8468,6 +8468,7 @@
 
 .mobile-ingredient-shopping-history-bar .mobile-ingredient-shopping-history-toggle {
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 .mobile-ingredient-shopping-history-actions {

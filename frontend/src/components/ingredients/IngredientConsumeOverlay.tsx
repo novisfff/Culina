@@ -70,6 +70,8 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
 
   const selectedBatch =
     availableBatches.find((item) => item.id === selectedBatchId) ?? availableBatches[0] ?? null;
+  const effectiveMode: 'consume' | 'dispose' =
+    mode === 'dispose' && Boolean(selectedBatch) ? 'dispose' : 'consume';
   const selectedBatchRemaining = selectedBatch ? getInventoryRemainingQuantity(selectedBatch) : 0;
   const parsedDisposeQuantity = Number(disposeQuantity);
   const effectiveDisposeQuantity = disposeAll
@@ -92,7 +94,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
     .map((unit) => ({ value: unit, label: unit }));
 
   async function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
-    if (mode === 'dispose') {
+    if (effectiveMode === 'dispose') {
       event.preventDefault();
       if (!selectedBatch || !props.onDisposeInventoryBatch || !disposeCanSubmit || isBusy) return;
       await props.onDisposeInventoryBatch({
@@ -109,9 +111,9 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
 
   return (
     <WorkspaceModal
-      title={mode === 'dispose' ? '登记丢弃损耗' : '快速记录用量'}
+      title={effectiveMode === 'dispose' ? '登记丢弃损耗' : '快速记录用量'}
       description={
-        mode === 'dispose'
+        effectiveMode === 'dispose'
           ? '登记变质、弄洒或不再需要的批次损耗；1 小时内可在变更记录中撤回。'
           : '输入这次用掉的量，系统自动扣减库存。'
       }
@@ -121,7 +123,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
       onClose={props.closeOverlay}
       busy={isBusy}
       footerInfo={
-        mode === 'dispose' ? (
+        effectiveMode === 'dispose' ? (
           <div className="consume-quick-footer-summary">
             <span>本次将丢弃损耗</span>
             <strong>
@@ -152,11 +154,11 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
       footerActions={
         <FormActions
           className="consume-quick-actions"
-          primaryLabel={mode === 'dispose' ? '确认丢弃损耗' : '确认记录用量'}
-          primaryTone={mode === 'dispose' ? 'danger' : 'primary'}
+          primaryLabel={effectiveMode === 'dispose' ? '确认丢弃损耗' : '确认记录用量'}
+          primaryTone={effectiveMode === 'dispose' ? 'danger' : 'primary'}
           primaryType="submit"
           primaryForm={consumeFormId}
-          primaryDisabled={mode === 'dispose' ? !disposeCanSubmit : !props.consumeCanSubmit}
+          primaryDisabled={effectiveMode === 'dispose' ? !disposeCanSubmit : !props.consumeCanSubmit}
           isSubmitting={isBusy}
           secondaryLabel="取消"
           onSecondary={props.closeOverlay}
@@ -175,7 +177,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
       >
         <OperationLoadingOverlay
           active={isBusy}
-          title={mode === 'dispose' ? '正在登记丢弃损耗' : '正在记录用量'}
+          title={effectiveMode === 'dispose' ? '正在登记丢弃损耗' : '正在记录用量'}
         />
         <div className="consume-quick-scroll">
           {props.errorMessage ? (
@@ -217,7 +219,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
             <div className="ingredients-consume-mode-switch">
               <OptionChipGroup
                 ariaLabel="选择库存调整方式"
-                value={mode}
+                value={effectiveMode}
                 options={[
                   { value: 'consume', label: '记录用量' },
                   { value: 'dispose', label: '丢弃损耗' },
@@ -227,7 +229,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
             </div>
           ) : null}
 
-          {mode === 'dispose' && selectedBatch ? (
+          {effectiveMode === 'dispose' && selectedBatch ? (
             <section className="ingredients-restock-field-group ingredients-dispose-section">
               <div className="ingredients-restock-field-head">
                 <span>选择要丢弃的批次</span>

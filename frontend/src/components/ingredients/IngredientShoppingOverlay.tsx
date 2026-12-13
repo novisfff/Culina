@@ -30,6 +30,7 @@ type IngredientShoppingOverlayProps = {
   isCreatingShopping?: boolean;
   isDeletingShopping?: boolean;
   isEditing?: boolean;
+  isEditingCompleted?: boolean;
   errorMessage?: string | null;
 };
 
@@ -103,7 +104,13 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
   return (
     <>
     <WorkspaceModal
-      title={props.isEditing ? '修改待买内容' : '新增采购内容'}
+      title={
+        props.isEditing
+          ? props.isEditingCompleted
+            ? '修改已购记录'
+            : '修改待买内容'
+          : '新增采购内容'
+      }
       description={props.isEditing ? '调整数量、单位或备注后即可保存。' : '可从已有食材或成品速食中选择，也可以直接添加其他采购。'}
       closeLabel="关闭"
       closeAriaLabel="关闭"
@@ -315,6 +322,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
               title="删除这条采购项"
               description="删除后将从采购清单移除，不会影响已有库存。"
               actionLabel="删除采购项"
+              loadingLabel="删除中…"
               disabled={isBusy}
               isLoading={Boolean(props.isDeletingShopping)}
               onTrigger={() => setConfirmDeleteOpen(true)}

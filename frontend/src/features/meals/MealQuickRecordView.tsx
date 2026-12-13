@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import type { MealLogCandidate, MealType, MediaAsset, RecordMealTarget } from '../../api/types/meal';
 import {
+  ActionButton,
   FormActions,
   WorkspaceModal,
   WorkspaceOverlayFrame,
@@ -35,6 +36,10 @@ export type MealQuickRecordViewProps = {
   /** When true, date/mealType controls are fixed (plan-sourced complete). */
   slotLocked?: boolean;
   overlayRootClassName?: string;
+  secondaryStockActions?: {
+    onDirectDeduct?: () => void;
+    onDisposeStock?: () => void;
+  };
   onClose: () => void;
   onDateChange: (date: string) => void;
   onMealTypeChange: (mealType: MealType) => void;
@@ -158,6 +163,39 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
             className="meal-quick-record-candidates"
             onTargetChange={props.onTargetChange}
           />
+
+          {props.secondaryStockActions &&
+          (props.secondaryStockActions.onDirectDeduct ||
+            props.secondaryStockActions.onDisposeStock) ? (
+            <div className="meal-quick-record-stock-fallback">
+              <div className="meal-quick-record-stock-fallback-copy">
+                <strong>不记这顿餐食？</strong>
+                <span>可直接扣减成品库存，或登记变质、开封过期等损耗。</span>
+              </div>
+              <div className="meal-quick-record-stock-fallback-actions">
+                {props.secondaryStockActions.onDirectDeduct ? (
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={props.secondaryStockActions.onDirectDeduct}
+                  >
+                    仅扣减库存
+                  </ActionButton>
+                ) : null}
+                {props.secondaryStockActions.onDisposeStock ? (
+                  <ActionButton
+                    tone="danger-soft"
+                    type="button"
+                    disabled={busy}
+                    onClick={props.secondaryStockActions.onDisposeStock}
+                  >
+                    丢弃损耗
+                  </ActionButton>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {props.statusMessage && !props.error ? (
             <p className="meal-quick-record-status" role="status">

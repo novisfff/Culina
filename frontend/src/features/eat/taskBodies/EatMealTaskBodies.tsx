@@ -69,6 +69,7 @@ export function EatMealTaskBody(props: {
   updateMealComposition?: (mealLogId: string, payload: UpdateMealCompositionPayload) => Promise<MealLog>;
   revertMealRecordOperation?: (operationId: string) => Promise<unknown>;
   revertRecipeCookLog?: (cookLogId: string) => Promise<unknown>;
+  onMealDeleted?: (mealLogId: string) => void;
   onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onClose: () => void;
 }) {
@@ -79,9 +80,10 @@ export function EatMealTaskBody(props: {
   const compositionFormId = 'eat-meal-composition-editor-form';
   const isCompositionBusy = Boolean(props.isUpdatingMeal || compositionFooter.busy);
 
-  function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome) {
+  function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome, targetMeal: MealLog) {
     setIsEnrichOpen(false);
     setIsCompositionOpen(false);
+    props.onMealDeleted?.(targetMeal.id);
     props.onClose();
     props.onNotify?.({
       tone: 'success',
@@ -242,11 +244,13 @@ export function EatMealTaskBody(props: {
         isLoadingCheck={mealDeletion.isLoadingCheck}
         checkError={mealDeletion.checkError}
         isSubmitting={mealDeletion.isSubmitting}
+        submittingAction={mealDeletion.submittingAction}
         actionError={mealDeletion.actionError}
+        isStaleConflict={mealDeletion.isStaleConflict}
         onConfirmDelete={() =>
           void mealDeletion.confirmDelete({
             deleteMealLog: props.deleteMealLog,
-            onSuccess: (outcome) => handleMealDeletionSuccess(outcome),
+            onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
           })
         }
         onRevertInstead={
@@ -255,7 +259,7 @@ export function EatMealTaskBody(props: {
                 void mealDeletion.revertInstead(revertKind, operationId, {
                   revertMealRecordOperation: props.revertMealRecordOperation,
                   revertRecipeCookLog: props.revertRecipeCookLog,
-                  onSuccess: (outcome) => handleMealDeletionSuccess(outcome),
+                  onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
                 })
             : undefined
         }

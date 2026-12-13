@@ -1,4 +1,6 @@
 import type { Dispatch, FormEvent, MutableRefObject, SetStateAction } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
+import { invalidateAfterInventoryOperation, invalidateAfterShoppingChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
   CorrectInventoryExpiryDateRequest,
@@ -43,6 +45,7 @@ import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { resolveShoppingFormSubmission } from './shoppingFormSubmission';
 
 type UseIngredientActionStateArgs = {
+  queryClient?: QueryClient;
   ingredientOptions: Ingredient[];
   foodOptions: Food[];
   summaries: IngredientSummaryViewModel[];
@@ -154,6 +157,7 @@ function messageOf(reason: unknown, fallback: string) {
 }
 
 export function useIngredientActionState(args: UseIngredientActionStateArgs) {
+  const queryClient = args.queryClient;
   const localLocks = { shopping: false, inventory: false, consume: false };
   const getLocks = () => args.inFlightSubmissionsRef?.current ?? localLocks;
 
@@ -668,7 +672,9 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
     unit?: string;
     reason: string;
   }) {
-    if (!args.disposeInventory) return;
+    const locks = getLocks();
+    if (!args.disposeInventory || args.isConsumingInventory || locks.consume) return;
+    locks.consume = true;
     args.setOverlayFormError?.(null);
     try {
       await args.disposeInventory(payload);
@@ -684,18 +690,30 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       });
     } catch (reason) {
       const message = args.resolveErrorMessage(reason, '登记丢弃损耗失败，请刷新后重试');
-      args.setOverlayFormError?.(message);
-      args.showNotice({ tone: 'danger', title: '登记丢弃损耗失败', message });
+      if (isApiError(reason) && reason.status === 409) {
+        if (queryClient) {
+          await invalidateAfterInventoryOperation(queryClient);
+        }
+        args.closeOverlay();
+        args.showNotice({ tone: 'warning', title: '库存批次已更新', message });
+      } else {
+        args.setOverlayFormError?.(message);
+        args.showNotice({ tone: 'danger', title: '登记丢弃损耗失败', message });
+      }
+    } finally {
+      locks.consume = false;
     }
   }
 
   async function deleteEditingShoppingItem() {
-    if (!args.editingShoppingItemId || !args.deleteShoppingItem) return;
+    const locks = getLocks();
+    if (!args.editingShoppingItemId || !args.deleteShoppingItem || args.isSubmittingShopping || locks.shopping) return;
     if (args.editingShoppingItemRowVersion === null) {
       const message = '采购项版本信息缺失，请刷新后重试。';
       args.setOverlayFormError?.(message);
       return;
     }
+    locks.shopping = true;
     args.setOverlayFormError?.(null);
     try {
       await args.deleteShoppingItem(args.editingShoppingItemId, args.editingShoppingItemRowVersion);
@@ -709,8 +727,19 @@ export function useIngredientActionState(args: UseIngredientActionStateArgs) {
       });
     } catch (reason) {
       const message = args.resolveErrorMessage(reason, '删除采购项失败，请刷新后重试');
-      args.setOverlayFormError?.(message);
-      args.showNotice({ tone: 'danger', title: '删除采购项失败', message });
+      if (isApiError(reason) && reason.status === 409) {
+        if (queryClient) {
+          await invalidateAfterShoppingChanged(queryClient);
+        }
+        args.setShoppingForm(buildShoppingForm());
+        args.closeOverlay();
+        args.showNotice({ tone: 'warning', title: '采购项已更新', message });
+      } else {
+        args.setOverlayFormError?.(message);
+        args.showNotice({ tone: 'danger', title: '删除采购项失败', message });
+      }
+    } finally {
+      locks.shopping = false;
     }
   }
 

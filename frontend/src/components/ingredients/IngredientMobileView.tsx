@@ -1032,7 +1032,6 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
               {props.onClearCompletedShopping ? (
                 <ActionButton
                   tone="secondary"
-                  size="compact"
                   type="button"
                   className="mobile-ingredient-shopping-clear-btn"
                   disabled={Boolean(props.isUpdatingShopping || props.isClearingCompletedShopping)}

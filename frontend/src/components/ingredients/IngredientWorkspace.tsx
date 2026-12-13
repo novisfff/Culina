@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { invalidateAfterFoodChanged } from '../../api/cacheInvalidation';
 import type {
   ConsumeInventoryResponse,
@@ -141,6 +142,7 @@ const CATALOG_STATUS_FILTERS: Array<{ value: CatalogStatusFilter; label: string 
 ];
 
 export function IngredientWorkspace(props: IngredientWorkspaceProps) {
+  const queryClient = useContext(QueryClientContext);
   const lookupFood = useIngredientFoodLookup();
   const invalidateInventoryOperation = useIngredientInventoryOperationInvalidation();
   const todayDate = todayKey();
@@ -440,6 +442,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setShoppingForm,
     editingShoppingItemId,
     editingShoppingItemRowVersion,
+    editingShoppingItemDone,
     inventoryActionIngredientId,
     inventoryActionGroup,
     inventoryActionBusy,
@@ -535,6 +538,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     snoozeSelectedInventoryAlerts,
     correctSelectedInventoryExpiryDate,
   } = useIngredientActionState({
+    queryClient,
     ingredientOptions,
     foodOptions: readyFoodOptions,
     summaries,
@@ -625,6 +629,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     overlayFormError,
     clearOverlayFormError: () => setOverlayFormError(null),
     isEditingShopping: Boolean(editingShoppingItemId),
+    isEditingCompletedShopping: Boolean(editingShoppingItemId && editingShoppingItemDone),
     ingredients: ingredientOptions,
     foods: readyFoodOptions,
     ingredientSummaries: summaries,
@@ -641,7 +646,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     isConsumingInventory: props.isConsumingInventory,
     isDisposingInventory: props.isDisposingInventory,
     isCreatingShopping: Boolean(props.isCreatingShopping || (editingShoppingItemId && props.isUpdatingShopping)),
-    isDeletingShopping: Boolean(editingShoppingItemId && props.isUpdatingShopping),
+    isDeletingShopping: Boolean(props.isDeletingShopping),
   } as const;
 
   const {
@@ -1038,6 +1043,7 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         checkError={smartDelete.checkError}
         isSubmitting={smartDelete.isSubmitting}
         actionError={smartDelete.actionError}
+        isStaleConflict={smartDelete.isStaleConflict}
         onConfirmHardDelete={() =>
           void smartDelete.confirmHardDelete({
             deleteIngredient: props.deleteIngredient,

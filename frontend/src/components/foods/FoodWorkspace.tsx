@@ -1211,6 +1211,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
         checkError={smartDelete.checkError}
         isSubmitting={smartDelete.isSubmitting}
         actionError={smartDelete.actionError}
+        isStaleConflict={smartDelete.isStaleConflict}
         onConfirmHardDelete={() =>
           void smartDelete.confirmHardDelete({
             deleteFood: props.deleteFood,

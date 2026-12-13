@@ -25,6 +25,7 @@ type IngredientShoppingDialogProps = {
   isCreatingShopping?: boolean;
   isDeletingShopping?: boolean;
   isEditing?: boolean;
+  isEditingCompleted?: boolean;
   errorMessage?: string | null;
 };
 
@@ -106,6 +107,7 @@ export function IngredientShoppingDialog(props: IngredientShoppingDialogProps) {
         isCreatingShopping={props.isCreatingShopping}
         isDeletingShopping={props.isDeletingShopping}
         isEditing={props.isEditing}
+        isEditingCompleted={props.isEditingCompleted}
         errorMessage={props.errorMessage}
       />
     </WorkspaceOverlayFrame>

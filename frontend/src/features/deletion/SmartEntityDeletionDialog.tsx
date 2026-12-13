@@ -28,6 +28,7 @@ export type SmartEntityDeletionDialogProps = {
   checkError?: string | null;
   isSubmitting?: boolean;
   actionError?: string | null;
+  isStaleConflict?: boolean;
   portal?: boolean;
   onConfirmHardDelete: () => void;
   onConfirmArchive?: () => void;
@@ -79,6 +80,32 @@ export function SmartEntityDeletionDialog(props: SmartEntityDeletionDialogProps)
           footerActions={
             <FormActions
               primaryLabel="我知道了"
+              onPrimary={closeIfAllowed}
+            />
+          }
+        >
+          <div />
+        </WorkspaceModal>
+      </WorkspaceOverlayFrame>
+    );
+  }
+
+  if (props.isStaleConflict) {
+    return (
+      <WorkspaceOverlayFrame
+        busy={false}
+        closeOnBackdrop
+        portal={props.portal}
+        onClose={closeIfAllowed}
+      >
+        <WorkspaceModal
+          size="small"
+          title={`「${props.entityName}」状态已更新`}
+          description={props.actionError ?? '这条记录刚刚发生了变更，已刷新最新状态，请关闭后重新确认。'}
+          onClose={closeIfAllowed}
+          footerActions={
+            <FormActions
+              primaryLabel="关闭并查看最新状态"
               onPrimary={closeIfAllowed}
             />
           }

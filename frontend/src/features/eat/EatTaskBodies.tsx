@@ -111,6 +111,7 @@ export function buildEatTaskBodies(args: {
   onQuickAdd: (food: Food, mealType: MealType) => void;
   onCookCompleted: () => void;
   onCookReverted?: (recipeId: string) => void;
+  onMealDeleted?: (mealLogId: string) => void;
   onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
   onViewMealLog?: (mealLogId: string) => void;
   onCookResumePromptChange?: (open: boolean) => void;
@@ -294,6 +295,7 @@ export function buildEatTaskBodies(args: {
           updateMealComposition={args.updateMealComposition}
           revertMealRecordOperation={args.revertMealRecordOperation}
           revertRecipeCookLog={args.revertRecipeCookLog}
+          onMealDeleted={args.onMealDeleted}
           onNotify={args.onNotify}
           onClose={args.onClose}
         />

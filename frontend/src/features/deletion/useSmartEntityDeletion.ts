@@ -1,5 +1,12 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useContext, useRef, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import {
+  invalidateAfterFoodChanged,
+  invalidateAfterIngredientChanged,
+  invalidateAfterRecipeChanged,
+} from '../../api/cacheInvalidation';
+import { isApiError } from '../../api/request';
 import type {
   Food,
   FoodRecipeDeletionCheck,
@@ -27,6 +34,7 @@ export type SmartDeletionHandlers = {
 };
 
 export function useSmartEntityDeletion() {
+  const queryClient = useContext(QueryClientContext);
   const reqIdRef = useRef(0);
   const [target, setTarget] = useState<SmartDeletionTarget | null>(null);
   const [check, setCheck] = useState<FoodRecipeDeletionCheck | IngredientDeletionCheck | null>(null);
@@ -34,6 +42,24 @@ export function useSmartEntityDeletion() {
   const [checkError, setCheckError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [isStaleConflict, setIsStaleConflict] = useState(false);
+
+  const invalidateTargetDomain = useCallback(
+    async (currentTarget: SmartDeletionTarget) => {
+      if (!queryClient) return;
+      if (currentTarget.kind === 'food') {
+        await Promise.all([
+          invalidateAfterFoodChanged(queryClient),
+          currentTarget.food.recipe_id ? invalidateAfterRecipeChanged(queryClient) : Promise.resolve(),
+        ]);
+      } else if (currentTarget.kind === 'recipe') {
+        await invalidateAfterRecipeChanged(queryClient);
+      } else {
+        await invalidateAfterIngredientChanged(queryClient);
+      }
+    },
+    [queryClient],
+  );
 
   const close = useCallback(() => {
     if (isSubmitting) return;
@@ -43,6 +69,7 @@ export function useSmartEntityDeletion() {
     setIsLoadingCheck(false);
     setCheckError(null);
     setActionError(null);
+    setIsStaleConflict(false);
   }, [isSubmitting]);
 
   const openCheck = useCallback(async (nextTarget: SmartDeletionTarget) => {
@@ -52,6 +79,7 @@ export function useSmartEntityDeletion() {
     setCheck(null);
     setCheckError(null);
     setActionError(null);
+    setIsStaleConflict(false);
     setIsLoadingCheck(true);
     try {
       const result =
@@ -116,14 +144,19 @@ export function useSmartEntityDeletion() {
         setCheck(null);
         setCheckError(null);
         setActionError(null);
+        setIsStaleConflict(false);
         handlers.onSuccess?.('hard_deleted', completedTarget);
       } catch (reason) {
+        if (isApiError(reason) && reason.status === 409) {
+          setIsStaleConflict(true);
+          await invalidateTargetDomain(target);
+        }
         setActionError(extractDeletionErrorMessage(reason, '删除失败，请刷新后重试。'));
       } finally {
         setIsSubmitting(false);
       }
     },
-    [check, isSubmitting, target],
+    [check, invalidateTargetDomain, isSubmitting, target],
   );
 
   const confirmArchive = useCallback(
@@ -170,14 +203,19 @@ export function useSmartEntityDeletion() {
         setCheck(null);
         setCheckError(null);
         setActionError(null);
+        setIsStaleConflict(false);
         handlers.onSuccess?.('archived', completedTarget);
       } catch (reason) {
+        if (isApiError(reason) && reason.status === 409) {
+          setIsStaleConflict(true);
+          await invalidateTargetDomain(target);
+        }
         setActionError(extractDeletionErrorMessage(reason, '归档失败，请刷新后重试。'));
       } finally {
         setIsSubmitting(false);
       }
     },
-    [check, isSubmitting, target],
+    [check, invalidateTargetDomain, isSubmitting, target],
   );
 
   const entityLabel: '食物' | '菜谱' | '食材' =
@@ -204,6 +242,7 @@ export function useSmartEntityDeletion() {
     checkError,
     isSubmitting,
     actionError,
+    isStaleConflict,
     entityLabel,
     entityName,
     linkedRecipeNotice,

@@ -4,6 +4,7 @@ export type EntityDeletionDangerZoneProps = {
   title: string;
   description: string;
   actionLabel: string;
+  loadingLabel?: string;
   disabled?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
@@ -33,7 +34,7 @@ export function EntityDeletionDangerZone(props: EntityDeletionDangerZoneProps) {
           disabled={Boolean(props.disabled || props.isLoading)}
           onClick={props.onTrigger}
         >
-          {props.isLoading ? '正在检查…' : props.actionLabel}
+          {props.isLoading ? (props.loadingLabel ?? '正在检查…') : props.actionLabel}
         </ActionButton>
       </div>
     </section>

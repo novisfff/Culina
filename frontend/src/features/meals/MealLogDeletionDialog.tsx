@@ -15,7 +15,9 @@ export type MealLogDeletionDialogProps = {
   isLoadingCheck?: boolean;
   checkError?: string | null;
   isSubmitting?: boolean;
+  submittingAction?: 'delete' | 'revert' | null;
   actionError?: string | null;
+  isStaleConflict?: boolean;
   portal?: boolean;
   onConfirmDelete: () => void;
   onRevertInstead?: (revertKind: 'meal_record' | 'recipe_cook', operationId: string) => void;
@@ -75,7 +77,33 @@ export function MealLogDeletionDialog(props: MealLogDeletionDialogProps) {
     );
   }
 
+  if (props.isStaleConflict) {
+    return (
+      <WorkspaceOverlayFrame
+        busy={false}
+        closeOnBackdrop
+        portal={props.portal}
+        onClose={closeIfAllowed}
+      >
+        <WorkspaceModal
+          size="small"
+          title="这条餐食记录已更新"
+          description={props.actionError ?? '餐食记录刚刚发生了变更，已刷新最新数据，请关闭后重新确认。'}
+          onClose={closeIfAllowed}
+          footerActions={
+            <FormActions primaryLabel="关闭并查看最新状态" onPrimary={closeIfAllowed} />
+          }
+        >
+          <div />
+        </WorkspaceModal>
+      </WorkspaceOverlayFrame>
+    );
+  }
+
   const check = props.check;
+  const isReverting = props.submittingAction === 'revert';
+  const isDeleting =
+    props.submittingAction === 'delete' || (Boolean(props.isSubmitting) && !isReverting);
   const canRevertInstead = Boolean(
     check.has_active_revert_operation &&
       check.revert_operation_id &&
@@ -103,14 +131,13 @@ export function MealLogDeletionDialog(props: MealLogDeletionDialogProps) {
                 <div className="ui-deletion-revert-banner-actions">
                   <ActionButton
                     tone="secondary"
-                    size="compact"
                     type="button"
                     disabled={Boolean(props.isSubmitting)}
                     onClick={() =>
                       props.onRevertInstead?.(check.revert_kind!, check.revert_operation_id!)
                     }
                   >
-                    {props.isSubmitting
+                    {isReverting
                       ? '正在撤回…'
                       : check.revert_kind === 'recipe_cook'
                         ? '改用撤回做菜（同步退回库存）'
@@ -142,7 +169,7 @@ export function MealLogDeletionDialog(props: MealLogDeletionDialogProps) {
           ) : null}
         </div>
       }
-      confirmLabel={props.isSubmitting ? '删除中…' : '确认删除记录'}
+      confirmLabel={isDeleting ? '删除中…' : '确认删除记录'}
       cancelLabel="取消"
       isSubmitting={Boolean(props.isSubmitting)}
       onConfirm={props.onConfirmDelete}

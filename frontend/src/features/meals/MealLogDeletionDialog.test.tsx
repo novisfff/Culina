@@ -82,4 +82,63 @@ describe('MealLogDeletionDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: '改用撤回做菜（同步退回库存）' }));
     expect(onRevertInstead).toHaveBeenCalledWith('recipe_cook', 'cook-log-9');
   });
+
+  it('keeps revert button label accurate when submitting delete and renders stale conflict recovery', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <MealLogDeletionDialog
+        open
+        meal={makeMeal()}
+        check={makeCheck({
+          has_active_revert_operation: true,
+          revert_operation_id: 'cook-log-9',
+          revert_kind: 'recipe_cook',
+        })}
+        isSubmitting
+        submittingAction="delete"
+        onConfirmDelete={vi.fn()}
+        onRevertInstead={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '处理中…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '改用撤回做菜（同步退回库存）' })).toBeDisabled();
+    expect(screen.queryByText('正在撤回…')).not.toBeInTheDocument();
+
+    rerender(
+      <MealLogDeletionDialog
+        open
+        meal={makeMeal()}
+        check={makeCheck({
+          has_active_revert_operation: true,
+          revert_operation_id: 'cook-log-9',
+          revert_kind: 'recipe_cook',
+        })}
+        isSubmitting
+        submittingAction="revert"
+        onConfirmDelete={vi.fn()}
+        onRevertInstead={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '正在撤回…' })).toBeDisabled();
+
+    rerender(
+      <MealLogDeletionDialog
+        open
+        meal={makeMeal()}
+        check={makeCheck()}
+        isStaleConflict
+        actionError="餐食记录刚被修改，请刷新后重试"
+        onConfirmDelete={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+
+    expect(screen.getByText('这条餐食记录已更新')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '关闭并查看最新状态' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });

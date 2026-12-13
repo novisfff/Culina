@@ -334,6 +334,7 @@ function EatRecipeEditTaskBody(props: {
         checkError={smartDelete.checkError}
         isSubmitting={smartDelete.isSubmitting}
         actionError={smartDelete.actionError}
+        isStaleConflict={smartDelete.isStaleConflict}
         onConfirmHardDelete={() =>
           void smartDelete.confirmHardDelete({
             deleteRecipe: props.deleteRecipe,

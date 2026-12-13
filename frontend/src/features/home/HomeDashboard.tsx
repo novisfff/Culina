@@ -101,6 +101,8 @@ export type HomeDashboardProps = {
   onViewRecord?: () => void;
   onRateRecord?: (rating: number | null | undefined) => void | boolean | Promise<void | boolean>;
   onDismissRecord?: () => void;
+  revertRecipeCookLog?: (cookLogId: string) => Promise<unknown>;
+  isRevertingCookLog?: boolean;
   onNavigate: (target: AppNavigationTarget) => void;
   onOpenGlobalSearch: () => void;
   onNextDesktopRecommendations: () => void;
@@ -171,6 +173,8 @@ export function HomeDashboard(props: HomeDashboardProps) {
     onViewRecord,
     onRateRecord,
     onDismissRecord,
+    revertRecipeCookLog,
+    isRevertingCookLog = false,
     onNavigate,
     onOpenGlobalSearch,
     onNextDesktopRecommendations,
@@ -603,6 +607,8 @@ export function HomeDashboard(props: HomeDashboardProps) {
         foods={foods}
         todayDate={mealBusinessDate}
         isQuickAdding={isQuickAdding}
+        isRevertingCookLog={isRevertingCookLog}
+        onRevertCookLog={revertRecipeCookLog}
         overlayRootClassName="home-dashboard-overlay-root"
         onClose={() => setDetailFood(null)}
         onEdit={(food) => {

@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
+import { isApiError } from '../../api/request';
 import {
   invalidateAfterFoodArchived,
   invalidateAfterFoodDeleted,
@@ -33,8 +34,10 @@ import { SmartEntityDeletionDialog } from '../deletion/SmartEntityDeletionDialog
 type ArchiveTab = 'foods' | 'ingredients';
 
 type PendingHardDelete =
-  | { kind: 'food'; food: Food }
-  | { kind: 'ingredient'; ingredient: Ingredient };
+  | { kind: 'food'; id: string; fallbackName: string; fallbackRecipeId?: string | null }
+  | { kind: 'ingredient'; id: string; fallbackName: string };
+
+type BusyAction = { id: string; kind: 'restore' | 'delete' } | null;
 
 export function ArchivedItemsModal(props: {
   open: boolean;
@@ -42,14 +45,40 @@ export function ArchivedItemsModal(props: {
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const checkReqIdRef = useRef(0);
   const [activeTab, setActiveTab] = useState<ArchiveTab>('foods');
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<BusyAction>(null);
   const [feedback, setFeedback] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingHardDelete | null>(null);
   const [deleteCheck, setDeleteCheck] = useState<FoodRecipeDeletionCheck | IngredientDeletionCheck | null>(null);
   const [isCheckingDelete, setIsCheckingDelete] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!props.open) {
+      checkReqIdRef.current += 1;
+      setBusyAction(null);
+      setFeedback(null);
+      setPendingDelete(null);
+      setDeleteCheck(null);
+      setIsCheckingDelete(false);
+      setCheckError(null);
+      setDeleteError(null);
+    }
+  }, [props.open]);
+
+  useEffect(() => {
+    checkReqIdRef.current += 1;
+    setActiveTab('foods');
+    setBusyAction(null);
+    setFeedback(null);
+    setPendingDelete(null);
+    setDeleteCheck(null);
+    setIsCheckingDelete(false);
+    setCheckError(null);
+    setDeleteError(null);
+  }, [props.familyId]);
 
   const foodsQuery = useQuery({
     queryKey: scopeFamilyQueryKey(props.familyId, queryKeys.foodsWithArchived),
@@ -85,13 +114,28 @@ export function ArchivedItemsModal(props: {
     return map;
   }, [recipesQuery.data]);
 
+  const pendingFood = useMemo(
+    () =>
+      pendingDelete?.kind === 'food'
+        ? archivedFoods.find((item) => item.id === pendingDelete.id) ?? null
+        : null,
+    [archivedFoods, pendingDelete],
+  );
+  const pendingIngredient = useMemo(
+    () =>
+      pendingDelete?.kind === 'ingredient'
+        ? archivedIngredients.find((item) => item.id === pendingDelete.id) ?? null
+        : null,
+    [archivedIngredients, pendingDelete],
+  );
+
   if (!props.open) return null;
 
-  const isBusy = Boolean(busyId || isCheckingDelete);
+  const isBusy = Boolean(busyAction || isCheckingDelete);
 
   async function handleRestoreFood(food: Food) {
     if (isBusy) return;
-    setBusyId(food.id);
+    setBusyAction({ id: food.id, kind: 'restore' });
     setFeedback(null);
     try {
       if (food.recipe_id) {
@@ -114,13 +158,13 @@ export function ArchivedItemsModal(props: {
         text: extractDeletionErrorMessage(reason, '恢复食物失败，请刷新后重试。'),
       });
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
   async function handleRestoreIngredient(ingredient: Ingredient) {
     if (isBusy) return;
-    setBusyId(ingredient.id);
+    setBusyAction({ id: ingredient.id, kind: 'restore' });
     setFeedback(null);
     try {
       const version = ingredient.row_version;
@@ -137,12 +181,14 @@ export function ArchivedItemsModal(props: {
         text: extractDeletionErrorMessage(reason, '恢复食材失败，请刷新后重试。'),
       });
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
   async function openHardDeleteCheck(target: PendingHardDelete) {
     if (isBusy) return;
+    const reqId = checkReqIdRef.current + 1;
+    checkReqIdRef.current = reqId;
     setPendingDelete(target);
     setDeleteCheck(null);
     setCheckError(null);
@@ -151,26 +197,35 @@ export function ArchivedItemsModal(props: {
     try {
       const check =
         target.kind === 'food'
-          ? await api.getFoodDeletionCheck(target.food.id)
-          : await api.getIngredientDeletionCheck(target.ingredient.id);
+          ? await api.getFoodDeletionCheck(target.id)
+          : await api.getIngredientDeletionCheck(target.id);
+      if (checkReqIdRef.current !== reqId) return;
       setDeleteCheck(check);
     } catch (reason) {
+      if (checkReqIdRef.current !== reqId) return;
       setCheckError(extractDeletionErrorMessage(reason, '检查历史引用失败，请稍后重试。'));
     } finally {
-      setIsCheckingDelete(false);
+      if (checkReqIdRef.current === reqId) {
+        setIsCheckingDelete(false);
+      }
     }
   }
 
   async function handleConfirmHardDelete() {
-    if (!pendingDelete || busyId) return;
-    const targetId =
-      pendingDelete.kind === 'food' ? pendingDelete.food.id : pendingDelete.ingredient.id;
-    setBusyId(targetId);
+    if (!pendingDelete || busyAction) return;
+    const targetId = pendingDelete.id;
+    setBusyAction({ id: targetId, kind: 'delete' });
     setDeleteError(null);
     setFeedback(null);
     try {
       if (pendingDelete.kind === 'food') {
-        const food = pendingDelete.food;
+        const food = pendingFood;
+        if (!food) {
+          setPendingDelete(null);
+          setDeleteCheck(null);
+          setFeedback({ tone: 'info', text: `「${pendingDelete.fallbackName}」已更新或不存在，列表已刷新。` });
+          return;
+        }
         if (food.recipe_id) {
           const check = deleteCheck as FoodRecipeDeletionCheck | null;
           const version =
@@ -185,7 +240,13 @@ export function ArchivedItemsModal(props: {
         }
         setFeedback({ tone: 'info', text: `已彻底删除「${food.name}」。` });
       } else {
-        const ing = pendingDelete.ingredient;
+        const ing = pendingIngredient;
+        if (!ing) {
+          setPendingDelete(null);
+          setDeleteCheck(null);
+          setFeedback({ tone: 'info', text: `食材「${pendingDelete.fallbackName}」已更新或不存在，列表已刷新。` });
+          return;
+        }
         const version = ing.row_version;
         if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
           throw new Error('食材版本信息缺失，请刷新后重试。');
@@ -197,10 +258,40 @@ export function ArchivedItemsModal(props: {
       setPendingDelete(null);
       setDeleteCheck(null);
     } catch (reason) {
-      await Promise.all([foodsQuery.refetch(), recipesQuery.refetch(), ingredientsQuery.refetch()]);
-      setDeleteError(extractDeletionErrorMessage(reason, '删除失败，请刷新后重试。'));
+      const errorMessage = extractDeletionErrorMessage(reason, '删除失败，请刷新后重试。');
+      const [foodsRes, , ingredientsRes] = await Promise.all([
+        foodsQuery.refetch(),
+        recipesQuery.refetch(),
+        ingredientsQuery.refetch(),
+      ]);
+      const stillPresent =
+        pendingDelete.kind === 'food'
+          ? (foodsRes.data ?? []).some((item) => item.id === pendingDelete.id && Boolean(item.archived_at))
+          : (ingredientsRes.data ?? []).some((item) => item.id === pendingDelete.id && Boolean(item.archived_at));
+      if (!stillPresent) {
+        setPendingDelete(null);
+        setDeleteCheck(null);
+        setFeedback({ tone: 'error', text: errorMessage });
+        return;
+      }
+      if (isApiError(reason) && reason.status === 409) {
+        const reqId = checkReqIdRef.current + 1;
+        checkReqIdRef.current = reqId;
+        try {
+          const freshCheck =
+            pendingDelete.kind === 'food'
+              ? await api.getFoodDeletionCheck(pendingDelete.id)
+              : await api.getIngredientDeletionCheck(pendingDelete.id);
+          if (checkReqIdRef.current === reqId) {
+            setDeleteCheck(freshCheck);
+          }
+        } catch {
+          // Keep existing error message if refresh check fails.
+        }
+      }
+      setDeleteError(errorMessage);
     } finally {
-      setBusyId(null);
+      setBusyAction(null);
     }
   }
 
@@ -212,8 +303,8 @@ export function ArchivedItemsModal(props: {
   return (
     <WorkspaceOverlayFrame
       rootClassName="family-archived-overlay-root"
-      busy={Boolean(busyId)}
-      closeOnBackdrop={!busyId && !pendingDelete}
+      busy={isBusy}
+      closeOnBackdrop={!isBusy && !pendingDelete}
       onClose={props.onClose}
     >
       <WorkspaceModal
@@ -222,7 +313,7 @@ export function ArchivedItemsModal(props: {
         description="已隐藏的食物、菜谱与食材集中收纳在此，随时可恢复；若无历史引用也可彻底清理。"
         className="family-archived-modal"
         closeLabel="关闭"
-        busy={Boolean(busyId)}
+        busy={isBusy}
         onClose={props.onClose}
       >
         <div className="family-archived-body">
@@ -275,7 +366,8 @@ export function ArchivedItemsModal(props: {
             ) : (
               <div className="family-archived-list">
                 {archivedFoods.map((food) => {
-                  const rowBusy = busyId === food.id;
+                  const isRestoringRow =
+                    busyAction?.id === food.id && busyAction.kind === 'restore';
                   return (
                     <article key={food.id} className="family-archived-card">
                       <div className="family-archived-card-copy">
@@ -289,18 +381,25 @@ export function ArchivedItemsModal(props: {
                       </div>
                       <div className="family-archived-card-actions">
                         <ActionButton
-                          tone="primary"
+                          tone="soft"
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleRestoreFood(food)}
                         >
-                          {rowBusy ? '恢复中…' : '恢复'}
+                          {isRestoringRow ? '恢复中…' : '恢复'}
                         </ActionButton>
                         <ActionButton
                           tone="danger-soft"
                           type="button"
                           disabled={isBusy}
-                          onClick={() => void openHardDeleteCheck({ kind: 'food', food })}
+                          onClick={() =>
+                            void openHardDeleteCheck({
+                              kind: 'food',
+                              id: food.id,
+                              fallbackName: food.name,
+                              fallbackRecipeId: food.recipe_id,
+                            })
+                          }
                         >
                           彻底删除
                         </ActionButton>
@@ -319,7 +418,8 @@ export function ArchivedItemsModal(props: {
           ) : (
             <div className="family-archived-list">
               {archivedIngredients.map((ingredient) => {
-                const rowBusy = busyId === ingredient.id;
+                const isRestoringRow =
+                  busyAction?.id === ingredient.id && busyAction.kind === 'restore';
                 return (
                   <article key={ingredient.id} className="family-archived-card">
                     <div className="family-archived-card-copy">
@@ -333,18 +433,24 @@ export function ArchivedItemsModal(props: {
                     </div>
                     <div className="family-archived-card-actions">
                       <ActionButton
-                        tone="primary"
+                        tone="soft"
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleRestoreIngredient(ingredient)}
                       >
-                        {rowBusy ? '恢复中…' : '恢复'}
+                        {isRestoringRow ? '恢复中…' : '恢复'}
                       </ActionButton>
                       <ActionButton
                         tone="danger-soft"
                         type="button"
                         disabled={isBusy}
-                        onClick={() => void openHardDeleteCheck({ kind: 'ingredient', ingredient })}
+                        onClick={() =>
+                          void openHardDeleteCheck({
+                            kind: 'ingredient',
+                            id: ingredient.id,
+                            fallbackName: ingredient.name,
+                          })
+                        }
                       >
                         彻底删除
                       </ActionButton>
@@ -362,23 +468,27 @@ export function ArchivedItemsModal(props: {
           entityLabel={pendingDelete?.kind === 'ingredient' ? '食材' : '食物'}
           entityName={
             pendingDelete?.kind === 'food'
-              ? pendingDelete.food.name
+              ? (pendingFood?.name ?? pendingDelete.fallbackName)
               : pendingDelete?.kind === 'ingredient'
-                ? pendingDelete.ingredient.name
+                ? (pendingIngredient?.name ?? pendingDelete.fallbackName)
                 : ''
           }
           linkedRecipeNotice={Boolean(
-            pendingDelete?.kind === 'food' && pendingDelete.food.recipe_id,
+            pendingDelete?.kind === 'food' &&
+              (pendingFood?.recipe_id ?? pendingDelete.fallbackRecipeId),
           )}
           check={deleteCheck}
           isLoadingCheck={isCheckingDelete}
           checkError={checkError}
-          isSubmitting={Boolean(busyId)}
+          isSubmitting={busyAction?.kind === 'delete'}
           actionError={deleteError}
           onConfirmHardDelete={() => void handleConfirmHardDelete()}
           onCancel={() => {
+            if (busyAction?.kind === 'delete') return;
+            checkReqIdRef.current += 1;
             setPendingDelete(null);
             setDeleteCheck(null);
+            setIsCheckingDelete(false);
             setCheckError(null);
             setDeleteError(null);
           }}

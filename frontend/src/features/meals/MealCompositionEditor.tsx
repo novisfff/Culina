@@ -344,7 +344,6 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
           <div className="ui-danger-zone-actions">
             <ActionButton
               tone="danger-soft"
-              size="compact"
               type="button"
               disabled={isBusy}
               onClick={props.onRequestDeleteMeal}

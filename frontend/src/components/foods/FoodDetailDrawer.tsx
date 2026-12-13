@@ -637,7 +637,6 @@ export function FoodDetailDrawer(props: Props) {
                 {revertibleCookLog ? (
                   <ActionButton
                     tone="secondary"
-                    size="compact"
                     type="button"
                     disabled={isBusy}
                     onClick={() => void handleRevertCookLog(revertibleCookLog.id)}

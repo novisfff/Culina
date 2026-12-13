@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
+import { ApiError } from '../../api/request';
 import type { Food, Ingredient, Recipe } from '../../api/types';
 import { ArchivedItemsModal } from './ArchivedItemsModal';
 
@@ -115,5 +116,87 @@ describe('ArchivedItemsModal', () => {
     await waitFor(() => {
       expect(deleteIngredient).toHaveBeenCalledWith('ing-arch-1', 3);
     });
+  });
+
+  it('clears stale feedback when closed and reopened, and refreshes row_version on 409 retry', async () => {
+    const foodV2 = makeArchivedFood({ row_version: 2 });
+    const foodV3 = makeArchivedFood({ row_version: 3 });
+
+    vi.spyOn(api, 'getFoods')
+      .mockResolvedValueOnce([foodV2])
+      .mockResolvedValue([foodV3]);
+    vi.spyOn(api, 'getRecipes').mockResolvedValue([] as Recipe[]);
+    vi.spyOn(api, 'getIngredients').mockResolvedValue([] as Ingredient[]);
+    vi.spyOn(api, 'getFoodDeletionCheck').mockResolvedValue({
+      can_hard_delete: true,
+      can_archive: false,
+      is_archived: true,
+      recommended_action: 'hard_delete',
+      reason: null,
+      managed_by_recipe_id: null,
+      managed_recipe_row_version: null,
+      active_blockers: {
+        active_inventory_count: 0,
+        open_shopping_count: 0,
+        planned_meal_count: 0,
+      },
+      history_references: {
+        meal_log_count: 0,
+        cook_log_count: 0,
+        food_plan_count: 0,
+        inventory_batch_count: 0,
+        completed_shopping_count: 0,
+      },
+    });
+    const deleteFood = vi
+      .spyOn(api, 'deleteFood')
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 409,
+          detail: '版本冲突，请重试',
+          path: '/api/foods/food-arch-1',
+          payload: { detail: { code: 'stale_version' } },
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <ArchivedItemsModal open familyId="fam-1" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('红油抄手')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '彻底删除' }));
+    expect(await screen.findByText('彻底删除「红油抄手」？')).toBeInTheDocument();
+
+    // First delete hits 409 -> refetches foodV3 (row_version=3)
+    fireEvent.click(screen.getByRole('button', { name: '确认彻底删除' }));
+    expect(await screen.findByText('版本冲突，请重试')).toBeInTheDocument();
+    expect(deleteFood).toHaveBeenNthCalledWith(1, 'food-arch-1', 2);
+
+    // Retry uses refreshed row_version=3
+    fireEvent.click(screen.getByRole('button', { name: '确认彻底删除' }));
+    await waitFor(() => {
+      expect(deleteFood).toHaveBeenNthCalledWith(2, 'food-arch-1', 3);
+    });
+    expect(await screen.findByText('已彻底删除「红油抄手」。')).toBeInTheDocument();
+
+    // Close and reopen clears stale feedback banner
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ArchivedItemsModal open={false} familyId="fam-1" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ArchivedItemsModal open familyId="fam-1" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText('已彻底删除「红油抄手」。')).not.toBeInTheDocument();
   });
 });

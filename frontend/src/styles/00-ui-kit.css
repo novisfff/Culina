@@ -3232,7 +3232,7 @@
   margin-top: var(--space-4);
   padding: var(--space-4);
   border: 1px dashed var(--danger-line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface-warm);
 }
 

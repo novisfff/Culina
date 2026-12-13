@@ -37,6 +37,7 @@ export type OverlayLayerProps = {
   overlayFormError?: string | null;
   clearOverlayFormError?: () => void;
   isEditingShopping?: boolean;
+  isEditingCompletedShopping?: boolean;
   ingredients: Ingredient[];
   foods: Food[];
   ingredientSummaries: IngredientSummaryViewModel[];

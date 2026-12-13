@@ -194,6 +194,8 @@ function HomeRouteComposer({
       onViewRecord={() => resultState.viewMeal()}
       onRateRecord={(rating) => resultState.rate(rating)}
       onDismissRecord={() => resultState.dismiss()}
+      revertRecipeCookLog={(cookLogId) => mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId)}
+      isRevertingCookLog={mutations.revertRecipeCookLogMutation.isPending}
       onNavigate={navigation.navigate}
       onOpenGlobalSearch={shell.openGlobalSearch}
       onNextDesktopRecommendations={home.showNextDesktopRecommendations}
@@ -350,6 +352,11 @@ function EatRouteComposer({
       },
       onCookReverted: () => {
         navigation.closeTask();
+      },
+      onMealDeleted: (mealLogId) => {
+        if (resultState.result?.mealLogId === mealLogId) {
+          resultState.dismiss();
+        }
       },
       onNotify: shell.showNotice,
       onViewMealLog: (mealLogId) => {
@@ -719,6 +726,7 @@ function IngredientRouteComposer({
       isUpdatingShopping={
         mutations.updateShoppingMutation.isPending || mutations.deleteShoppingMutation.isPending
       }
+      isDeletingShopping={mutations.deleteShoppingMutation.isPending}
       isClearingCompletedShopping={mutations.clearCompletedShoppingMutation.isPending}
     />
   );

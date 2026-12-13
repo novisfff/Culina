@@ -166,5 +166,6 @@ export type IngredientWorkspaceProps = {
   isDisposingExpiredInventory?: boolean;
   isCreatingShopping?: boolean;
   isUpdatingShopping?: boolean;
+  isDeletingShopping?: boolean;
   isClearingCompletedShopping?: boolean;
 };

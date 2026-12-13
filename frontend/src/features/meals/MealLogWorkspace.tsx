@@ -103,8 +103,11 @@ export function MealLogWorkspace(props: Props) {
   const [compositionFooter, setCompositionFooter] = useState({ busy: false, primaryLabel: '保存这顿' });
   const mealDeletion = useMealLogDeletion();
 
-  function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome) {
+  function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome, targetMeal: MealLog) {
     closeMealModal();
+    if (props.recordResult?.mealLogId === targetMeal.id) {
+      props.onDismissRecord?.();
+    }
     props.onNotify?.({
       tone: 'success',
       title: outcome === 'reverted' ? '已撤回餐食记录' : '已删除餐食记录',
@@ -757,11 +760,13 @@ export function MealLogWorkspace(props: Props) {
         isLoadingCheck={mealDeletion.isLoadingCheck}
         checkError={mealDeletion.checkError}
         isSubmitting={mealDeletion.isSubmitting}
+        submittingAction={mealDeletion.submittingAction}
         actionError={mealDeletion.actionError}
+        isStaleConflict={mealDeletion.isStaleConflict}
         onConfirmDelete={() =>
           void mealDeletion.confirmDelete({
             deleteMealLog: props.deleteMealLog,
-            onSuccess: (outcome) => handleMealDeletionSuccess(outcome),
+            onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
           })
         }
         onRevertInstead={
@@ -770,7 +775,7 @@ export function MealLogWorkspace(props: Props) {
                 void mealDeletion.revertInstead(revertKind, operationId, {
                   revertMealRecordOperation: props.revertMealRecordOperation,
                   revertRecipeCookLog: props.revertRecipeCookLog,
-                  onSuccess: (outcome) => handleMealDeletionSuccess(outcome),
+                  onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
                 })
             : undefined
         }

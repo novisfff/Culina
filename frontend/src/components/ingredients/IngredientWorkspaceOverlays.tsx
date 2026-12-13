@@ -233,6 +233,7 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
         isCreatingShopping={props.isCreatingShopping}
         isDeletingShopping={props.isDeletingShopping}
         isEditing={props.isEditingShopping}
+        isEditingCompleted={props.isEditingCompletedShopping}
         errorMessage={props.overlayFormError}
       />
     );
