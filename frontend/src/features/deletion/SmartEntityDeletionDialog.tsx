@@ -203,7 +203,7 @@ export function SmartEntityDeletionDialog(props: SmartEntityDeletionDialogProps)
               {blockerRows.map((row) => (
                 <div
                   key={row.label}
-                  className={`ui-deletion-blocker-row is-${row.tone}`}
+                  className={['ui-deletion-blocker-row', `is-${row.tone}`].join(' ')}
                 >
                   <strong>{row.label}</strong>
                   <span>{row.detail}</span>

@@ -88,6 +88,7 @@ type ShoppingWorkRowComponent = ComponentType<{
 type ShoppingHistoryRowComponent = ComponentType<{
   card: ShoppingCardViewModel;
   onRestore: () => void;
+  onEdit?: () => void;
   onDetail?: () => void;
   isBusy?: boolean;
 }>;

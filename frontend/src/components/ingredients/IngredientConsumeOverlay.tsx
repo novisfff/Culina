@@ -214,7 +214,7 @@ export function IngredientConsumeOverlay(props: IngredientConsumeOverlayProps) {
           </section>
 
           {canSwitchToDispose ? (
-            <div className="consume-quick-mode-switch">
+            <div className="ingredients-consume-mode-switch">
               <OptionChipGroup
                 ariaLabel="选择库存调整方式"
                 value={mode}
