@@ -158,6 +158,7 @@ export function RecipeCookView({
   ttsAvailable = true,
 }: RecipeCookViewProps) {
   const cookPageRef = useRef<HTMLElement | null>(null);
+  const stageScrollRef = useRef<HTMLDivElement | null>(null);
   const shortageAnchorRef = useRef<HTMLDivElement | null>(null);
   const shortageTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'ingredients' | 'steps'>('ingredients');
@@ -345,9 +346,12 @@ export function RecipeCookView({
     };
   }, [isPhoneViewport]);
 
-  // Close mobile utility sheet on step navigation
+  // Close mobile utility sheet and reset step stage scroll on step navigation
   useEffect(() => {
     setMobileSheet(null);
+    if (stageScrollRef.current) {
+      stageScrollRef.current.scrollTop = 0;
+    }
   }, [cookSession.currentStepIndex]);
 
   // Close shortage popover on outside click / Escape
@@ -1422,7 +1426,7 @@ export function RecipeCookView({
             </div>
           ) : null}
 
-          <div className="recipe-cook-stage-scroll">
+          <div className="recipe-cook-stage-scroll" ref={stageScrollRef}>
             {renderActiveStepCard()}
             {renderNextUpStrip()}
           </div>
