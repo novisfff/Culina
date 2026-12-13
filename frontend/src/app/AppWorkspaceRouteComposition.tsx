@@ -287,6 +287,7 @@ function EatRouteComposer({
       isRecipesFallbackLoading: queries.eatTaskRecipesQuery.isLoading,
       isRecipesFallbackError: queries.eatTaskRecipesQuery.isError,
       isUpdatingMeal: mutations.updateMealMutation.isPending,
+      isDeletingMeal: mutations.deleteMealMutation.isPending,
     },
     actions: {
       cookRecipe: (recipeId, payload) =>
@@ -317,6 +318,12 @@ function EatRouteComposer({
         mutations.deleteRecipeMutation.mutateAsync({ recipeId, expectedRowVersion }),
       updateMealLog: (mealLogId, payload) =>
         mutations.updateMealMutation.mutateAsync({ mealLogId, payload }),
+      deleteMealLog: (mealLogId, expectedRowVersion) =>
+        mutations.deleteMealMutation.mutateAsync({ mealLogId, expectedRowVersion }),
+      updateMealComposition: (mealLogId, payload) =>
+        mutations.updateMealCompositionMutation.mutateAsync({ mealLogId, payload }),
+      revertMealRecordOperation: (operationId) =>
+        mutations.revertMealRecordMutation.mutateAsync(operationId),
       createShoppingItem: (payload) => mutations.createShoppingMutation.mutateAsync(payload),
       recordMeal: (payload) => mutations.recordMealMutation.mutateAsync(payload),
       completeFoodPlanItem: (itemId, payload) =>
@@ -520,9 +527,20 @@ function EatRouteComposer({
               void queries.mealInsightsQuery.refetch();
             }}
             isUpdatingMeal={mutations.updateMealMutation.isPending}
+            isDeletingMeal={mutations.deleteMealMutation.isPending}
             notificationCenter={shell.mobileNotificationCenter}
             focusMealLogId={navigation.state.eat.task?.kind === 'meal-detail' ? navigation.state.eat.task.mealLogId : null}
             updateMealLog={(mealLogId, payload) => mutations.updateMealMutation.mutateAsync({ mealLogId, payload })}
+            deleteMealLog={(mealLogId, expectedRowVersion) =>
+              mutations.deleteMealMutation.mutateAsync({ mealLogId, expectedRowVersion })
+            }
+            revertMealRecordOperation={(operationId) =>
+              mutations.revertMealRecordMutation.mutateAsync(operationId)
+            }
+            revertRecipeCookLog={(cookLogId) =>
+              mutations.revertRecipeCookLogMutation.mutateAsync(cookLogId)
+            }
+            onNotify={shell.showNotice}
             onBackHome={() => navigation.navigate({ workspace: 'home' })}
             onBackToEat={() => navigation.navigate({ workspace: 'eat', view: 'discover' })}
             onRecordMeal={() =>

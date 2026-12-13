@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { isApiError } from '../../api/request';
 import type { Food, MealLog, UpdateMealCompositionPayload } from '../../api/types/meal';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
-import { FormActions, SearchableResourceSelect } from '../../components/ui-kit';
+import { ActionButton, FormActions, SearchableResourceSelect } from '../../components/ui-kit';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
 import {
@@ -22,6 +22,7 @@ export type MealCompositionEditorProps = {
   onRefetchMeal?: () => Promise<MealLog | null>;
   onSaved?: (meal: MealLog) => void;
   onFooterStateChange?: (state: { busy: boolean; primaryLabel: string }) => void;
+  onRequestDeleteMeal?: () => void;
   onClose: () => void;
 };
 
@@ -331,6 +332,28 @@ export function MealCompositionEditor(props: MealCompositionEditorProps) {
           );
         })}
       </div>
+
+      {!canRemove && props.onRequestDeleteMeal ? (
+        <div className="ui-danger-zone" role="note">
+          <div className="ui-danger-zone-copy">
+            <strong className="ui-danger-zone-title">每顿餐食至少保留一道食物</strong>
+            <p className="ui-danger-zone-description">
+              如果这顿记录不再需要，可直接删除整条餐食记录。
+            </p>
+          </div>
+          <div className="ui-danger-zone-actions">
+            <ActionButton
+              tone="danger-soft"
+              size="compact"
+              type="button"
+              disabled={isBusy}
+              onClick={props.onRequestDeleteMeal}
+            >
+              删除这餐
+            </ActionButton>
+          </div>
+        </div>
+      ) : null}
 
       <SearchableResourceSelect
         ariaLabel="搜索并添加食物"
