@@ -136,10 +136,13 @@ def test_meal_log_deletion_check_and_delete_resets_plan_and_detaches_cook_and_me
             recipe_id=recipe.id,
             meal_log_id=meal.id,
             created_meal_entry_id=entry.id,
+            meal_log_target_kind="new",
+            completion_result_json={"post_state_refs": {"meal_log_row_version": 1}},
             cook_date=date.today(),
             meal_type=MealType.DINNER,
             servings=Decimal("2"),
             status="applied",
+            created_by="user-md-1",
             revertible_until=now + timedelta(minutes=45),
         )
         photo = MediaAsset(
@@ -208,11 +211,12 @@ def test_meal_log_deletion_check_and_delete_resets_plan_and_detaches_cook_and_me
         )
         assert plan_job is not None
 
-        # RecipeCookLog preserved, detached from deleted MealLog
+        # RecipeCookLog preserved, detached from deleted MealLog, revertible_until cleared
         kept_cook = db.get(RecipeCookLog, "cook-md-1")
         assert kept_cook is not None
         assert kept_cook.meal_log_id is None
         assert kept_cook.created_meal_entry_id is None
+        assert kept_cook.revertible_until is None
 
         # Photo unbound for GC
         detached_photo = db.get(MediaAsset, "photo-md-1")
@@ -271,3 +275,240 @@ def test_meal_log_deletion_check_detects_active_meal_record_revert_operation(
     assert body["has_active_revert_operation"] is True
     assert body["revert_operation_id"] == "mrop-1"
     assert body["revert_kind"] == "meal_record"
+
+
+def test_meal_log_delete_clears_recipe_can_revert_and_check_respects_actor_and_version(
+    meal_del_env: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, SessionLocal = meal_del_env
+    now = utcnow()
+
+    with SessionLocal() as db:
+        other_user = User(id="user-md-2", username="md_member_2", display_name="另一成员")
+        other_mem = Membership(
+            id="mem-md-2",
+            family_id="fam-meal-del",
+            user_id=other_user.id,
+            role=UserRole.MEMBER,
+            status=MembershipStatus.ACTIVE,
+        )
+        food = Food(id="food-md-3", family_id="fam-meal-del", name="番茄蛋汤", type=FoodType.SELF_MADE.value)
+        recipe = Recipe(
+            id="rec-md-3",
+            family_id="fam-meal-del",
+            title="番茄蛋汤",
+            servings=2,
+            prep_minutes=15,
+            difficulty=Difficulty.EASY,
+        )
+        food.recipe_id = recipe.id
+        meal_by_other = MealLog(
+            id="meal-md-other-actor",
+            family_id="fam-meal-del",
+            date=date.today(),
+            meal_type=MealType.DINNER,
+        )
+        entry_other = MealLogFood(
+            id="mlf-md-3",
+            meal_log_id=meal_by_other.id,
+            food_id=food.id,
+            servings=Decimal("1"),
+        )
+        op_by_other = MealLogRecordOperation(
+            id="mrop-other",
+            family_id="fam-meal-del",
+            client_request_id="req-mrop-other",
+            request_hash="h2",
+            status=MealLogRecordStatus.APPLIED,
+            target_kind=MealLogRecordTargetKind.NEW,
+            meal_log_id=meal_by_other.id,
+            result_json={"meal_log": {"id": meal_by_other.id, "row_version": 1}},
+            created_by=other_user.id,
+            applied_at=now,
+            revertible_until=now + timedelta(minutes=30),
+        )
+        # Edited meal (row_version=2 while op recorded row_version=1)
+        meal_edited = MealLog(
+            id="meal-md-edited",
+            family_id="fam-meal-del",
+            date=date.today(),
+            meal_type=MealType.LUNCH,
+        )
+        entry_edited = MealLogFood(
+            id="mlf-md-4",
+            meal_log_id=meal_edited.id,
+            food_id=food.id,
+            servings=Decimal("1"),
+        )
+        op_edited = MealLogRecordOperation(
+            id="mrop-edited",
+            family_id="fam-meal-del",
+            client_request_id="req-mrop-edited",
+            request_hash="h3",
+            status=MealLogRecordStatus.APPLIED,
+            target_kind=MealLogRecordTargetKind.NEW,
+            meal_log_id=meal_edited.id,
+            result_json={"meal_log": {"id": meal_edited.id, "row_version": 1}},
+            created_by="user-md-1",
+            applied_at=now,
+            revertible_until=now + timedelta(minutes=30),
+        )
+        # Cook-created meal to verify GET /api/recipes flips can_revert -> False after delete
+        meal_cooked = MealLog(
+            id="meal-md-cooked",
+            family_id="fam-meal-del",
+            date=date.today(),
+            meal_type=MealType.BREAKFAST,
+        )
+        entry_cooked = MealLogFood(
+            id="mlf-md-5",
+            meal_log_id=meal_cooked.id,
+            food_id=food.id,
+            servings=Decimal("1"),
+        )
+        cook_log = RecipeCookLog(
+            id="cook-md-3",
+            family_id="fam-meal-del",
+            recipe_id=recipe.id,
+            meal_log_id=meal_cooked.id,
+            created_meal_entry_id=entry_cooked.id,
+            meal_log_target_kind="new",
+            completion_result_json={"post_state_refs": {"meal_log_row_version": 1}},
+            cook_date=date.today(),
+            meal_type=MealType.BREAKFAST,
+            servings=Decimal("2"),
+            status="applied",
+            created_by="user-md-1",
+            revertible_until=now + timedelta(minutes=45),
+        )
+        db.add_all([
+            other_user,
+            other_mem,
+            recipe,
+            food,
+            meal_by_other,
+            entry_other,
+            op_by_other,
+            meal_edited,
+            entry_edited,
+            op_edited,
+            meal_cooked,
+            entry_cooked,
+            cook_log,
+        ])
+        db.commit()
+        meal_edited.notes = "已补充评价"
+        db.commit()
+        assert meal_edited.row_version == 2
+
+    # Non-actor non-owner member cannot revert another member's record
+    c_other = client.get("/api/meal-logs/meal-md-other-actor/deletion-check")
+    assert c_other.status_code == 200
+    assert c_other.json()["has_active_revert_operation"] is False
+
+    # Edited meal (row_version bumped) is no longer revertible
+    c_edited = client.get("/api/meal-logs/meal-md-edited/deletion-check")
+    assert c_edited.status_code == 200
+    assert c_edited.json()["has_active_revert_operation"] is False
+
+    # Before deleting meal_cooked, GET /api/recipes exposes can_revert=True
+    recipes_before = client.get("/api/recipes").json()
+    rec_before = next(r for r in recipes_before if r["id"] == "rec-md-3")
+    assert rec_before["cook_logs"][0]["can_revert"] is True
+
+    # Delete meal_cooked -> GET /api/recipes must now expose can_revert=False
+    assert client.delete("/api/meal-logs/meal-md-cooked?expected_row_version=1").status_code == 204
+    recipes_after = client.get("/api/recipes").json()
+    rec_after = next(r for r in recipes_after if r["id"] == "rec-md-3")
+    assert rec_after["cook_logs"][0]["can_revert"] is False
+
+
+def test_meal_log_delete_downgrades_linked_plan_to_skipped_when_archived_or_duplicate_slot(
+    meal_del_env: tuple[TestClient, sessionmaker[Session]],
+) -> None:
+    client, SessionLocal = meal_del_env
+    now = utcnow()
+    today = date.today()
+
+    with SessionLocal() as db:
+        archived_food = Food(
+            id="food-md-archived",
+            family_id="fam-meal-del",
+            name="已归档菜",
+            type=FoodType.READY_MADE.value,
+            archived_at=now,
+        )
+        dup_food = Food(
+            id="food-md-dup",
+            family_id="fam-meal-del",
+            name="重复槽位菜",
+            type=FoodType.READY_MADE.value,
+        )
+        meal = MealLog(
+            id="meal-md-plans",
+            family_id="fam-meal-del",
+            date=today,
+            meal_type=MealType.DINNER,
+        )
+        e1 = MealLogFood(id="mlf-p1", meal_log_id=meal.id, food_id=archived_food.id, servings=Decimal("1"))
+        e2 = MealLogFood(id="mlf-p2", meal_log_id=meal.id, food_id=dup_food.id, servings=Decimal("1"))
+        plan_archived = FoodPlanItem(
+            id="plan-for-archived",
+            family_id="fam-meal-del",
+            food_id=archived_food.id,
+            plan_date=today,
+            meal_type=MealType.DINNER,
+            status="cooked",
+            completed_at=now,
+            meal_log_id=meal.id,
+        )
+        plan_dup_cooked = FoodPlanItem(
+            id="plan-dup-cooked",
+            family_id="fam-meal-del",
+            food_id=dup_food.id,
+            plan_date=today,
+            meal_type=MealType.DINNER,
+            status="cooked",
+            completed_at=now,
+            meal_log_id=meal.id,
+        )
+        plan_dup_existing = FoodPlanItem(
+            id="plan-dup-existing",
+            family_id="fam-meal-del",
+            food_id=dup_food.id,
+            plan_date=today,
+            meal_type=MealType.DINNER,
+            status="planned",
+        )
+        db.add_all([
+            archived_food,
+            dup_food,
+            meal,
+            e1,
+            e2,
+            plan_archived,
+            plan_dup_cooked,
+            plan_dup_existing,
+        ])
+        db.commit()
+
+    resp = client.delete("/api/meal-logs/meal-md-plans?expected_row_version=1")
+    assert resp.status_code == 204
+
+    with SessionLocal() as db:
+        p_arch = db.get(FoodPlanItem, "plan-for-archived")
+        assert p_arch is not None
+        assert p_arch.meal_log_id is None
+        assert p_arch.completed_at is None
+        assert p_arch.status == "skipped"
+
+        p_dup = db.get(FoodPlanItem, "plan-dup-cooked")
+        assert p_dup is not None
+        assert p_dup.meal_log_id is None
+        assert p_dup.completed_at is None
+        assert p_dup.status == "skipped"
+
+        # Existing planned slot untouched
+        p_keep = db.get(FoodPlanItem, "plan-dup-existing")
+        assert p_keep is not None
+        assert p_keep.status == "planned"

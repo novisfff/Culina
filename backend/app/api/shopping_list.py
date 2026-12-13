@@ -243,10 +243,17 @@ def clear_completed_shopping(
     db: Session = Depends(get_db),
 ) -> ClearCompletedShoppingResponse:
     user, membership = auth
-    deleted_count = clear_completed_shopping_items(
-        db,
-        family_id=membership.family_id,
-        user_id=user.id,
-    )
+    try:
+        deleted_count = clear_completed_shopping_items(
+            db,
+            family_id=membership.family_id,
+            user_id=user.id,
+        )
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=STALE_INVENTORY_DETAIL,
+        ) from exc
     _commit_shopping_session(db)
     return ClearCompletedShoppingResponse(deleted_count=deleted_count)

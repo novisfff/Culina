@@ -17,6 +17,9 @@ from app.core.enums import (
     FoodType,
     IngredientQuantityTrackingMode,
     InventoryAvailabilityLevel,
+    InventoryOperationChangeType,
+    InventoryOperationEntityType,
+    InventoryOperationType,
     InventoryStatus,
     InventoryTargetType,
     MealType,
@@ -46,9 +49,16 @@ from app.models.domain import (
     ShoppingListItem,
     User,
 )
-from app.services.inventory_operation_history import revert_inventory_operation
-from app.services.inventory_operations import restock_food_inventory_with_ledger
+from app.models.family_model_settings import FamilyModelSearchProfileStatus, FamilySearchProfile
+from app.services.inventory_operation_history import (
+    InventoryOperationDisplaySummary,
+    record_operation_line,
+    revert_inventory_operation,
+    snapshot_food_inventory,
+    start_operation,
+)
 from app.services.search.vector_cleanup import cleanup_stale_vector_points
+from app.services.search.vector_store import VectorPointPage
 
 
 @pytest.fixture()
@@ -468,9 +478,302 @@ def test_ingredient_deletion_check_and_hard_delete_guards(
 
 def test_vector_cleanup_default_scopes_include_meal_plan(
     deletion_env: tuple[TestClient, sessionmaker[Session], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, SessionLocal, _ = deletion_env
-    # Verify cleanup_stale_vector_points executes cleanly with no profiles and accepts meal_plan
+    captured_scopes: list[list[str]] = []
+
+    class _StubVectorStore:
+        def scroll_points(
+            self,
+            *,
+            family_id: str,
+            search_profile_id: str,
+            scopes: list[str],
+            limit: int,
+            offset: object | None = None,
+        ) -> VectorPointPage:
+            captured_scopes.append(list(scopes))
+            return VectorPointPage(points=[], next_page_offset=None)
+
+        def delete_point(self, *, point_id: str) -> None:
+            pass
+
+    fake_profile = FamilySearchProfile(
+        id="fsp-1",
+        family_id="fam-del-a",
+        provider_profile_id="prov-1",
+        provider_profile_version_id="ver-1",
+        adapter_kind="openai_compatible",
+        embedding_model="text-embedding-3-small",
+        dimensions=1536,
+        distance="Cosine",
+        document_builder_version="v1",
+        index_identity_checksum="chk-1",
+        qdrant_collection="culina_test_col",
+        status=FamilyModelSearchProfileStatus.ACTIVE,
+    )
+    monkeypatch.setattr(
+        "app.services.search.vector_cleanup._profiles_for_cleanup",
+        lambda *_args, **_kwargs: [fake_profile],
+    )
+
     with SessionLocal() as db:
-        stats = cleanup_stale_vector_points(db, family_id="fam-del-a")
+        stats = cleanup_stale_vector_points(
+            db,
+            family_id="fam-del-a",
+            vector_store=_StubVectorStore(),  # type: ignore[arg-type]
+        )
         assert stats == {"scanned": 0, "deleted": 0, "failed": 0}
+    assert captured_scopes == [["ingredient", "food", "recipe", "meal_plan"]]
+
+
+def test_archived_entities_and_additional_409_guards_and_food_dispose_reason(
+    deletion_env: tuple[TestClient, sessionmaker[Session], dict[str, str]],
+) -> None:
+    client, SessionLocal, _ = deletion_env
+    now = utcnow()
+
+    with SessionLocal() as db:
+        # Archived clean food -> can hard delete
+        food_arch_clean = Food(
+            id="food-arch-clean",
+            family_id="fam-del-a",
+            name="已归档零食",
+            type=FoodType.READY_MADE.value,
+            archived_at=now,
+        )
+        # Food with planned item & food with cooked plan history & food with depleted inventory batch
+        food_planned = Food(id="food-planned", family_id="fam-del-a", name="计划菜", type=FoodType.READY_MADE.value)
+        plan_active = FoodPlanItem(
+            id="plan-active-1",
+            family_id="fam-del-a",
+            food_id=food_planned.id,
+            plan_date=date.today(),
+            meal_type=MealType.LUNCH,
+            status="planned",
+        )
+        food_cooked_plan = Food(id="food-cooked-plan", family_id="fam-del-a", name="历史计划菜", type=FoodType.READY_MADE.value)
+        plan_cooked = FoodPlanItem(
+            id="plan-cooked-1",
+            family_id="fam-del-a",
+            food_id=food_cooked_plan.id,
+            plan_date=date.today(),
+            meal_type=MealType.DINNER,
+            status="cooked",
+            completed_at=now,
+        )
+        food_depleted = Food(id="food-depleted", family_id="fam-del-a", name="吃光的零食", type=FoodType.READY_MADE.value)
+        batch_depleted_food = InventoryItem(
+            id="inv-food-depleted",
+            family_id="fam-del-a",
+            target_type=InventoryTargetType.FOOD.value,
+            food_id=food_depleted.id,
+            quantity=Decimal("1"),
+            consumed_quantity=Decimal("1"),
+            unit="袋",
+            purchase_date=date.today(),
+            storage_location="常温",
+            status=InventoryStatus.FRESH,
+        )
+        # Food with active stock for dispose reason contract test
+        food_stock = Food(
+            id="food-stock-dispose",
+            family_id="fam-del-a",
+            name="酸奶",
+            type=FoodType.READY_MADE.value,
+            default_unit="杯",
+        )
+        batch_food_stock = InventoryItem(
+            id="inv-food-stock-1",
+            family_id="fam-del-a",
+            target_type=InventoryTargetType.FOOD.value,
+            food_id=food_stock.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("0"),
+            unit="杯",
+            purchase_date=date.today(),
+            storage_location="冷藏",
+            status=InventoryStatus.FRESH,
+        )
+
+        # Ingredient with linked_food, open shopping, depleted batch, and archived clean ingredient
+        ing_linked = Ingredient(id="ing-linked", family_id="fam-del-a", name="生牛奶")
+        food_linking_ing = Food(
+            id="food-links-ing",
+            family_id="fam-del-a",
+            name="鲜奶饮品",
+            type=FoodType.READY_MADE.value,
+            linked_ingredient_id=ing_linked.id,
+        )
+        ing_open_shop = Ingredient(id="ing-open-shop", family_id="fam-del-a", name="生菜")
+        shop_open_ing = ShoppingListItem(
+            id="shop-open-ing",
+            family_id="fam-del-a",
+            ingredient_id=ing_open_shop.id,
+            title="生菜",
+            quantity=Decimal("1"),
+            unit="颗",
+            done=False,
+        )
+        ing_depleted = Ingredient(id="ing-depleted", family_id="fam-del-a", name="番茄")
+        batch_depleted_ing = InventoryItem(
+            id="inv-ing-depleted",
+            family_id="fam-del-a",
+            target_type=InventoryTargetType.INGREDIENT.value,
+            ingredient_id=ing_depleted.id,
+            quantity=Decimal("2"),
+            consumed_quantity=Decimal("2"),
+            unit="个",
+            purchase_date=date.today(),
+            storage_location="冷藏",
+            status=InventoryStatus.FRESH,
+        )
+        ing_arch_clean = Ingredient(
+            id="ing-arch-clean",
+            family_id="fam-del-a",
+            name="已归档香料",
+            archived_at=now,
+        )
+        db.add_all([
+            food_arch_clean,
+            food_planned,
+            plan_active,
+            food_cooked_plan,
+            plan_cooked,
+            food_depleted,
+            batch_depleted_food,
+            food_stock,
+            batch_food_stock,
+            ing_linked,
+            food_linking_ing,
+            ing_open_shop,
+            shop_open_ing,
+            ing_depleted,
+            batch_depleted_ing,
+            ing_arch_clean,
+        ])
+        db.commit()
+
+    # Archived clean food & ingredient can be checked and hard-deleted
+    assert client.get("/api/foods/food-arch-clean/deletion-check").json()["can_hard_delete"] is True
+    assert client.delete("/api/foods/food-arch-clean?expected_row_version=1").status_code == 204
+    assert client.get("/api/ingredients/ing-arch-clean/deletion-check").json()["can_hard_delete"] is True
+    assert client.delete("/api/ingredients/ing-arch-clean?expected_row_version=1").status_code == 204
+
+    # Food 409 guards: planned item, cooked plan history, depleted inventory batch
+    r_planned = client.delete("/api/foods/food-planned?expected_row_version=1")
+    assert r_planned.status_code == 409
+    assert r_planned.json()["detail"]["code"] == "food_has_planned_items"
+
+    r_cooked = client.delete("/api/foods/food-cooked-plan?expected_row_version=1")
+    assert r_cooked.status_code == 409
+    assert r_cooked.json()["detail"]["code"] == "food_has_history"
+
+    r_food_dep = client.delete("/api/foods/food-depleted?expected_row_version=1")
+    assert r_food_dep.status_code == 409
+    assert r_food_dep.json()["detail"]["code"] == "food_has_history"
+
+    # Ingredient 409 guards: linked food, open shopping, depleted inventory batch
+    r_ing_linked = client.delete("/api/ingredients/ing-linked?expected_row_version=1")
+    assert r_ing_linked.status_code == 409
+    assert r_ing_linked.json()["detail"]["code"] == "ingredient_in_use"
+
+    r_ing_shop = client.delete("/api/ingredients/ing-open-shop?expected_row_version=1")
+    assert r_ing_shop.status_code == 409
+    assert r_ing_shop.json()["detail"]["code"] == "ingredient_has_open_shopping"
+
+    r_ing_dep = client.delete("/api/ingredients/ing-depleted?expected_row_version=1")
+    assert r_ing_dep.status_code == 409
+    assert r_ing_dep.json()["detail"]["code"] == "ingredient_in_use"
+
+    # Food stock dispose contract: empty reason -> 400; non-empty reason -> 200
+    r_empty_reason = client.post(
+        "/api/foods/food-stock-dispose/stock/dispose",
+        json={"expected_row_version": 1, "quantity": 1, "unit": "杯", "note": "仅传note无效"},
+    )
+    assert r_empty_reason.status_code == 400
+
+    r_valid_reason = client.post(
+        "/api/foods/food-stock-dispose/stock/dispose",
+        json={"expected_row_version": 1, "quantity": 1, "unit": "杯", "reason": "开封久了"},
+    )
+    assert r_valid_reason.status_code == 200
+
+
+def test_revert_create_food_operation_detaches_media_and_deletes_search_document(
+    deletion_env: tuple[TestClient, sessionmaker[Session], dict[str, str]],
+) -> None:
+    _, SessionLocal, _ = deletion_env
+    now = utcnow()
+
+    with SessionLocal() as db:
+        food = Food(
+            id="food-revert-created",
+            family_id="fam-del-a",
+            name="临时新建成品",
+            type=FoodType.READY_MADE.value,
+        )
+        media = MediaAsset(
+            id="media-revert-food",
+            family_id="fam-del-a",
+            name="tmp.jpg",
+            url="/uploads/tmp.jpg",
+            file_path="fam-del-a/tmp.jpg",
+            source=MediaSource.UPLOAD,
+            entity_type="food",
+            entity_id=food.id,
+        )
+        doc = SearchDocument(
+            id="doc-revert-food",
+            family_id="fam-del-a",
+            entity_type="food",
+            entity_id=food.id,
+            title_text="临时新建成品",
+            content_hash="hash-rev-food",
+            document_builder_version="v1",
+        )
+        db.add_all([food, media, doc])
+        db.flush()
+
+        operation = start_operation(
+            db,
+            family_id="fam-del-a",
+            actor_id="user-del-a",
+            operation_type=InventoryOperationType.SHOPPING_INTAKE,
+            client_request_id="req-create-food-revert-1",
+            request_hash="h-create-food",
+            summary=InventoryOperationDisplaySummary(title="买菜入库", description="新建成品", completed_count=1),
+        )
+        record_operation_line(
+            db,
+            operation=operation,
+            sequence=1,
+            entity_type=InventoryOperationEntityType.FOOD,
+            entity_id=food.id,
+            change_type=InventoryOperationChangeType.CREATE,
+            before_snapshot=None,
+            after_snapshot=snapshot_food_inventory(food),
+            before_row_version=None,
+            after_row_version=food.row_version,
+        )
+        db.commit()
+
+        revert_inventory_operation(
+            db,
+            family_id="fam-del-a",
+            user_id="user-del-a",
+            user_role=UserRole.MEMBER,
+            operation_id=operation.id,
+            now=now + timedelta(minutes=5),
+        )
+        db.commit()
+
+    with SessionLocal() as db:
+        assert db.get(Food, "food-revert-created") is None
+        detached = db.get(MediaAsset, "media-revert-food")
+        assert detached is not None
+        assert detached.entity_type is None
+        assert detached.entity_id is None
+        assert detached.detached_at is not None
+        assert db.get(SearchDocument, "doc-revert-food") is None

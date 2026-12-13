@@ -427,6 +427,8 @@ def _compute_cook_log_can_revert(
     status_value = getattr(item, "status", "applied") or "applied"
     if status_value != "applied":
         return False
+    if not getattr(item, "meal_log_id", None) or not getattr(item, "created_meal_entry_id", None):
+        return False
     deadline = _utc_datetime(getattr(item, "revertible_until", None))
     if deadline is None:
         return False

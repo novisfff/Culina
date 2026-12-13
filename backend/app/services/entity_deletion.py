@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import func, select
@@ -10,6 +10,7 @@ from app.core.enums import (
     ActivityAction,
     InventoryTargetType,
     MealLogRecordStatus,
+    MealType,
 )
 from app.core.utils import utcnow
 from app.models.domain import (
@@ -38,6 +39,10 @@ from app.schemas.deletion import (
 )
 from app.services.activity import log_activity
 from app.services.food_inventory import lock_food_inventory_batches
+from app.services.food_plan_writes import (
+    FoodPlanConflict,
+    _find_duplicate_planned_item_id,
+)
 from app.services.ingredient_inventory_state import state_is_physically_present
 from app.services.inventory_operation_locking import (
     InventoryTargetNotFoundError,
@@ -54,7 +59,6 @@ from app.services.meal_log_versions import (
     lock_meal_log_write_targets,
     require_meal_log_version,
 )
-from app.services.media import replace_media_assets
 from app.services.search.indexing import delete_search_document
 from app.services.search.jobs import enqueue_search_index_job
 
@@ -134,6 +138,53 @@ def _lock_pk_rows_by_discovered_ids(
             )
         )
     return list(db.scalars(fallback_stmt))
+
+
+def _detach_entity_media_assets_locked(
+    db: Session,
+    *,
+    family_id: str,
+    entity_type: str,
+    entity_id: str,
+) -> list[MediaAsset]:
+    """Discover and PK-lock all MediaAssets attached to an entity before detaching.
+
+    Using committed-ID probing + PK FOR UPDATE avoids missing concurrently bound
+    media under MySQL REPEATABLE READ snapshots opened before locking the entity.
+    """
+    media_id_stmt = select(MediaAsset.id).where(
+        MediaAsset.family_id == family_id,
+        MediaAsset.entity_type == entity_type,
+        MediaAsset.entity_id == entity_id,
+    )
+    media_fallback_stmt = (
+        select(MediaAsset)
+        .where(
+            MediaAsset.family_id == family_id,
+            MediaAsset.entity_type == entity_type,
+            MediaAsset.entity_id == entity_id,
+        )
+        .order_by(MediaAsset.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    attached_assets = [
+        asset
+        for asset in _lock_pk_rows_by_discovered_ids(
+            db,
+            model=MediaAsset,
+            family_id=family_id,
+            id_stmt=media_id_stmt,
+            fallback_stmt=media_fallback_stmt,
+        )
+        if asset.entity_type == entity_type and asset.entity_id == entity_id
+    ]
+    detached_at = utcnow()
+    for asset in attached_assets:
+        asset.entity_type = None
+        asset.entity_id = None
+        asset.detached_at = detached_at
+    return attached_assets
 
 
 def _format_food_recipe_blocker_reason(
@@ -504,10 +555,9 @@ def delete_food_with_guard(
         item.food_id = None
 
     food_name = food.name
-    replace_media_assets(
+    _detach_entity_media_assets_locked(
         db,
         family_id=family_id,
-        media_ids=[],
         entity_type="food",
         entity_id=food.id,
     )
@@ -696,7 +746,38 @@ def delete_ingredient_with_guard(
     )
 
     # Canonical global lock order:
-    # Ingredient -> IngredientInventoryState -> Food -> InventoryItem -> ShoppingListItem -> RecipeIngredient
+    # Ingredient -> Food -> IngredientInventoryState -> InventoryItem -> ShoppingListItem -> RecipeIngredient
+    linked_food_id_stmt = select(Food.id).where(
+        Food.family_id == family_id,
+        Food.linked_ingredient_id == ingredient.id,
+    )
+    linked_food_fallback_stmt = (
+        select(Food)
+        .where(
+            Food.family_id == family_id,
+            Food.linked_ingredient_id == ingredient.id,
+        )
+        .order_by(Food.id.asc())
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    linked_foods = [
+        food_row
+        for food_row in _lock_pk_rows_by_discovered_ids(
+            db,
+            model=Food,
+            family_id=family_id,
+            id_stmt=linked_food_id_stmt,
+            fallback_stmt=linked_food_fallback_stmt,
+        )
+        if food_row.linked_ingredient_id == ingredient.id
+    ]
+    if linked_foods:
+        raise EntityDeletionConflictError(
+            "ingredient_in_use",
+            f"食材“{ingredient.name}”已被食物关联，建议改用归档隐藏",
+        )
+
     state = (
         None
         if tracks_quantity(ingredient)
@@ -714,21 +795,6 @@ def delete_ingredient_with_guard(
         raise EntityDeletionConflictError(
             "ingredient_has_active_inventory",
             f"食材“{ingredient.name}”当前标记为在库，请先标记为没有后再删除",
-        )
-
-    linked_food = db.scalar(
-        select(Food.id)
-        .where(
-            Food.family_id == family_id,
-            Food.linked_ingredient_id == ingredient.id,
-        )
-        .limit(1)
-        .with_for_update()
-    )
-    if linked_food is not None:
-        raise EntityDeletionConflictError(
-            "ingredient_in_use",
-            f"食材“{ingredient.name}”已被食物关联，建议改用归档隐藏",
         )
 
     batch_id_stmt = select(InventoryItem.id).where(
@@ -801,19 +867,45 @@ def delete_ingredient_with_guard(
             f"食材“{ingredient.name}”仍有未完成的待买清单项，请先完成或移除后再删除",
         )
 
-    has_recipe_ref = (
-        db.scalar(
-            select(RecipeIngredient.id)
-            .join(Recipe, Recipe.id == RecipeIngredient.recipe_id)
-            .where(
-                Recipe.family_id == family_id,
-                RecipeIngredient.ingredient_id == ingredient.id,
-            )
-            .limit(1)
-            .with_for_update()
-        )
-        is not None
+    # Lock only RecipeIngredient rows by PK (never JOIN Recipe FOR UPDATE) to avoid
+    # AB-BA deadlocks with update_recipe (Recipe FOR UPDATE -> Ingredient FOR SHARE).
+    # Holding Ingredient FOR UPDATE already serializes recipe writers attaching this ingredient.
+    recipe_ing_id_stmt = select(RecipeIngredient.id).where(
+        RecipeIngredient.ingredient_id == ingredient.id,
     )
+    probed_ri, probed_ri_ids = probe_committed_mysql_ids(db, recipe_ing_id_stmt)
+    if probed_ri:
+        candidate_ri_ids = sorted(
+            {
+                *(str(row_id) for row_id in db.scalars(recipe_ing_id_stmt) if row_id),
+                *probed_ri_ids,
+            }
+        )
+        locked_recipe_ingredients = (
+            list(
+                db.scalars(
+                    select(RecipeIngredient)
+                    .with_hint(RecipeIngredient, "FORCE INDEX (PRIMARY)", "mysql")
+                    .where(RecipeIngredient.id.in_(candidate_ri_ids))
+                    .order_by(RecipeIngredient.id.asc())
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if candidate_ri_ids
+            else []
+        )
+    else:
+        locked_recipe_ingredients = list(
+            db.scalars(
+                select(RecipeIngredient)
+                .where(RecipeIngredient.ingredient_id == ingredient.id)
+                .order_by(RecipeIngredient.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    has_recipe_ref = any(row.ingredient_id == ingredient.id for row in locked_recipe_ingredients)
     if has_recipe_ref:
         raise EntityDeletionConflictError(
             "ingredient_in_use",
@@ -824,10 +916,9 @@ def delete_ingredient_with_guard(
         item.ingredient_id = None
 
     ingredient_name = ingredient.name
-    replace_media_assets(
+    _detach_entity_media_assets_locked(
         db,
         family_id=family_id,
-        media_ids=[],
         entity_type="ingredient",
         entity_id=ingredient.id,
     )
@@ -854,11 +945,25 @@ def delete_ingredient_with_guard(
     )
 
 
+def _actor_can_revert(
+    created_by: str | None,
+    *,
+    actor_user_id: str | None,
+    user_role: object | None,
+) -> bool:
+    if actor_user_id is None:
+        return True
+    role_value = user_role.value if hasattr(user_role, "value") else str(user_role or "")
+    return created_by == actor_user_id or role_value == "owner"
+
+
 def check_meal_log_deletion(
     db: Session,
     *,
     family_id: str,
     meal_log_id: str,
+    actor_user_id: str | None = None,
+    user_role: object | None = None,
     now: datetime | None = None,
 ) -> MealLogDeletionCheckOut:
     meal_log = db.scalar(
@@ -870,6 +975,8 @@ def check_meal_log_deletion(
         raise EntityDeletionNotFoundError("餐食记录不存在或不属于当前家庭")
 
     current_now = _as_aware(now or utcnow())
+    current_meal_version = int(meal_log.row_version)
+    entry_ids = {entry.id for entry in meal_log.food_entries}
 
     linked_plan_count = int(
         db.scalar(
@@ -919,23 +1026,47 @@ def check_meal_log_deletion(
         )
     )
     for op in record_ops:
-        if op.revertible_until is not None and _as_aware(op.revertible_until) > current_now:
-            revert_operation_id = op.id
-            revert_kind = "meal_record"
-            revertible_until = op.revertible_until
-            break
+        if op.revertible_until is None or _as_aware(op.revertible_until) <= current_now:
+            continue
+        if not _actor_can_revert(op.created_by, actor_user_id=actor_user_id, user_role=user_role):
+            continue
+        saved_result = op.result_json if isinstance(op.result_json, dict) else {}
+        saved_meal = saved_result.get("meal_log") if isinstance(saved_result.get("meal_log"), dict) else None
+        if saved_meal is not None and saved_meal.get("row_version") is not None:
+            if int(saved_meal["row_version"]) != current_meal_version:
+                continue
+        revert_operation_id = op.id
+        revert_kind = "meal_record"
+        revertible_until = op.revertible_until
+        break
 
     if revert_operation_id is None:
         for cook_log in cook_logs:
             if (
-                cook_log.status == "applied"
-                and cook_log.revertible_until is not None
-                and _as_aware(cook_log.revertible_until) > current_now
+                cook_log.status != "applied"
+                or cook_log.revertible_until is None
+                or _as_aware(cook_log.revertible_until) <= current_now
             ):
-                revert_operation_id = cook_log.id
-                revert_kind = "recipe_cook"
-                revertible_until = cook_log.revertible_until
-                break
+                continue
+            if not _actor_can_revert(cook_log.created_by, actor_user_id=actor_user_id, user_role=user_role):
+                continue
+            target_kind = str(cook_log.meal_log_target_kind or "").strip()
+            if target_kind not in {"new", "existing"} or not cook_log.created_meal_entry_id:
+                continue
+            if cook_log.created_meal_entry_id not in entry_ids:
+                continue
+            if target_kind == "new" and len(entry_ids) != 1:
+                continue
+            envelope = cook_log.completion_result_json
+            refs = envelope.get("post_state_refs") if isinstance(envelope, dict) else None
+            if not isinstance(refs, dict) or refs.get("meal_log_row_version") is None:
+                continue
+            if int(refs["meal_log_row_version"]) != current_meal_version:
+                continue
+            revert_operation_id = cook_log.id
+            revert_kind = "recipe_cook"
+            revertible_until = cook_log.revertible_until
+            break
 
     return MealLogDeletionCheckOut(
         can_delete=True,
@@ -1022,6 +1153,53 @@ def delete_meal_log_with_guard(
         if plan.meal_log_id == meal_log.id
     ]
 
+    # Re-verify every linked plan's Food was locked in parent-first order.
+    if any(plan.food_id not in locked.foods_by_id for plan in linked_plans):
+        raise MealLogConflictError(
+            MEAL_LOG_TARGETS_CHANGED_CODE,
+            MEAL_LOG_TARGETS_CHANGED_MESSAGE,
+            recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
+        )
+
+    # Restore linked plans to "planned" only when the Food is active and the
+    # (plan_date, meal_type, food_id) slot has no other "planned" item (OPEN-001).
+    # Otherwise detach safely as "skipped" so deleting a meal never violates
+    # archived-food or slot-uniqueness invariants.
+    plan_target_statuses: dict[str, str] = {}
+    seen_planned_slots: set[tuple[date, MealType, str]] = set()
+    for plan in linked_plans:
+        plan_food = locked.foods_by_id[plan.food_id]
+        meal_type_enum = (
+            plan.meal_type
+            if isinstance(plan.meal_type, MealType)
+            else MealType(str(plan.meal_type))
+        )
+        slot_key = (plan.plan_date, meal_type_enum, plan.food_id)
+        if plan_food.archived_at is not None or slot_key in seen_planned_slots:
+            plan_target_statuses[plan.id] = "skipped"
+            continue
+        try:
+            duplicate_id = _find_duplicate_planned_item_id(
+                db,
+                family_id=family_id,
+                plan_date=plan.plan_date,
+                meal_type=meal_type_enum,
+                food_id=plan.food_id,
+                exclude_item_id=plan.id,
+                fresh_snapshot_after_food_lock=False,
+            )
+        except FoodPlanConflict as exc:
+            raise MealLogConflictError(
+                MEAL_LOG_TARGETS_CHANGED_CODE,
+                MEAL_LOG_TARGETS_CHANGED_MESSAGE,
+                recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
+            ) from exc
+        if duplicate_id is not None:
+            plan_target_statuses[plan.id] = "skipped"
+        else:
+            plan_target_statuses[plan.id] = "planned"
+            seen_planned_slots.add(slot_key)
+
     cook_id_stmt = select(RecipeCookLog.id).where(
         RecipeCookLog.family_id == family_id,
         RecipeCookLog.meal_log_id == meal_log.id,
@@ -1052,13 +1230,14 @@ def delete_meal_log_with_guard(
     for plan in linked_plans:
         plan.meal_log_id = None
         plan.completed_at = None
-        plan.status = "planned"
+        plan.status = plan_target_statuses.get(plan.id, "skipped")
         plan.updated_by = actor_user_id
         plan.updated_at = now
 
     for cook_log in linked_cook_logs:
         cook_log.meal_log_id = None
         cook_log.created_meal_entry_id = None
+        cook_log.revertible_until = None
         cook_log.updated_by = actor_user_id
         cook_log.updated_at = now
 
@@ -1066,10 +1245,9 @@ def delete_meal_log_with_guard(
     meal_type_val = meal_log.meal_type.value if hasattr(meal_log.meal_type, "value") else str(meal_log.meal_type)
     meal_label = MEAL_TYPE_LABELS.get(meal_type_val, meal_type_val)
 
-    replace_media_assets(
+    _detach_entity_media_assets_locked(
         db,
         family_id=family_id,
-        media_ids=[],
         entity_type="meal_log",
         entity_id=meal_log.id,
     )

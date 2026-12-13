@@ -1200,5 +1200,11 @@ def delete_food(
             status_code=status.HTTP_409_CONFLICT,
             detail=entity_deletion_conflict_detail(exc),
         ) from exc
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=STALE_INVENTORY_DETAIL,
+        ) from exc
     _commit_food_session(db)
     return None

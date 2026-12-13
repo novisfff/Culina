@@ -576,12 +576,14 @@ def get_meal_log_deletion_check(
     auth: tuple = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ) -> MealLogDeletionCheckOut:
-    _, membership = auth
+    user, membership = auth
     try:
         return check_meal_log_deletion(
             db,
             family_id=membership.family_id,
             meal_log_id=meal_log_id,
+            actor_user_id=user.id,
+            user_role=membership.role,
         )
     except EntityDeletionNotFoundError as exc:
         raise HTTPException(
@@ -616,6 +618,18 @@ def delete_meal_log(
             meal_log_id=meal_log_id,
             exc=exc,
         )
+    except StaleDataError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=build_meal_log_conflict_detail(
+                db,
+                family_id=family_id,
+                meal_log_id=meal_log_id,
+                code=MEAL_LOG_STALE_CODE,
+                recovery_hint=MEAL_LOG_STALE_RECOVERY_HINT,
+            ),
+        ) from exc
     _commit_versioned_meal_log_session(
         db,
         family_id=family_id,
