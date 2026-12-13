@@ -35,6 +35,7 @@ from app.services.ai_auto_execution.intent_evidence.constants import (
     _POSITIVE_ACTION_SPECS,
     _RATING_ACTION_PATTERN,
     _RATING_CANCELLATION_PATTERNS,
+    _RATING_DOUBLE_OBJECT_POLARITY_PATTERN,
     _RATING_IMPERATIVE_PATTERNS,
     _RATING_POSITIVE_POLARITY_PATTERN,
     _RATING_TOKEN_PATTERN,
@@ -565,7 +566,8 @@ def _explicit_action_value(
         full_positive_rating_patterns = (
             *positive_rating_patterns,
             _RATING_POSITIVE_POLARITY_PATTERN,
-            r"(?:打分|评分)",
+            _RATING_DOUBLE_OBJECT_POLARITY_PATTERN,
+            r"(?:打分|评分|给分)",
         )
         negative_rating_patterns = (r"(?:取消|撤销)(?:评分|打分)", *_RATING_CANCELLATION_PATTERNS)
         quote_polarity = _command_polarity(

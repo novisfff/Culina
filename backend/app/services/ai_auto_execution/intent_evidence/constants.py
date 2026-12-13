@@ -188,11 +188,15 @@ _RATING_TOKEN_PATTERN = re.compile(
 )
 
 _RATING_ACTION_PATTERN = re.compile(
-    rf"(?:打|评分(?:为)?|评为|(?:评|给)(?=\s*[0-5](?:\.[0-9]+)?\s*分{_RATING_BOUNDARY_AFTER}))"
+    rf"(?:打分(?:为)?|评分(?:为)?|评为|打|(?:评|给)(?=\s*[0-5](?:\.[0-9]+)?\s*分{_RATING_BOUNDARY_AFTER}))"
 )
 
 _RATING_POSITIVE_POLARITY_PATTERN = (
-    rf"(?:打|给|评分(?:为)?|评为|评)\s*[0-5](?:\.[0-9]+)?\s*分{_RATING_BOUNDARY_AFTER}"
+    rf"(?:打分(?:为)?|评分(?:为)?|评为|打|给|评)\s*[0-5](?:\.[0-9]+)?\s*分{_RATING_BOUNDARY_AFTER}"
+)
+
+_RATING_DOUBLE_OBJECT_POLARITY_PATTERN = (
+    rf"给[^，,。；;:：\r\n]{{1,20}}\s*[0-5](?:\.[0-9]+)?\s*分{_RATING_BOUNDARY_AFTER}"
 )
 
 _RATING_CANCELLATION_PATTERNS = (

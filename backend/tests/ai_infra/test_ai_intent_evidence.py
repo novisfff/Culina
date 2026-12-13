@@ -3806,8 +3806,8 @@ def test_pr7_rating_verb_gei_after_resume_and_safety_guards() -> None:
     assert ok.reason_codes == ()
     assert ok.verified_fields == {req.field for req in requirements}
 
-    # 2. Standalone natural rating phrases using "给 X 分" verify both action and rating.
-    for msg in ("番茄炒蛋给 4.5 分", "两道菜都给 4.5 分", "给番茄炒蛋给 4.5 分", "给 4.5 分吧"):
+    # 2. Standalone natural rating phrases using "给 X 分" and "打分 X 分" verify both action and rating.
+    for msg in ("番茄炒蛋给 4.5 分", "两道菜都给 4.5 分", "给番茄炒蛋给 4.5 分", "给 4.5 分吧", "给番茄炒蛋打分 4.5 分", "打分 4.5 分"):
         passed = validate_intent_evidence(
             evidence=_evidence(quotes=[{"fields": ["action", "payload.foodEntryRatings[0].rating"], "text": msg}]),
             current_message=msg,
@@ -3901,6 +3901,13 @@ def test_pr7_rating_verb_gei_after_resume_and_safety_guards() -> None:
         ("给昨天晚餐那顿记录打 4.5 分\n白味噌豆腐汤不给 4.5 分", "给昨天晚餐那顿记录打 4.5 分", "给昨天晚餐那顿记录打 4.5 分", Decimal("4.5")),
         ("两道菜都给 4.5 分\n白味噌豆腐汤别打 4.5 分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
         ("两道菜都给 4.5 分，但豆腐汤别给4.5分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分\n白味噌豆腐汤别给分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分\n白味噌豆腐汤不给分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分，别给分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("给昨天晚餐那顿记录打 4.5 分\n白味噌豆腐汤别给分", "给昨天晚餐那顿记录打 4.5 分", "给昨天晚餐那顿记录打 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分\n别给白味噌豆腐汤 4.5 分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分\n不给白味噌豆腐汤 4.5 分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
+        ("两道菜都给 4.5 分\n不要给豆腐汤 3 分", "两道菜都给 4.5 分", "两道菜都给 4.5 分", Decimal("4.5")),
         ("牛排给 5 分熟，昨天晚餐的番茄炒蛋打 4 分", "昨天晚餐的番茄炒蛋打 4 分", "牛排给 5 分熟", Decimal("5")),
     ):
         denied_multi = validate_intent_evidence(
