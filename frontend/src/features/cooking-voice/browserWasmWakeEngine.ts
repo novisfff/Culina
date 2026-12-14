@@ -63,6 +63,7 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
   private activeTrack: MediaStreamTrack | null = null;
   private rejectPendingInit: ((reason: unknown) => void) | null = null;
   private resumePromise: Promise<void> | null = null;
+  private pauseGeneration = 0;
   private paused = false;
   private disposed = false;
 
@@ -386,6 +387,7 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
 
   pause(): void {
     if (this.disposed) return;
+    this.pauseGeneration += 1;
     this.paused = true;
     this.workletNode?.port.postMessage({ type: 'SET_PAUSED', paused: true });
     this.postToWorker({ type: 'SET_MODE', mode: 'paused' });
@@ -398,17 +400,18 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
     }
 
     const audioContext = this.audioContext;
+    const startPauseGeneration = this.pauseGeneration;
     const task = (async () => {
       if (audioContext.state === 'suspended' || (audioContext.state as string) === 'interrupted') {
         await audioContext.resume();
       }
-      if (this.disposed) return;
+      if (this.disposed || this.pauseGeneration !== startPauseGeneration) return;
 
       const trackLive = this.activeTrack !== null && this.activeTrack.readyState === 'live';
       if (!trackLive) {
         this.detachAudioGraph();
         const stream = await this.acquireMicrophone();
-        if (this.disposed) {
+        if (this.disposed || this.pauseGeneration !== startPauseGeneration) {
           stopMediaStream(stream);
           return;
         }
@@ -420,7 +423,7 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
         }
       }
 
-      if (this.disposed) return;
+      if (this.disposed || this.pauseGeneration !== startPauseGeneration) return;
       this.paused = false;
       this.workletNode?.port.postMessage({ type: 'SET_PAUSED', paused: false });
       this.postToWorker({ type: 'SET_MODE', mode: 'standby' });

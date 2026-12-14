@@ -83,6 +83,7 @@ export function EatCookTaskBody(props: {
     retry: false,
   });
   const ttsAvailable = aiStatusQuery.data ? aiStatusQuery.data.capabilities?.tts === 'available' : true;
+  const sttAvailable = aiStatusQuery.data ? aiStatusQuery.data.capabilities?.stt === 'available' : true;
 
   const [view, setView] = useState<RecipeWorkspaceView>('cook');
   const [, setSelectedRecipeId] = useState<string | null>(props.recipe.id);
@@ -311,6 +312,7 @@ export function EatCookTaskBody(props: {
           quickToggleStepTimer: cookState.quickToggleStepTimer,
           setCookAssistantMessages: cookState.setCookAssistantMessages,
           ttsAvailable,
+          sttAvailable,
         }}
       />
 

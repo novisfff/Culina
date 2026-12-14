@@ -1,0 +1,709 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { aiVoiceApi } from '../../api/aiVoiceApi';
+import type { RecipeStep } from '../../api/types/recipe';
+import type { CookingAssistantActionHandlers } from '../../components/recipes/cookingAssistantModel';
+import type { useVoicePlayback } from '../../hooks/useVoicePlayback';
+import { loadCookingVoiceRuntime, type CookingVoiceRuntimeBundle } from './cookingVoiceRuntimeLoader';
+import type {
+  CookingVoiceErrorCode,
+  CookingVoicePauseReason,
+  CookingVoiceSensitivity,
+  CookingVoiceState,
+  CookingVoiceWakeEngine,
+  VoiceModelLoadProgress,
+} from './types';
+
+const POST_SPEECH_COOLDOWN_MS = 300;
+const FEEDBACK_AUTO_DISMISS_MS = 4500;
+
+type WebkitAudioWindow = Window & typeof globalThis & {
+  webkitAudioContext?: typeof AudioContext;
+};
+
+export type CookingVoiceAssistantBridge = {
+  sendMessage: (text: string, options?: { openPanel?: boolean }) => Promise<void> | void;
+  openPanel: () => void;
+};
+
+export type CookingVoiceFeedback = {
+  tone: 'neutral' | 'success' | 'warning' | 'danger';
+  text: string;
+  transcript?: string;
+  canOpenAssistant?: boolean;
+};
+
+export type UseCookingVoiceControlOptions = {
+  sttAvailable: boolean;
+  isPhoneViewport: boolean;
+  currentStepIndex: number;
+  cookSteps: RecipeStep[];
+  actions: CookingAssistantActionHandlers;
+  playback: ReturnType<typeof useVoicePlayback>;
+  assistantBridgeRef: { current: CookingVoiceAssistantBridge | null };
+  isAssistantSending: boolean;
+  runtimeLoader?: () => Promise<CookingVoiceRuntimeBundle>;
+};
+
+export type CookingVoiceControlValue = {
+  state: CookingVoiceState;
+  isActive: boolean;
+  sttAvailable: boolean;
+  sensitivity: CookingVoiceSensitivity;
+  pauseReason: CookingVoicePauseReason | null;
+  loadProgress: VoiceModelLoadProgress | null;
+  level: number;
+  errorCode: CookingVoiceErrorCode | null;
+  errorMessage: string;
+  feedback: CookingVoiceFeedback | null;
+  enable: () => Promise<void>;
+  disable: () => void;
+  pause: (reason?: CookingVoicePauseReason) => void;
+  resume: () => Promise<void>;
+  stopSpeaking: () => void;
+  setSensitivity: (next: CookingVoiceSensitivity) => void;
+  pauseForManualMic: () => void;
+  resumeFromManualMic: () => void;
+  dismissFeedback: () => void;
+};
+
+function getAudioContextCtor(): typeof AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as WebkitAudioWindow;
+  return win.AudioContext ?? win.webkitAudioContext ?? null;
+}
+
+function isAbortError(reason: unknown): boolean {
+  return (
+    (reason instanceof DOMException && reason.name === 'AbortError')
+    || (reason instanceof Error && reason.name === 'AbortError')
+  );
+}
+
+function extractErrorCode(reason: unknown): CookingVoiceErrorCode {
+  if (reason && typeof reason === 'object' && 'code' in reason && typeof (reason as { code?: unknown }).code === 'string') {
+    return (reason as { code: CookingVoiceErrorCode }).code;
+  }
+  return 'worker_init_failed';
+}
+
+export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): CookingVoiceControlValue {
+  const {
+    sttAvailable,
+    isPhoneViewport,
+    currentStepIndex,
+    cookSteps,
+    actions,
+    playback,
+    assistantBridgeRef,
+    isAssistantSending,
+    runtimeLoader = loadCookingVoiceRuntime,
+  } = options;
+
+  const [state, setState] = useState<CookingVoiceState>('off');
+  const [sensitivity, setSensitivityState] = useState<CookingVoiceSensitivity>('standard');
+  const [pauseReason, setPauseReason] = useState<CookingVoicePauseReason | null>(null);
+  const [loadProgress, setLoadProgress] = useState<VoiceModelLoadProgress | null>(null);
+  const [level, setLevel] = useState(0);
+  const [errorCode, setErrorCode] = useState<CookingVoiceErrorCode | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [feedback, setFeedback] = useState<CookingVoiceFeedback | null>(null);
+
+  const mountedRef = useRef(true);
+  const stateRef = useRef<CookingVoiceState>('off');
+  stateRef.current = state;
+  const sensitivityRef = useRef<CookingVoiceSensitivity>(sensitivity);
+  sensitivityRef.current = sensitivity;
+  const pauseReasonRef = useRef<CookingVoicePauseReason | null>(pauseReason);
+  pauseReasonRef.current = pauseReason;
+
+  // Keep latest cook context & handlers in refs so Worker callbacks never capture stale closures.
+  const latestContextRef = useRef({
+    currentStepIndex,
+    cookSteps,
+    isPhoneViewport,
+    actions,
+    playback,
+  });
+  latestContextRef.current = {
+    currentStepIndex,
+    cookSteps,
+    isPhoneViewport,
+    actions,
+    playback,
+  };
+
+  const sessionEpochRef = useRef(0);
+  const engineRef = useRef<CookingVoiceWakeEngine | null>(null);
+  const runtimeRef = useRef<CookingVoiceRuntimeBundle | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const startAbortRef = useRef<AbortController | null>(null);
+  const sttAbortRef = useRef<AbortController | null>(null);
+  const cooldownTimerRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const wasSpeakingRef = useRef(false);
+  const wasAssistantSendingRef = useRef(false);
+  const awaitingAiReplyRef = useRef(false);
+  const relistenAfterSpeechRef = useRef(false);
+
+  const clearCooldownTimer = useCallback(() => {
+    if (cooldownTimerRef.current !== null) {
+      window.clearTimeout(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
+  }, []);
+
+  const clearFeedbackTimer = useCallback(() => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  }, []);
+
+  const showTransientFeedback = useCallback((next: CookingVoiceFeedback, autoDismiss = true) => {
+    clearFeedbackTimer();
+    setFeedback(next);
+    if (autoDismiss) {
+      feedbackTimerRef.current = window.setTimeout(() => {
+        feedbackTimerRef.current = null;
+        if (mountedRef.current) {
+          setFeedback((current) => (current === next ? null : current));
+        }
+      }, FEEDBACK_AUTO_DISMISS_MS);
+    }
+  }, [clearFeedbackTimer]);
+
+  const dismissFeedback = useCallback(() => {
+    clearFeedbackTimer();
+    setFeedback(null);
+  }, [clearFeedbackTimer]);
+
+  const teardownResources = useCallback(() => {
+    sessionEpochRef.current += 1;
+    clearCooldownTimer();
+    awaitingAiReplyRef.current = false;
+    relistenAfterSpeechRef.current = false;
+
+    if (startAbortRef.current) {
+      startAbortRef.current.abort();
+      startAbortRef.current = null;
+    }
+    if (sttAbortRef.current) {
+      sttAbortRef.current.abort();
+      sttAbortRef.current = null;
+    }
+
+    const engine = engineRef.current;
+    engineRef.current = null;
+    if (engine) {
+      void engine.dispose().catch(() => undefined);
+    }
+
+    const ctx = audioContextRef.current;
+    audioContextRef.current = null;
+    if (ctx && ctx.state !== 'closed') {
+      void ctx.close().catch(() => undefined);
+    }
+  }, [clearCooldownTimer]);
+
+  const disable = useCallback(() => {
+    teardownResources();
+    if (!mountedRef.current) return;
+    setState('off');
+    setPauseReason(null);
+    setLoadProgress(null);
+    setLevel(0);
+    setErrorCode(null);
+    setErrorMessage('');
+  }, [teardownResources]);
+
+  const pause = useCallback((reason: CookingVoicePauseReason = 'manual') => {
+    const current = stateRef.current;
+    if (current === 'off' || current === 'error' || current === 'loading_models') return;
+    clearCooldownTimer();
+    if (sttAbortRef.current) {
+      sttAbortRef.current.abort();
+      sttAbortRef.current = null;
+    }
+    awaitingAiReplyRef.current = false;
+    relistenAfterSpeechRef.current = false;
+    engineRef.current?.pause();
+    setPauseReason(reason);
+    setLevel(0);
+    setState('paused');
+  }, [clearCooldownTimer]);
+
+  const resume = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!engine || stateRef.current !== 'paused') return;
+    const epoch = sessionEpochRef.current;
+    try {
+      const ctx = audioContextRef.current;
+      if (ctx) {
+        void latestContextRef.current.playback.unlock(ctx);
+      }
+      await engine.resume();
+      if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+      setPauseReason(null);
+      setErrorCode(null);
+      setErrorMessage('');
+      setState('standby');
+    } catch (reason) {
+      if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+      const code = extractErrorCode(reason);
+      const message = reason instanceof Error ? reason.message : '恢复语音唤醒失败';
+      setErrorCode(code);
+      setErrorMessage(message);
+      setState('error');
+    }
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    latestContextRef.current.playback.stop();
+  }, []);
+
+  const setSensitivity = useCallback((next: CookingVoiceSensitivity) => {
+    setSensitivityState(next);
+    sensitivityRef.current = next;
+    engineRef.current?.setSensitivity(next);
+  }, []);
+
+  const pauseForManualMic = useCallback(() => {
+    const current = stateRef.current;
+    if (
+      current === 'standby'
+      || current === 'listening'
+      || current === 'processing'
+      || current === 'speaking'
+      || current === 'followup'
+    ) {
+      pause('manual_mic');
+    }
+  }, [pause]);
+
+  const resumeFromManualMic = useCallback(() => {
+    if (stateRef.current === 'paused' && pauseReasonRef.current === 'manual_mic') {
+      void resume();
+    }
+  }, [resume]);
+
+  const returnToStandby = useCallback((epoch: number) => {
+    if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+    if (stateRef.current === 'off' || stateRef.current === 'paused' || stateRef.current === 'error') {
+      return;
+    }
+    setLevel(0);
+    setState('standby');
+    engineRef.current?.enterStandby();
+  }, []);
+
+  const handleUtteranceWav = useCallback(async (epoch: number, wavBlob: Blob) => {
+    if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+    if (stateRef.current === 'off' || stateRef.current === 'paused') return;
+
+    if (sttAbortRef.current) {
+      sttAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    sttAbortRef.current = controller;
+    setLevel(0);
+    setState('processing');
+
+    try {
+      const response = await aiVoiceApi.transcribeAudio({
+        file: wavBlob,
+        filename: 'cooking-voice.wav',
+        surface: 'recipe_cook_page',
+        languageHint: 'zh',
+        signal: controller.signal,
+      });
+
+      if (sttAbortRef.current === controller) {
+        sttAbortRef.current = null;
+      }
+      if (!mountedRef.current || sessionEpochRef.current !== epoch || controller.signal.aborted) {
+        return;
+      }
+
+      const rawText = (response.text ?? '').trim();
+      const runtime = runtimeRef.current;
+      if (!rawText || !runtime) {
+        showTransientFeedback({ tone: 'neutral', text: '没听清，可以再喊一次「小灶小灶」' });
+        returnToStandby(epoch);
+        return;
+      }
+
+      const latest = latestContextRef.current;
+      const decision = runtime.routeCommand(rawText, {
+        currentStepIndex: latest.currentStepIndex,
+        stepCount: latest.cookSteps.length,
+        cookSteps: latest.cookSteps,
+        isPhoneViewport: latest.isPhoneViewport,
+      });
+
+      if (decision.kind === 'empty_wake_only') {
+        showTransientFeedback({ tone: 'neutral', text: decision.toastText });
+        if (latest.playback.isEnabled && latest.playback.available) {
+          relistenAfterSpeechRef.current = true;
+          engineRef.current?.setPlaybackMuted(true);
+          setState('speaking');
+          await latest.playback.speak(decision.speechText);
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (!latestContextRef.current.playback.isSpeaking && relistenAfterSpeechRef.current) {
+            relistenAfterSpeechRef.current = false;
+            engineRef.current?.setPlaybackMuted(false);
+            setState('listening');
+            engineRef.current?.enterListening();
+          }
+        } else {
+          setState('listening');
+          engineRef.current?.enterListening();
+        }
+        return;
+      }
+
+      if (decision.kind === 'local_action') {
+        if (decision.action === 'stop_speaking') {
+          latest.playback.stop();
+          showTransientFeedback({ tone: 'neutral', text: decision.toastText, transcript: decision.cleanedText });
+          returnToStandby(epoch);
+          return;
+        }
+        if (decision.action === 'pause_voice') {
+          showTransientFeedback({ tone: 'neutral', text: decision.toastText, transcript: decision.cleanedText });
+          pause('manual');
+          return;
+        }
+        if (decision.action === 'disable_voice') {
+          showTransientFeedback({ tone: 'neutral', text: decision.toastText, transcript: decision.cleanedText });
+          disable();
+          return;
+        }
+
+        decision.execute(latest.actions);
+        showTransientFeedback({
+          tone: 'success',
+          text: decision.toastText,
+          transcript: decision.cleanedText,
+        });
+
+        if (decision.speechText && latest.playback.isEnabled && latest.playback.available) {
+          engineRef.current?.setPlaybackMuted(true);
+          setState('speaking');
+          await latest.playback.speak(decision.speechText);
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (!latestContextRef.current.playback.isSpeaking) {
+            engineRef.current?.setPlaybackMuted(false);
+            returnToStandby(epoch);
+          }
+        } else {
+          returnToStandby(epoch);
+        }
+        return;
+      }
+
+      if (decision.kind === 'high_risk_guard') {
+        showTransientFeedback({
+          tone: 'warning',
+          text: decision.toastText,
+          transcript: decision.cleanedText,
+          canOpenAssistant: true,
+        }, false);
+        const bridge = assistantBridgeRef.current;
+        if (bridge) {
+          awaitingAiReplyRef.current = true;
+          void Promise.resolve(bridge.sendMessage(decision.cleanedText, { openPanel: true }))
+            .finally(() => {
+              if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+              if (awaitingAiReplyRef.current) {
+                awaitingAiReplyRef.current = false;
+                if (!latestContextRef.current.playback.isSpeaking) {
+                  returnToStandby(epoch);
+                }
+              }
+            });
+        } else if (latest.playback.isEnabled && latest.playback.available) {
+          engineRef.current?.setPlaybackMuted(true);
+          setState('speaking');
+          await latest.playback.speak(decision.speechText);
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (!latestContextRef.current.playback.isSpeaking) {
+            engineRef.current?.setPlaybackMuted(false);
+            returnToStandby(epoch);
+          }
+        } else {
+          returnToStandby(epoch);
+        }
+        return;
+      }
+
+      // ai_fallback -> delegate to CookingAssistantPanel stream
+      const bridge = assistantBridgeRef.current;
+      if (!bridge) {
+        showTransientFeedback({ tone: 'warning', text: '小灶助手暂未就绪，请先打开烹饪助手重试' });
+        returnToStandby(epoch);
+        return;
+      }
+
+      showTransientFeedback({
+        tone: 'neutral',
+        text: `已问小灶：${decision.cleanedText}`,
+        transcript: decision.cleanedText,
+        canOpenAssistant: true,
+      }, false);
+      awaitingAiReplyRef.current = true;
+      void Promise.resolve(
+        bridge.sendMessage(decision.cleanedText, { openPanel: !latest.isPhoneViewport }),
+      ).finally(() => {
+        if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+        if (awaitingAiReplyRef.current) {
+          awaitingAiReplyRef.current = false;
+          if (!latestContextRef.current.playback.isSpeaking) {
+            returnToStandby(epoch);
+          }
+        }
+      });
+    } catch (reason) {
+      if (sttAbortRef.current === controller) {
+        sttAbortRef.current = null;
+      }
+      if (!mountedRef.current || sessionEpochRef.current !== epoch || controller.signal.aborted || isAbortError(reason)) {
+        return;
+      }
+      engineRef.current?.playChime('error');
+      const message = reason instanceof Error && reason.message ? reason.message : '语音识别失败，请再试一次';
+      showTransientFeedback({ tone: 'danger', text: message });
+      returnToStandby(epoch);
+    }
+  }, [assistantBridgeRef, disable, pause, returnToStandby, showTransientFeedback]);
+
+  const enable = useCallback(async () => {
+    if (!mountedRef.current) return;
+    if (stateRef.current === 'loading_models' || stateRef.current === 'standby' || stateRef.current === 'listening') {
+      return;
+    }
+
+    if (!sttAvailable) {
+      setErrorCode('stt_unavailable');
+      setErrorMessage('尚未配置语音识别模型，请在家庭模型设置中配置后使用');
+      setState('error');
+      return;
+    }
+
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      setErrorCode('insecure_context');
+      setErrorMessage('免提语音唤醒需要 HTTPS 安全连接');
+      setState('error');
+      return;
+    }
+
+    const AudioCtx = getAudioContextCtor();
+    if (!AudioCtx || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setErrorCode('unsupported_browser');
+      setErrorMessage('当前浏览器不支持免提语音唤醒，可继续点击麦克风手动提问');
+      setState('error');
+      return;
+    }
+
+    // Tear down any previous stale attempt before allocating new resources.
+    teardownResources();
+    const epoch = sessionEpochRef.current;
+
+    // Create & unlock AudioContext + playback synchronously inside the user gesture stack (iOS Safari).
+    let sharedContext: AudioContext;
+    try {
+      sharedContext = new AudioCtx();
+      audioContextRef.current = sharedContext;
+    } catch {
+      setErrorCode('unsupported_browser');
+      setErrorMessage('无法初始化音频上下文');
+      setState('error');
+      return;
+    }
+    void latestContextRef.current.playback.unlock(sharedContext);
+
+    const startController = new AbortController();
+    startAbortRef.current = startController;
+    setErrorCode(null);
+    setErrorMessage('');
+    setPauseReason(null);
+    setLoadProgress({ loadedBytes: 0, totalBytes: 0, percent: 0, fromCache: true });
+    setState('loading_models');
+
+    try {
+      const runtime = await runtimeLoader();
+      if (!mountedRef.current || sessionEpochRef.current !== epoch || startController.signal.aborted) {
+        return;
+      }
+      runtimeRef.current = runtime;
+
+      const engine = runtime.createEngine({
+        onModelProgress: (progress) => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          setLoadProgress(progress);
+        },
+        onWakeDetected: () => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (stateRef.current === 'paused' || stateRef.current === 'off') return;
+          latestContextRef.current.playback.stop();
+          engineRef.current?.playChime('wake');
+          setState('listening');
+        },
+        onUtteranceWav: (wavBlob) => {
+          void handleUtteranceWav(epoch, wavBlob);
+        },
+        onListenTimeout: () => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          engineRef.current?.playChime('timeout');
+          setLevel(0);
+          setState('standby');
+        },
+        onLevel: (rms) => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (stateRef.current === 'listening') {
+            setLevel(Math.min(1, rms * 6));
+          }
+        },
+        onInterrupted: (reason) => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          clearCooldownTimer();
+          setPauseReason(reason);
+          setLevel(0);
+          setState('paused');
+        },
+        onError: (code, message) => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          teardownResources();
+          setErrorCode(code);
+          setErrorMessage(message);
+          setState('error');
+        },
+      });
+      engineRef.current = engine;
+
+      await engine.start({
+        audioContext: sharedContext,
+        sensitivity: sensitivityRef.current,
+        signal: startController.signal,
+      });
+
+      if (startAbortRef.current === startController) {
+        startAbortRef.current = null;
+      }
+      if (!mountedRef.current || sessionEpochRef.current !== epoch || startController.signal.aborted) {
+        return;
+      }
+
+      setLoadProgress(null);
+      setState('standby');
+      showTransientFeedback({ tone: 'success', text: '免提唤醒已开启，喊「小灶小灶」即可说话' });
+    } catch (reason) {
+      if (startAbortRef.current === startController) {
+        startAbortRef.current = null;
+      }
+      if (!mountedRef.current || sessionEpochRef.current !== epoch || startController.signal.aborted || isAbortError(reason)) {
+        return;
+      }
+      const code = extractErrorCode(reason);
+      const message = reason instanceof Error ? reason.message : '启动免提语音唤醒失败';
+      teardownResources();
+      setLoadProgress(null);
+      setErrorCode(code);
+      setErrorMessage(message);
+      setState('error');
+    }
+  }, [clearCooldownTimer, handleUtteranceWav, runtimeLoader, showTransientFeedback, sttAvailable, teardownResources]);
+
+  // Synchronize playback.isSpeaking with Worker echo-suppression mute & 300ms tail cooldown.
+  useEffect(() => {
+    const isSpeaking = playback.isSpeaking;
+    const wasSpeaking = wasSpeakingRef.current;
+    wasSpeakingRef.current = isSpeaking;
+
+    const current = stateRef.current;
+    const active = current !== 'off' && current !== 'error' && current !== 'loading_models' && current !== 'paused';
+    if (!active) return;
+
+    if (isSpeaking && !wasSpeaking) {
+      clearCooldownTimer();
+      engineRef.current?.setPlaybackMuted(true);
+      setLevel(0);
+      setState('speaking');
+      return;
+    }
+
+    if (!isSpeaking && wasSpeaking) {
+      const epoch = sessionEpochRef.current;
+      clearCooldownTimer();
+      cooldownTimerRef.current = window.setTimeout(() => {
+        cooldownTimerRef.current = null;
+        if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+        if (latestContextRef.current.playback.isSpeaking) return;
+        if (stateRef.current === 'off' || stateRef.current === 'paused' || stateRef.current === 'error') {
+          return;
+        }
+        engineRef.current?.setPlaybackMuted(false);
+        if (relistenAfterSpeechRef.current) {
+          relistenAfterSpeechRef.current = false;
+          setState('listening');
+          engineRef.current?.enterListening();
+        } else {
+          setState('standby');
+          engineRef.current?.enterStandby();
+        }
+      }, POST_SPEECH_COOLDOWN_MS);
+    }
+  }, [clearCooldownTimer, playback.isSpeaking]);
+
+  // Sync AI stream completion when TTS is off so state returns smoothly from processing -> standby.
+  useEffect(() => {
+    const wasSending = wasAssistantSendingRef.current;
+    wasAssistantSendingRef.current = isAssistantSending;
+    if (wasSending && !isAssistantSending && awaitingAiReplyRef.current) {
+      awaitingAiReplyRef.current = false;
+      if (!playback.isSpeaking && stateRef.current === 'processing') {
+        returnToStandby(sessionEpochRef.current);
+      }
+    }
+  }, [isAssistantSending, playback.isSpeaking, returnToStandby]);
+
+  // Disable if STT capability turns unavailable mid-session.
+  useEffect(() => {
+    if (!sttAvailable && stateRef.current !== 'off') {
+      disable();
+    }
+  }, [disable, sttAvailable]);
+
+  // Cleanly release microphone, Worker, AudioContext, and timers on unmount.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearFeedbackTimer();
+      teardownResources();
+    };
+  }, [clearFeedbackTimer, teardownResources]);
+
+  const isActive = state !== 'off' && state !== 'error';
+
+  return {
+    state,
+    isActive,
+    sttAvailable,
+    sensitivity,
+    pauseReason,
+    loadProgress,
+    level,
+    errorCode,
+    errorMessage,
+    feedback,
+    enable,
+    disable,
+    pause,
+    resume,
+    stopSpeaking,
+    setSensitivity,
+    pauseForManualMic,
+    resumeFromManualMic,
+    dismissFeedback,
+  };
+}

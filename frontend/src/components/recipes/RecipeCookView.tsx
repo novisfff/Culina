@@ -13,6 +13,16 @@ import type { Ingredient, MediaAsset } from '../../api/types/food';
 import type { CookRecipePreviewResponse, CookRecipeShortage, RecipeStep } from '../../api/types/recipe';
 import { resolveAssetUrl } from '../../lib/assets';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
+import { useVoicePlayback } from '../../hooks/useVoicePlayback';
+import {
+  CookingVoiceFeedbackBanner,
+  CookingVoiceMobileHeaderButton,
+  CookingVoiceStatusPill,
+} from '../../features/cooking-voice/CookingVoiceStatusPill';
+import {
+  useCookingVoiceControl,
+  type CookingVoiceAssistantBridge,
+} from '../../features/cooking-voice/useCookingVoiceControl';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { ActionButton, ConfirmDialog, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { CookingAssistantPanel } from './CookingAssistantPanel';
@@ -107,6 +117,7 @@ type RecipeCookViewProps = {
   quickToggleStepTimer?: (stepId: string, durationSeconds: number, stepTitle: string) => void;
   setCookAssistantMessages: (messages: RecipeCookAssistantMessage[]) => void;
   ttsAvailable?: boolean;
+  sttAvailable?: boolean;
 };
 
 export function RecipeCookView({
@@ -162,6 +173,7 @@ export function RecipeCookView({
   quickToggleStepTimer,
   setCookAssistantMessages,
   ttsAvailable = true,
+  sttAvailable = true,
 }: RecipeCookViewProps) {
   const cookPageRef = useRef<HTMLElement | null>(null);
   const stageScrollRef = useRef<HTMLDivElement | null>(null);
@@ -181,6 +193,9 @@ export function RecipeCookView({
   const [localCheckedSubsteps, setLocalCheckedSubsteps] = useState<Record<string, number[]>>({});
 
   const wakeLock = useScreenWakeLock(true);
+  const sharedPlayback = useVoicePlayback({ available: ttsAvailable });
+  const assistantBridgeRef = useRef<CookingVoiceAssistantBridge | null>(null);
+  const disableVoiceRef = useRef<() => void>(() => undefined);
   const xiaozaoAvatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
 
   const activeMobileTab: 'step' | 'ingredients' = mobileSheet === 'ingredients' || mobileSheet === 'steps' ? 'ingredients' : 'step';
@@ -1228,9 +1243,34 @@ export function RecipeCookView({
     setTimer: setTimerById,
     resetCookSession: resetActiveCookSession,
     deleteTimer,
-    finishCooking: openCookFinishDialog,
+    finishCooking: () => {
+      disableVoiceRef.current();
+      openCookFinishDialog();
+    },
     openShoppingDialog: () => openShoppingDialog(activeCookCard),
   };
+
+  const voiceControl = useCookingVoiceControl({
+    sttAvailable,
+    isPhoneViewport,
+    currentStepIndex: cookSession.currentStepIndex,
+    cookSteps,
+    actions: assistantActions,
+    playback: sharedPlayback,
+    assistantBridgeRef,
+    isAssistantSending,
+  });
+  disableVoiceRef.current = voiceControl.disable;
+
+  const handleOpenAssistantFromVoice = useCallback(() => {
+    if (assistantBridgeRef.current) {
+      assistantBridgeRef.current.openPanel();
+      return;
+    }
+    if (isPhoneViewport) {
+      setMobileAiOpenSignal((count) => count + 1);
+    }
+  }, [isPhoneViewport]);
 
   return (
     <section
@@ -1368,6 +1408,8 @@ export function RecipeCookView({
                   <span>{wakeLock.enabled ? '屏幕常亮' : '自动息屏'}</span>
                 </button>
               ) : null}
+
+              <CookingVoiceStatusPill voice={voiceControl} variant="desktop" />
             </div>
 
             <div className="recipe-cook-header-progress">
@@ -1393,6 +1435,7 @@ export function RecipeCookView({
                 <span aria-hidden="true">{wakeLock.enabled ? '☀' : '☾'}</span>
               </button>
             ) : null}
+            <CookingVoiceMobileHeaderButton voice={voiceControl} />
             <button
               type="button"
               className="recipe-cook-mobile-xiaozao-btn"
@@ -1463,6 +1506,17 @@ export function RecipeCookView({
           ) : null}
         </div>
       ) : null}
+
+      {isPhoneViewport && voiceControl.isActive ? (
+        <div className="recipe-cook-voice-mobile-strip">
+          <CookingVoiceStatusPill voice={voiceControl} variant="mobile" />
+        </div>
+      ) : null}
+
+      <CookingVoiceFeedbackBanner
+        voice={voiceControl}
+        onOpenAssistant={handleOpenAssistantFromVoice}
+      />
 
       <div className="recipe-cook-layout">
         <section className="recipe-cook-step-stage">
@@ -1570,6 +1624,9 @@ export function RecipeCookView({
                 activeMobileTab={activeMobileTab}
                 dockMode="docked"
                 ttsAvailable={ttsAvailable}
+                sharedPlayback={sharedPlayback}
+                voiceControl={voiceControl}
+                assistantBridgeRef={assistantBridgeRef}
                 onMessagesChange={setCookAssistantMessages}
                 onSendingChange={setIsAssistantSending}
                 onOpenChange={setIsAssistantOpen}
@@ -1589,6 +1646,9 @@ export function RecipeCookView({
             activeMobileTab={activeMobileTab}
             hideTrigger
             ttsAvailable={ttsAvailable}
+            sharedPlayback={sharedPlayback}
+            voiceControl={voiceControl}
+            assistantBridgeRef={assistantBridgeRef}
             openSignal={mobileAiOpenSignal}
             onMessagesChange={setCookAssistantMessages}
             onSendingChange={setIsAssistantSending}
