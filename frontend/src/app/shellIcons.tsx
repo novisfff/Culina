@@ -36,6 +36,7 @@ export type DashboardIconName =
   | 'calendar'
   | 'flame'
   | 'mail'
+  | 'phone'
   | 'map-pin'
   | 'user-plus'
   | 'lock'
@@ -44,6 +45,8 @@ export type DashboardIconName =
   | 'bar-chart'
   | 'model-usage'
   | 'ai-service'
+  | 'sparkles'
+  | 'archive'
   | 'link'
   | 'refresh'
   | 'clear'
@@ -317,6 +320,13 @@ export function DashboardIcon(props: { name: DashboardIconName }) {
           <path d="m4.5 7 7.5 6 7.5-6" />
         </IconBase>
       );
+    case 'phone':
+      return (
+        <IconBase>
+          <rect x="6.5" y="3" width="11" height="18" rx="2.2" />
+          <path d="M10.5 17.5h3" />
+        </IconBase>
+      );
     case 'map-pin':
       return (
         <IconBase>
@@ -376,6 +386,24 @@ export function DashboardIcon(props: { name: DashboardIconName }) {
           <path d="M4 7h3m4 0h9M4 17h9m4 0h3" />
           <circle cx="9" cy="7" r="2" />
           <circle cx="15" cy="17" r="2" />
+        </IconBase>
+      );
+    case 'sparkles':
+      return (
+        <IconBase>
+          <path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z" />
+          <path d="M19 4v3" />
+          <path d="M20.5 5.5h-3" />
+          <path d="M18 16v2" />
+          <path d="M19 17h-2" />
+        </IconBase>
+      );
+    case 'archive':
+      return (
+        <IconBase>
+          <rect x="3.5" y="4.5" width="17" height="4" rx="1" />
+          <path d="M5.5 8.5v9.5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8.5" />
+          <path d="M10 12.5h4" />
         </IconBase>
       );
     case 'link':

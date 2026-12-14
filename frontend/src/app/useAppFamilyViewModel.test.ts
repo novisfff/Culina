@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActivityLog } from '../api/types';
-import { buildAppFamilyViewModel } from './useAppFamilyViewModel';
+import { buildAppFamilyViewModel, buildFamilyStatCards } from './useAppFamilyViewModel';
 
 const recentLog: ActivityLog = {
   id: 'activity-1',
@@ -94,5 +94,30 @@ describe('buildAppFamilyViewModel', () => {
     expect(model.activityPhase).toBe('empty');
     expect(model.weekActivityValue).toBe(0);
     expect(model.currentUserRecentLogs).toBe(0);
+  });
+});
+
+describe('buildFamilyStatCards', () => {
+  it('returns 3 focused summary metrics without duplicating family info', () => {
+    const ownerCards = buildFamilyStatCards({
+      members: [],
+      isOwner: true,
+      pendingShoppingCount: 4,
+      currentUserRecentLogs: 2,
+      weekActivityValue: 9,
+    });
+    expect(ownerCards.map((card) => card.label)).toEqual(['家庭成员', '待采购', '本周协作']);
+    expect(ownerCards[1]).toMatchObject({ value: 4, unit: '项' });
+
+    const memberCards = buildFamilyStatCards({
+      members: [],
+      isOwner: false,
+      pendingShoppingCount: 4,
+      currentUserRecentLogs: 2,
+      weekActivityValue: null,
+    });
+    expect(memberCards.map((card) => card.label)).toEqual(['家庭成员', '我的记录', '本周协作']);
+    expect(memberCards[1]).toMatchObject({ value: 2, unit: '次' });
+    expect(memberCards[2]).toMatchObject({ value: '暂无', unit: '' });
   });
 });

@@ -767,6 +767,7 @@ describe('FamilySettings PR-FE-08 regressions', () => {
       errorMessage: null,
     });
     expect(view.querySelector('.family-owner-actions')).toBeNull();
+    expect(view.querySelector('.family-account-actions')).toBeNull();
   });
 
   it('allows direct local replacement on existing profile avatar and blocks empty-prompt generation', () => {
@@ -834,5 +835,84 @@ describe('FamilySettings PR-FE-08 regressions', () => {
 
     act(() => buttonByText(view, '根据个人信息生成头像').click());
     expect(onGenerateText).not.toHaveBeenCalled();
+  });
+
+  it('renders family tastes, owner sparse prompts, and unified hub entries on desktop and mobile', () => {
+    const onOverlayChange = vi.fn();
+    const onNavigate = vi.fn();
+    const richFamily: FamilyDetail = {
+      ...family,
+      location: '上海 · 静安',
+      motto: '少油清淡，认真吃好每一顿晚饭。',
+      food_preferences: ['清淡', '少油', '爱喝热汤'],
+      food_avoidances: ['香菜', '生蒜'],
+    };
+
+    const view = renderSettings({
+      family: richFamily,
+      overlayMode: null,
+      isOwner: true,
+      isPhoneViewport: false,
+      familyStatCards: [
+        { label: '家庭成员', value: 2, unit: '人', detail: '一起管理厨房', icon: 'family', tone: 'green' },
+        { label: '待采购', value: 4, unit: '项', detail: '等待家人确认', icon: 'cart', tone: 'orange' },
+        { label: '本周协作', value: 5, unit: '次', detail: '做菜、采购和记录', icon: 'bar-chart', tone: 'yellow' },
+      ],
+      onOverlayChange,
+      onNavigate,
+    });
+
+    expect(view.querySelector('.family-banner-card')?.textContent).toContain('清淡');
+    expect(view.querySelector('.family-banner-card')?.textContent).toContain('香菜');
+
+    const shoppingMetric = Array.from(view.querySelectorAll<HTMLButtonElement>('.family-metric-cell'))
+      .find((btn) => btn.textContent?.includes('待采购'));
+    expect(shoppingMetric).toBeDefined();
+    act(() => shoppingMetric?.click());
+    expect(onNavigate).toHaveBeenCalledWith({ workspace: 'ingredients' });
+
+    const memoriesHub = Array.from(view.querySelectorAll<HTMLButtonElement>('.family-hub-row'))
+      .find((btn) => btn.textContent?.includes('小灶记住的事'));
+    const archivedHub = Array.from(view.querySelectorAll<HTMLButtonElement>('.family-hub-row'))
+      .find((btn) => btn.textContent?.includes('已归档条目'));
+    act(() => memoriesHub?.click());
+    expect(onOverlayChange).toHaveBeenLastCalledWith('memories');
+    act(() => archivedHub?.click());
+    expect(onOverlayChange).toHaveBeenLastCalledWith('archived');
+
+    // Sparse state for Owner exposes direct prompts to fill location and family tastes
+    const sparseFamily: FamilyDetail = {
+      ...family,
+      location: '',
+      motto: '',
+      food_preferences: [],
+      food_avoidances: [],
+    };
+    rerenderSettings({
+      family: sparseFamily,
+      overlayMode: null,
+      isOwner: true,
+      isPhoneViewport: false,
+      onOverlayChange,
+    });
+    act(() => buttonByText(view, '补充家庭位置').click());
+    expect(onOverlayChange).toHaveBeenLastCalledWith('family');
+    act(() => buttonByText(view, '设置全家口味与忌口').click());
+    expect(onOverlayChange).toHaveBeenLastCalledWith('family');
+
+    // Sparse state on Mobile for non-Owner hides owner setup prompts
+    rerenderSettings({
+      family: sparseFamily,
+      overlayMode: null,
+      isOwner: false,
+      isPhoneViewport: true,
+      onOverlayChange,
+    });
+    expect(view.querySelector('.mobile-family-meta-chip.is-prompt')).toBeNull();
+    expect(view.querySelector('.mobile-family-taste-chip.is-prompt')).toBeNull();
+    const mobileArchive = Array.from(view.querySelectorAll<HTMLButtonElement>('.mobile-family-hub-entry'))
+      .find((btn) => btn.textContent?.includes('已归档条目'));
+    act(() => mobileArchive?.click());
+    expect(onOverlayChange).toHaveBeenLastCalledWith('archived');
   });
 });

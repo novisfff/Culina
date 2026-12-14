@@ -77,14 +77,6 @@ export function buildFamilyStatCards(input: {
       icon: 'bar-chart',
       tone: 'yellow',
     },
-    {
-      label: '家庭信息',
-      value: input.family?.location || '未填写位置',
-      unit: '',
-      detail: input.family?.motto || '补充家庭口号和所在位置',
-      icon: 'map-pin',
-      tone: 'purple',
-    },
   ];
 }
 
