@@ -869,7 +869,8 @@
     white-space: nowrap;
   }
 
-  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-ai-quick-row {
+  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-ai-quick-row,
+  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-voice-panel-guide {
     display: none;
   }
 

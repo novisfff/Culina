@@ -47,8 +47,10 @@ function Probe(props: {
   isPhoneViewport?: boolean;
   isSpeaking?: boolean;
   isAssistantSending?: boolean;
+  playbackError?: string;
 }) {
   mockPlayback.isSpeaking = props.isSpeaking ?? false;
+  mockPlayback.error = props.playbackError ?? '';
   const control = useCookingVoiceControl({
     sttAvailable: props.sttAvailable ?? true,
     isPhoneViewport: props.isPhoneViewport ?? false,
@@ -79,6 +81,7 @@ function renderProbe(props?: {
   isPhoneViewport?: boolean;
   isSpeaking?: boolean;
   isAssistantSending?: boolean;
+  playbackError?: string;
 }) {
   act(() => {
     root?.render(<Probe {...props} />);
@@ -524,5 +527,152 @@ describe('useCookingVoiceControl', () => {
         Object.defineProperty(navigator, 'userAgent', originalUserAgent);
       }
     }
+  });
+
+  it('skips redundant setSensitivity calls and syncs sensitivity switched during loading_models', async () => {
+    let resolveStart: (() => void) | null = null;
+    fakeEngine.start = vi.fn(() => new Promise<void>((resolve) => {
+      resolveStart = resolve;
+    }));
+
+    renderProbe();
+    expect(latest?.sensitivity).toBe('standard');
+
+    // Start enable() -> sits in loading_models awaiting engine.start()
+    let enablePromise: Promise<void> | undefined;
+    await act(async () => {
+      enablePromise = latest?.enable();
+      await Promise.resolve();
+    });
+    expect(latest?.state).toBe('loading_models');
+
+    // Switch sensitivity while Worker INIT is still in flight
+    act(() => {
+      latest?.setSensitivity('noisy_kitchen');
+      // Redundant click on the same sensitivity is a no-op
+      latest?.setSensitivity('noisy_kitchen');
+    });
+    expect(latest?.sensitivity).toBe('noisy_kitchen');
+
+    // Finish engine.start() -> hook must push the updated sensitivity once the engine is ready
+    await act(async () => {
+      resolveStart?.();
+      await enablePromise;
+    });
+    expect(latest?.state).toBe('standby');
+    expect(fakeEngine.setSensitivity).toHaveBeenLastCalledWith('noisy_kitchen');
+
+    // Same-value click after standby must NOT rebuild worker sessions
+    const callCountBefore = vi.mocked(fakeEngine.setSensitivity).mock.calls.length;
+    act(() => {
+      latest?.setSensitivity('noisy_kitchen');
+    });
+    expect(vi.mocked(fakeEngine.setSensitivity).mock.calls.length).toBe(callCountBefore);
+  });
+
+  it('aborts in-flight resume and stays paused if tab becomes hidden before engine.resume resolves', async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    const setVisibility = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    try {
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0.0.0 Mobile Safari/537.36',
+      });
+
+      let resolveResume: ((resumed: boolean) => void) | null = null;
+      fakeEngine.resume = vi.fn(() => new Promise<boolean>((resolve) => {
+        resolveResume = resolve;
+      }));
+
+      renderProbe();
+      await act(async () => {
+        await latest?.enable();
+      });
+
+      act(() => setVisibility('hidden'));
+      expect(latest?.state).toBe('paused');
+
+      // Foreground triggers async resume(), then user backgrounds BEFORE resume() resolves
+      act(() => setVisibility('visible'));
+      const pauseCallsBefore = vi.mocked(fakeEngine.pause).mock.calls.length;
+      act(() => setVisibility('hidden'));
+      expect(vi.mocked(fakeEngine.pause).mock.calls.length).toBe(pauseCallsBefore + 1);
+
+      // Even if a mock engine resolves true late, hidden guard keeps state paused & re-pauses engine
+      await act(async () => {
+        resolveResume?.(true);
+        await Promise.resolve();
+      });
+      expect(latest?.state).toBe('paused');
+      expect(latest?.pauseReason).toBe('background');
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      }
+      if (originalUserAgent) {
+        Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+      }
+    }
+  });
+
+  it('disarms followup after failed/silent ai_fallback TTS so later manual turns never open followup unexpectedly', async () => {
+    vi.spyOn(aiVoiceApi, 'transcribeAudio').mockResolvedValue({
+      text: '油烧到几成热',
+      language: 'zh',
+      duration_seconds: 0.9,
+    });
+
+    renderProbe({ isSpeaking: false, playbackError: '' });
+    await act(async () => {
+      await latest?.enable();
+    });
+
+    // AI fallback sends message with TTS enabled, but AI/TTS never speaks (e.g. stream cancelled/empty)
+    await act(async () => {
+      latestCallbacks?.onUtteranceWav(new Blob(['wav'], { type: 'audio/wav' }), {
+        durationMs: 900,
+        captureMode: 'two_step',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest?.state).toBe('standby');
+
+    // After FOLLOWUP_ARM_TTL_MS (8s) without TTS starting, followup arming expires automatically
+    act(() => {
+      vi.advanceTimersByTime(8100);
+    });
+
+    // Later manual panel question plays TTS and finishes -> must return to standby (NOT followup!)
+    renderProbe({ isSpeaking: true });
+    renderProbe({ isSpeaking: false });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(latest?.state).toBe('standby');
+    expect(fakeEngine.enterFollowup).not.toHaveBeenCalled();
+
+    // Also test immediate disarm when playback.error is reported right after ai_fallback
+    await act(async () => {
+      latestCallbacks?.onUtteranceWav(new Blob(['wav'], { type: 'audio/wav' }), {
+        durationMs: 900,
+        captureMode: 'two_step',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    renderProbe({ isSpeaking: false, playbackError: '语音播报失败' });
+    renderProbe({ isSpeaking: true, playbackError: '' });
+    renderProbe({ isSpeaking: false, playbackError: '' });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(latest?.state).toBe('standby');
+    expect(fakeEngine.enterFollowup).not.toHaveBeenCalled();
   });
 });
