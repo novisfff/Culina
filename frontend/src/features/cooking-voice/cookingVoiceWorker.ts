@@ -14,11 +14,13 @@ import type {
 import { COOKING_VOICE_SENSITIVITY_PRESETS } from './voiceModelManifest';
 
 type SherpaKwsStream = {
+  handle?: number;
   acceptWaveform: (sampleRate: number, samples: Float32Array) => void;
   free?: () => void;
 };
 
 type SherpaKwsInstance = {
+  handle?: number;
   createStream: () => SherpaKwsStream;
   isReady: (stream: SherpaKwsStream) => boolean;
   decode: (stream: SherpaKwsStream) => void;
@@ -28,6 +30,7 @@ type SherpaKwsInstance = {
 };
 
 type SherpaVadInstance = {
+  handle?: number;
   acceptWaveform: (samples: Float32Array) => void;
   isDetected: () => boolean;
   clear?: () => void;
@@ -67,6 +70,11 @@ const MODEL_PATHS = {
   vad: `${MODEL_DIR}/silero_vad.onnx`,
 };
 
+// Keep Silero VAD internal hysteresis minimal (1-2 frames) so CookingVoiceWorkerCore
+// owns speech-onset debounce, standby hangover, one-shot/two-step branching, and 1.1s end-of-speech.
+const VAD_LOW_LATENCY_MIN_SPEECH_SEC = 0.032;
+const VAD_LOW_LATENCY_MIN_SILENCE_SEC = 0.064;
+
 function postOutbound(message: CookingVoiceWorkerOutboundMessage): void {
   if (message.type === 'UTTERANCE_WAV') {
     self.postMessage(message, [message.wavBuffer]);
@@ -75,9 +83,17 @@ function postOutbound(message: CookingVoiceWorkerOutboundMessage): void {
   self.postMessage(message);
 }
 
+function assertValidNativeHandle(instance: { handle?: number } | null | undefined, label: string): void {
+  if (!instance || (typeof instance.handle === 'number' && instance.handle === 0)) {
+    throw new Error(`创建 ${label} 原生 WASM 实例失败`);
+  }
+}
+
 function buildKwsConfig(threshold: number, score: number): Record<string, unknown> {
   return {
     featConfig: {
+      // Upstream sherpa-onnx-kws.js reads `samplingRate`; include both for safety.
+      samplingRate: WORKER_SAMPLE_RATE,
       sampleRate: WORKER_SAMPLE_RATE,
       featureDim: 80,
     },
@@ -91,22 +107,30 @@ function buildKwsConfig(threshold: number, score: number): Record<string, unknow
       numThreads: 1,
       debug: 0,
       provider: 'cpu',
+      modelType: '',
+      modelingUnit: 'cjkchar',
+      bpeVocab: '',
     },
     maxActivePaths: 4,
     numTrailingBlanks: 1,
     keywordsScore: score,
     keywordsThreshold: threshold,
-    keywordsFile: MODEL_PATHS.keywords,
+    // Upstream initKwsConfig writes `config.keywords` into C struct `keywords_file`
+    // (MEMFS path when built against pure C-API without SHERPA_ONNX_ENABLE_WASM_KWS).
+    keywords: MODEL_PATHS.keywords,
+    keywordsBuf: '',
+    keywordsBufSize: 0,
+    keywordsBufLen: 0,
   };
 }
 
-function buildVadConfig(threshold: number, minSpeechDuration: number, minSilenceDuration: number): Record<string, unknown> {
+function buildVadConfig(threshold: number): Record<string, unknown> {
   return {
     sileroVad: {
       model: MODEL_PATHS.vad,
       threshold,
-      minSpeechDuration,
-      minSilenceDuration,
+      minSpeechDuration: VAD_LOW_LATENCY_MIN_SPEECH_SEC,
+      minSilenceDuration: VAD_LOW_LATENCY_MIN_SILENCE_SEC,
       maxSpeechDuration: 15.0,
       windowSize: 512,
     },
@@ -114,6 +138,7 @@ function buildVadConfig(threshold: number, minSpeechDuration: number, minSilence
     numThreads: 1,
     provider: 'cpu',
     debug: 0,
+    bufferSizeInSeconds: 5,
   };
 }
 
@@ -122,13 +147,32 @@ function createKwsAdapter(
   sensitivity: CookingVoiceSensitivity,
 ): KwsEngineAdapter {
   let preset = COOKING_VOICE_SENSITIVITY_PRESETS[sensitivity];
-  let spotter = createInstance(buildKwsConfig(preset.keywordsThreshold, preset.keywordsScore));
-  let stream = spotter.createStream();
+  let spotter: SherpaKwsInstance | null = createInstance(buildKwsConfig(preset.keywordsThreshold, preset.keywordsScore));
+  assertValidNativeHandle(spotter, 'KWS');
+  let stream: SherpaKwsStream | null = spotter.createStream();
+  assertValidNativeHandle(stream, 'KWS Stream');
   let disposed = false;
+
+  const freeCurrent = () => {
+    const prevStream = stream;
+    const prevSpotter = spotter;
+    stream = null;
+    spotter = null;
+    try {
+      prevStream?.free?.();
+    } catch {
+      // Ignore cleanup errors on superseded stream.
+    }
+    try {
+      prevSpotter?.free?.();
+    } catch {
+      // Ignore cleanup errors on superseded spotter.
+    }
+  };
 
   return {
     acceptWaveform(samples: Float32Array): string | null {
-      if (disposed) return null;
+      if (disposed || !spotter || !stream) return null;
       stream.acceptWaveform(WORKER_SAMPLE_RATE, samples);
       while (spotter.isReady(stream)) {
         spotter.decode(stream);
@@ -138,40 +182,25 @@ function createKwsAdapter(
       return keyword || null;
     },
     reset(): void {
-      if (disposed) return;
+      if (disposed || !spotter || !stream) return;
       spotter.reset(stream);
     },
     setThreshold(threshold: number): void {
       if (disposed) return;
-      const previousStream = stream;
-      const previousSpotter = spotter;
       preset = { ...preset, keywordsThreshold: threshold };
-      spotter = createInstance(buildKwsConfig(threshold, preset.keywordsScore));
-      stream = spotter.createStream();
-      try {
-        previousStream.free?.();
-      } catch {
-        // Ignore cleanup errors on superseded stream.
-      }
-      try {
-        previousSpotter.free?.();
-      } catch {
-        // Ignore cleanup errors on superseded spotter.
-      }
+      // Release old ONNX session first to avoid doubling peak WASM heap inside iOS Safari's 128 MB cap.
+      freeCurrent();
+      const nextSpotter = createInstance(buildKwsConfig(threshold, preset.keywordsScore));
+      assertValidNativeHandle(nextSpotter, 'KWS');
+      const nextStream = nextSpotter.createStream();
+      assertValidNativeHandle(nextStream, 'KWS Stream');
+      spotter = nextSpotter;
+      stream = nextStream;
     },
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      try {
-        stream.free?.();
-      } catch {
-        // Ignore stream free errors.
-      }
-      try {
-        spotter.free?.();
-      } catch {
-        // Ignore spotter free errors.
-      }
+      freeCurrent();
     },
   };
 }
@@ -181,22 +210,31 @@ function createVadAdapter(
   sensitivity: CookingVoiceSensitivity,
 ): VadEngineAdapter {
   let preset = COOKING_VOICE_SENSITIVITY_PRESETS[sensitivity];
-  let vad = createInstance(
-    buildVadConfig(preset.vadThreshold, preset.vadMinSpeechDurationSec, preset.vadMinSilenceDurationSec),
-  );
+  let vad: SherpaVadInstance | null = createInstance(buildVadConfig(preset.vadThreshold));
+  assertValidNativeHandle(vad, 'Silero VAD');
   let disposed = false;
+
+  const freeCurrent = () => {
+    const prevVad = vad;
+    vad = null;
+    try {
+      prevVad?.free?.();
+    } catch {
+      // Ignore cleanup errors on superseded VAD.
+    }
+  };
 
   return {
     isSpeech(samples: Float32Array): boolean {
-      if (disposed) return false;
+      if (disposed || !vad) return false;
       vad.acceptWaveform(samples);
       const detected = Boolean(vad.isDetected());
-      // Drain internal completed-segment queue so WASM heap does not accumulate segments.
+      // Drain completed-segment queue so WASM heap does not accumulate segments.
       vad.clear?.();
       return detected;
     },
     reset(): void {
-      if (disposed) return;
+      if (disposed || !vad) return;
       if (typeof vad.reset === 'function') {
         vad.reset();
       } else {
@@ -205,25 +243,17 @@ function createVadAdapter(
     },
     setThreshold(threshold: number): void {
       if (disposed) return;
-      const previousVad = vad;
       preset = { ...preset, vadThreshold: threshold };
-      vad = createInstance(
-        buildVadConfig(threshold, preset.vadMinSpeechDurationSec, preset.vadMinSilenceDurationSec),
-      );
-      try {
-        previousVad.free?.();
-      } catch {
-        // Ignore cleanup errors on superseded VAD.
-      }
+      // Release old ONNX session before instantiating replacement to keep WASM heap bounded.
+      freeCurrent();
+      const nextVad = createInstance(buildVadConfig(threshold));
+      assertValidNativeHandle(nextVad, 'Silero VAD');
+      vad = nextVad;
     },
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      try {
-        vad.free?.();
-      } catch {
-        // Ignore VAD free errors.
-      }
+      freeCurrent();
     },
   };
 }
@@ -329,7 +359,15 @@ self.onmessage = (event: MessageEvent<CookingVoiceWorkerInboundMessage>) => {
       core?.setPlaybackMuted(message.muted);
       break;
     case 'SET_SENSITIVITY':
-      core?.setSensitivity(message.sensitivity);
+      try {
+        core?.setSensitivity(message.sensitivity);
+      } catch (reason) {
+        postOutbound({
+          type: 'ERROR',
+          code: 'worker_init_failed',
+          message: reason instanceof Error ? reason.message : '切换唤醒灵敏度失败',
+        });
+      }
       break;
     case 'DISPOSE':
       core?.dispose();

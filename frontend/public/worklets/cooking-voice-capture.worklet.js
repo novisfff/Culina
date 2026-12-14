@@ -27,10 +27,21 @@ class CulinaCookingVoiceCaptureProcessor extends AudioWorkletProcessor {
     this._pendingOffset = 0;
     this._frameCounter = 0;
     this._paused = false;
+    this._disposed = false;
 
     this.port.onmessage = (event) => {
       const data = event.data;
-      if (data && data.type === 'SET_PAUSED') {
+      if (!data) return;
+      if (data.type === 'DISPOSE') {
+        this._disposed = true;
+        this._paused = true;
+        this._pendingOffset = 0;
+        if (typeof this.port.close === 'function') {
+          this.port.close();
+        }
+        return;
+      }
+      if (data.type === 'SET_PAUSED') {
         this._paused = Boolean(data.paused);
         if (this._paused) {
           this._pendingOffset = 0;
@@ -73,6 +84,9 @@ class CulinaCookingVoiceCaptureProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs) {
+    if (this._disposed) {
+      return false;
+    }
     if (this._paused) {
       return true;
     }

@@ -221,4 +221,48 @@ describe('voiceModelCache', () => {
       code: 'model_integrity_failed',
     });
   });
+
+  it('cancels stream reader and normalizes mid-stream read errors to model_download_failed', async () => {
+    const { manifest } = await buildFixtureAssets('v1');
+    const cancelSpy = vi.fn(async () => undefined);
+    const releaseLockSpy = vi.fn();
+
+    const fetchBrokenStream = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url.endsWith('/manifest.json')) {
+        return new Response(JSON.stringify(manifest), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: {
+          getReader: () => ({
+            read: vi.fn(async () => {
+              throw new TypeError('network connection lost');
+            }),
+            cancel: cancelSpy,
+            releaseLock: releaseLockSpy,
+          }),
+        },
+      } as unknown as Response;
+    });
+
+    await expect(
+      loadVoiceModelAssets({
+        fetchImpl: fetchBrokenStream as unknown as typeof fetch,
+        cacheStorage: null,
+        digestSha256: makeDeterministicHash,
+      }),
+    ).rejects.toMatchObject({
+      name: 'VoiceModelCacheError',
+      code: 'model_download_failed',
+    });
+
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(releaseLockSpy).toHaveBeenCalledTimes(1);
+  });
 });

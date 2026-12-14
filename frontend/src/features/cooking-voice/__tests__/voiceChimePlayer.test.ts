@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { playVoiceChime } from '../voiceChimePlayer';
 
 describe('voiceChimePlayer', () => {
-  it('returns false when AudioContext is missing or closed', () => {
+  it('returns false when AudioContext is missing, closed, suspended, or interrupted', () => {
     expect(playVoiceChime(null, 'wake')).toBe(false);
     expect(playVoiceChime({ state: 'closed' } as unknown as AudioContext, 'wake')).toBe(false);
+    expect(playVoiceChime({ state: 'suspended' } as unknown as AudioContext, 'wake')).toBe(false);
+    expect(playVoiceChime({ state: 'interrupted' } as unknown as AudioContext, 'wake')).toBe(false);
   });
 
   it('synthesizes wake two-note chime and disconnects nodes onended', () => {

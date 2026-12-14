@@ -132,12 +132,32 @@ export function useVoicePlayback(options?: { available?: boolean }) {
       }
     }
 
+    // Kick off BOTH WebAudio resume and unmuted silent-WAV HTMLAudio play synchronously
+    // inside the user gesture stack so iOS Safari grants playback permission to both paths.
     const ctx = audioContextRef.current;
+    const resumePromise = (ctx && ctx.state !== 'closed' && (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted'))
+      ? Promise.resolve(ctx.resume()).catch(() => undefined)
+      : Promise.resolve();
+
+    let candidateAudio: HTMLAudioElement | null = null;
+    let primeAudioPromise: Promise<boolean> = Promise.resolve(Boolean(primedAudioRef.current));
+    if (typeof Audio !== 'undefined' && !primedAudioRef.current) {
+      try {
+        candidateAudio = new Audio(SILENT_WAV_DATA_URI);
+        // SILENT_WAV_DATA_URI is already zero-amplitude silence; keep unmuted so iOS Safari
+        // grants audible playback permission on this reusable fallback element.
+        primeAudioPromise = Promise.resolve(candidateAudio.play()).then(
+          () => true,
+          () => false,
+        );
+      } catch {
+        candidateAudio = null;
+        primeAudioPromise = Promise.resolve(false);
+      }
+    }
+
     if (ctx && ctx.state !== 'closed') {
       try {
-        if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
-          await ctx.resume();
-        }
         if (typeof ctx.createBuffer === 'function' && typeof ctx.createBufferSource === 'function') {
           const silentBuffer = ctx.createBuffer(1, 1, 22050);
           const source = ctx.createBufferSource();
@@ -145,23 +165,27 @@ export function useVoicePlayback(options?: { available?: boolean }) {
           source.connect(ctx.destination);
           source.start(0);
         }
-        unlocked = ctx.state === 'running' || unlocked;
       } catch {
-        // Fall through to HTMLAudio priming.
+        // Ignore silent buffer unlock failure; resumePromise + HTMLAudio still run.
       }
     }
 
-    if (typeof Audio !== 'undefined' && !primedAudioRef.current) {
-      try {
-        const primed = new Audio(SILENT_WAV_DATA_URI);
-        primed.muted = true;
-        await primed.play();
-        primed.pause();
-        primed.muted = false;
-        primedAudioRef.current = primed;
+    const [, audioPrimed] = await Promise.all([resumePromise, primeAudioPromise]);
+    if (!mountedRef.current) {
+      candidateAudio?.pause();
+      return false;
+    }
+
+    if (ctx && (ctx.state as string) === 'running') {
+      unlocked = true;
+    }
+    if (candidateAudio) {
+      if (audioPrimed) {
+        candidateAudio.pause();
+        primedAudioRef.current = candidateAudio;
         unlocked = true;
-      } catch {
-        // HTMLAudio priming is best-effort fallback when WebAudio is available.
+      } else {
+        candidateAudio.pause();
       }
     } else if (primedAudioRef.current) {
       unlocked = true;
@@ -222,32 +246,41 @@ export function useVoicePlayback(options?: { available?: boolean }) {
           if (ctx.state === 'suspended' || (ctx.state as string) === 'interrupted') {
             await ctx.resume();
           }
-          const rawBytes = await readBlobArrayBuffer(blob);
           if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
             return;
           }
-          const decoded = await ctx.decodeAudioData(rawBytes.slice(0));
-          if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-            return;
-          }
-          const source = ctx.createBufferSource();
-          source.buffer = decoded;
-          source.connect(ctx.destination);
-          bufferSourceRef.current = source;
-          source.onended = () => {
-            if (mountedRef.current && playbackIdRef.current === playbackId) {
-              stop();
+          // Only play through WebAudio if the context is actually running; otherwise
+          // source.start(0) would stall silently and keep isSpeaking=true indefinitely.
+          if ((ctx.state as string) === 'running') {
+            const rawBytes = await readBlobArrayBuffer(blob);
+            if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
+              return;
             }
-          };
-          setIsSpeaking(true);
-          source.start(0);
-          return;
+            const decoded = await ctx.decodeAudioData(rawBytes.slice(0));
+            if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
+              return;
+            }
+            if ((ctx.state as string) === 'running') {
+              const source = ctx.createBufferSource();
+              source.buffer = decoded;
+              source.connect(ctx.destination);
+              bufferSourceRef.current = source;
+              source.onended = () => {
+                if (mountedRef.current && playbackIdRef.current === playbackId) {
+                  stop();
+                }
+              };
+              setIsSpeaking(true);
+              source.start(0);
+              return;
+            }
+          }
         } catch {
           if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
             return;
           }
           clearBufferSource();
-          // Fall back to HTMLAudio playback when WebAudio cannot decode the stream format.
+          // Fall back to HTMLAudio playback when WebAudio cannot decode or resume.
         }
       }
 

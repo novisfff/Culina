@@ -71,15 +71,33 @@ export async function buildVoiceModelManifest({
   };
 }
 
-export async function verifyVoiceModelDirectory({ dir }) {
+export async function verifyVoiceModelDirectory({ dir, specs = MODEL_FILE_SPECS }) {
   const manifestPath = path.join(dir, 'manifest.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   if (!manifest || typeof manifest.version !== 'string' || !Array.isArray(manifest.files)) {
     throw new Error(`Invalid voice model manifest at ${manifestPath}`);
   }
   const mismatches = [];
+  const entriesByName = new Map();
   for (const entry of manifest.files) {
     assertSafeModelFileName(entry.name);
+    if (entriesByName.has(entry.name)) {
+      mismatches.push({ name: entry.name, reason: 'duplicate manifest entry' });
+      continue;
+    }
+    entriesByName.set(entry.name, entry);
+  }
+  for (const spec of specs) {
+    const entry = entriesByName.get(spec.name);
+    if (!entry) {
+      mismatches.push({ name: spec.name, reason: 'missing from manifest' });
+      continue;
+    }
+    if (entry.role !== spec.role) {
+      mismatches.push({ name: spec.name, reason: `role mismatch (${entry.role} !== ${spec.role})` });
+    }
+  }
+  for (const entry of manifest.files) {
     const fullPath = path.join(dir, entry.name);
     let content;
     try {
@@ -176,7 +194,7 @@ async function main() {
     }
     const normalizedBase = options.baseUrl.replace(/\/+$/, '');
     for (const spec of MODEL_FILE_SPECS) {
-      if (spec.name === 'keywords.txt' && !options.writeDefaultKeywords) {
+      if (spec.name === 'keywords.txt' && options.writeDefaultKeywords) {
         continue;
       }
       assertSafeModelFileName(spec.name);

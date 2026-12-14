@@ -136,7 +136,10 @@ async function fetchManifest(
   let parsed: unknown;
   try {
     parsed = await response.json();
-  } catch {
+  } catch (reason) {
+    if (isAbortError(reason) || signal?.aborted) {
+      throw new VoiceModelCacheError('aborted', '已取消加载语音模型');
+    }
     throw new VoiceModelCacheError(
       'models_not_installed',
       '当前环境未安装有效的离线唤醒模型清单',
@@ -155,26 +158,40 @@ async function fetchManifest(
 
 async function readResponseBytesWithProgress(
   response: Response,
+  fileName: string,
   expectedBytes: number,
   onChunk: (deltaBytes: number) => void,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
   if (!response.body || typeof response.body.getReader !== 'function') {
-    const buffer = await response.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    onChunk(bytes.byteLength);
-    return bytes;
+    try {
+      const buffer = await response.arrayBuffer();
+      throwIfAborted(signal);
+      const bytes = new Uint8Array(buffer);
+      onChunk(bytes.byteLength);
+      return bytes;
+    } catch (reason) {
+      if (reason instanceof VoiceModelCacheError) throw reason;
+      if (isAbortError(reason) || signal?.aborted) {
+        throw new VoiceModelCacheError('aborted', '已取消加载语音模型');
+      }
+      throw new VoiceModelCacheError('model_download_failed', `读取语音模型失败：${fileName}`);
+    }
   }
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let completed = false;
 
   try {
     while (true) {
       throwIfAborted(signal);
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        completed = true;
+        break;
+      }
       if (value && value.byteLength > 0) {
         chunks.push(value);
         total += value.byteLength;
@@ -185,7 +202,20 @@ async function readResponseBytesWithProgress(
         }
       }
     }
+  } catch (reason) {
+    if (reason instanceof VoiceModelCacheError) throw reason;
+    if (isAbortError(reason) || signal?.aborted) {
+      throw new VoiceModelCacheError('aborted', '已取消加载语音模型');
+    }
+    throw new VoiceModelCacheError('model_download_failed', `下载语音模型中断：${fileName}`);
   } finally {
+    if (!completed) {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore stream cancellation errors.
+      }
+    }
     try {
       reader.releaseLock();
     } catch {
@@ -307,6 +337,7 @@ export async function loadVoiceModelAssets(
 
       const downloaded = await readResponseBytesWithProgress(
         response,
+        file.name,
         file.bytes,
         (delta) => {
           fileLoaded += delta;

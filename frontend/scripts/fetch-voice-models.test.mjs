@@ -58,6 +58,12 @@ describe('fetch-voice-models manifest and verification', () => {
     expect(tampered.valid).toBe(false);
     expect(tampered.mismatches).toHaveLength(1);
     expect(tampered.mismatches[0]?.name).toBe('silero_vad.onnx');
+
+    // Empty manifest files list must fail required-asset completeness check.
+    await writeFile(path.join(dir, 'manifest.json'), JSON.stringify({ version: 'v1', files: [] }), 'utf8');
+    const emptyManifest = await verifyVoiceModelDirectory({ dir });
+    expect(emptyManifest.valid).toBe(false);
+    expect(emptyManifest.mismatches).toHaveLength(MODEL_FILE_SPECS.length);
   });
 
   it('rejects unsafe path traversal filenames', () => {

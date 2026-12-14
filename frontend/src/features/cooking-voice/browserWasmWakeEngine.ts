@@ -17,6 +17,17 @@ function copyToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
+function stopMediaStream(stream: MediaStream | null): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop();
+    } catch {
+      // Ignore track stop errors.
+    }
+  }
+}
+
 function classifyMediaError(reason: unknown): { code: CookingVoiceErrorCode; message: string } {
   if (reason instanceof VoiceModelCacheError) {
     return { code: reason.code, message: reason.message };
@@ -50,6 +61,8 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
   private stateChangeListener: (() => void) | null = null;
   private trackEndedListener: (() => void) | null = null;
   private activeTrack: MediaStreamTrack | null = null;
+  private rejectPendingInit: ((reason: unknown) => void) | null = null;
+  private resumePromise: Promise<void> | null = null;
   private paused = false;
   private disposed = false;
 
@@ -89,7 +102,19 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
     this.trackEndedListener = null;
 
     if (this.workletNode) {
+      try {
+        this.workletNode.port.postMessage({ type: 'DISPOSE' });
+      } catch {
+        // Ignore postMessage failure on torn-down port.
+      }
       this.workletNode.port.onmessage = null;
+      if (typeof this.workletNode.port.close === 'function') {
+        try {
+          this.workletNode.port.close();
+        } catch {
+          // Ignore close errors.
+        }
+      }
       try {
         this.workletNode.disconnect();
       } catch {
@@ -113,19 +138,18 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
       }
       this.silentGainNode = null;
     }
-    if (this.mediaStream) {
-      for (const track of this.mediaStream.getTracks()) {
-        try {
-          track.stop();
-        } catch {
-          // Ignore track stop errors.
-        }
-      }
-      this.mediaStream = null;
-    }
+    stopMediaStream(this.mediaStream);
+    this.mediaStream = null;
   }
 
-  private async attachAudioGraph(audioContext: AudioContext, stream: MediaStream): Promise<void> {
+  private async attachAudioGraph(
+    audioContext: AudioContext,
+    stream: MediaStream,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    // Track stream immediately so any failure or concurrent dispose stops its tracks.
+    this.mediaStream = stream;
+
     if (!audioContext.audioWorklet || typeof AudioWorkletNode === 'undefined') {
       throw new VoiceModelCacheError('unsupported_browser', '当前浏览器不支持 AudioWorklet，无法启用免提唤醒');
     }
@@ -133,6 +157,11 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
     if (!this.workletModuleLoadedFor.has(audioContext)) {
       await audioContext.audioWorklet.addModule(VOICE_WORKLET_URL);
       this.workletModuleLoadedFor.add(audioContext);
+    }
+
+    if (this.disposed || signal?.aborted || this.mediaStream !== stream) {
+      stopMediaStream(stream);
+      throw new VoiceModelCacheError('aborted', '已取消启动语音唤醒');
     }
 
     const sourceNode = audioContext.createMediaStreamSource(stream);
@@ -175,13 +204,17 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
       this.trackEndedListener = onTrackEnded;
     }
 
-    this.mediaStream = stream;
     this.sourceNode = sourceNode;
     this.workletNode = workletNode;
     this.silentGainNode = silentGain;
   }
 
   private attachContextInterruptListener(audioContext: AudioContext): void {
+    if (this.disposed) return;
+    if (this.stateChangeListener) {
+      audioContext.removeEventListener('statechange', this.stateChangeListener);
+      this.stateChangeListener = null;
+    }
     const onStateChange = () => {
       if (this.disposed || this.paused) return;
       const state = audioContext.state as string;
@@ -225,12 +258,14 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
         const finishResolve = () => {
           if (settled) return;
           settled = true;
+          this.rejectPendingInit = null;
           options.signal?.removeEventListener('abort', onAbort);
           resolve();
         };
         const finishReject = (error: unknown) => {
           if (settled) return;
           settled = true;
+          this.rejectPendingInit = null;
           options.signal?.removeEventListener('abort', onAbort);
           reject(error);
         };
@@ -238,6 +273,7 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
           finishReject(new VoiceModelCacheError('aborted', '已取消启动语音唤醒'));
         };
 
+        this.rejectPendingInit = finishReject;
         options.signal?.addEventListener('abort', onAbort, { once: true });
 
         worker.onerror = (event) => {
@@ -321,15 +357,25 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
 
       // 3. Acquire microphone and attach AudioWorklet capture graph.
       const stream = await this.acquireMicrophone();
+      this.mediaStream = stream;
       if (options.signal?.aborted || this.disposed) {
-        for (const track of stream.getTracks()) track.stop();
+        stopMediaStream(stream);
+        this.mediaStream = null;
         throw new VoiceModelCacheError('aborted', '已取消启动语音唤醒');
       }
 
       if (options.audioContext.state === 'suspended' || (options.audioContext.state as string) === 'interrupted') {
         await options.audioContext.resume();
       }
-      await this.attachAudioGraph(options.audioContext, stream);
+      if (options.signal?.aborted || this.disposed) {
+        throw new VoiceModelCacheError('aborted', '已取消启动语音唤醒');
+      }
+
+      await this.attachAudioGraph(options.audioContext, stream, options.signal);
+      if (options.signal?.aborted || this.disposed) {
+        throw new VoiceModelCacheError('aborted', '已取消启动语音唤醒');
+      }
+
       this.attachContextInterruptListener(options.audioContext);
     } catch (reason) {
       await this.dispose();
@@ -347,24 +393,47 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
 
   async resume(): Promise<void> {
     if (this.disposed || !this.audioContext) return;
-    if (this.audioContext.state === 'suspended' || (this.audioContext.state as string) === 'interrupted') {
-      await this.audioContext.resume();
+    if (this.resumePromise) {
+      return this.resumePromise;
     }
 
-    const trackLive = this.activeTrack !== null && this.activeTrack.readyState === 'live';
-    if (!trackLive) {
-      this.detachAudioGraph();
-      const stream = await this.acquireMicrophone();
-      if (this.disposed) {
-        for (const track of stream.getTracks()) track.stop();
-        return;
+    const audioContext = this.audioContext;
+    const task = (async () => {
+      if (audioContext.state === 'suspended' || (audioContext.state as string) === 'interrupted') {
+        await audioContext.resume();
       }
-      await this.attachAudioGraph(this.audioContext, stream);
-    }
+      if (this.disposed) return;
 
-    this.paused = false;
-    this.workletNode?.port.postMessage({ type: 'SET_PAUSED', paused: false });
-    this.postToWorker({ type: 'SET_MODE', mode: 'standby' });
+      const trackLive = this.activeTrack !== null && this.activeTrack.readyState === 'live';
+      if (!trackLive) {
+        this.detachAudioGraph();
+        const stream = await this.acquireMicrophone();
+        if (this.disposed) {
+          stopMediaStream(stream);
+          return;
+        }
+        try {
+          await this.attachAudioGraph(audioContext, stream);
+        } catch (reason) {
+          this.detachAudioGraph();
+          throw reason;
+        }
+      }
+
+      if (this.disposed) return;
+      this.paused = false;
+      this.workletNode?.port.postMessage({ type: 'SET_PAUSED', paused: false });
+      this.postToWorker({ type: 'SET_MODE', mode: 'standby' });
+    })();
+
+    this.resumePromise = task;
+    try {
+      await task;
+    } finally {
+      if (this.resumePromise === task) {
+        this.resumePromise = null;
+      }
+    }
   }
 
   enterStandby(): void {
@@ -401,6 +470,12 @@ export class BrowserWasmWakeEngine implements CookingVoiceWakeEngine {
     if (this.disposed) return;
     this.disposed = true;
     this.paused = true;
+
+    const rejectInit = this.rejectPendingInit;
+    this.rejectPendingInit = null;
+    if (rejectInit) {
+      rejectInit(new VoiceModelCacheError('aborted', '已释放语音唤醒引擎'));
+    }
 
     if (this.audioContext && this.stateChangeListener) {
       this.audioContext.removeEventListener('statechange', this.stateChangeListener);

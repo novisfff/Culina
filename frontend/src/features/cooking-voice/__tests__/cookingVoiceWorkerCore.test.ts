@@ -70,6 +70,18 @@ describe('AudioRingBuffer', () => {
     expect(Array.from(ring.sliceRange(1, 7))).toEqual([3, 4, 5, 6]);
     expect(Array.from(ring.sliceRange(9, 13))).toEqual([9, 10, 11, 12]);
   });
+
+  it('tracks bufferedSamples accurately after clear() before capacity is reached', () => {
+    const ring = new AudioRingBuffer(20);
+    ring.write(new Float32Array([1, 2, 3, 4, 5]));
+    ring.clear();
+    expect(Array.from(ring.sliceRange(0, 5))).toEqual([]);
+
+    ring.write(new Float32Array([10, 20, 30, 40]));
+    expect(ring.totalSamples).toBe(9);
+    expect(Array.from(ring.sliceRange(5, 9))).toEqual([10, 20, 30, 40]);
+    expect(Array.from(ring.sliceRange(2, 9))).toEqual([10, 20, 30, 40]);
+  });
 });
 
 describe('CookingVoiceWorkerCore', () => {
@@ -122,9 +134,9 @@ describe('CookingVoiceWorkerCore', () => {
     expect(wavEvent).toBeDefined();
     if (wavEvent && wavEvent.type === 'UTTERANCE_WAV') {
       expect(wavEvent.captureMode).toBe('two_step');
-      // 200ms pre-roll + 480ms speech + 200ms post-roll ~= 880ms
-      expect(wavEvent.durationMs).toBeGreaterThanOrEqual(750);
-      expect(wavEvent.durationMs).toBeLessThanOrEqual(1050);
+      // 350ms pre-roll + 480ms speech + 200ms post-roll ~= 1030ms
+      expect(wavEvent.durationMs).toBeGreaterThanOrEqual(900);
+      expect(wavEvent.durationMs).toBeLessThanOrEqual(1200);
     }
   });
 

@@ -31,7 +31,7 @@ const CHIME_SEQUENCES: Record<VoiceChimeKind, readonly ToneSegment[]> = {
 export function playVoiceChime(audioContext: AudioContext | null | undefined, kind: VoiceChimeKind): boolean {
   if (
     !audioContext
-    || audioContext.state === 'closed'
+    || audioContext.state !== 'running'
     || typeof audioContext.createOscillator !== 'function'
     || typeof audioContext.createGain !== 'function'
   ) {

@@ -397,4 +397,44 @@ describe('useVoicePlayback', () => {
     expect(latest?.isSpeaking).toBe(false);
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:voice-test');
   });
+
+  it('falls back to HTMLAudio instead of stalling if AudioContext remains suspended after resume()', async () => {
+    const fakeContext = {
+      state: 'suspended' as AudioContextState,
+      destination: {},
+      resume: vi.fn(async () => undefined), // stays suspended
+      close: vi.fn(async () => undefined),
+      createBuffer: vi.fn(() => ({ duration: 0.0001 })),
+      decodeAudioData: vi.fn(async () => ({ duration: 1.0 })),
+      createBufferSource: vi.fn(() => ({
+        buffer: null as unknown,
+        onended: null as (() => void) | null,
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+    };
+    vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob([new Uint8Array([9, 10, 11, 12])], { type: 'audio/mpeg' }),
+    );
+    renderProbe();
+
+    await act(async () => {
+      await latest?.unlock(fakeContext as unknown as AudioContext);
+    });
+    await act(async () => {
+      await latest?.speak('关火盛出。');
+    });
+
+    expect(fakeContext.decodeAudioData).not.toHaveBeenCalled();
+    expect(latest?.isSpeaking).toBe(true);
+    expect(createdAudioInstances).toHaveLength(1);
+    expect(createdAudioInstances[0]?.src).toBe('blob:voice-test');
+
+    act(() => {
+      createdAudioInstances[0]?.onended?.();
+    });
+    expect(latest?.isSpeaking).toBe(false);
+  });
 });

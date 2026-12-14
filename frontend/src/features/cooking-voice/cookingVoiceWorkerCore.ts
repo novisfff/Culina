@@ -11,9 +11,9 @@ export const WORKER_SAMPLE_RATE = 16000;
 
 const RING_BUFFER_SAMPLES = WORKER_SAMPLE_RATE * 2; // 2.0s rolling audio history
 const ONE_SHOT_WINDOW_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.6); // 600ms
-const ONE_SHOT_CONFIRM_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.096); // ~3 frames (96ms)
+const ONE_SHOT_CONFIRM_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.128); // 4 frames (128ms)
 const ONE_SHOT_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.15); // 150ms
-const TWO_STEP_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.2); // 200ms
+const TWO_STEP_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.35); // 350ms (> max noisy_kitchen 240ms onset)
 const POST_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.2); // 200ms
 const END_SILENCE_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 1.1); // 1100ms
 const LISTEN_TIMEOUT_SAMPLES = WORKER_SAMPLE_RATE * 5; // 5000ms
@@ -37,6 +37,7 @@ export interface VadEngineAdapter {
 export class AudioRingBuffer {
   private readonly buffer: Float32Array;
   private writeIndex = 0;
+  private bufferedSamples = 0;
   private totalWritten = 0;
 
   constructor(private readonly capacity: number) {
@@ -50,6 +51,7 @@ export class AudioRingBuffer {
   clear(): void {
     this.buffer.fill(0);
     this.writeIndex = 0;
+    this.bufferedSamples = 0;
   }
 
   write(samples: Float32Array): void {
@@ -60,6 +62,7 @@ export class AudioRingBuffer {
       const tail = samples.subarray(length - this.capacity);
       this.buffer.set(tail, 0);
       this.writeIndex = 0;
+      this.bufferedSamples = this.capacity;
       this.totalWritten += length;
       return;
     }
@@ -71,11 +74,15 @@ export class AudioRingBuffer {
       this.buffer.set(samples.subarray(firstPart), 0);
     }
     this.writeIndex = (this.writeIndex + length) % this.capacity;
+    this.bufferedSamples = Math.min(this.capacity, this.bufferedSamples + length);
     this.totalWritten += length;
   }
 
   sliceRange(startSample: number, endSample: number): Float32Array {
-    const earliestAvailable = Math.max(0, this.totalWritten - this.capacity);
+    if (this.bufferedSamples === 0) {
+      return new Float32Array(0);
+    }
+    const earliestAvailable = this.totalWritten - this.bufferedSamples;
     const clampedStart = Math.max(earliestAvailable, Math.min(startSample, this.totalWritten));
     const clampedEnd = Math.max(clampedStart, Math.min(endSample, this.totalWritten));
     const count = clampedEnd - clampedStart;
@@ -84,7 +91,7 @@ export class AudioRingBuffer {
     }
 
     const result = new Float32Array(count);
-    const oldestIndex = this.totalWritten >= this.capacity ? this.writeIndex : 0;
+    const oldestIndex = (this.writeIndex - this.bufferedSamples + this.capacity) % this.capacity;
     const startOffset = (oldestIndex + (clampedStart - earliestAvailable)) % this.capacity;
     const firstPart = Math.min(count, this.capacity - startOffset);
     result.set(this.buffer.subarray(startOffset, startOffset + firstPart), 0);
@@ -251,6 +258,9 @@ export class CookingVoiceWorkerCore {
     }
 
     this.kws.reset();
+    // Reset VAD state on wake so Silero's internal silence hysteresis from the
+    // wake word itself cannot masquerade as continuing one-shot command speech.
+    this.vad.reset();
     this.resetCaptureState();
     this.mode = 'listening';
     this.wakeTriggeredAtSample = frameEndSample;
