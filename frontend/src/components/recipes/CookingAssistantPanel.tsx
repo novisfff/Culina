@@ -11,6 +11,11 @@ import { ActionButton, ConfirmDialog } from '../ui-kit';
 import { DashboardIcon } from '../../app/shellIcons';
 import { AiVoiceInputButton } from '../../features/ai/workspace/AiVoiceInputButton';
 import { useAiThreadAutoScroll } from '../../features/ai/workspace/useAiThreadAutoScroll';
+import { CookingVoiceMicIcon } from '../../features/cooking-voice/CookingVoiceStatusPill';
+import type {
+  CookingVoiceAssistantBridge,
+  CookingVoiceControlValue,
+} from '../../features/cooking-voice/useCookingVoiceControl';
 import { useVoicePlayback } from '../../hooks/useVoicePlayback';
 import {
   hasOnsiteModelUsageOption,
@@ -45,6 +50,9 @@ type CookingAssistantPanelProps = {
   openSignal?: number;
   hideTrigger?: boolean;
   ttsAvailable?: boolean;
+  sharedPlayback?: ReturnType<typeof useVoicePlayback>;
+  voiceControl?: CookingVoiceControlValue;
+  assistantBridgeRef?: { current: CookingVoiceAssistantBridge | null };
   onSendingChange?: (isSending: boolean) => void;
   onOpenChange?: (isOpen: boolean) => void;
 };
@@ -97,17 +105,23 @@ export function CookingAssistantPanel({
   openSignal = 0,
   hideTrigger = false,
   ttsAvailable = true,
+  sharedPlayback,
+  voiceControl,
+  assistantBridgeRef,
   onSendingChange,
   onOpenChange,
 }: CookingAssistantPanelProps) {
   const assistantState = useCookingAssistantState();
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-  const playback = useVoicePlayback({ available: ttsAvailable });
+  const localPlayback = useVoicePlayback({ available: sharedPlayback ? false : ttsAvailable });
+  const playback = sharedPlayback ?? localPlayback;
   const isVoiceAvailable = ttsAvailable && (playback.available ?? true);
   const isVoiceEnabled = isVoiceAvailable && playback.isEnabled;
   const avatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
 
   const [voiceInputStatus, setVoiceInputStatus] = useState<'idle' | 'recording' | 'recognizing'>('idle');
+  const prevVoiceInputStatusRef = useRef<'idle' | 'recording' | 'recognizing'>('idle');
+  const manualMicFallbackTimerRef = useRef<number | null>(null);
   const shouldSendImmediatelyRef = useRef(false);
   const voiceButtonRef = useRef<HTMLButtonElement>(null);
   const isVoiceRecording = voiceInputStatus === 'recording';
@@ -200,6 +214,85 @@ export function CookingAssistantPanel({
     playback.stop();
     void assistant.sendMessage(message);
   }
+
+  const sendMessageFromVoiceRef = useRef(assistant.sendMessage);
+  sendMessageFromVoiceRef.current = assistant.sendMessage;
+  const openPanelFromVoiceRef = useRef(assistantState.openPanel);
+  openPanelFromVoiceRef.current = assistantState.openPanel;
+  const clearNoticeFromVoiceRef = useRef(assistantState.clearTransientNotice);
+  clearNoticeFromVoiceRef.current = assistantState.clearTransientNotice;
+  const stopPlaybackFromVoiceRef = useRef(playback.stop);
+  stopPlaybackFromVoiceRef.current = playback.stop;
+
+  useEffect(() => {
+    if (!assistantBridgeRef) return;
+    const bridge: CookingVoiceAssistantBridge = {
+      sendMessage: (text, opts) => {
+        clearNoticeFromVoiceRef.current();
+        if (opts?.openPanel) {
+          openPanelFromVoiceRef.current();
+        }
+        stopPlaybackFromVoiceRef.current();
+        return sendMessageFromVoiceRef.current(text);
+      },
+      openPanel: () => {
+        openPanelFromVoiceRef.current();
+      },
+    };
+    assistantBridgeRef.current = bridge;
+    return () => {
+      if (assistantBridgeRef.current === bridge) {
+        assistantBridgeRef.current = null;
+      }
+    };
+  }, [assistantBridgeRef]);
+
+  const clearManualMicFallbackTimer = useCallback(() => {
+    if (manualMicFallbackTimerRef.current !== null) {
+      window.clearTimeout(manualMicFallbackTimerRef.current);
+      manualMicFallbackTimerRef.current = null;
+    }
+  }, []);
+
+  const voiceControlRef = useRef(voiceControl);
+  voiceControlRef.current = voiceControl;
+
+  useEffect(() => () => {
+    const hadPendingManualMic = prevVoiceInputStatusRef.current !== 'idle' || manualMicFallbackTimerRef.current !== null;
+    clearManualMicFallbackTimer();
+    if (hadPendingManualMic) {
+      voiceControlRef.current?.resumeFromManualMic();
+    }
+  }, [clearManualMicFallbackTimer]);
+
+  // Keep manual voice callbacks referentially stable so AiVoiceInputButton's
+  // inputStatus effect never fires mid-preparation when voiceControl state changes.
+  const handleManualVoiceStart = useCallback(() => {
+    stopPlaybackFromVoiceRef.current();
+    const control = voiceControlRef.current;
+    if (!control) return;
+    control.pauseForManualMic();
+    clearManualMicFallbackTimer();
+    manualMicFallbackTimerRef.current = window.setTimeout(() => {
+      manualMicFallbackTimerRef.current = null;
+      if (prevVoiceInputStatusRef.current === 'idle') {
+        voiceControlRef.current?.resumeFromManualMic();
+      }
+    }, 2500);
+  }, [clearManualMicFallbackTimer]);
+
+  const handleManualVoiceStateChange = useCallback((nextState: { status: 'idle' | 'recording' | 'recognizing' }) => {
+    const prev = prevVoiceInputStatusRef.current;
+    prevVoiceInputStatusRef.current = nextState.status;
+    setVoiceInputStatus(nextState.status);
+    if (nextState.status !== 'idle') {
+      clearManualMicFallbackTimer();
+      voiceControlRef.current?.pauseForManualMic();
+    } else if (prev !== 'idle') {
+      clearManualMicFallbackTimer();
+      voiceControlRef.current?.resumeFromManualMic();
+    }
+  }, [clearManualMicFallbackTimer]);
 
   function confirmPendingAction() {
     if (!assistantState.pendingActionCard) return;
@@ -398,6 +491,52 @@ export function CookingAssistantPanel({
           </div>
         </div>
 
+        {voiceControl ? (
+          <div className={`recipe-cook-voice-panel-guide${voiceControl.isActive ? ' is-active' : ''}`}>
+            <span className={`recipe-cook-voice-panel-dot is-${voiceControl.state}`} aria-hidden="true" />
+            <span className="recipe-cook-voice-panel-text">
+              {!voiceControl.sttAvailable && voiceControl.state === 'off'
+                ? '尚未配置语音识别模型，暂不可开启免提唤醒'
+                : voiceControl.state === 'off'
+                  ? '免提唤醒 · 开启后喊「小灶小灶」免手触操控'
+                  : voiceControl.state === 'error'
+                    ? voiceControl.errorMessage || '免提语音唤醒不可用'
+                    : voiceControl.state === 'loading_models'
+                      ? `正在准备本地唤醒模型（${voiceControl.loadProgress?.percent ?? 0}%）`
+                      : voiceControl.state === 'paused'
+                        ? '免提唤醒已暂停，点击恢复后继续监听'
+                        : '喊「小灶小灶」即可唤醒，收起面板也能继续用'}
+            </span>
+            <div className="recipe-cook-voice-panel-actions">
+              {voiceControl.state === 'paused' && voiceControl.pauseReason !== 'manual_mic' ? (
+                <button
+                  type="button"
+                  className="recipe-cook-voice-panel-btn is-primary"
+                  onClick={() => void voiceControl.resume()}
+                >
+                  恢复
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`recipe-cook-voice-panel-btn${voiceControl.isActive ? '' : ' is-primary'}`}
+                disabled={!voiceControl.sttAvailable && voiceControl.state === 'off'}
+                aria-pressed={voiceControl.isActive}
+                onClick={() => {
+                  if (voiceControl.isActive) {
+                    voiceControl.disable();
+                  } else {
+                    void voiceControl.enable();
+                  }
+                }}
+              >
+                <CookingVoiceMicIcon active={voiceControl.isActive} />
+                <span>{voiceControl.isActive ? '关闭' : voiceControl.state === 'error' ? '重试' : '开启'}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="recipe-cook-ai-messages-wrap">
           <div className="recipe-cook-ai-messages" ref={messagesAutoScroll.threadScrollRef}>
             {assistant.messages.map((message) => {
@@ -524,10 +663,8 @@ export function CookingAssistantPanel({
               disabled={assistant.isSending || isCancellationInFlight}
               buttonRef={voiceButtonRef}
               enableHoldToSend
-              onStateChange={(state) => setVoiceInputStatus(state.status)}
-              onStartRecording={() => {
-                playback.stop();
-              }}
+              onStateChange={handleManualVoiceStateChange}
+              onStartRecording={handleManualVoiceStart}
               onTranscript={handleVoiceTranscript}
             />
             {assistant.isSending || isCancellationInFlight ? (

@@ -24,6 +24,7 @@
     "inventory-operation": { "source": "src/app/routeEntries/inventory.ts", "dynamic": true, "additionalSources": ["src/features/inventory/InventoryMaintenanceDialogs.tsx"], "styleSources": ["src/features/inventory/inventory-route.css"] },
     "home-dialogs": { "source": "src/features/home/HomeDashboardDialogs.tsx", "dynamic": true },
     "shopping-dialog": { "source": "src/components/ingredients/IngredientShoppingDialog.tsx", "dynamic": true },
+    "cooking-voice-runtime": { "source": "src/features/cooking-voice/cookingVoiceRuntimeEntry.ts", "dynamic": true },
     "route-overlays": { "source": "src/styles/05-workspace-overlays.css", "dynamic": true }
   }
 }

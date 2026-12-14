@@ -439,6 +439,64 @@
     z-index: 25;
   }
 
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-listening,
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-loading,
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-processing {
+    background: var(--accent-soft);
+    border-color: var(--accent-line);
+    color: var(--accent-strong);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-speaking {
+    background: var(--info-soft);
+    border-color: var(--info-line);
+    color: var(--info);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-followup {
+    background: var(--plan-soft);
+    border-color: var(--plan-line);
+    color: var(--plan);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-paused {
+    background: var(--surface-muted);
+    border-color: var(--line-strong);
+    color: var(--text-soft);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-btn.is-error {
+    background: var(--danger-soft);
+    border-color: var(--danger-line);
+    color: var(--danger);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-mobile-strip {
+    padding: 4px var(--recipe-cook-mobile-inset) 0;
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-control-group.is-mobile {
+    display: flex;
+    width: 100%;
+    gap: var(--space-2);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-pill {
+    flex: 1;
+    padding: 0 var(--space-3);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-close-btn.is-mobile {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    border-radius: var(--radius-xs);
+  }
+
+  .recipe-workspace-cook-mode .recipe-cook-voice-banner {
+    margin: var(--space-1) var(--recipe-cook-mobile-inset) 0;
+    padding: var(--space-2) var(--space-3);
+  }
+
   .recipe-workspace-cook-mode .recipe-cook-util-pill {
     flex: 1;
     min-width: 0;
@@ -918,6 +976,13 @@
 }
 
 @media (max-width: 1023px), (pointer: coarse) {
+  .recipe-workspace-cook-mode .recipe-cook-voice-close-btn,
+  .recipe-workspace-cook-mode .recipe-cook-voice-panel-btn,
+  .recipe-workspace-cook-mode .recipe-cook-voice-banner-action,
+  .recipe-workspace-cook-mode .recipe-cook-voice-banner-close {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
   .recipe-step-substep-marker.is-interactive {
     width: var(--tap-min);
     height: var(--tap-min);

@@ -223,6 +223,10 @@
       "profile": "small",
       "owner": "ingredients"
     },
+    "cooking-voice-runtime": {
+      "profile": "small",
+      "owner": "recipe"
+    },
     "route-overlays": {
       "profile": "small",
       "owner": "frontend-platform"

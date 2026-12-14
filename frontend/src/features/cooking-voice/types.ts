@@ -164,7 +164,7 @@ export type CookingVoiceEngineStartOptions = {
 export interface CookingVoiceWakeEngine {
   start(options: CookingVoiceEngineStartOptions): Promise<void>;
   pause(): void;
-  resume(): Promise<void>;
+  resume(): Promise<boolean>;
   enterStandby(): void;
   enterListening(): void;
   enterFollowup(): void;

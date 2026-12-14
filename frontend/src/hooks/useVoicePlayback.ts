@@ -215,10 +215,10 @@ export function useVoicePlayback(options?: { available?: boolean }) {
     };
   }, [stop]);
 
-  const speak = useCallback(async (text: string) => {
-    if (!mountedRef.current || !available || !isEnabled) return;
+  const speak = useCallback(async (text: string): Promise<boolean> => {
+    if (!mountedRef.current || !available || !isEnabled) return false;
     const normalized = normalizeSpeechText(text);
-    if (!normalized) return;
+    if (!normalized) return false;
 
     stop();
     const playbackId = playbackIdRef.current;
@@ -237,7 +237,7 @@ export function useVoicePlayback(options?: { available?: boolean }) {
         speechAbortRef.current = null;
       }
       if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-        return;
+        return false;
       }
 
       const ctx = audioContextRef.current;
@@ -247,18 +247,18 @@ export function useVoicePlayback(options?: { available?: boolean }) {
             await ctx.resume();
           }
           if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-            return;
+            return false;
           }
           // Only play through WebAudio if the context is actually running; otherwise
           // source.start(0) would stall silently and keep isSpeaking=true indefinitely.
           if ((ctx.state as string) === 'running') {
             const rawBytes = await readBlobArrayBuffer(blob);
             if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-              return;
+              return false;
             }
             const decoded = await ctx.decodeAudioData(rawBytes.slice(0));
             if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-              return;
+              return false;
             }
             if ((ctx.state as string) === 'running') {
               const source = ctx.createBufferSource();
@@ -272,12 +272,12 @@ export function useVoicePlayback(options?: { available?: boolean }) {
               };
               setIsSpeaking(true);
               source.start(0);
-              return;
+              return true;
             }
           }
         } catch {
           if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-            return;
+            return false;
           }
           clearBufferSource();
           // Fall back to HTMLAudio playback when WebAudio cannot decode or resume.
@@ -305,12 +305,16 @@ export function useVoicePlayback(options?: { available?: boolean }) {
       };
       setIsSpeaking(true);
       await audio.play();
+      if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
+        return false;
+      }
+      return true;
     } catch (reason) {
       if (speechAbortRef.current === controller) {
         speechAbortRef.current = null;
       }
       if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
-        return;
+        return false;
       }
       const nextErrorCode = modelUsageErrorCodeFromReason(reason);
       setErrorCode(nextErrorCode);
@@ -320,6 +324,7 @@ export function useVoicePlayback(options?: { available?: boolean }) {
           : reason instanceof Error ? reason.message : '语音播报失败',
       );
       stop();
+      return false;
     }
   }, [available, clearBufferSource, isEnabled, stop]);
 
