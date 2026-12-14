@@ -185,4 +185,121 @@ describe('FoodMobileWeekPlanCard', () => {
     act(() => moreBtn?.click());
     expect(onOpenWeekPlan).toHaveBeenCalledWith('2026-12-03');
   });
+
+  it('supports rolling weekend window crossing with 下周 badge and 7-day navigation controls', () => {
+    const rollingDays: MobileWeekPlanDay[] = [
+      '2026-12-12',
+      '2026-12-13',
+      '2026-12-14',
+      '2026-12-15',
+      '2026-12-16',
+      '2026-12-17',
+      '2026-12-18',
+    ].map((date) => ({ date, label: date, items: [] }));
+    const onPreviousWeek = vi.fn();
+    const onCurrentWeek = vi.fn();
+    const onNextWeek = vi.fn();
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <FoodMobileWeekPlanCard
+          weekRange={{ start: '2026-12-12', end: '2026-12-18' }}
+          days={rollingDays}
+          todayDate="2026-12-13"
+          onPreviousWeek={onPreviousWeek}
+          onCurrentWeek={onCurrentWeek}
+          onNextWeek={onNextWeek}
+          onOpenWeekPlan={vi.fn()}
+        />,
+      );
+    });
+
+    const satBtn = container.querySelector<HTMLButtonElement>('button[data-date="2026-12-12"]');
+    const sunBtn = container.querySelector<HTMLButtonElement>('button[data-date="2026-12-13"]');
+    const monBtn = container.querySelector<HTMLButtonElement>('button[data-date="2026-12-14"]');
+
+    expect(satBtn?.classList.contains('is-past')).toBe(true);
+    expect(satBtn?.querySelector('small')?.textContent).toBe('昨');
+    expect(sunBtn?.querySelector('small')?.textContent).toBe('今');
+    expect(monBtn?.classList.contains('is-week-boundary')).toBe(true);
+    expect(monBtn?.querySelector('.mobile-food-week-boundary-tag')?.textContent).toBe('下周');
+
+    // Today is active, so header jump-to-today chip stays hidden until selecting another day
+    expect(container.querySelector('.mobile-food-week-today-jump')).toBeNull();
+    act(() => monBtn?.click());
+    expect(container.querySelector('.mobile-food-week-next-pill')?.textContent).toBe('下周');
+
+    const todayJump = container.querySelector<HTMLButtonElement>('.mobile-food-week-today-jump');
+    expect(todayJump?.textContent).toBe('今');
+    act(() => todayJump?.click());
+    expect(onCurrentWeek).toHaveBeenCalledTimes(1);
+
+    act(() => container?.querySelector<HTMLButtonElement>('[aria-label="前 7 天"]')?.click());
+    act(() => container?.querySelector<HTMLButtonElement>('[aria-label="后 7 天"]')?.click());
+    expect(onPreviousWeek).toHaveBeenCalledTimes(1);
+    expect(onNextWeek).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports collapsible home mode with collapsed summary bar and day-tap auto-expand', () => {
+    const monItem = buildPlanItem({
+      id: 'plan-mon',
+      plan_date: '2026-12-14',
+      meal_type: 'dinner',
+      food_name: '番茄牛腩',
+    });
+    const rollingDays: MobileWeekPlanDay[] = [
+      '2026-12-12',
+      '2026-12-13',
+      '2026-12-14',
+      '2026-12-15',
+      '2026-12-16',
+      '2026-12-17',
+      '2026-12-18',
+    ].map((date) => ({
+      date,
+      label: date,
+      items: date === '2026-12-14' ? [monItem] : [],
+    }));
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <FoodMobileWeekPlanCard
+          title="近期怎么吃"
+          weekRange={{ start: '2026-12-12', end: '2026-12-18' }}
+          days={rollingDays}
+          todayDate="2026-12-13"
+          collapsible
+          defaultExpanded={false}
+          showOpenWeekHeaderButton={false}
+          showOpenFullFooterLink
+          onOpenWeekPlan={vi.fn()}
+        />,
+      );
+    });
+
+    const agenda = container.querySelector<HTMLElement>('.mobile-food-week-agenda');
+    expect(agenda?.hidden).toBe(true);
+    expect(container.querySelector('.mobile-food-week-collapse-bar')?.getAttribute('aria-expanded')).toBe('false');
+
+    // Tapping Monday selects and auto-expands
+    act(() => container?.querySelector<HTMLButtonElement>('button[data-date="2026-12-14"]')?.click());
+    expect(agenda?.hidden).toBe(false);
+    expect(agenda?.textContent).toContain('番茄牛腩');
+
+    // Re-tapping active expanded day collapses back
+    act(() => container?.querySelector<HTMLButtonElement>('button[data-date="2026-12-14"]')?.click());
+    expect(agenda?.hidden).toBe(true);
+
+    // Expanding via collapse bar and collapsing via 收起 button
+    act(() => container?.querySelector<HTMLButtonElement>('[aria-label="展开当天安排"]')?.click());
+    expect(agenda?.hidden).toBe(false);
+    act(() => container?.querySelector<HTMLButtonElement>('[aria-label="收起当天安排"]')?.click());
+    expect(agenda?.hidden).toBe(true);
+  });
 });

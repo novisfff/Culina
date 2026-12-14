@@ -75,6 +75,38 @@ export function getWeekRange(dateKey = todayKey()): { start: string; end: string
   return { start, end: addDateKeyDays(start, 6) };
 }
 
+/**
+ * Rolling 7-day plan window anchored at `anchorToday + anchorOffset` (default: yesterday through +5 days).
+ * Keeps the window stable while selecting any date inside it, and shifts in contiguous 7-day buckets.
+ */
+export function getRollingPlanWindow(
+  selectedDate = todayKey(),
+  anchorToday = todayKey(),
+  anchorOffset = -1,
+): { start: string; end: string } {
+  const defaultStart = addDateKeyDays(anchorToday, anchorOffset);
+  const diffDays = calendarDaysBetweenDateKeys(selectedDate, defaultStart);
+  const windowIndex = Math.floor(diffDays / 7);
+  const start = addDateKeyDays(defaultStart, windowIndex * 7);
+  return { start, end: addDateKeyDays(start, 6) };
+}
+
+/** True when `dateKey` falls in the calendar week (Mon–Sun) immediately following `anchorToday`'s week. */
+export function isInNextCalendarWeek(dateKey: string, anchorToday = todayKey()): boolean {
+  const targetWeekStart = getWeekRange(dateKey).start;
+  const currentWeekStart = getWeekRange(anchorToday).start;
+  return calendarDaysBetweenDateKeys(targetWeekStart, currentWeekStart) === 7;
+}
+
+/** True when `dateKey` is a Monday appearing mid-window (index > 0) and crosses into next calendar week. */
+export function isRollingNextWeekBoundary(
+  dateKey: string,
+  index: number,
+  anchorToday = todayKey(),
+): boolean {
+  return index > 0 && parseDateKey(dateKey).getDay() === 1 && isInNextCalendarWeek(dateKey, anchorToday);
+}
+
 export function daysBetweenDateKeys(laterDateKey: string, earlierDateKey: string): number {
   const millisecondsPerDay = 24 * 60 * 60 * 1000;
   return Math.floor((parseDateKey(laterDateKey).getTime() - parseDateKey(earlierDateKey).getTime()) / millisecondsPerDay);

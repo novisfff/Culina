@@ -292,9 +292,12 @@ describe('HomeMobileDashboard action center', () => {
     expect(view.textContent).not.toContain('今日待办');
     const rows = view.querySelectorAll('[data-testid="home-action-group"]');
     expect(rows).toHaveLength(3);
-    expect(view.textContent).toContain('番茄需要处理');
-    expect(view.textContent).toContain('牛奶今天到期');
-    expect(view.textContent).toContain('鸡蛋库存不足');
+    expect(view.textContent).toContain('番茄');
+    expect(view.textContent).toContain('已过期 2 天');
+    expect(view.textContent).toContain('牛奶');
+    expect(view.textContent).toContain('今天到期');
+    expect(view.textContent).toContain('鸡蛋');
+    expect(view.textContent).toContain('库存不足');
   });
 
   it('renders one ingredient only once and excludes shopping/meals from the action list', () => {
@@ -478,13 +481,13 @@ describe('HomeMobileDashboard three-question mobile', () => {
     expect(buttonByText(view, '核对库存')).toBeTruthy();
     expect(view.querySelector('.home-required-actions .home-inventory-feedback')?.textContent).toContain('库存反馈内容');
 
-    const detail = view.querySelector<HTMLElement>('.home-compact-day-detail');
-    expect(detail?.hidden).toBe(true);
-    const secondDay = view.querySelector<HTMLButtonElement>(`button[aria-label^="选择 ${days[1]!.date}"]`);
+    const agenda = view.querySelector<HTMLElement>('.mobile-food-week-agenda');
+    expect(agenda?.hidden).toBe(true);
+    const secondDay = view.querySelector<HTMLButtonElement>(`button[data-date="${days[1]!.date}"]`);
     expect(secondDay).not.toBeNull();
     act(() => secondDay?.click());
     expect(onSelectDate).toHaveBeenCalledWith(days[1]!.date);
-    expect(detail?.hidden).toBe(false);
+    expect(agenda?.hidden).toBe(false);
   });
 
   it('disables 换一个 only when N <= 1', () => {
@@ -519,14 +522,14 @@ describe('HomeMobileDashboard three-question mobile', () => {
     expect(view.querySelectorAll('[data-testid="home-highlight-row"]')).toHaveLength(3);
   });
 
-  it('renders a compact seven-day strip with collapsed meal details by default', () => {
+  it('renders a unified food-style seven-day strip with collapsed meal details by default', () => {
     const view = renderMobile({
       compactPlanDays: Array.from({ length: 7 }, (_, index) => makePlanDay(index)),
     });
     const dayStrip = view.querySelector('[data-testid="mobile-home-calendar-days"]');
-    expect(dayStrip?.classList.contains('is-mobile-grid')).toBe(true);
-    expect(dayStrip?.querySelectorAll('button[aria-label^="选择 "]')).toHaveLength(7);
-    expect(Array.from(dayStrip?.querySelectorAll('.home-compact-mobile-day-number') ?? []).map((node) => node.textContent)).toEqual([
+    expect(dayStrip?.classList.contains('mobile-food-week-mini-strip')).toBe(true);
+    expect(dayStrip?.querySelectorAll('button.mobile-food-week-mini-day')).toHaveLength(7);
+    expect(Array.from(dayStrip?.querySelectorAll('button.mobile-food-week-mini-day strong') ?? []).map((node) => node.textContent)).toEqual([
       '6',
       '7',
       '8',
@@ -535,27 +538,27 @@ describe('HomeMobileDashboard three-question mobile', () => {
       '11',
       '12',
     ]);
-    expect(view.querySelector('.home-compact-week-controls')?.querySelectorAll('button')).toHaveLength(2);
-    expect(Array.from(view.querySelectorAll('button')).some((button) => button.textContent?.trim() === '回到本周')).toBe(false);
-    expect(view.querySelector('.home-compact-day-detail-head')).toBeNull();
-    const detail = view.querySelector<HTMLElement>('.home-compact-day-detail');
+    expect(view.querySelector('.mobile-food-week-nav-group')?.querySelectorAll('button')).toHaveLength(2);
+    expect(view.querySelector('.mobile-food-week-today-jump')).toBeNull();
+
+    const agenda = view.querySelector<HTMLElement>('.mobile-food-week-agenda');
     const toggle = view.querySelector<HTMLButtonElement>('button[aria-label="展开当天安排"]');
     expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle?.textContent).toContain('今天 · 6日');
+    expect(toggle?.textContent).toContain('7月6日');
     expect(toggle?.textContent).toContain('当日还没有安排餐食');
-    expect(view.textContent).toContain('当日还没有安排餐食');
-    expect(view.textContent).not.toContain('待安排');
-    expect(view.textContent).not.toContain('当天暂无安排');
-    expect(detail?.hidden).toBe(true);
+    expect(agenda?.hidden).toBe(true);
+
     act(() => toggle?.click());
-    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(toggle?.getAttribute('aria-label')).toBe('收起当天安排');
-    expect(detail?.hidden).toBe(false);
+    expect(agenda?.hidden).toBe(false);
+    const collapseBtn = view.querySelector<HTMLButtonElement>('button[aria-label="收起当天安排"]');
+    expect(collapseBtn?.getAttribute('aria-expanded')).toBe('true');
     expect(view.querySelector('[data-testid="home-day-empty"]')).not.toBeNull();
-    expect(view.querySelectorAll('[data-testid="home-day-empty"] button[aria-label$="安排餐食"]')).toHaveLength(4);
-    expect(view.textContent).not.toContain('未安排');
-    expect(buttonByText(view, '整周餐食计划')).toBeTruthy();
-    expect(view.textContent).toContain('7月6日 - 7月12日');
+    expect(view.querySelectorAll('.mobile-food-week-quick-slot')).toHaveLength(3);
+    expect(buttonByText(view, '查看全部餐食日历')).toBeTruthy();
+    expect(view.textContent).toContain('7/6 – 7/12');
+
+    act(() => collapseBtn?.click());
+    expect(agenda?.hidden).toBe(true);
   });
 
   it('expands an empty selected day even when another day has a plan', () => {
@@ -579,35 +582,24 @@ describe('HomeMobileDashboard three-question mobile', () => {
     const toggle = weeklyMenu?.querySelector<HTMLButtonElement>('button[aria-label="展开当天安排"]');
 
     expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle?.querySelector<HTMLImageElement>('.home-compact-day-toggle-art')?.getAttribute('src')).toBe(
-      '/assets/home-week-day-empty.webp',
-    );
-    expect(weeklyMenu?.querySelectorAll('.home-compact-meal-slot')).toHaveLength(0);
     act(() => toggle?.click());
 
     const emptyState = weeklyMenu?.querySelector('[data-testid="home-day-empty"]');
     expect(emptyState).not.toBeNull();
-    expect(emptyState?.textContent).toContain('当日还没有安排餐食');
-    expect(emptyState?.querySelector<HTMLImageElement>('.home-compact-week-empty-art')?.getAttribute('src')).toBe(
-      '/assets/home-week-plan-empty.webp',
+    expect(emptyState?.textContent).toContain('今天还没有餐食安排');
+    const quickSlots = Array.from(
+      emptyState?.querySelectorAll<HTMLButtonElement>('.mobile-food-week-quick-slot') ?? [],
     );
-    expect(emptyState?.textContent).not.toContain('智能安排本周');
-    expect(emptyState?.textContent).not.toContain('手动安排');
-    expect(weeklyMenu?.textContent).not.toContain('暂无安排');
-    const mealButtons = Array.from(
-      emptyState?.querySelectorAll<HTMLButtonElement>('button[aria-label$="安排餐食"]') ?? [],
-    );
-    expect(mealButtons).toHaveLength(4);
-    act(() => mealButtons.forEach((button) => button.click()));
+    expect(quickSlots).toHaveLength(3);
+    act(() => quickSlots.forEach((button) => button.click()));
     expect(onAddMeal.mock.calls).toEqual([
       [days[0]?.date, 'breakfast'],
       [days[0]?.date, 'lunch'],
       [days[0]?.date, 'dinner'],
-      [days[0]?.date, 'snack'],
     ]);
   });
 
-  it('shows the system media placeholder while meal thumbnails load or have no image', () => {
+  it('shows the system media placeholder for meal photos and meal icon fallback when no cover exists', () => {
     const day = makePlanDay(0);
     const picturedItem = makePlanItem('pictured', '番茄炒蛋', 'dinner');
     const textOnlyItem = makePlanItem('text-only', '清蒸三文鱼', 'snack');
@@ -629,65 +621,60 @@ describe('HomeMobileDashboard three-question mobile', () => {
     expect(toggle).not.toBeNull();
     act(() => toggle?.click());
 
-    const images = view.querySelectorAll<HTMLImageElement>('.home-compact-meal-item-image');
+    const rows = Array.from(view.querySelectorAll<HTMLButtonElement>('.mobile-food-week-agenda-item'));
+    expect(rows).toHaveLength(2);
+    const images = view.querySelectorAll<HTMLImageElement>('.mobile-food-week-agenda-thumb img');
     expect(images).toHaveLength(1);
     expect(images[0]?.getAttribute('src')).toBe('/media/番茄炒蛋.webp');
-    expect(
-      Array.from(view.querySelectorAll<HTMLImageElement>('.home-compact-meal-empty-art')).map((image) =>
-        image.getAttribute('src'),
-      ),
-    ).toEqual(['/assets/home-meal-breakfast.webp', '/assets/home-meal-lunch.webp']);
-    expect(view.textContent).not.toContain('暂无安排');
-    expect(buttonByText(view, '番茄炒蛋').querySelector('img')).toBe(images[0]);
-    expect(buttonByText(view, '清蒸三文鱼').querySelector('img')).toBeNull();
-    expect(
-      buttonByText(view, '番茄炒蛋')
-        .querySelector('.home-compact-meal-item-media')
-        ?.getAttribute('data-state'),
-    ).toBe('loading');
-    expect(
-      buttonByText(view, '清蒸三文鱼')
-        .querySelector('.home-compact-meal-item-media')
-        ?.getAttribute('data-state'),
-    ).toBe('empty');
+    expect(rows[0]?.textContent).toContain('番茄炒蛋');
+    expect(rows[0]?.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('loading');
+    expect(rows[1]?.textContent).toContain('清蒸三文鱼');
+    expect(rows[1]?.querySelector('img')).toBeNull();
 
     act(() => images[0]?.dispatchEvent(new Event('error')));
-    expect(
-      buttonByText(view, '番茄炒蛋')
-        .querySelector('.home-compact-meal-item-media')
-        ?.getAttribute('data-state'),
-    ).toBe('error');
+    expect(rows[0]?.querySelector('.media-with-placeholder')?.getAttribute('data-state')).toBe('error');
   });
 
-  it('shows two planned foods before collapsing the remaining mobile meal items', () => {
+  it('caps inline rows at three and shows an overflow link for remaining mobile meal items', () => {
     const day = makePlanDay(0);
     const items = [
-      makePlanItem('food-a', '盒装牛奶', 'snack'),
-      makePlanItem('food-b', '全麦面包', 'snack'),
-      makePlanItem('food-c', '水煮蛋', 'snack'),
+      makePlanItem('food-a', '盒装牛奶', 'breakfast'),
+      makePlanItem('food-b', '全麦面包', 'lunch'),
+      makePlanItem('food-c', '水煮蛋', 'dinner'),
+      makePlanItem('food-d', '牛油果沙拉', 'snack'),
     ];
-    day.mealItems = day.mealItems.map((meal) => meal.mealType === 'snack' ? { ...meal, items } : meal);
-    day.plannedMealCount = 1;
+    day.mealItems = day.mealItems.map((meal) => {
+      const matched = items.filter((item) => item.meal_type === meal.mealType);
+      return { ...meal, items: matched };
+    });
+    day.plannedMealCount = 4;
     day.totalCount = items.length;
 
     const view = renderMobile({ compactPlanDays: [day], selectedDashboardPlanDay: day });
     act(() => view.querySelector<HTMLButtonElement>('button[aria-label="展开当天安排"]')?.click());
 
-    expect(buttonByText(view, '盒装牛奶')).toBeTruthy();
-    expect(buttonByText(view, '全麦面包')).toBeTruthy();
-    expect(Array.from(view.querySelectorAll('button')).some((button) => button.textContent?.includes('水煮蛋'))).toBe(false);
-    expect(buttonByText(view, '+1')).toBeTruthy();
-    expect(buttonByText(view, '+1').closest('.home-compact-meal-slot')?.classList.contains('has-overflow')).toBe(true);
+    const rows = Array.from(view.querySelectorAll<HTMLButtonElement>('.mobile-food-week-agenda-item'));
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('盒装牛奶'),
+      expect.stringContaining('全麦面包'),
+      expect.stringContaining('水煮蛋'),
+    ]);
+    const moreBtn = view.querySelector<HTMLButtonElement>('.mobile-food-week-agenda-more');
+    expect(moreBtn?.textContent).toContain('还有 1 项安排');
   });
 
-  it('offers a return-to-current-week action only when browsing another week', () => {
+  it('offers a return-to-today jump action when browsing another 7-day window', () => {
     const view = renderMobile({
       compactPlanDays: Array.from({ length: 7 }, (_, index) => ({
         ...makePlanDay(index),
         isToday: false,
       })),
     });
-    expect(buttonByText(view, '回到本周')).toBeTruthy();
+    const jumpToday = view.querySelector<HTMLButtonElement>('.mobile-food-week-today-jump');
+    expect(jumpToday).not.toBeNull();
+    expect(jumpToday?.getAttribute('aria-label')).toBe('回到今天');
+    expect(jumpToday?.textContent).toBe('今');
   });
 
   it('keeps mobile home styles canonical, compact, and touch-safe without viewport font scaling', () => {

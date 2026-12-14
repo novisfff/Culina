@@ -18,8 +18,7 @@ import { useAuth } from './auth/AuthContext';
 import { AuthRecoveryNotice } from './auth/AuthRecoveryNotice';
 import { AuthStatusScreen, LoginScreen } from './components/LoginScreen';
 import { PageLoadingState } from './components/ui-kit';
-import { getWeekRange } from './lib/date';
-import { businessDateKey } from './lib/date';
+import { businessDateKey, getRollingPlanWindow } from './lib/date';
 import {
   buildInventoryActionGroups,
   getActionGroupTargetName,
@@ -74,8 +73,12 @@ function App() {
   } = useAuth();
   const { isPhoneViewport, sidebarCollapsed, setSidebarCollapsed } = useAppShellLayoutState();
   const navigation = useAppNavigationState();
-  const [selectedRecipePlanDate, setSelectedRecipePlanDate] = useState(todayKey());
-  const foodPlanWeekRange = useMemo(() => getWeekRange(selectedRecipePlanDate), [selectedRecipePlanDate]);
+  const planAnchorToday = todayKey();
+  const [selectedRecipePlanDate, setSelectedRecipePlanDate] = useState(planAnchorToday);
+  const foodPlanWeekRange = useMemo(
+    () => getRollingPlanWindow(selectedRecipePlanDate, planAnchorToday),
+    [selectedRecipePlanDate, planAnchorToday],
+  );
   const mustChangePassword = Boolean(isAuthenticated && user?.must_change_password);
   const workspaceQueriesAuthenticated = isAuthenticated && !mustChangePassword;
   const sessionBootKey = workspaceQueriesAuthenticated
@@ -267,7 +270,7 @@ function App() {
   }, [requestFoodPlanWeek]);
   const foodPlanWeekNavigation = useAppFoodPlanWeekNavigation({
     weekRange: foodPlanWeekRange,
-    today: todayKey(),
+    today: planAnchorToday,
     setSelectedDate: setSelectedRecipePlanDate,
   });
   const { startRecipeCook, startCookWithFood } = useAppCookNavigation({

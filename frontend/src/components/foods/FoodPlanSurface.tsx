@@ -1,7 +1,13 @@
-import { useState, type ReactNode, type Ref } from 'react';
+import { Fragment, useState, type ReactNode, type Ref } from 'react';
 import type { FoodPlanItem, MealType, MediaAsset } from '../../api/types/food';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { todayKey } from '../../lib/date';
+import {
+  calendarDaysBetweenDateKeys,
+  isRollingNextWeekBoundary,
+  parseDateKey,
+  parseDateKeyParts,
+  todayKey,
+} from '../../lib/date';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
@@ -45,21 +51,24 @@ export function resolveTabletPlanSelectedDate(days: FoodPlanDayView[], currentDa
 }
 
 function getTabletDateLabel(day: FoodPlanDayView, currentDate: string) {
-  const [year, month, date] = day.date.split('-').map(Number);
+  const { day: date } = parseDateKeyParts(day.date);
+  const diffFromToday = calendarDaysBetweenDateKeys(day.date, currentDate);
   return {
     date: String(date),
     meta: day.items.length > 0
       ? `${day.items.length} 项`
-      : day.date === currentDate
+      : diffFromToday === 0
         ? '今天'
-        : WEEKDAY_LABELS[new Date(year, month - 1, date).getDay()],
+        : diffFromToday === -1
+          ? '昨天'
+          : WEEKDAY_LABELS[parseDateKey(day.date).getDay()],
   };
 }
 
 function getSidebarDateLabel(day: FoodPlanDayView) {
-  const [year, month, date] = day.date.split('-').map(Number);
+  const { month, day: date } = parseDateKeyParts(day.date);
   return {
-    weekday: WEEKDAY_LABELS[new Date(year, month - 1, date).getDay()],
+    weekday: WEEKDAY_LABELS[parseDateKey(day.date).getDay()],
     shortDate: `${String(month).padStart(2, '0')}/${String(date).padStart(2, '0')}`,
   };
 }
@@ -161,13 +170,13 @@ function FoodTabletPlanSurface(props: FoodPlanSurfaceProps) {
     <section className="food-tablet-plan-section" aria-label="餐食计划">
       <div className="food-tablet-plan-toolbar">
         <div className="food-tablet-plan-title">
-          <strong>本周餐食计划</strong>
+          <strong>近 7 天餐食计划</strong>
           <span>{props.weekRange.start.slice(5).replace('-', '/')} - {props.weekRange.end.slice(5).replace('-', '/')}</span>
         </div>
-        <div className="recipe-plan-switcher food-tablet-plan-switcher" aria-label="切换餐食计划周">
-          <button type="button" onClick={props.onPreviousWeek}><FoodUiIcon name="arrowLeft" />上一周</button>
-          <button type="button" onClick={props.onCurrentWeek}>本周</button>
-          <button type="button" onClick={props.onNextWeek}>下一周<FoodUiIcon name="arrowRight" /></button>
+        <div className="recipe-plan-switcher food-tablet-plan-switcher" aria-label="切换近七天日期范围">
+          <button type="button" onClick={props.onPreviousWeek}><FoodUiIcon name="arrowLeft" />前 7 天</button>
+          <button type="button" onClick={props.onCurrentWeek}>今天</button>
+          <button type="button" onClick={props.onNextWeek}>后 7 天<FoodUiIcon name="arrowRight" /></button>
         </div>
         <div className="food-tablet-plan-toolbar-actions">
           {selectedDay && !mealTypes.includes('snack') ? (
@@ -196,16 +205,26 @@ function FoodTabletPlanSurface(props: FoodPlanSurfaceProps) {
         </div>
       </div>
       <div className="food-tablet-plan-date-rail" aria-label="选择餐食计划日期">
-        {props.days.map((day) => {
+        {props.days.map((day, index) => {
           const label = getTabletDateLabel(day, currentDate);
+          const diffFromToday = calendarDaysBetweenDateKeys(day.date, currentDate);
+          const isWeekBoundary = isRollingNextWeekBoundary(day.date, index, currentDate);
           return (
             <button
               key={day.date}
               type="button"
               data-date={day.date}
+              className={[
+                diffFromToday === 0 ? 'is-today' : '',
+                diffFromToday < 0 ? 'is-past' : '',
+                isWeekBoundary ? 'is-week-boundary' : '',
+              ].filter(Boolean).join(' ') || undefined}
               aria-pressed={day.date === selectedDate}
               onClick={() => setSelection({ weekKey, date: day.date })}
             >
+              {isWeekBoundary ? (
+                <span className="food-tablet-week-boundary-tag" aria-hidden="true">下周</span>
+              ) : null}
               <strong>{label.date}</strong>
               <span>{label.meta}</span>
             </button>
@@ -261,7 +280,7 @@ function FoodSidebarPlanSurface(props: FoodPlanSurfaceProps) {
     >
       <div className="food-sidebar-plan-heading">
         <div className="food-sidebar-plan-title">
-          <strong>餐食计划</strong>
+          <strong>近 7 天餐食计划</strong>
           <span>
             {props.weekRange.start.slice(5).replace('-', '/')} - {props.weekRange.end.slice(5).replace('-', '/')}
             {' · '}
@@ -280,12 +299,18 @@ function FoodSidebarPlanSurface(props: FoodPlanSurfaceProps) {
           添加餐食
         </ActionButton>
       </div>
-      <div className="food-sidebar-plan-switcher" aria-label="切换餐食计划周">
-        <button type="button" aria-label="上一周" onClick={props.onPreviousWeek}>
+      <div className="food-sidebar-plan-switcher" aria-label="切换近七天日期范围">
+        <button type="button" aria-label="前 7 天" onClick={props.onPreviousWeek}>
           <FoodUiIcon name="arrowLeft" />
         </button>
-        <button type="button" onClick={props.onCurrentWeek}>本周</button>
-        <button type="button" aria-label="下一周" onClick={props.onNextWeek}>
+        <button
+          type="button"
+          className={props.days.some((day) => day.date === currentDate) ? 'is-today-active' : undefined}
+          onClick={props.onCurrentWeek}
+        >
+          今天
+        </button>
+        <button type="button" aria-label="后 7 天" onClick={props.onNextWeek}>
           <FoodUiIcon name="arrowRight" />
         </button>
       </div>
@@ -295,108 +320,119 @@ function FoodSidebarPlanSurface(props: FoodPlanSurfaceProps) {
         tabIndex={-1}
         data-testid="food-plan-week-section"
       >
-        {props.days.map((day) => {
+        {props.days.map((day, index) => {
           const label = getSidebarDateLabel(day);
+          const diffFromToday = calendarDaysBetweenDateKeys(day.date, currentDate);
+          const isToday = diffFromToday === 0;
+          const isYesterday = diffFromToday === -1;
+          const isPast = diffFromToday < 0;
+          const isWeekBoundary = isRollingNextWeekBoundary(day.date, index, currentDate);
           const isEmpty = day.items.length === 0;
           const isExpanded = !isEmpty && day.date === expandedDate;
           const showAllItems = day.date === revealedDate;
           const visibleItems = showAllItems ? day.items : day.items.slice(0, SIDEBAR_VISIBLE_PLAN_ITEMS);
           const hiddenItemCount = day.items.length - visibleItems.length;
           return (
-            <div
-              key={day.date}
-              data-date={day.date}
-              className={`food-sidebar-plan-day ${isExpanded ? 'expanded' : 'collapsed'}${isEmpty ? ' is-empty' : ''}${day.date === currentDate ? ' is-today' : ''}`}
-            >
-              <button
-                className="food-sidebar-plan-day-head"
-                type="button"
-                aria-expanded={isEmpty ? undefined : isExpanded}
-                aria-label={isEmpty ? `添加${label.weekday} ${label.shortDate}的餐食计划` : undefined}
-                onClick={() => {
-                  if (isEmpty) {
-                    props.onCreatePlan({ planDate: day.date });
-                    return;
-                  }
-                  setSelection({ weekKey, date: isExpanded ? null : day.date });
-                }}
-              >
-                <span className="food-sidebar-plan-day-label">
-                  <strong>{label.weekday} · {label.shortDate}</strong>
-                  {day.date === currentDate && <small>今天</small>}
-                </span>
-                <span className={`food-sidebar-plan-day-count${isEmpty ? '' : ' has-items'}`}>
-                  {isEmpty ? '还没有安排' : `${day.items.length} 项`}
-                </span>
-                <FoodUiIcon name={isEmpty ? 'plus' : 'arrowRight'} />
-              </button>
-              {isExpanded && (
-                <div className="food-sidebar-plan-day-items">
-                  {visibleItems.map((item) => {
-                    const coverAsset = props.getPlanItemCoverAsset?.(item);
-                    const isCompleted = isFoodPlanRecorded(item);
-                    const mealLabel = MEAL_TYPE_LABELS[item.meal_type];
-                    return (
-                      <article
-                        key={item.id}
-                        className={`food-sidebar-plan-item${isCompleted ? ' is-completed' : ''}`}
-                      >
-                        <span className="food-sidebar-plan-item-media">
-                          <MediaWithPlaceholder
-                            src={resolveMediaUrl(coverAsset, 'thumb')}
-                            srcSet={buildMediaSrcSet(coverAsset)}
-                            sizes={buildMediaSizes('thumb')}
-                            alt=""
-                            ariaHidden
-                            showLabel={false}
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        </span>
-                        <div className="food-sidebar-plan-item-summary">
-                          <button
-                            type="button"
-                            className="food-sidebar-plan-item-trigger"
-                            aria-label={`${item.food_name}，${mealLabel}${isCompleted ? '，已完成' : ''}`}
-                            onClick={() => props.onOpenPlanItem(item)}
-                          >
-                            <strong>{item.food_name}</strong>
-                          </button>
-                          <span>{mealLabel}</span>
-                        </div>
-                        {isCompleted ? (
-                          <span className="food-sidebar-plan-item-complete-mark" aria-hidden="true">
-                            <FoodUiIcon name="check" />
-                          </span>
-                        ) : (
-                          <button
-                            className="food-sidebar-plan-item-action"
-                            type="button"
-                            aria-label={`${item.recipe_id ? '开始做' : '记录这顿'}：${item.food_name}`}
-                            disabled={props.isStartingPlanItem}
-                            onClick={() => {
-                              props.onStartPlanItem(item);
-                            }}
-                          >
-                            <FoodUiIcon name={item.recipe_id ? 'bowl' : 'check'} />
-                          </button>
-                        )}
-                      </article>
-                    );
-                  })}
-                  {hiddenItemCount > 0 && (
-                    <button
-                      className="food-plan-more-items"
-                      type="button"
-                      onClick={() => setRevealedItems({ weekKey, date: day.date })}
-                    >
-                      查看另外 {hiddenItemCount} 项
-                      <FoodUiIcon name="arrowRight" />
-                    </button>
-                  )}
+            <Fragment key={day.date}>
+              {isWeekBoundary ? (
+                <div className="food-sidebar-plan-week-divider" aria-hidden="true">
+                  <span>下周</span>
                 </div>
-              )}
-            </div>
+              ) : null}
+              <div
+                data-date={day.date}
+                className={`food-sidebar-plan-day ${isExpanded ? 'expanded' : 'collapsed'}${isEmpty ? ' is-empty' : ''}${isToday ? ' is-today' : ''}${isPast ? ' is-past' : ''}`}
+              >
+                <button
+                  className="food-sidebar-plan-day-head"
+                  type="button"
+                  aria-expanded={isEmpty ? undefined : isExpanded}
+                  aria-label={isEmpty ? `添加${label.weekday} ${label.shortDate}的餐食计划` : undefined}
+                  onClick={() => {
+                    if (isEmpty) {
+                      props.onCreatePlan({ planDate: day.date });
+                      return;
+                    }
+                    setSelection({ weekKey, date: isExpanded ? null : day.date });
+                  }}
+                >
+                  <span className="food-sidebar-plan-day-label">
+                    <strong>{label.weekday} · {label.shortDate}</strong>
+                    {isToday ? <small>今天</small> : isYesterday ? <small className="is-yesterday">昨天</small> : null}
+                  </span>
+                  <span className={`food-sidebar-plan-day-count${isEmpty ? '' : ' has-items'}`}>
+                    {isEmpty ? '还没有安排' : `${day.items.length} 项`}
+                  </span>
+                  <FoodUiIcon name={isEmpty ? 'plus' : 'arrowRight'} />
+                </button>
+                {isExpanded && (
+                  <div className="food-sidebar-plan-day-items">
+                    {visibleItems.map((item) => {
+                      const coverAsset = props.getPlanItemCoverAsset?.(item);
+                      const isCompleted = isFoodPlanRecorded(item);
+                      const mealLabel = MEAL_TYPE_LABELS[item.meal_type];
+                      return (
+                        <article
+                          key={item.id}
+                          className={`food-sidebar-plan-item${isCompleted ? ' is-completed' : ''}`}
+                        >
+                          <span className="food-sidebar-plan-item-media">
+                            <MediaWithPlaceholder
+                              src={resolveMediaUrl(coverAsset, 'thumb')}
+                              srcSet={buildMediaSrcSet(coverAsset)}
+                              sizes={buildMediaSizes('thumb')}
+                              alt=""
+                              ariaHidden
+                              showLabel={false}
+                              loading="lazy"
+                              decoding="async"
+                            />
+                          </span>
+                          <div className="food-sidebar-plan-item-summary">
+                            <button
+                              type="button"
+                              className="food-sidebar-plan-item-trigger"
+                              aria-label={`${item.food_name}，${mealLabel}${isCompleted ? '，已完成' : ''}`}
+                              onClick={() => props.onOpenPlanItem(item)}
+                            >
+                              <strong>{item.food_name}</strong>
+                            </button>
+                            <span>{mealLabel}</span>
+                          </div>
+                          {isCompleted ? (
+                            <span className="food-sidebar-plan-item-complete-mark" aria-hidden="true">
+                              <FoodUiIcon name="check" />
+                            </span>
+                          ) : (
+                            <button
+                              className="food-sidebar-plan-item-action"
+                              type="button"
+                              aria-label={`${item.recipe_id ? '开始做' : '记录这顿'}：${item.food_name}`}
+                              disabled={props.isStartingPlanItem}
+                              onClick={() => {
+                                props.onStartPlanItem(item);
+                              }}
+                            >
+                              <FoodUiIcon name={item.recipe_id ? 'bowl' : 'check'} />
+                            </button>
+                          )}
+                        </article>
+                      );
+                    })}
+                    {hiddenItemCount > 0 && (
+                      <button
+                        className="food-plan-more-items"
+                        type="button"
+                        onClick={() => setRevealedItems({ weekKey, date: day.date })}
+                      >
+                        查看另外 {hiddenItemCount} 项
+                        <FoodUiIcon name="arrowRight" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Fragment>
           );
         })}
       </div>

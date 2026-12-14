@@ -5,8 +5,11 @@ import {
   businessDateKey,
   calendarDaysBetweenDateKeys,
   daysBetweenDateKeys,
+  getRollingPlanWindow,
   getWeekRange,
   hoursBetweenInstants,
+  isInNextCalendarWeek,
+  isRollingNextWeekBoundary,
   isWithinHours,
   parseDateKey,
   parseUtcIsoTimestamp,
@@ -43,6 +46,21 @@ describe('date helpers', () => {
   it('returns Monday to Sunday week ranges', () => {
     expect(getWeekRange('2026-06-24')).toEqual({ start: '2026-06-22', end: '2026-06-28' });
     expect(getWeekRange('2026-06-28')).toEqual({ start: '2026-06-22', end: '2026-06-28' });
+  });
+
+  it('builds contiguous rolling 7-day plan windows starting from yesterday so weekends expose next week', () => {
+    // Sunday 2026-12-13 -> Saturday 12/12 through Friday 12/18
+    expect(getRollingPlanWindow('2026-12-13', '2026-12-13')).toEqual({ start: '2026-12-12', end: '2026-12-18' });
+    // Selecting next Monday 12/14 keeps the same rolling window stable
+    expect(getRollingPlanWindow('2026-12-14', '2026-12-13')).toEqual({ start: '2026-12-12', end: '2026-12-18' });
+    // Stepping forward/backward shifts cleanly in contiguous 7-day buckets
+    expect(getRollingPlanWindow('2026-12-19', '2026-12-13')).toEqual({ start: '2026-12-19', end: '2026-12-25' });
+    expect(getRollingPlanWindow('2026-12-05', '2026-12-13')).toEqual({ start: '2026-12-05', end: '2026-12-11' });
+    // Detects next-week crossing at Monday mid-window
+    expect(isInNextCalendarWeek('2026-12-13', '2026-12-13')).toBe(false);
+    expect(isInNextCalendarWeek('2026-12-14', '2026-12-13')).toBe(true);
+    expect(isRollingNextWeekBoundary('2026-12-14', 2, '2026-12-13')).toBe(true);
+    expect(isRollingNextWeekBoundary('2026-12-14', 0, '2026-12-13')).toBe(false);
   });
 
   it('counts whole calendar days between date keys', () => {
