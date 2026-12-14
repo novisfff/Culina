@@ -7,9 +7,9 @@ import type {
   UserSummary,
 } from '../../api/types/shell';
 import type { AppNavigationTarget } from '../../app/appNavigationModel';
-import { DashboardIcon, ShellIcon, type DashboardIconName } from '../../app/shellIcons';
+import { DashboardIcon, type DashboardIconName } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
-import { Avatar, Badge, PageLoadingState, StateBlock, StatusBadge } from '../../components/ui-kit';
+import { Avatar, PageLoadingState, StateBlock, StatusBadge } from '../../components/ui-kit';
 import { formatDateTime } from '../../lib/ui';
 import {
   FamilyEditModal,
@@ -121,9 +121,11 @@ function FamilyActivityPreview(props: {
   const logs = props.activityQuery.data ?? [];
 
   return (
-    <section className="card family-activity-panel">
-      <div className="family-section-head">
-        <h2>家庭活动</h2>
+    <section id="family-desktop-activity" className="card family-surface-card family-activity-panel" aria-labelledby="family-activity-heading">
+      <div className="family-card-head">
+        <div className="family-card-head-title">
+          <h2 id="family-activity-heading">最近家庭动态</h2>
+        </div>
         <button className="tertiary-button button-compact" type="button" onClick={props.onOpen}>
           查看全部
         </button>
@@ -150,13 +152,13 @@ function FamilyActivityPreview(props: {
         )}
         {props.activityPhase === 'ready' && logs.slice(0, 4).map((log, index) => (
           <article key={log.id} className="family-activity-item">
-            <span className={`family-activity-icon tone-${index % 4}`}>
+            <span className={`family-activity-icon tone-${index % 4}`} aria-hidden="true">
               <DashboardIcon name={familyActivityIconName(log)} />
             </span>
-            <div>
-              <strong>{log.actor_name ?? '家庭成员'} {log.summary}</strong>
-              <p>{formatDateTime(log.created_at)}</p>
-            </div>
+            <p className="family-activity-copy">
+              <strong>{log.actor_name ?? '家庭成员'}</strong> {log.summary}
+            </p>
+            <time className="family-activity-time" dateTime={log.created_at}>{formatDateTime(log.created_at)}</time>
           </article>
         ))}
         {props.activityPhase === 'ready' && props.activityQuery.isError && (
@@ -237,6 +239,8 @@ export function FamilySettings(props: FamilySettingsProps) {
           familyName={props.family?.name}
           familyMotto={props.family?.motto}
           familyLocation={props.family?.location}
+          familyFoodPreferences={props.family?.food_preferences}
+          familyFoodAvoidances={props.family?.food_avoidances}
           familyHeroImageUrl={props.familyHeroImageUrl}
           members={props.members}
           currentUser={props.currentUser}
@@ -259,341 +263,415 @@ export function FamilySettings(props: FamilySettingsProps) {
         />
       ) : (
         <div className="family-desktop-view">
-        <section className="card family-hero">
-          <div className="family-hero-head">
-            <div className="family-hero-copy">
-              <h1>我的家庭</h1>
-              <p>
-                {props.isOwner
-                  ? '管理家庭成员、权限和协作邀请，让一家人的厨房协作保持同步。'
-                  : '查看家庭成员、协作权限和自己的账号信息，安心参与厨房日常。'}
-              </p>
-            </div>
-            <div className="family-hero-actions">
-              {props.isOwner ? (
-                <button className="solid-button family-action-primary" type="button" onClick={() => props.onOverlayChange('invite')}>
-                  <DashboardIcon name="plus" />
-                  邀请成员
-                </button>
-              ) : (
-                <button className="solid-button family-action-primary" type="button" onClick={() => props.onOverlayChange('profile')}>
-                  <DashboardIcon name="user-plus" />
-                  编辑个人信息
-                </button>
-              )}
-              {props.isOwner ? (
-                <button className="ghost-button family-action-secondary" type="button" onClick={() => props.onOverlayChange('family')}>
-                  <DashboardIcon name="edit" />
-                  编辑家庭信息
-                </button>
-              ) : (
-                <button className="ghost-button family-action-secondary" type="button" onClick={() => props.onOverlayChange('password')}>
-                  <DashboardIcon name="lock" />
-                  修改密码
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className="card family-profile-panel">
-          <div className="family-profile-main-row">
-            <div className="family-cover-card">
-              <MediaWithPlaceholder
-                src={props.resolveAssetUrl(props.familyHeroImageUrl)}
-                alt={props.family?.name ?? '家庭厨房'}
-              />
-            </div>
-            <div className="family-profile-copy">
-              <h2>{props.family?.name ?? '未填写家庭名称'}</h2>
-              <p className="family-location">
-                <DashboardIcon name="map-pin" />
-                {props.family?.location || '还没有填写位置'}
-              </p>
-              <p>{props.family?.motto || '补充一句家庭口号，方便家人识别。'}</p>
-              <div className="family-chip-row">
-                <Badge>
-                  <ShellIcon name="logo" />
-                  家庭厨房
-                </Badge>
-                <Badge>
-                  <ShellIcon name="family" />
-                  {props.members.length} 位成员
-                </Badge>
-                {!props.isOwner && (
-                  <Badge className="family-role-member">
-                    <DashboardIcon name="shield" />
-                    普通成员
-                  </Badge>
-                )}
-              </div>
-            </div>
-            {props.currentUser && (
-              <div className="family-owner-panel">
-                <Avatar
-                  label={props.currentUser.display_name}
-                  seed={props.currentUser.avatar_seed}
-                  imageUrl={props.currentUser.avatar_image?.url}
-                  large
+          <section className="card family-banner-card" aria-label="家庭厨房档案">
+            <div className="family-banner-top">
+              <div className="family-banner-cover">
+                <MediaWithPlaceholder
+                  src={props.resolveAssetUrl(props.familyHeroImageUrl)}
+                  alt={props.family?.name ?? '家庭厨房'}
                 />
-                <div className="family-owner-copy">
-                  <h3>{props.currentUser.display_name}</h3>
-                  <p>{props.membership?.role === 'Owner' ? '家庭主理人' : '成员'} · {props.currentUser.username}</p>
-                  <span>
-                    <DashboardIcon name="mail" />
-                    {props.currentUser.email ?? '还没有填写邮箱'}
-                  </span>
-                  <span>
-                    <DashboardIcon name="link" />
-                    {props.currentUser.phone ?? '还没有填写手机号'}
-                  </span>
-                </div>
-                {props.isOwner ? (
-                  <div className="family-owner-actions">
-                    <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('profile')}>
-                      <DashboardIcon name="user-plus" />
-                      编辑个人信息
+              </div>
+
+              <div className="family-banner-identity">
+                <div className="family-banner-title-line">
+                  <h1>{props.family?.name ?? '未填写家庭名称'}</h1>
+                  {props.family?.location ? (
+                    <span className="family-location-pill">
+                      <DashboardIcon name="map-pin" />
+                      {props.family.location}
+                    </span>
+                  ) : props.isOwner ? (
+                    <button
+                      type="button"
+                      className="family-location-pill is-prompt"
+                      onClick={() => props.onOverlayChange('family')}
+                    >
+                      <DashboardIcon name="map-pin" />
+                      补充家庭位置
                     </button>
-                    <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('password')}>
-                      <DashboardIcon name="lock" />
-                      修改密码
+                  ) : (
+                    <span className="family-location-pill is-empty">
+                      <DashboardIcon name="map-pin" />
+                      未填写位置
+                    </span>
+                  )}
+                  {!props.isOwner ? (
+                    <StatusBadge tone="neutral" size="compact">普通成员</StatusBadge>
+                  ) : null}
+                </div>
+
+                <p className={props.family?.motto ? 'family-motto' : 'family-motto is-empty'}>
+                  {props.family?.motto || (props.isOwner
+                    ? '补充一句家庭口号，方便家人一眼认出厨房。'
+                    : '查看家庭成员、协作权限和自己的账号信息，安心参与厨房日常。')}
+                </p>
+
+                {((props.family?.food_preferences?.length ?? 0) > 0 || (props.family?.food_avoidances?.length ?? 0) > 0) ? (
+                  <div className="family-taste-strip" aria-label="全家口味与忌口">
+                    {(props.family?.food_preferences?.length ?? 0) > 0 ? (
+                      <span className="family-taste-group">
+                        <span className="family-taste-group-label">口味</span>
+                        {props.family!.food_preferences.slice(0, 4).map((item) => (
+                          <span key={`pref-${item}`} className="family-taste-chip is-pref">{item}</span>
+                        ))}
+                        {props.family!.food_preferences.length > 4 ? (
+                          <span className="family-taste-chip is-more">+{props.family!.food_preferences.length - 4}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                    {(props.family?.food_preferences?.length ?? 0) > 0 && (props.family?.food_avoidances?.length ?? 0) > 0 ? (
+                      <span className="family-taste-divider" aria-hidden="true" />
+                    ) : null}
+                    {(props.family?.food_avoidances?.length ?? 0) > 0 ? (
+                      <span className="family-taste-group">
+                        <span className="family-taste-group-label">忌口</span>
+                        {props.family!.food_avoidances.slice(0, 4).map((item) => (
+                          <span key={`avoid-${item}`} className="family-taste-chip is-avoid">{item}</span>
+                        ))}
+                        {props.family!.food_avoidances.length > 4 ? (
+                          <span className="family-taste-chip is-more">+{props.family!.food_avoidances.length - 4}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : props.isOwner ? (
+                  <div className="family-taste-strip">
+                    <button
+                      type="button"
+                      className="family-taste-chip is-prompt"
+                      onClick={() => props.onOverlayChange('family')}
+                    >
+                      <DashboardIcon name="plus" />
+                      设置全家口味与忌口
                     </button>
                   </div>
                 ) : null}
               </div>
-            )}
-          </div>
 
-          <div className="family-stat-grid">
-            {props.familyStatCards.map((item) => (
-              <article key={item.label} className="family-stat-card">
-                <span className={`family-stat-icon tone-${item.tone}`}>
-                  <DashboardIcon name={item.icon} />
-                </span>
-                <div className="family-stat-info">
-                  <div className="family-stat-header">
-                    <span>{item.label}</span>
-                    <strong>
-                      {item.value}
-                      {item.unit && <small>{item.unit}</small>}
-                    </strong>
-                  </div>
-                  <p>{item.detail}</p>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        {(showModelUsageEntry || props.isOwner) ? (
-          <section className="family-model-usage-entry-card" aria-labelledby="family-model-usage-heading">
-            <h2 id="family-model-usage-heading" className="family-model-usage-entry-heading">家庭 AI 服务</h2>
-            {showModelUsageEntry ? (
-              <button
-                className="family-model-usage-entry"
-                type="button"
-                onClick={() => props.onNavigate({ workspace: 'family', view: 'modelUsage' })}
-              >
-                <span className="family-model-usage-entry-icon" aria-hidden="true">
-                  <DashboardIcon name="model-usage" />
-                </span>
-                <span className="family-model-usage-entry-copy">
-                  <strong>模型用量</strong>
-                  <small>
-                    {props.isOwner
-                      ? '查看本周期费用与使用明细'
-                      : '查看个人模型费用与使用明细'}
-                  </small>
-                </span>
-                <span className="family-model-usage-entry-chevron" aria-hidden="true">
-                  <DashboardIcon name="chevron" />
-                </span>
-              </button>
-            ) : null}
-            {props.isOwner ? (
-              <button
-                className="family-model-usage-entry family-ai-services-entry"
-                type="button"
-                onClick={() => props.onNavigate({ workspace: 'family', view: 'aiServices' })}
-              >
-                <span className="family-model-usage-entry-icon" aria-hidden="true">
-                  <DashboardIcon name="ai-service" />
-                </span>
-                <span className="family-model-usage-entry-copy">
-                  <strong>AI 服务</strong>
-                  <small>管理家庭的模型服务、密钥、功能与价格</small>
-                </span>
-                <span className="family-model-usage-entry-chevron" aria-hidden="true">
-                  <DashboardIcon name="chevron" />
-                </span>
-              </button>
-            ) : null}
-          </section>
-        ) : null}
-
-        <section className="card family-memories-entry-card" aria-labelledby="family-memories-entry-heading">
-          <div className="family-memories-entry-copy">
-            <h2 id="family-memories-entry-heading">小灶记住的事</h2>
-            <p>管理厨具条件、做饭习惯与临时约束，自由选择仅我可见或共享给全家。</p>
-          </div>
-          <button
-            className="ghost-button button-compact family-memories-entry-button"
-            type="button"
-            onClick={() => props.onOverlayChange('memories')}
-          >
-            <DashboardIcon name="list" />
-            管理记忆
-          </button>
-        </section>
-
-        <section className="card family-memories-entry-card family-archived-entry-card" aria-labelledby="family-archived-entry-heading">
-          <div className="family-memories-entry-copy">
-            <h2 id="family-archived-entry-heading">已归档条目</h2>
-            <p>查看已归档隐藏的食物、菜谱与食材，随时可恢复或彻底清理。</p>
-          </div>
-          <button
-            className="ghost-button button-compact family-memories-entry-button"
-            type="button"
-            onClick={() => props.onOverlayChange('archived')}
-          >
-            <DashboardIcon name="list" />
-            查看已归档
-          </button>
-        </section>
-
-        <section className="family-section">
-          <div className="family-section-head">
-            <h2>家庭成员</h2>
-          </div>
-          <div className="family-member-grid">
-            {props.members.map((member) => (
-              <article key={member.id} className="family-member-card">
-                <div className="family-member-main">
-                  <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} large />
-                  <div className="family-member-copy">
-                    <div className="family-member-title">
-                      <h3>{member.display_name}</h3>
-                      <StatusBadge tone={member.role === 'Owner' ? 'plan' : 'neutral'} className={member.role === 'Owner' ? 'family-role-owner' : 'family-role-member'}>
-                        {member.role === 'Owner' ? '主理人' : '成员'}
-                      </StatusBadge>
-                      {member.status === 'disabled' ? (
-                        <StatusBadge tone="warning">已停用</StatusBadge>
-                      ) : null}
-                    </div>
-                    <p>{member.username}</p>
-                    <span>
-                      {member.id === props.currentUser?.id
-                        ? props.currentUserRecentLogs === null
-                          ? '今天的记录暂未统计'
-                          : `今天记录 ${props.currentUserRecentLogs} 次`
-                        : member.email ?? member.phone ?? '还没有填写联系方式'}
-                    </span>
-                    {(member.food_avoidances?.length ?? 0) > 0 ? (
-                      <span className="family-member-dietary-meta">
-                        忌口：{member.food_avoidances!.slice(0, 3).join('、')}
-                        {member.food_avoidances!.length > 3 ? ` 等 ${member.food_avoidances!.length} 项` : ''}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="family-member-actions">
-                  {props.isOwner ? (
-                    <button
-                      className="ghost-button button-compact"
-                      type="button"
-                      onClick={() => props.onMemberEdit(member)}
-                      title={`修改 ${member.display_name} 的信息`}
-                    >
-                      <DashboardIcon name="edit" />
-                      修改信息
-                    </button>
-                  ) : (
-                    <span className={member.role === 'Owner' ? 'family-member-note owner' : 'family-member-note'}>
-                      <DashboardIcon name={member.role === 'Owner' ? 'shield' : 'check'} />
-                      {member.role === 'Owner' ? '家庭主理人' : member.id === props.currentUser?.id ? '这是你' : '协作成员'}
-                    </span>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <div className="family-bottom-grid">
-          <FamilyActivityPreview
-            activityQuery={props.activityQuery}
-            activityPhase={activityPhase}
-            onOpen={() => props.onOverlayChange('activity')}
-            onRetry={() => props.activityQuery.refetch()}
-          />
-
-          <section className="card family-invite-panel">
-            <div className="family-section-head">
-              <h2>{props.isOwner ? '邀请家人一起协作' : '我的协作权限'}</h2>
-            </div>
-            {props.isOwner ? (
-              <div className="family-invite-list">
-                <article className="family-invite-option tone-account">
-                  <span>
-                    <DashboardIcon name="user-plus" />
-                  </span>
-                  <div>
-                    <strong>创建家庭成员账号</strong>
-                    <p>填写成员信息和初始密码，创建后即可登录，也适合老人或小孩快速加入。</p>
-                  </div>
-                  <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('invite')}>
-                    创建成员账号
+              <div className="family-banner-actions">
+                {props.isOwner ? (
+                  <button className="solid-button family-action-primary" type="button" onClick={() => props.onOverlayChange('invite')}>
+                    <DashboardIcon name="plus" />
+                    邀请成员
                   </button>
-                </article>
-              </div>
-            ) : (
-              <div className="family-member-permission-list">
-                <article className="family-member-permission-card">
-                  <span>
-                    <DashboardIcon name="check" />
-                  </span>
-                  <div>
-                    <strong>可以参与厨房协作</strong>
-                    <p>添加食材、更新采购、记录餐食、查看菜谱和家庭活动。</p>
-                  </div>
-                </article>
-                <article className="family-member-permission-card muted">
-                  <span>
+                ) : (
+                  <button className="solid-button family-action-primary" type="button" onClick={() => props.onOverlayChange('profile')}>
+                    <DashboardIcon name="user-plus" />
+                    编辑个人信息
+                  </button>
+                )}
+                {props.isOwner ? (
+                  <button className="ghost-button family-action-secondary" type="button" onClick={() => props.onOverlayChange('family')}>
+                    <DashboardIcon name="edit" />
+                    编辑家庭信息
+                  </button>
+                ) : (
+                  <button className="ghost-button family-action-secondary" type="button" onClick={() => props.onOverlayChange('password')}>
                     <DashboardIcon name="lock" />
-                  </span>
-                  <div>
-                    <strong>家庭信息由主理人管理</strong>
-                    <p>成员邀请、家庭名称、位置和权限调整需要家庭主理人处理。</p>
-                  </div>
-                </article>
-                {props.familyOwnerMember && (
-                  <article className="family-owner-contact-card">
-                    <Avatar
-                      label={props.familyOwnerMember.display_name}
-                      seed={props.familyOwnerMember.avatar_seed}
-                      imageUrl={props.familyOwnerMember.avatar_image?.url}
-                    />
-                    <div>
-                      <strong>{props.familyOwnerMember.display_name}</strong>
-                      <p>主理人 · {props.familyOwnerMember.username}</p>
-                    </div>
-                    <Badge>家庭主理人</Badge>
-                  </article>
+                    修改密码
+                  </button>
                 )}
               </div>
-            )}
-            <div className="family-permission-note">
-              <span>
-                <DashboardIcon name="shield" />
-              </span>
-              <div>
-                <strong>权限说明</strong>
-                <p>主理人可管理家庭信息与成员权限；普通成员可参与食材、菜谱与记录协作。</p>
-              </div>
             </div>
+
+            {props.familyStatCards.length > 0 ? (
+              <div className="family-metrics-bar" role="region" aria-label="家庭摘要">
+                {props.familyStatCards.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className="family-metric-cell"
+                    onClick={() => {
+                      if (item.label === '家庭成员') {
+                        document.getElementById('family-desktop-members')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                      } else if (item.label === '家庭信息') {
+                        props.onOverlayChange(props.isOwner ? 'family' : 'profile');
+                      } else if (item.label === '待采购') {
+                        props.onNavigate({ workspace: 'ingredients' });
+                      } else if (item.label === '我的记录') {
+                        props.onNavigate({ workspace: 'eat', view: 'history' });
+                      } else {
+                        document.getElementById('family-desktop-activity')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                      }
+                    }}
+                  >
+                    <span className={`family-metric-icon tone-${item.tone}`} aria-hidden="true">
+                      <DashboardIcon name={item.icon} />
+                    </span>
+                    <span className="family-metric-copy">
+                      <span className="family-metric-top">
+                        <span>{item.label}</span>
+                        <strong>
+                          {item.value}
+                          {item.unit ? <small>{item.unit}</small> : null}
+                        </strong>
+                      </span>
+                      <span className="family-metric-detail">{item.detail}</span>
+                    </span>
+                    <span className="family-metric-chevron" aria-hidden="true">
+                      <DashboardIcon name="chevron" />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </section>
+
+          <div className="family-workbench-grid">
+            <div className="family-col-main">
+              <section id="family-desktop-members" className="card family-surface-card" aria-labelledby="family-members-heading">
+                <div className="family-card-head">
+                  <div className="family-card-head-title">
+                    <h2 id="family-members-heading">家庭成员</h2>
+                    <span className="family-count-chip">{props.members.length} 人</span>
+                  </div>
+                  {props.isOwner ? (
+                    <button className="tertiary-button button-compact" type="button" onClick={() => props.onOverlayChange('invite')}>
+                      <DashboardIcon name="plus" />
+                      新增成员账号
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="family-member-list">
+                  {props.members.map((member) => (
+                    <article key={member.id} className="family-member-row">
+                      <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} large />
+                      <div className="family-member-copy">
+                        <div className="family-member-title">
+                          <h3>{member.display_name}</h3>
+                          <StatusBadge
+                            tone={member.role === 'Owner' ? 'plan' : 'neutral'}
+                            size="compact"
+                            className={member.role === 'Owner' ? 'family-role-owner' : 'family-role-member'}
+                          >
+                            {member.role === 'Owner' ? '主理人' : '成员'}
+                          </StatusBadge>
+                          {member.id === props.currentUser?.id ? (
+                            <StatusBadge tone="info" size="compact">我</StatusBadge>
+                          ) : null}
+                          {member.status === 'disabled' ? (
+                            <StatusBadge tone="warning" size="compact">已停用</StatusBadge>
+                          ) : null}
+                        </div>
+                        <p className="family-member-sub">
+                          @{member.username} · {member.id === props.currentUser?.id
+                            ? (props.currentUserRecentLogs === null
+                              ? '今天的记录暂未统计'
+                              : `今天记录 ${props.currentUserRecentLogs} 次`)
+                            : (member.email ?? member.phone ?? '暂未填写联系方式')}
+                        </p>
+                        {(member.food_avoidances?.length ?? 0) > 0 ? (
+                          <div className="family-member-dietary-meta">
+                            <span className="family-member-dietary-label">忌口：</span>
+                            <span className="family-member-dietary-pill">
+                              {member.food_avoidances!.slice(0, 4).join('、')}
+                              {member.food_avoidances!.length > 4 ? ` 等 ${member.food_avoidances!.length} 项` : ''}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="family-member-actions">
+                        {props.isOwner ? (
+                          <button
+                            className="ghost-button button-compact family-member-edit-btn"
+                            type="button"
+                            onClick={() => props.onMemberEdit(member)}
+                            title={`修改 ${member.display_name} 的信息`}
+                          >
+                            <DashboardIcon name="edit" />
+                            编辑信息
+                          </button>
+                        ) : (
+                          <span className={member.role === 'Owner' ? 'family-member-note owner' : 'family-member-note'}>
+                            <DashboardIcon name={member.role === 'Owner' ? 'shield' : 'check'} />
+                            {member.role === 'Owner' ? '家庭主理人' : member.id === props.currentUser?.id ? '这是你' : '协作成员'}
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                <div className="family-permission-foot">
+                  <span className="family-permission-foot-icon" aria-hidden="true">
+                    <DashboardIcon name="shield" />
+                  </span>
+                  <p>
+                    {props.isOwner
+                      ? '主理人可管理家庭资料、成员账号与 AI 服务；普通成员可协作采购、菜谱与记录。'
+                      : `你可以参与食材、采购、菜谱与餐食记录协作；家庭信息与成员权限由主理人${props.familyOwnerMember ? `「${props.familyOwnerMember.display_name}」` : ''}管理。`}
+                  </p>
+                </div>
+              </section>
+
+              <FamilyActivityPreview
+                activityQuery={props.activityQuery}
+                activityPhase={activityPhase}
+                onOpen={() => props.onOverlayChange('activity')}
+                onRetry={() => props.activityQuery.refetch()}
+              />
+            </div>
+
+            <div className="family-col-side">
+              {props.currentUser ? (
+                <section className="card family-surface-card family-account-card" aria-labelledby="family-account-heading">
+                  <div className="family-card-head">
+                    <div className="family-card-head-title">
+                      <h2 id="family-account-heading">我的账号</h2>
+                    </div>
+                    <StatusBadge tone={props.membership?.role === 'Owner' ? 'plan' : 'neutral'} size="compact">
+                      {props.membership?.role === 'Owner' ? '家庭主理人' : '普通成员'}
+                    </StatusBadge>
+                  </div>
+
+                  <div className="family-account-header">
+                    <Avatar
+                      label={props.currentUser.display_name}
+                      seed={props.currentUser.avatar_seed}
+                      imageUrl={props.currentUser.avatar_image?.url}
+                      large
+                    />
+                    <div className="family-account-identity">
+                      <h3>{props.currentUser.display_name}</h3>
+                      <span>@{props.currentUser.username}</span>
+                    </div>
+                  </div>
+
+                  <div className="family-account-info-rows">
+                    <div className="family-account-info-row">
+                      <span className="family-account-info-label">
+                        <DashboardIcon name="mail" />
+                        邮箱
+                      </span>
+                      <span className={props.currentUser.email ? 'family-account-info-val' : 'family-account-info-val is-unset'}>
+                        {props.currentUser.email ?? '未绑定'}
+                      </span>
+                    </div>
+                    <div className="family-account-info-row">
+                      <span className="family-account-info-label">
+                        <DashboardIcon name="phone" />
+                        手机号
+                      </span>
+                      <span className={props.currentUser.phone ? 'family-account-info-val' : 'family-account-info-val is-unset'}>
+                        {props.currentUser.phone ?? '未绑定'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {props.isOwner ? (
+                    <div className="family-account-actions">
+                      <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('profile')}>
+                        <DashboardIcon name="user-plus" />
+                        编辑个人信息
+                      </button>
+                      <button className="ghost-button button-compact" type="button" onClick={() => props.onOverlayChange('password')}>
+                        <DashboardIcon name="lock" />
+                        修改密码
+                      </button>
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
+
+              <section className="card family-surface-card family-hub-card" aria-labelledby="family-hub-heading">
+                <div className="family-card-head">
+                  <div className="family-card-head-title">
+                    <h2 id="family-hub-heading">厨房管理与服务</h2>
+                  </div>
+                </div>
+
+                {(showModelUsageEntry || props.isOwner) ? (
+                  <div className="family-hub-group family-model-usage-entry-card">
+                    <span className="family-hub-group-label">AI 与模型</span>
+                    <div className="family-hub-list">
+                      {showModelUsageEntry ? (
+                        <button
+                          className="family-model-usage-entry"
+                          type="button"
+                          onClick={() => props.onNavigate({ workspace: 'family', view: 'modelUsage' })}
+                        >
+                          <span className="family-model-usage-entry-icon is-usage" aria-hidden="true">
+                            <DashboardIcon name="model-usage" />
+                          </span>
+                          <span className="family-model-usage-entry-copy">
+                            <strong>模型用量</strong>
+                            <small>
+                              {props.isOwner
+                                ? '查看本周期费用与使用明细'
+                                : '查看个人模型费用与使用明细'}
+                            </small>
+                          </span>
+                          <span className="family-model-usage-entry-chevron" aria-hidden="true">
+                            <DashboardIcon name="chevron" />
+                          </span>
+                        </button>
+                      ) : null}
+                      {props.isOwner ? (
+                        <button
+                          className="family-model-usage-entry family-ai-services-entry"
+                          type="button"
+                          onClick={() => props.onNavigate({ workspace: 'family', view: 'aiServices' })}
+                        >
+                          <span className="family-model-usage-entry-icon is-ai" aria-hidden="true">
+                            <DashboardIcon name="ai-service" />
+                          </span>
+                          <span className="family-model-usage-entry-copy">
+                            <strong>AI 服务</strong>
+                            <small>管理家庭的模型服务、密钥、功能与价格</small>
+                          </span>
+                          <span className="family-model-usage-entry-chevron" aria-hidden="true">
+                            <DashboardIcon name="chevron" />
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="family-hub-group">
+                  <span className="family-hub-group-label">记忆与数据</span>
+                  <div className="family-hub-list">
+                    <button
+                      className="family-hub-row"
+                      type="button"
+                      onClick={() => props.onOverlayChange('memories')}
+                    >
+                      <span className="family-model-usage-entry-icon is-memory" aria-hidden="true">
+                        <DashboardIcon name="sparkles" />
+                      </span>
+                      <span className="family-model-usage-entry-copy">
+                        <strong>小灶记住的事</strong>
+                        <small>厨具条件、做饭习惯与临时约束</small>
+                      </span>
+                      <span className="family-model-usage-entry-chevron" aria-hidden="true">
+                        <DashboardIcon name="chevron" />
+                      </span>
+                    </button>
+
+                    <button
+                      className="family-hub-row"
+                      type="button"
+                      onClick={() => props.onOverlayChange('archived')}
+                    >
+                      <span className="family-model-usage-entry-icon is-archive" aria-hidden="true">
+                        <DashboardIcon name="archive" />
+                      </span>
+                      <span className="family-model-usage-entry-copy">
+                        <strong>已归档条目</strong>
+                        <small>恢复或彻底清理已隐藏的食物、菜谱与食材</small>
+                      </span>
+                      <span className="family-model-usage-entry-chevron" aria-hidden="true">
+                        <DashboardIcon name="chevron" />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
         </div>
-      </div>
       )}
       </main>
 
