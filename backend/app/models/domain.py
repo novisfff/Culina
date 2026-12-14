@@ -629,6 +629,7 @@ class RecipeStep(Base):
     tip: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     key_points: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     step_ingredients: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    step_images: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     recipe: Mapped["Recipe"] = relationship(back_populates="steps")

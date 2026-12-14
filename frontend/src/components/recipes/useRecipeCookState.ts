@@ -27,6 +27,7 @@ import {
   getStepSuggestedSeconds,
   handleCookResult,
   loadCookSession,
+  newDraftId,
   removeCookTimer,
   resolveErrorMessage,
   saveCookSession,
@@ -1107,6 +1108,109 @@ export function useRecipeCookState(args: {
     });
   }
 
+  function toggleCookSubstep(stepKey: string, substepIndex: number) {
+    if (!stepKey || !Number.isInteger(substepIndex) || substepIndex < 0) return;
+    setCookSession((current) => {
+      if (!current) return current;
+      const prevMap = current.checkedSubstepKeys ?? {};
+      const prevSet = new Set(prevMap[stepKey] ?? []);
+      if (prevSet.has(substepIndex)) {
+        prevSet.delete(substepIndex);
+      } else {
+        prevSet.add(substepIndex);
+      }
+      const nextIndices = [...prevSet].sort((a, b) => a - b);
+      const nextMap = { ...prevMap };
+      if (nextIndices.length > 0) {
+        nextMap[stepKey] = nextIndices;
+      } else {
+        delete nextMap[stepKey];
+      }
+      return { ...current, checkedSubstepKeys: nextMap };
+    });
+  }
+
+  function startInlineStepTimer(durationSeconds: number, label: string) {
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return;
+    const cleanSeconds = Math.max(5, Math.round(durationSeconds));
+    const timerName = label.trim() ? label.trim().slice(0, 28) : `${Math.round(cleanSeconds / 60)} 分钟计时`;
+    setCookSession((current) => {
+      if (!current) return current;
+      const existing = current.timers.find(
+        (timer) =>
+          timer.mode === 'countdown' &&
+          timer.durationSeconds === cleanSeconds &&
+          timer.name === timerName,
+      );
+      if (existing) {
+        if (existing.running) {
+          return { ...current, activeTimerId: existing.id };
+        }
+        const isDone = existing.durationSeconds !== null && existing.seconds >= existing.durationSeconds;
+        return {
+          ...current,
+          activeTimerId: existing.id,
+          timers: current.timers.map((timer) =>
+            timer.id === existing.id
+              ? {
+                  ...timer,
+                  seconds: isDone ? 0 : timer.seconds,
+                  running: true,
+                  lastTickedAt: Date.now(),
+                }
+              : timer,
+          ),
+        };
+      }
+      const active = current.timers.find((timer) => timer.id === current.activeTimerId);
+      const canReuseActive = Boolean(
+        active &&
+          !active.running &&
+          active.seconds === 0 &&
+          active.source === 'manual',
+      );
+      if (canReuseActive && active) {
+        return {
+          ...current,
+          activeTimerId: active.id,
+          timers: current.timers.map((timer) =>
+            timer.id === active.id
+              ? {
+                  ...timer,
+                  name: timerName,
+                  mode: 'countdown' as const,
+                  durationSeconds: cleanSeconds,
+                  seconds: 0,
+                  running: true,
+                  lastTickedAt: Date.now(),
+                }
+              : timer,
+          ),
+        };
+      }
+      const createdId = newDraftId('timer');
+      return {
+        ...current,
+        activeTimerId: createdId,
+        timers: [
+          ...current.timers,
+          {
+            id: createdId,
+            name: timerName,
+            seconds: 0,
+            running: true,
+            lastTickedAt: Date.now(),
+            mode: 'countdown' as const,
+            durationSeconds: cleanSeconds,
+            source: 'manual' as const,
+            stepId: null,
+          },
+        ],
+      };
+    });
+    setCookTimerJustStarted(true);
+  }
+
   function completeCurrentCookStepAndContinue() {
     if (!currentCookStep || !cookSession) return;
     const isLastStep = cookSession.currentStepIndex >= cookSteps.length - 1;
@@ -1405,6 +1509,8 @@ export function useRecipeCookState(args: {
     resetActiveCookSession,
     exitCookMode,
     toggleCookIngredient,
+    toggleCookSubstep,
+    startInlineStepTimer,
     completeCurrentCookStepAndContinue,
     moveCookStep,
     submitCookRecipe,

@@ -17,6 +17,8 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { ActionButton, ConfirmDialog, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { CookingAssistantPanel } from './CookingAssistantPanel';
 import { RecipeStepActionIllustration, resolveCookStepActionMeta } from './RecipeStepActionIllustration';
+import { RecipeStepImageGallery } from './RecipeStepImageGallery';
+import { RecipeStepRichContent } from './RecipeStepRichContent';
 import { RecipeUiIcon } from './RecipeWorkspaceCards';
 import {
   formatCookQuantity,
@@ -89,6 +91,8 @@ type RecipeCookViewProps = {
   toggleCookTimer: () => void;
   addCookTimerSeconds: (seconds: number) => void;
   toggleCookIngredient: (itemId: string) => void;
+  toggleCookSubstep?: (stepKey: string, substepIndex: number) => void;
+  startInlineStepTimer?: (durationSeconds: number, label: string) => void;
   timers: CookTimerState[];
   activeTimerId: string;
   addTimer: (mode: 'countup' | 'countdown', durationSeconds: number | null, name?: string) => void;
@@ -143,6 +147,8 @@ export function RecipeCookView({
   toggleCookTimer,
   addCookTimerSeconds,
   toggleCookIngredient,
+  toggleCookSubstep,
+  startInlineStepTimer,
   timers,
   activeTimerId,
   addTimer,
@@ -171,6 +177,8 @@ export function RecipeCookView({
   const [mobileAiOpenSignal, setMobileAiOpenSignal] = useState(0);
   const [isAssistantSending, setIsAssistantSending] = useState(false);
   const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+  const [rawTextModeByStepKey, setRawTextModeByStepKey] = useState<Record<string, boolean>>({});
+  const [localCheckedSubsteps, setLocalCheckedSubsteps] = useState<Record<string, number[]>>({});
 
   const wakeLock = useScreenWakeLock(true);
   const xiaozaoAvatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
@@ -472,6 +480,44 @@ export function RecipeCookView({
       currentStepTimer.seconds > 0 &&
       currentStepTimer.durationSeconds &&
       currentStepTimer.seconds < currentStepTimer.durationSeconds,
+  );
+
+  const currentStepKey = currentCookStep?.id || `step-${cookSession.currentStepIndex}`;
+  const currentStepCheckedSubsteps = toggleCookSubstep
+    ? (cookSession.checkedSubstepKeys?.[currentStepKey] ?? [])
+    : (localCheckedSubsteps[currentStepKey] ?? []);
+  const currentStepRawMode = Boolean(rawTextModeByStepKey[currentStepKey]);
+
+  const handleToggleCookSubstep = useCallback(
+    (substepIndex: number) => {
+      if (toggleCookSubstep) {
+        toggleCookSubstep(currentStepKey, substepIndex);
+        return;
+      }
+      setLocalCheckedSubsteps((current) => {
+        const nextSet = new Set(current[currentStepKey] ?? []);
+        if (nextSet.has(substepIndex)) {
+          nextSet.delete(substepIndex);
+        } else {
+          nextSet.add(substepIndex);
+        }
+        return { ...current, [currentStepKey]: [...nextSet].sort((a, b) => a - b) };
+      });
+    },
+    [currentStepKey, toggleCookSubstep],
+  );
+
+  const handleStartInlineDurationTimer = useCallback(
+    (seconds: number, label: string) => {
+      const prefix = currentStepTitle.length > 10 ? `${currentStepTitle.slice(0, 10)}…` : currentStepTitle;
+      const timerLabel = `${prefix} · ${label}`;
+      if (startInlineStepTimer) {
+        startInlineStepTimer(seconds, timerLabel);
+        return;
+      }
+      addTimer('countdown', seconds, timerLabel);
+    },
+    [addTimer, currentStepTitle, startInlineStepTimer],
   );
 
   const handleQuickStartStepTimer = useCallback(() => {
@@ -990,7 +1036,27 @@ export function RecipeCookView({
       </div>
 
       <div className="recipe-cook-step-body">
-        <p className="recipe-cook-instruction-text">{currentCookStep?.text}</p>
+        <div className="recipe-cook-instruction-block">
+          <RecipeStepRichContent
+            text={currentCookStep?.text ?? ''}
+            variant="cook"
+            mode={currentStepRawMode ? 'raw' : 'auto'}
+            checkedSubstepIndices={currentStepCheckedSubsteps}
+            onToggleSubstep={handleToggleCookSubstep}
+            onStartDurationTimer={handleStartInlineDurationTimer}
+            onToggleMode={() =>
+              setRawTextModeByStepKey((current) => ({
+                ...current,
+                [currentStepKey]: !current[currentStepKey],
+              }))
+            }
+          />
+          <RecipeStepImageGallery
+            images={currentCookStep?.step_images}
+            variant="cook"
+            stepTitle={currentStepTitle}
+          />
+        </div>
 
         {currentStepIngredients.length > 0 ? (
           <div className="recipe-cook-step-ingredients-box">

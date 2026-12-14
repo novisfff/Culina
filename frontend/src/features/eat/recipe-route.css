@@ -1,2 +1,3 @@
 /* Recipe surfaces are loaded by Food and Eat lazy routes. */
+@import '../../styles/recipe-step-rich.css' layer(domain);
 @import '../../styles/03-recipe-workspace.css' layer(domain);

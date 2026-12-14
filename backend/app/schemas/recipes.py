@@ -62,6 +62,33 @@ class RecipeStepIngredientOut(BaseModel):
     note: str = ""
 
 
+class RecipeStepImageIn(BaseModel):
+    media_id: str = Field(min_length=1, max_length=64)
+    caption: str = Field(default="", max_length=80)
+
+    @field_validator("media_id", mode="before")
+    @classmethod
+    def _strip_media_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("caption", mode="before")
+    @classmethod
+    def _coerce_caption(cls, value: object) -> object:
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class RecipeStepImageOut(BaseModel):
+    media_id: str
+    caption: str = ""
+    image: MediaAssetOut
+
+
 class RecipeStepIn(BaseModel):
     title: str = ""
     text: str
@@ -71,10 +98,11 @@ class RecipeStepIn(BaseModel):
     tip: str = ""
     key_points: list[str] = Field(default_factory=list)
     step_ingredients: list[RecipeStepIngredientIn] = Field(default_factory=list, max_length=24)
+    step_images: list[RecipeStepImageIn] = Field(default_factory=list, max_length=3)
 
-    @field_validator("step_ingredients", mode="before")
+    @field_validator("step_ingredients", "step_images", mode="before")
     @classmethod
-    def _coerce_null_step_ingredients(cls, value: object) -> object:
+    def _coerce_null_step_lists(cls, value: object) -> object:
         return [] if value is None else value
 
 
@@ -88,6 +116,7 @@ class RecipeStepOut(BaseModel):
     tip: str = ""
     key_points: list[str] = Field(default_factory=list)
     step_ingredients: list[RecipeStepIngredientOut] = Field(default_factory=list)
+    step_images: list[RecipeStepImageOut] = Field(default_factory=list)
 
 
 class RecipeCookLogOut(BaseModel):

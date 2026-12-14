@@ -17,7 +17,7 @@ from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.activity import log_activity
 from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
 from app.services.inventory_operation_locking import probe_committed_mysql_ids
-from app.services.media import bind_media_assets, replace_media_assets
+from app.services.media import bind_media_assets, replace_media_assets, validate_media_assets_for_binding
 from app.services.recipe_food_sync import ensure_food_for_recipe
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
 from app.services.recipe_versions import RecipeConflictError, bump_recipe_collection, require_expected_recipe_version
@@ -178,6 +178,111 @@ def normalize_step_ingredients(items: Any) -> list[dict[str, Any]]:
 
 _normalize_step_ingredients = normalize_step_ingredients
 
+MAX_STEP_IMAGES = 3
+MAX_STEP_IMAGE_CAPTION_LENGTH = 80
+
+
+def normalize_step_images(items: Any) -> list[dict[str, str]]:
+    if not isinstance(items, list):
+        return []
+    normalized: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for raw in items:
+        if isinstance(raw, dict):
+            raw_media_id = raw.get("media_id") if "media_id" in raw else raw.get("mediaId")
+            raw_caption = raw.get("caption")
+        else:
+            raw_media_id = getattr(raw, "media_id", None)
+            raw_caption = getattr(raw, "caption", "")
+        media_id = str(raw_media_id or "").strip()[:64]
+        if not media_id or media_id in seen_ids:
+            continue
+        seen_ids.add(media_id)
+        caption = str(raw_caption or "").strip()[:MAX_STEP_IMAGE_CAPTION_LENGTH]
+        normalized.append({"media_id": media_id, "caption": caption})
+        if len(normalized) >= MAX_STEP_IMAGES:
+            break
+    return normalized
+
+
+def collect_recipe_step_media_ids(steps: Any) -> list[str]:
+    if not isinstance(steps, list):
+        return []
+    media_ids: list[str] = []
+    seen: set[str] = set()
+    for step in steps:
+        raw_text = step.get("text") if isinstance(step, dict) else getattr(step, "text", "")
+        if not str(raw_text or "").strip():
+            continue
+        raw_images = (
+            step.get("step_images") if isinstance(step, dict) else getattr(step, "step_images", None)
+        )
+        for entry in normalize_step_images(raw_images):
+            media_id = entry["media_id"]
+            if media_id not in seen:
+                seen.add(media_id)
+                media_ids.append(media_id)
+    return media_ids
+
+
+def _sync_recipe_media_assets(
+    db: Session,
+    *,
+    family_id: str,
+    recipe_id: str,
+    cover_media_ids: list[str],
+    step_media_ids: list[str],
+    replace: bool,
+) -> None:
+    cover_ids = list(dict.fromkeys(str(media_id).strip() for media_id in cover_media_ids if str(media_id).strip()))
+    cover_id_set = set(cover_ids)
+    step_only_ids = [
+        media_id
+        for media_id in dict.fromkeys(str(mid).strip() for mid in step_media_ids if str(mid).strip())
+        if media_id not in cover_id_set
+    ]
+    # Validate and lock all incoming cover + step assets in deterministic ID order
+    # before mutating any existing bindings so a bad/cross-family step media ID fails
+    # atomically with 404 without detaching valid existing cover media.
+    validate_media_assets_for_binding(
+        db,
+        family_id=family_id,
+        media_ids=[*cover_ids, *step_only_ids],
+    )
+    if replace:
+        replace_media_assets(
+            db,
+            family_id=family_id,
+            media_ids=cover_ids,
+            entity_type="recipe",
+            entity_id=recipe_id,
+        )
+        # Flush cover detach/rebind before updating recipe_step bindings so assets
+        # moving between cover and step roles see accurate in-transaction state.
+        db.flush()
+        replace_media_assets(
+            db,
+            family_id=family_id,
+            media_ids=step_only_ids,
+            entity_type="recipe_step",
+            entity_id=recipe_id,
+        )
+    else:
+        bind_media_assets(
+            db,
+            family_id=family_id,
+            media_ids=cover_ids,
+            entity_type="recipe",
+            entity_id=recipe_id,
+        )
+        bind_media_assets(
+            db,
+            family_id=family_id,
+            media_ids=step_only_ids,
+            entity_type="recipe_step",
+            entity_id=recipe_id,
+        )
+
 
 def _write_recipe_children(
     db: Session,
@@ -224,6 +329,7 @@ def _write_recipe_children(
                 tip=step.tip.strip(),
                 key_points=[item.strip() for item in step.key_points if item.strip()],
                 step_ingredients=_normalize_step_ingredients(getattr(step, "step_ingredients", None)),
+                step_images=normalize_step_images(getattr(step, "step_images", None)),
                 sort_order=index,
             )
         )
@@ -296,12 +402,13 @@ def create_recipe(
         clear_existing=False,
     )
 
-    bind_media_assets(
+    _sync_recipe_media_assets(
         db,
         family_id=family_id,
-        media_ids=payload.media_ids,
-        entity_type="recipe",
-        entity_id=recipe.id,
+        recipe_id=recipe.id,
+        cover_media_ids=payload.media_ids,
+        step_media_ids=collect_recipe_step_media_ids(payload.steps),
+        replace=False,
     )
     synced_food, synced_food_created = ensure_food_for_recipe(
         db,
@@ -464,12 +571,13 @@ def update_recipe(
         payload=payload,
         clear_existing=True,
     )
-    replace_media_assets(
+    _sync_recipe_media_assets(
         db,
         family_id=family_id,
-        media_ids=payload.media_ids,
-        entity_type="recipe",
-        entity_id=recipe.id,
+        recipe_id=recipe.id,
+        cover_media_ids=payload.media_ids,
+        step_media_ids=collect_recipe_step_media_ids(payload.steps),
+        replace=True,
     )
     synced_food, synced_food_created = ensure_food_for_recipe(
         db,

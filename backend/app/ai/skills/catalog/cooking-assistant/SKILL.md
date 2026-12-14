@@ -25,7 +25,7 @@ description: 嵌入做菜页面的烹饪中助手，基于当前菜谱、步骤�
 
 ## 前置条件
 
-- “这一步”对应 `currentStep`，“下一步”对应 `nextStep`，“这个计时器”优先对应 `activeTimerId`；食材判断优先使用 `ingredients`、`checkedIngredientIds` 和 `shortages`。
+- “这一步”对应 `currentStep`，“下一步”对应 `nextStep`，“这个计时器”优先对应 `activeTimerId`；食材判断优先使用 `ingredients`、`checkedIngredientIds` 和 `shortages`。`currentStep.text` 可能包含受限轻 Markdown（`1.` 子步、`**重点**`、`> 提示`），`checkedSubstepIndices` 反映本步已勾小步，`currentStep.stepImages` 列出本步参考图及图注。
 - 需要核对真实菜谱时调用 `recipe.read_by_id`；需要核对库存时调用 `inventory.read(view="available")`。
 - `ui.propose_actions` 参数只放结构化页面动作；做菜页上下文字段由系统补齐，通常只需填写 `actions`。
 
@@ -48,4 +48,4 @@ description: 嵌入做菜页面的烹饪中助手，基于当前菜谱、步骤�
 ## 用户反馈
 
 - 工具返回后用一句短话说明结果，便于语音播报，例如“好了，已经切到下一步。”或“好了，5 分钟倒计时开始了。”
-- 不输出标题、表格、代码块、JSON 或内部字段名。不要说“根据页面上下文”或“我已调用工具”；不要说“根据 subject.extra”。
+- 不输出标题、表格、代码块、JSON、内部字段名或原始 Markdown 符号（如 `**`、`>`、`#`），保证语音播报自然。不要说“根据页面上下文”或“我已调用工具”；不要说“根据 subject.extra”。

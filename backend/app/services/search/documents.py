@@ -186,6 +186,21 @@ def build_food_search_document(
     )
 
 
+_STEP_MARKDOWN_LINE_PREFIX_RE = re.compile(r"^\s*(?:>\s*|(?:[-*•]|\d+[.、)])\s+)")
+_STEP_MARKDOWN_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+
+
+def _strip_step_markdown(text: str | None) -> str:
+    raw = str(text or "")
+    if not raw.strip():
+        return ""
+    cleaned_lines = [
+        _STEP_MARKDOWN_BOLD_RE.sub(r"\1", _STEP_MARKDOWN_LINE_PREFIX_RE.sub("", line)).strip()
+        for line in raw.splitlines()
+    ]
+    return " ".join(line for line in cleaned_lines if line)
+
+
 def build_recipe_search_document(
     recipe: Recipe,
     *,
@@ -207,7 +222,7 @@ def build_recipe_search_document(
             step.title or "",
             step.summary,
             "、".join(_clean_list(step.key_points)),
-            _truncate(step.text, MAX_STEP_TEXT_CHARS),
+            _truncate(_strip_step_markdown(step.text), MAX_STEP_TEXT_CHARS),
             _truncate(step.tip, 160),
         )
         for step in recipe.steps
@@ -231,7 +246,7 @@ def build_recipe_search_document(
     detail_text = _join_text(
         _truncate(recipe.tips, MAX_NOTE_CHARS),
         *(item.note for item in recipe.ingredient_items),
-        *(step.text for step in recipe.steps),
+        *(_strip_step_markdown(step.text) for step in recipe.steps),
         *(step.tip for step in recipe.steps),
     )
     semantic_text = _semantic_text(

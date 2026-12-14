@@ -92,7 +92,7 @@ def build_recipe_draft_messages(context: AgentContext, request: RecipeDraftGener
 - 只有点缀项、极少量可选调味、按口味自调且不适合库存追踪的内容，才可以写入步骤或 tips；主要调料没有候选食材时，必须在 tips 中提示需要先补食材档案或确认替代项。
 - 数量要按 servings 估算，不能都写 1 或“适量”；但 `quantityTrackingMode=not_track_quantity` 的主要调料可以不填结构化数量，必须在步骤或备注里给可执行用量线索。
 - steps 按实际做法清晰拆分（常规 3 到 12 步，复杂菜谱最多 24 步），不要强行合并关键工序；覆盖备菜、预处理或烹调、调味收尾、装盘检查。涉及肉蛋海鲜必须写熟透判断；慢炖、慢蒸、醒发步骤如实填写 estimated_minutes。
-- 每步 text 至少两句，包含具体动作、用量或比例线索、火力或温度、时间范围、完成状态判断。
+- 每步 text 包含具体动作、用量或比例线索、火力或温度、时间范围与完成状态判断。若本步包含 2 个以上连续动作，必须使用受限做菜轻 Markdown：按顺序用 `1. ` 编号换行（每条一个小动作），用 `**...**` 标出关键火候、成色或完成状态，用 `> ` 另起一行写正常现象或避坑提示，具体时间写成明确数字和单位（如 `1~2分钟`、`30秒`）便于一键计时；单动作短步骤写简洁句即可。禁止输出 `#` 标题、表格、代码块、HTML 标签或外链图片 `![](...)`，纯文字生成时不要填写 `step_images`。
 - icon 只能是 pan、tomato、bowl、timer、tip、plate；difficulty 只能是 easy、medium、hard。
 - summary 概括本步目的，tip 给火候/口味/失败规避建议，key_points 最多 6 条可执行短句。
 - 为每步填写 step_ingredients，列出本步实际会用到或处理的食材（ingredient_name 与 ingredient_items 一致）；同一食材分多步使用时可填写本步局部 quantity、unit 或 note（如“先用一半”“喷锅底”），单次全量使用可只填 ingredient_name。

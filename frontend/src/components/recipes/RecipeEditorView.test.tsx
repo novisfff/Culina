@@ -3,8 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
-import type { Ingredient } from '../../api/types';
+import { mediaApi } from '../../api/mediaApi';
+import type { Ingredient, MediaAsset } from '../../api/types';
 import { RecipeEditorView } from './RecipeEditorView';
+import { RecipeStepImageUploader, type RecipeStepImageDraftItem } from './RecipeStepImageUploader';
 import type { RecipeDraftIngredient, RecipeFormState } from './RecipeWorkspaceModel';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -344,5 +346,233 @@ describe('RecipeEditorView ingredient picker', () => {
         { id: 'si-1', ingredient_name: '番茄', quantity: '1', unit: '个', note: '去皮切块' },
       ],
     });
+  });
+
+  it('supports light Markdown formatting toolbar, preview toggle, and step reference image captions', async () => {
+    const updateStepDraft = vi.fn();
+    const longText =
+      '向带水的肉片中加入半茶勺盐和半茶勺食用小苏打，上手抓拌1分多钟，借助盐的渗透压让肉片把残余水分完全吃透，直至肉片起胶发黏、摸起来滑溜溜的。接着打入1个鸡蛋清，朝同一个方向不停搅拌1~2分钟，搅至蛋清被肉完全吸收。';
+    const form = {
+      ...recipeForm(),
+      steps: [
+        {
+          id: 'step-1',
+          title: '上浆嫩肉',
+          summary: '',
+          text: longText,
+          estimatedMinutes: '5',
+          icon: 'bowl',
+          tip: '',
+          keyPoints: '',
+          stepIngredients: [],
+          stepImages: [
+            {
+              media_id: 'photo-step-1',
+              caption: '原图注',
+              image: {
+                id: 'photo-step-1',
+                name: 'step1.webp',
+                url: '/media/step1.webp',
+                source: 'upload' as const,
+                alt: 'step1',
+                created_at: '2026-12-14T00:00:00Z',
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    await renderEditor({ form, updateStepDraft });
+
+    // One-click auto-split button converts dense text into light Markdown
+    const autoSplitBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('一键拆成小步'),
+    );
+    expect(autoSplitBtn).toBeDefined();
+    await act(async () => {
+      autoSplitBtn?.click();
+    });
+    expect(updateStepDraft).toHaveBeenCalledWith(
+      'step-1',
+      expect.objectContaining({ text: expect.stringContaining('1. ') }),
+    );
+
+    // Preview mode renders rich substeps cleanly
+    const previewBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('预览效果'),
+    );
+    expect(previewBtn).toBeDefined();
+    await act(async () => {
+      previewBtn?.click();
+    });
+    expect(container?.querySelector('.recipe-editor-step-preview-box')).not.toBeNull();
+
+    // Step image caption updates stepImages draft
+    const captionInput = container?.querySelector<HTMLInputElement>('.recipe-editor-step-image-caption');
+    expect(captionInput?.value).toBe('原图注');
+    await act(async () => {
+      changeInput(captionInput!, '起胶状态');
+    });
+    expect(updateStepDraft).toHaveBeenLastCalledWith('step-1', {
+      stepImages: [
+        expect.objectContaining({ media_id: 'photo-step-1', caption: '起胶状态' }),
+      ],
+    });
+  });
+
+  it('preserves concurrent caption edits and successful partial uploads in RecipeStepImageUploader', async () => {
+    let resolveFirstUpload!: (asset: MediaAsset) => void;
+    const firstUploadPromise = new Promise<MediaAsset>((resolve) => {
+      resolveFirstUpload = resolve;
+    });
+    const uploadSpy = vi.spyOn(mediaApi, 'uploadMedia')
+      .mockImplementationOnce(() => firstUploadPromise)
+      .mockRejectedValueOnce(new Error('网络超时'));
+
+    let currentImages: RecipeStepImageDraftItem[] = [
+      {
+        media_id: 'existing-1',
+        caption: '旧图注',
+        image: {
+          id: 'existing-1',
+          name: 'existing.webp',
+          url: '/media/existing.webp',
+          source: 'upload',
+          alt: 'existing',
+          created_at: '2026-12-14T00:00:00Z',
+        },
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const rerender = () => {
+      root?.render(
+        <RecipeStepImageUploader
+          stepLabel="步骤 1"
+          images={currentImages}
+          onChange={(next) => {
+            currentImages = next;
+            rerender();
+          }}
+        />,
+      );
+    };
+
+    await act(async () => {
+      rerender();
+    });
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const file1 = new File(['img-1'], 'one.png', { type: 'image/png' });
+    const file2 = new File(['img-2'], 'two.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', {
+      value: [file1, file2],
+      configurable: true,
+    });
+
+    // Start 2-file upload; do not resolve first upload yet
+    act(() => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // Concurrently edit existing image caption while upload #1 is in flight
+    const captionInput = container.querySelector<HTMLInputElement>('.recipe-editor-step-image-caption');
+    expect(captionInput).not.toBeNull();
+    await act(async () => {
+      changeInput(captionInput!, '并发修改后的图注');
+    });
+    expect(currentImages[0]?.caption).toBe('并发修改后的图注');
+
+    // Now resolve upload #1 (upload #2 will fail)
+    await act(async () => {
+      resolveFirstUpload({
+        id: 'uploaded-2',
+        name: 'one.png',
+        url: '/media/one.png',
+        source: 'upload',
+        alt: 'one',
+        created_at: '2026-12-14T00:00:00Z',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
+    expect(currentImages).toHaveLength(2);
+    // Concurrent caption edit must survive upload completion, AND successful file 1 must be kept despite file 2 failing
+    expect(currentImages[0]).toEqual(expect.objectContaining({ media_id: 'existing-1', caption: '并发修改后的图注' }));
+    expect(currentImages[1]).toEqual(expect.objectContaining({ media_id: 'uploaded-2', caption: '' }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('已保留成功上传的 1 张图片');
+  });
+
+  it('aborts remaining file uploads on unmount and keeps hidden file input out of tab order', async () => {
+    let resolveFirstUpload!: (asset: MediaAsset) => void;
+    const firstUploadPromise = new Promise<MediaAsset>((resolve) => {
+      resolveFirstUpload = resolve;
+    });
+    const uploadSpy = vi.spyOn(mediaApi, 'uploadMedia').mockImplementationOnce(() => firstUploadPromise);
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <RecipeStepImageUploader
+          stepLabel="步骤 1"
+          images={[]}
+          onChange={vi.fn()}
+        />,
+      );
+    });
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.tabIndex).toBe(-1);
+    expect(fileInput?.getAttribute('aria-hidden')).toBe('true');
+
+    // Validation failure still clears fileInput.value
+    const badFile = new File(['bad'], 'note.txt', { type: 'text/plain' });
+    Object.defineProperty(fileInput!, 'files', { value: [badFile], configurable: true });
+    await act(async () => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('仅支持');
+    expect(fileInput!.value).toBe('');
+
+    // Multi-file upload aborted cleanly if component unmounts before file 1 finishes
+    const file1 = new File(['img-1'], 'one.png', { type: 'image/png' });
+    const file2 = new File(['img-2'], 'two.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', { value: [file1, file2], configurable: true });
+    act(() => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(fileInput!.disabled).toBe(true);
+
+    // Unmount while file 1 is still pending, then resolve file 1
+    await act(async () => {
+      root?.unmount();
+      root = null;
+    });
+    await act(async () => {
+      resolveFirstUpload({
+        id: 'uploaded-1',
+        name: 'one.png',
+        url: '/media/one.png',
+        source: 'upload',
+        alt: 'one',
+        created_at: '2026-12-14T00:00:00Z',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // File 2 MUST NOT have been uploaded after unmount
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
   });
 });

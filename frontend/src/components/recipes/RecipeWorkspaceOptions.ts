@@ -33,6 +33,8 @@ export const DUPLICATED_TYPE_LABELS = new Set(['全部', '为你推荐', '快手
 export const OPTIONAL_INGREDIENT_NOTE_PATTERN = /^(?:可选|选用|装饰|替代|没有可不放)[：:\s、，,]*/;
 export const MAX_STEP_KEY_POINTS = 6;
 export const MAX_STEP_INGREDIENTS = 24;
+export const MAX_STEP_IMAGES = 3;
+export const MAX_STEP_IMAGE_CAPTION_LENGTH = 80;
 
 export const DISCOVERY_SECTION_COPY: Record<RecipeQuickFilter, { title: string; description: string; emptyTitle: string; emptyDescription: string }> = {
   all: {

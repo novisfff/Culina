@@ -79,6 +79,36 @@ def _serialize_step_ingredients(raw_items: Any) -> list[dict[str, Any]]:
     return result
 
 
+def _serialize_step_images(
+    raw_items: Any,
+    assets_by_id: dict[str, MediaAsset],
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_items, list):
+        return []
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw_items:
+        if not isinstance(entry, dict):
+            continue
+        media_id = str(entry.get("media_id") or "").strip()
+        if not media_id or media_id in seen:
+            continue
+        asset = assets_by_id.get(media_id)
+        if asset is None:
+            continue
+        seen.add(media_id)
+        result.append(
+            {
+                "media_id": media_id,
+                "caption": str(entry.get("caption") or "").strip()[:80],
+                "image": serialize_media(asset),
+            }
+        )
+        if len(result) >= 3:
+            break
+    return result
+
+
 def _to_optional_float(value: Decimal | float | int | None) -> float | None:
     if value is None:
         return None
@@ -357,6 +387,13 @@ def serialize_recipe(
         ):
             recent_cook_logs.append(item)
             recent_cook_log_ids.add(item.id)
+    step_assets_by_id: dict[str, MediaAsset] = {
+        asset.id: asset
+        for asset in (
+            *media_map.get(("recipe", recipe.id), []),
+            *media_map.get(("recipe_step", recipe.id), []),
+        )
+    }
     return {
         "id": recipe.id,
         "family_id": recipe.family_id,
@@ -386,6 +423,7 @@ def serialize_recipe(
                 "tip": step.tip or "",
                 "key_points": step.key_points or [],
                 "step_ingredients": _serialize_step_ingredients(getattr(step, "step_ingredients", None)),
+                "step_images": _serialize_step_images(getattr(step, "step_images", None), step_assets_by_id),
             }
             for step in recipe.steps
         ],

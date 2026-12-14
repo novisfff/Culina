@@ -29,9 +29,12 @@ from app.ai.tools.schemas import (
 from app.ai.workflows.orchestrator.continuation import normalize_continuation
 from app.ai.workflows.orchestrator.product_continuations import ContinuationBuildError, build_recipe_shortage_continuation
 from app.ai.workflows.orchestrator.profiles import MAIN_WORKSPACE_PROFILE
-from app.ai.workflows.runner_support.attachments import validate_current_attachment_ids
+from app.ai.workflows.runner_support.attachments import (
+    validate_current_attachment_ids,
+    validate_recipe_step_attachment_ids,
+)
 from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_recipe_media_map
 from app.services.ai_contracts.drafts import (
     RecipeToolDraftModel,
     export_draft_json_schema,
@@ -233,13 +236,10 @@ def recipe_read_by_id(context: ToolContext, payload: dict[str, Any]) -> dict[str
             "菜谱不存在或不属于当前家庭",
             code="unknown_entity_id" if owner_family_id is None else "family_scope_violation",
         )
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            context.db,
-            family_id=context.family_id,
-            entity_type="recipe",
-            entity_ids=[recipe.id],
-        )
+    media_map = get_recipe_media_map(
+        context.db,
+        family_id=context.family_id,
+        recipe_ids=[recipe.id],
     )
     favorite = context.db.scalar(select(Food.id).where(Food.family_id == context.family_id, Food.recipe_id == recipe.id, Food.favorite.is_(True)))
     return {
@@ -266,13 +266,21 @@ def recipe_create_draft(context: ToolContext, payload: dict[str, Any]) -> dict[s
     action = str(normalized.get("action") or "")
     recipe_payload = normalized.get("payload") if action in {"create", "update"} else None
     if isinstance(recipe_payload, dict):
+        target_recipe_id = str(normalized.get("targetId") or "") or None
         recipe_payload["media_ids"] = validate_current_attachment_ids(
             context.db,
             family_id=context.family_id,
             requested_media_ids=recipe_payload.get("media_ids") or [],
             current_attachments=context.current_message_attachments,
             existing_entity_type="recipe" if action == "update" else None,
-            existing_entity_id=str(normalized.get("targetId") or "") or None,
+            existing_entity_id=target_recipe_id if action == "update" else None,
+        )
+        validate_recipe_step_attachment_ids(
+            context.db,
+            family_id=context.family_id,
+            steps=recipe_payload.get("steps"),
+            current_attachments=context.current_message_attachments,
+            existing_recipe_id=target_recipe_id if action == "update" else None,
         )
     ingredients = (
         normalized["payload"].get("ingredient_items")
@@ -699,8 +707,8 @@ def register_recipe_tools(registry: ToolRegistry) -> None:
         display_name="菜谱确认表单",
         description=(
             "生成菜谱可编辑草稿（recipe_operation.v1），不直接写入业务表。统一填 action 与 payload："
-            "新建填 action='create' 并在 payload 中填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填，建议附带 step_ingredients 标注本步用料）；"
-            "修改/删除填 action='update'|'delete'、targetId、expectedRowVersion 与 payload（更新时请从 recipe.read_by_id 保留或同步更新既有步骤的 step_ingredients）。"
+            "新建填 action='create' 并在 payload 中填 title、servings、prep_minutes、difficulty、ingredient_items、steps（步骤仅 text 必填，多动作步骤建议用受限轻 Markdown 如 `1. `、`**重点**`、`> 提示`，建议附带 step_ingredients 标注本步用料）；"
+            "修改/删除填 action='update'|'delete'、targetId、expectedRowVersion 与 payload（更新时请从 recipe.read_by_id 保留或同步更新既有步骤的 step_ingredients 与 step_images，未改动步骤图时省略即可保留）。"
             "做菜扣减库存请改用 recipe.create_cook_draft。"
             "食材 ingredient_id 必须来自 catalog.resolve(kind='ingredient') 或 `$ref:`，draftType/schemaVersion 可省略。"
         ),

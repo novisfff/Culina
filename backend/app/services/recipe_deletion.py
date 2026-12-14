@@ -305,6 +305,13 @@ def delete_recipe_with_guard(
         entity_type="recipe",
         entity_id=recipe.id,
     )
+    replace_media_assets(
+        db,
+        family_id=family_id,
+        media_ids=[],
+        entity_type="recipe_step",
+        entity_id=recipe.id,
+    )
     db.delete(recipe)
 
     log_activity(

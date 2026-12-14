@@ -20,7 +20,7 @@ from app.models.domain import AIOperation, Recipe, RecipeCookLog
 from app.services.ai_revert.coordinator import AIRevertCoordinator
 from app.services.ai_revert.errors import AIRevertError
 from app.services.inventory_expiry_actions import STALE_INVENTORY_DETAIL
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_recipe_media_map
 from app.schemas.recipes import (
     CookRecipePreviewRequest,
     CookRecipePreviewResponse,
@@ -280,7 +280,7 @@ def list_recipes(
                 today=today,
             )
 
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=[recipe.id for recipe in recipes]))
+    media_map = get_recipe_media_map(db, family_id=membership.family_id, recipe_ids=[recipe.id for recipe in recipes])
     now = utcnow()
     return [
         serialize_recipe(
@@ -320,7 +320,7 @@ def discover_recipes(
         limit=limit,
     )
     section_recipe_ids = list({recipe.id for values in sections.values() for recipe in values})
-    media_map = build_media_map(get_media_assets_for_entities(db, family_id=membership.family_id, entity_type="recipe", entity_ids=section_recipe_ids))
+    media_map = get_recipe_media_map(db, family_id=membership.family_id, recipe_ids=section_recipe_ids)
     now = utcnow()
     return {
         "recommended": _serialize_discovery_section(sections["recommended"], media_map, availability_by_recipe_id=availability_by_recipe_id, user_id=user.id, user_role=membership.role, now=now),
@@ -411,14 +411,7 @@ def create_recipe(
     except StaleDataError as exc:
         _raise_recipe_stale_http(db, exc)
     db.refresh(recipe)
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            db,
-            family_id=family_id,
-            entity_type="recipe",
-            entity_ids=[recipe.id],
-        )
-    )
+    media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[recipe.id])
     availability = _safe_recipe_availability(db, family_id=family_id, recipe=recipe)
     return serialize_recipe(recipe, media_map, availability=availability)
 
@@ -472,14 +465,7 @@ def update_recipe(
     except StaleDataError as exc:
         _raise_recipe_stale_http(db, exc)
     db.refresh(recipe)
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            db,
-            family_id=family_id,
-            entity_type="recipe",
-            entity_ids=[recipe.id],
-        )
-    )
+    media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[recipe.id])
     availability = _safe_recipe_availability(db, family_id=family_id, recipe=recipe)
     return serialize_recipe(recipe, media_map, user_id=user_id, user_role=user_role, now=utcnow(), availability=availability)
 
@@ -1018,9 +1004,7 @@ def archive_recipe(
         ) from exc
 
     loaded = _load_recipe(db, family_id=family_id, recipe_id=recipe.id)
-    media_map = build_media_map(
-        get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[loaded.id])
-    )
+    media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[loaded.id])
     availability = _safe_recipe_availability(db, family_id=family_id, recipe=loaded)
     return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow(), availability=availability)
 
@@ -1071,8 +1055,6 @@ def restore_recipe(
         ) from exc
 
     loaded = _load_recipe(db, family_id=family_id, recipe_id=recipe.id)
-    media_map = build_media_map(
-        get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[loaded.id])
-    )
+    media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[loaded.id])
     availability = _safe_recipe_availability(db, family_id=family_id, recipe=loaded)
     return serialize_recipe(loaded, media_map, user_id=user_id, user_role=membership.role, now=utcnow(), availability=availability)

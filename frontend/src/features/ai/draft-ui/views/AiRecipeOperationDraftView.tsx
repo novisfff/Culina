@@ -1,4 +1,5 @@
-import type { AiGeneratedRecipeDraft, Ingredient } from '../../../../api/types';
+import { useMemo } from 'react';
+import type { AiGeneratedRecipeDraft, Ingredient, MediaAsset } from '../../../../api/types';
 import type { AiResourceOption, AiResourceOptionLoader } from '../../approvals/AiApprovalFields';
 import { asNumber, asText } from '../../approvals/aiDraftValueUtils';
 import { AiDraftImpactNote } from '../AiDraftImpactNote';
@@ -56,6 +57,26 @@ export function AiRecipeOperationDraftView(props: {
   const label = actionLabel(action);
   const payload = recordFrom(props.draft.payload);
   const before = recordFrom(props.draft.before);
+  const beforeStepMediaById = useMemo(() => {
+    const map = new Map<string, MediaAsset>();
+    const rawSteps = Array.isArray(before.steps) ? before.steps : [];
+    for (const rawStep of rawSteps) {
+      if (!rawStep || typeof rawStep !== 'object') continue;
+      const stepImages = Array.isArray((rawStep as Record<string, unknown>).step_images)
+        ? ((rawStep as Record<string, unknown>).step_images as unknown[])
+        : [];
+      for (const rawImg of stepImages) {
+        if (!rawImg || typeof rawImg !== 'object') continue;
+        const entry = rawImg as Record<string, unknown>;
+        const mediaId = asText(entry.media_id) || asText(entry.mediaId);
+        const image = entry.image;
+        if (mediaId && image && typeof image === 'object' && typeof (image as MediaAsset).url === 'string') {
+          map.set(mediaId, image as MediaAsset);
+        }
+      }
+    }
+    return map;
+  }, [before.steps]);
   const recipe = recipeDraftFromRecord(payload, before);
   const beforeRecipe = recipeDraftFromRecord(before);
   const deleteImpact = recordFrom(before.deleteImpact);
@@ -153,6 +174,7 @@ export function AiRecipeOperationDraftView(props: {
           ingredients={props.ingredients}
           ingredientOptions={props.ingredientOptions}
           ingredientSectionTitle="食材匹配"
+          extraMediaById={beforeStepMediaById}
           onRecipeChange={replaceRecipePayload}
           onLoadResourceOptions={props.onLoadResourceOptions}
         />

@@ -84,6 +84,7 @@ export function buildCookingAssistantSessionRevision(cookSession: RecipeCookSess
     currentStepIndex: cookSession.currentStepIndex,
     checkedIngredientIds: [...cookSession.checkedIngredientIds].sort(),
     completedStepIds: [...cookSession.completedStepIds].sort(),
+    checkedSubstepKeys: cookSession.checkedSubstepKeys ?? {},
     timers: cookSession.timers.map((timer) => ({
       id: timer.id,
       name: timer.name,
@@ -116,6 +117,9 @@ function stepSnapshot(step: RecipeStep | null | undefined, index: number) {
     tip: step.tip || '',
     keyPoints: step.key_points ?? [],
     stepIngredients: step.step_ingredients ?? [],
+    stepImages: (step.step_images ?? []).map((img) => ({
+      caption: img.caption || '',
+    })),
   };
 }
 
@@ -152,12 +156,15 @@ export function buildCookingAssistantSubject(args: CookingAssistantSubjectArgs) 
       note: item.note,
     })),
   };
+  const currentStepKey = args.currentCookStep?.id || `step-${args.cookSession.currentStepIndex}`;
+  const checkedSubstepIndices = args.cookSession.checkedSubstepKeys?.[currentStepKey] ?? [];
   const runtimeContext = {
     surface: 'recipe_cook_page',
     cookSessionId: runtime.cookSessionId,
     sessionRevision: runtime.sessionRevision,
     currentStepIndex: args.cookSession.currentStepIndex,
     currentStep: stepSnapshot(args.currentCookStep, args.cookSession.currentStepIndex),
+    checkedSubstepIndices,
     previousStep: stepSnapshot(previousStep, args.cookSession.currentStepIndex - 1),
     nextStep: stepSnapshot(nextStep, args.cookSession.currentStepIndex + 1),
     checkedIngredientIds: args.cookSession.checkedIngredientIds,
@@ -214,6 +221,7 @@ export function buildCookingAssistantSubject(args: CookingAssistantSubjectArgs) 
       servings: Number(args.cookSession.servings) || recipe.servings,
       currentStepIndex: args.cookSession.currentStepIndex,
       currentStep: stepSnapshot(args.currentCookStep, args.cookSession.currentStepIndex),
+      checkedSubstepIndices,
       previousStep: stepSnapshot(previousStep, args.cookSession.currentStepIndex - 1),
       nextStep: stepSnapshot(nextStep, args.cookSession.currentStepIndex + 1),
       totalSteps: args.cookSteps.length,

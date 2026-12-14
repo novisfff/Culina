@@ -850,6 +850,15 @@ def _atomic_bind_active_media_assets(
         set_committed_value(asset, "detached_at", None)
 
 
+def validate_media_assets_for_binding(
+    db: Session,
+    *,
+    family_id: str,
+    media_ids: Iterable[str],
+) -> list[MediaAsset]:
+    return _validated_binding_assets(db, family_id=family_id, media_ids=media_ids)
+
+
 def bind_media_assets(
     db: Session,
     *,

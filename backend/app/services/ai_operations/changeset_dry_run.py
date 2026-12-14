@@ -14,7 +14,7 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import FoodType, MealType, MembershipStatus
 from app.core.utils import create_id
@@ -1809,6 +1809,33 @@ def run_draft_dry_run(
             diagnostics.extend(
                 _dry_run_ingredient_profile(db, family_id=family_id, payload=normalized_copy, locked=locked)
             )
+        elif (
+            phase == "proposal"
+            and draft_type == "recipe"
+            and normalized_copy.get("action") == "update"
+            and isinstance(normalized_copy.get("payload"), dict)
+            and isinstance(normalized_copy["payload"].get("steps"), list)
+        ):
+            raw_target_id = str(normalized_copy.get("targetId") or normalized_copy.get("target_id") or "").strip()
+            if raw_target_id and not raw_target_id.startswith("$ref:"):
+                from app.services.ai_contracts.draft_validation.recipes import backfill_recipe_update_step_images
+
+                target_recipe = db.scalar(
+                    select(Recipe)
+                    .options(selectinload(Recipe.steps))
+                    .where(
+                        Recipe.family_id == family_id,
+                        Recipe.id == raw_target_id,
+                        Recipe.archived_at.is_(None),
+                    )
+                )
+                if target_recipe is not None:
+                    normalized_copy["payload"]["steps"] = backfill_recipe_update_step_images(
+                        db,
+                        family_id=family_id,
+                        recipe=target_recipe,
+                        raw_steps=normalized_copy["payload"]["steps"],
+                    )
         if any(item.get("severity") == "error" for item in diagnostics):
             status = "error"
         elif any(item.get("severity") == "warning" for item in diagnostics):

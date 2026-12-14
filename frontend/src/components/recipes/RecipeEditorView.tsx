@@ -26,6 +26,10 @@ import {
   type RecipeStepIngredientDraft,
 } from './RecipeWorkspaceModel';
 import { normalizeStepIngredientKey } from './cookStepIngredients';
+import { RecipeStepImageGallery } from './RecipeStepImageGallery';
+import { RecipeStepImageUploader } from './RecipeStepImageUploader';
+import { RecipeStepRichContent } from './RecipeStepRichContent';
+import { canAutoSplitStepText, convertStepTextToLightMarkdown } from './recipeStepContentModel';
 import { DIFFICULTY_LABELS } from './workspaceModel';
 
 type RecipeEditorCompletionItem = {
@@ -286,6 +290,80 @@ export function RecipeEditorView({
   handleRecipeImageGenerate,
   resetRecipeImageInput,
 }: RecipeEditorViewProps) {
+  const [previewStepIds, setPreviewStepIds] = useState<Record<string, boolean>>({});
+  const [uploadingStepIds, setUploadingStepIds] = useState<Record<string, boolean>>({});
+  const stepTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const isUploadingAnyStepImage = Object.values(uploadingStepIds).some(Boolean);
+  const totalStepImageCount = useMemo(
+    () => form.steps.reduce((sum, step) => sum + (step.stepImages?.length ?? 0), 0),
+    [form.steps],
+  );
+  const effectiveSubmitDisabled = submitDisabled || isUploadingAnyStepImage;
+
+  function applyStepFormatting(step: RecipeStepDraft, action: 'ordered' | 'bold' | 'note' | 'autosplit') {
+    if (action === 'autosplit') {
+      const converted = convertStepTextToLightMarkdown(step.text);
+      if (converted !== step.text) {
+        updateStepDraft(step.id, { text: converted });
+      }
+      return;
+    }
+    const textarea = stepTextareaRefs.current[step.id];
+    const value = step.text;
+    const start = textarea ? textarea.selectionStart : value.length;
+    const end = textarea ? textarea.selectionEnd : value.length;
+    const selected = value.slice(start, end);
+
+    let nextValue = value;
+    let nextCursor = end;
+
+    if (action === 'bold') {
+      const inner = selected || '重点状态';
+      const replacement = `**${inner}**`;
+      nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
+      nextCursor = start + replacement.length;
+    } else if (action === 'note') {
+      const prefix = start > 0 && value[start - 1] !== '\n' ? '\n> ' : '> ';
+      const inner = selected || '补充火候或正常现象说明';
+      const replacement = `${prefix}${inner}`;
+      nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
+      nextCursor = start + replacement.length;
+    } else if (action === 'ordered') {
+      const existingOrderedCount = value
+        .slice(0, start)
+        .split('\n')
+        .filter((line) => /^\s*\d+[.、)]\s+/.test(line)).length;
+      const nextNum = existingOrderedCount + 1;
+      const prefix = start > 0 && value[start - 1] !== '\n' ? `\n${nextNum}. ` : `${nextNum}. `;
+      const inner = selected || '';
+      const replacement = `${prefix}${inner}`;
+      nextValue = `${value.slice(0, start)}${replacement}${value.slice(end)}`;
+      nextCursor = start + replacement.length;
+    }
+
+    updateStepDraft(step.id, { text: nextValue });
+    window.requestAnimationFrame(() => {
+      const el = stepTextareaRefs.current[step.id];
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  }
+
+  function handleStepUploadingChange(stepId: string, uploading: boolean) {
+    setUploadingStepIds((current) => {
+      if (Boolean(current[stepId]) === uploading) return current;
+      const next = { ...current };
+      if (uploading) {
+        next[stepId] = true;
+      } else {
+        delete next[stepId];
+      }
+      return next;
+    });
+  }
+
   const availableStepIngredientOptions = useMemo(() => {
     const seen = new Set<string>();
     const result: Array<{ name: string; defaultUnit: string }> = [];
@@ -555,16 +633,110 @@ export function RecipeEditorView({
 
                           <section className="recipe-editor-step-detail recipe-editor-step-wide">
                             <span className="recipe-editor-step-detail-icon"><RecipeUiIcon name="clipboard" /></span>
-                            <label>
-                              <span>详细步骤</span>
-                              <textarea
-                                className="text-input"
-                                rows={3}
-                                value={step.text}
-                                placeholder="写清楚处理、火候和时间。"
-                                onChange={(event) => updateStepDraft(step.id, { text: event.target.value })}
+                            <div className="recipe-editor-step-text-shell">
+                              <div className="recipe-editor-step-text-head">
+                                <strong>详细步骤</strong>
+                                <div className="recipe-editor-step-toolbar" role="toolbar" aria-label={`步骤 ${index + 1} 格式工具`}>
+                                  {!previewStepIds[step.id] ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="recipe-editor-step-tool-btn"
+                                        onClick={() => applyStepFormatting(step, 'ordered')}
+                                        title="插入编号小步"
+                                      >
+                                        1. 分步
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="recipe-editor-step-tool-btn"
+                                        onClick={() => applyStepFormatting(step, 'bold')}
+                                        title="标出火候或完成状态重点"
+                                      >
+                                        <strong>B</strong> 重点
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="recipe-editor-step-tool-btn"
+                                        onClick={() => applyStepFormatting(step, 'note')}
+                                        title="插入补充备注行"
+                                      >
+                                        &gt; 提示
+                                      </button>
+                                      {canAutoSplitStepText(step.text) ? (
+                                        <button
+                                          type="button"
+                                          className="recipe-editor-step-tool-btn is-accent"
+                                          onClick={() => applyStepFormatting(step, 'autosplit')}
+                                          title="将连续长段落一键转为编号小步"
+                                        >
+                                          一键拆成小步
+                                        </button>
+                                      ) : null}
+                                    </>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    className={`recipe-editor-step-tool-btn is-mode${previewStepIds[step.id] ? ' is-active' : ''}`}
+                                    aria-pressed={Boolean(previewStepIds[step.id])}
+                                    onClick={() =>
+                                      setPreviewStepIds((current) => ({
+                                        ...current,
+                                        [step.id]: !current[step.id],
+                                      }))
+                                    }
+                                  >
+                                    {previewStepIds[step.id] ? '返回编辑' : '预览效果'}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {previewStepIds[step.id] ? (
+                                <div className="recipe-editor-step-preview-box" aria-label={`步骤 ${index + 1} 排版预览`}>
+                                  {step.text.trim() ? (
+                                    <RecipeStepRichContent text={step.text} variant="preview" />
+                                  ) : (
+                                    <p className="recipe-editor-step-preview-empty">填写步骤正文后，可在这里预览做菜页的实际分层效果。</p>
+                                  )}
+                                  <RecipeStepImageGallery
+                                    images={(step.stepImages ?? [])
+                                      .filter((item): item is { media_id: string; caption: string; image: MediaAsset } => Boolean(item.image))
+                                      .map((item) => ({
+                                        media_id: item.media_id,
+                                        caption: item.caption,
+                                        image: item.image,
+                                      }))}
+                                    variant="preview"
+                                    stepTitle={step.title || `步骤 ${index + 1}`}
+                                  />
+                                </div>
+                              ) : (
+                                <>
+                                  <textarea
+                                    ref={(el) => {
+                                      stepTextareaRefs.current[step.id] = el;
+                                    }}
+                                    className="text-input"
+                                    rows={4}
+                                    value={step.text}
+                                    aria-label={`步骤 ${index + 1} 详细步骤`}
+                                    placeholder={'写清楚处理、火候和时间。多动作步骤推荐按行写：\n1. 加入盐和小苏打抓拌 1~2 分钟，至**起胶发黏**。\n> 出现少许白沫属正常现象'}
+                                    onChange={(event) => updateStepDraft(step.id, { text: event.target.value })}
+                                  />
+                                  <small className="recipe-editor-step-format-hint">
+                                    支持 <code>1. </code> 分步、<code>**重点**</code> 与 <code>&gt; 提示</code>；写清如「1~2分钟」做菜页可一键计时。
+                                  </small>
+                                </>
+                              )}
+
+                              <RecipeStepImageUploader
+                                stepLabel={step.title.trim() || `步骤 ${index + 1}`}
+                                images={step.stepImages ?? []}
+                                disabled={Boolean(isCreatingRecipe || isUpdatingRecipe)}
+                                onChange={(nextImages) => updateStepDraft(step.id, { stepImages: nextImages })}
+                                onUploadingChange={(uploading) => handleStepUploadingChange(step.id, uploading)}
                               />
-                            </label>
+                            </div>
                           </section>
 
                           <section className="recipe-editor-step-detail recipe-editor-step-wide">
@@ -799,11 +971,27 @@ export function RecipeEditorView({
                   <div><span><RecipeUiIcon name="users" /></span><small>份量</small><strong>{form.servings || '2'} 人份</strong></div>
                   <div><span><RecipeUiIcon name="basket" /></span><small>食材</small><strong>{editorIngredientCount} 项</strong></div>
                   <div><span><RecipeUiIcon name="clipboard" /></span><small>步骤</small><strong>{editorStepCount} 步</strong></div>
-                    <div><span><RecipeUiIcon name="image" /></span><small>图片</small><strong>{editorCoverAsset ? '已有封面' : '还没有图片'}</strong></div>
+                    <div>
+                      <span><RecipeUiIcon name="image" /></span>
+                      <small>图片</small>
+                      <strong>
+                        {editorCoverAsset
+                          ? totalStepImageCount > 0
+                            ? `封面 + ${totalStepImageCount} 张步骤图`
+                            : '已有封面'
+                          : totalStepImageCount > 0
+                            ? `${totalStepImageCount} 张步骤图`
+                            : '还没有图片'}
+                      </strong>
+                    </div>
                 </div>
                 <div className="recipe-editor-submit-stack">
-                  <ActionButton tone="primary" type="submit" disabled={submitDisabled}>
-                    {isCreatingRecipe || isUpdatingRecipe ? '保存中…' : (submitLabel ?? `保存${entityLabel}`)}
+                  <ActionButton tone="primary" type="submit" disabled={effectiveSubmitDisabled}>
+                    {isUploadingAnyStepImage
+                      ? '步骤图上传中…'
+                      : isCreatingRecipe || isUpdatingRecipe
+                        ? '保存中…'
+                        : (submitLabel ?? `保存${entityLabel}`)}
                   </ActionButton>
                   <ActionButton tone="secondary" type="button" onClick={() => onBack()} disabled={isCreatingRecipe || isUpdatingRecipe}>
                     {previewLabel ?? '取消'}

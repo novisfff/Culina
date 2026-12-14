@@ -96,13 +96,17 @@ def test_step_ingredients_migration_upgrade_downgrade_roundtrip(tmp_path: Path) 
         cols_after_reup = {col["name"] for col in sa.inspect(conn).get_columns("recipe_steps")}
         assert "step_ingredients" in cols_after_reup
 
-    # Verify ORM deserialization returns Python list []
-    from sqlalchemy.orm import Session
-
-    with Session(engine) as session:
-        step = session.get(RecipeStep, "step-1")
-        assert step is not None
-        assert step.step_ingredients == []
+    # Verify JSON column deserialization returns Python list [] at revision w5e6f7a8b9c0
+    recipe_steps_tbl = sa.table(
+        "recipe_steps",
+        sa.column("id", sa.String),
+        sa.column("step_ingredients", sa.JSON),
+    )
+    with engine.connect() as conn:
+        value = conn.scalar(
+            sa.select(recipe_steps_tbl.c.step_ingredients).where(recipe_steps_tbl.c.id == "step-1")
+        )
+        assert value == []
 
 
 class RecipeStepIngredientsTestCase(RecipeApiTestCase):

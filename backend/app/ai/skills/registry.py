@@ -22,7 +22,7 @@ _ATTACHMENT_BINDING_POLICIES = {
     "recipe_draft": (
         ("image",),
         ("draft_media_binding", "image_generation_reference"),
-        ("media_ids",),
+        ("media_ids", "step_images"),
     ),
     "meal_log": (
         ("image",),

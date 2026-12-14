@@ -118,6 +118,23 @@ function normalizePlanItemRowVersion(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : null;
 }
 
+function sanitizeCheckedSubstepKeys(value: unknown): Record<string, number[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, number[]> = {};
+  for (const [key, rawIndices] of Object.entries(value as Record<string, unknown>)) {
+    if (!key.trim() || !Array.isArray(rawIndices)) continue;
+    const indices = [...new Set(
+      rawIndices
+        .map((item) => Number(item))
+        .filter((item) => Number.isInteger(item) && item >= 0 && item < 64),
+    )].sort((a, b) => a - b);
+    if (indices.length > 0) {
+      result[key] = indices;
+    }
+  }
+  return result;
+}
+
 export function buildDefaultCookSessionV3(
   recipe: Pick<Recipe, 'servings' | 'steps'>,
   args: {
@@ -139,6 +156,7 @@ export function buildDefaultCookSessionV3(
     currentStepIndex: 0,
     checkedIngredientIds: [],
     completedStepIds: [],
+    checkedSubstepKeys: {},
     timers: [
       {
         id: 'default-timer',
@@ -264,6 +282,7 @@ export function sanitizeCookSessionV3(
     completedStepIds: Array.isArray(parsed.completedStepIds)
       ? parsed.completedStepIds.filter((item): item is string => typeof item === 'string')
       : [],
+    checkedSubstepKeys: sanitizeCheckedSubstepKeys(parsed.checkedSubstepKeys),
     timers: advancedTimers.timers,
     activeTimerId: advancedTimers.newlyFinishedTimerId ?? activeTimerId,
     servings: typeof parsed.servings === 'string' && parsed.servings.trim() ? parsed.servings : fallback.servings,

@@ -1,10 +1,15 @@
 import { useState } from 'react';
-import type { AiGeneratedRecipeDraft, Difficulty, Ingredient } from '../../../../api/types';
+import type { AiGeneratedRecipeDraft, Difficulty, Ingredient, MediaAsset } from '../../../../api/types';
+import { resolveMediaUrl } from '../../../../lib/assets';
+import { MediaWithPlaceholder } from '../../../../components/MediaPlaceholder';
 import { StatusBadge } from '../../../../components/ui-kit';
 import { RecipeUiIcon } from '../../../../components/recipes/RecipeWorkspaceCards';
+import { RecipeStepRichContent } from '../../../../components/recipes/RecipeStepRichContent';
+import { stripStepMarkdownToPlainText } from '../../../../components/recipes/recipeStepContentModel';
 import { normalizeStepIngredientKey } from '../../../../components/recipes/cookStepIngredients';
 import { getRecipeStepIconName } from '../../../../components/recipes/RecipeWorkspaceModel';
 import { RECIPE_STEP_ICON_OPTIONS } from '../../../../components/recipes/RecipeWorkspaceOptions';
+import { useAiConversationMediaMap } from '../AiConversationMediaContext';
 import {
   AiSearchableResourceSelect,
   ApprovalComboboxField,
@@ -41,9 +46,12 @@ export function AiRecipeDraftEditorFields(props: {
   ingredients: readonly Ingredient[];
   ingredientOptions: readonly AiResourceOption[];
   ingredientSectionTitle?: string;
+  extraMediaById?: ReadonlyMap<string, MediaAsset>;
   onRecipeChange: (next: AiGeneratedRecipeDraft) => void;
   onLoadResourceOptions: AiResourceOptionLoader;
 }) {
+  const conversationMediaById = useAiConversationMediaMap();
+  const [previewStepIndices, setPreviewStepIndices] = useState<Record<number, boolean>>({});
   const useCompactIngredients = props.recipe.ingredient_items.length > COMPACT_LIST_THRESHOLD;
   const useCompactSteps = props.recipe.steps.length > COMPACT_LIST_THRESHOLD;
 
@@ -187,6 +195,7 @@ export function AiRecipeDraftEditorFields(props: {
           tip: '',
           key_points: [],
           step_ingredients: [],
+          step_images: [],
         },
       ],
     });
@@ -195,6 +204,15 @@ export function AiRecipeDraftEditorFields(props: {
     setExpandedStepIndices((current) => (
       current.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
     ));
+    setPreviewStepIndices((current) => {
+      const next: Record<number, boolean> = {};
+      for (const [key, value] of Object.entries(current)) {
+        const idx = Number(key);
+        if (!value || Number.isNaN(idx) || idx === index) continue;
+        next[idx > index ? idx - 1 : idx] = true;
+      }
+      return next;
+    });
     props.onRecipeChange({
       ...props.recipe,
       steps: props.recipe.steps.filter((_, stepIndex) => stepIndex !== index),
@@ -488,17 +506,113 @@ export function AiRecipeDraftEditorFields(props: {
                   onChange={(event) => updateStep(index, { summary: event.target.value })}
                 />
               </label>
-              <label className="ai-resource-field ai-confirmation-copy-field">
-                <span>步骤说明</span>
-                <textarea
-                  className="text-input"
-                  rows={3}
-                  value={step.text}
-                  disabled={props.readonly}
-                  placeholder="写清处理方式、火候和时间"
-                  onChange={(event) => updateStep(index, { text: event.target.value })}
-                />
-              </label>
+              {(() => {
+                const isStepPreviewing = Boolean(previewStepIndices[index] && step.text.trim());
+                return (
+                  <div className="ai-resource-field ai-confirmation-copy-field">
+                    <div className="ai-recipe-step-text-head">
+                      <span>步骤说明</span>
+                      {step.text.trim() ? (
+                        <button
+                          type="button"
+                          className="ai-recipe-step-preview-toggle"
+                          aria-pressed={isStepPreviewing}
+                          onClick={() =>
+                            setPreviewStepIndices((current) => ({
+                              ...current,
+                              [index]: !current[index],
+                            }))
+                          }
+                        >
+                          {isStepPreviewing ? '编辑原文' : '预览排版'}
+                        </button>
+                      ) : null}
+                    </div>
+                    {isStepPreviewing ? (
+                      <div className="ai-recipe-step-preview-box">
+                        <RecipeStepRichContent text={step.text} variant="preview" />
+                      </div>
+                    ) : (
+                      <textarea
+                        className="text-input"
+                        rows={3}
+                        value={step.text}
+                        disabled={props.readonly}
+                        aria-label={`步骤 ${index + 1} 步骤说明`}
+                        placeholder="写清处理方式、火候和时间"
+                        onChange={(event) => updateStep(index, { text: event.target.value })}
+                      />
+                    )}
+                  </div>
+                );
+              })()}
+              {(step.step_images ?? []).length > 0 ? (
+                <div className="ai-resource-field">
+                  <span>步骤参考图（{(step.step_images ?? []).length} 张）</span>
+                  <div className="ai-recipe-step-images-list" aria-label={`步骤 ${index + 1} 参考图列表`}>
+                    {(step.step_images ?? []).map((entry, imgIndex) => {
+                      const resolvedAsset =
+                        props.extraMediaById?.get(entry.media_id) ?? conversationMediaById.get(entry.media_id) ?? null;
+                      const thumbUrl = resolvedAsset
+                        ? resolveMediaUrl(resolvedAsset, 'thumb') ?? resolveMediaUrl(resolvedAsset, 'card')
+                        : undefined;
+                      return (
+                        <div key={`${entry.media_id}-${imgIndex}`} className="ai-recipe-step-image-row">
+                          <div className="ai-recipe-step-image-thumb">
+                            {thumbUrl ? (
+                              <MediaWithPlaceholder
+                                src={thumbUrl}
+                                alt={entry.caption || `步骤 ${index + 1} 参考图 ${imgIndex + 1}`}
+                                loading="lazy"
+                                decoding="async"
+                                showLabel={false}
+                              />
+                            ) : (
+                              <span>图 {imgIndex + 1}</span>
+                            )}
+                          </div>
+                          {props.readonly ? (
+                            <span className="ai-recipe-step-image-caption-text">
+                              {entry.caption || '无图注'}
+                            </span>
+                          ) : (
+                            <>
+                              <input
+                                type="text"
+                                className="text-input ai-recipe-step-image-caption-input"
+                                value={entry.caption ?? ''}
+                                maxLength={80}
+                                placeholder="可选图注"
+                                aria-label={`步骤 ${index + 1} 第 ${imgIndex + 1} 张参考图图注`}
+                                onChange={(event) =>
+                                  updateStep(index, {
+                                    step_images: (step.step_images ?? []).map((item, idx) =>
+                                      idx === imgIndex ? { ...item, caption: event.target.value.slice(0, 80) } : item,
+                                    ),
+                                  })
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="ai-draft-tag-chip is-removable"
+                                aria-label={`移除步骤 ${index + 1} 参考图 ${imgIndex + 1}`}
+                                onClick={() =>
+                                  updateStep(index, {
+                                    step_images: (step.step_images ?? []).filter((_, idx) => idx !== imgIndex),
+                                  })
+                                }
+                              >
+                                <span>移除</span>
+                                <span className="ai-draft-tag-remove-mark" aria-hidden="true">×</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
               <AiDraftTagInput
                 label="关键点"
                 values={step.key_points ?? []}
@@ -549,10 +663,12 @@ export function AiRecipeDraftEditorFields(props: {
             />
           );
 
+          const plainStepText = stripStepMarkdownToPlainText(step.text);
           if (useCompactSteps) {
             const stepSummary = [
               step.estimated_minutes ? `${step.estimated_minutes} 分钟` : '',
-              step.summary || step.text || '未填写步骤说明',
+              (step.step_images ?? []).length > 0 ? `${(step.step_images ?? []).length} 张参考图` : '',
+              step.summary || plainStepText || '未填写步骤说明',
             ].filter(Boolean).join(' · ');
             return (
               <AiDraftDisclosureRow
@@ -575,7 +691,7 @@ export function AiRecipeDraftEditorFields(props: {
             <AiDraftItemCard
               key={`${step.title}-${index}`}
               title={`步骤 ${index + 1}`}
-              summary={step.summary || step.text || '未填写步骤说明'}
+              summary={step.summary || plainStepText || '未填写步骤说明'}
               leading={stepLeading}
               className="ai-recipe-step-card"
               footer={footer}

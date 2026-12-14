@@ -866,6 +866,88 @@
   .recipe-editor-step-ing-note {
     grid-column: 1 / -1;
   }
+
+  /* Recipe step rich reading, substeps, gallery & editor responsive rules */
+  .recipe-step-rich.is-cook .recipe-step-substep-text,
+  .recipe-step-rich.is-cook .recipe-step-paragraph {
+    font-size: var(--text-base);
+    line-height: 1.68;
+  }
+
+  .recipe-step-auto-split-bar {
+    flex-wrap: wrap;
+  }
+
+  .recipe-step-gallery.is-cook[data-image-count="1"],
+  .recipe-step-gallery.is-preview[data-image-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .recipe-step-gallery.is-cook[data-image-count="2"],
+  .recipe-step-gallery.is-preview[data-image-count="2"],
+  .recipe-step-gallery.is-cook[data-image-count="3"],
+  .recipe-step-gallery.is-preview[data-image-count="3"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workspace-overlay-root.recipe-step-lightbox-root {
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    padding:
+      max(var(--space-4), env(safe-area-inset-top, 0px))
+      var(--space-4)
+      max(var(--space-4), env(safe-area-inset-bottom, 0px));
+  }
+
+  .recipe-step-lightbox-frame {
+    padding: var(--space-3);
+    max-height: 92vh;
+  }
+
+  .recipe-step-lightbox-stage {
+    padding: var(--space-2);
+  }
+
+  .recipe-step-lightbox-media.media-with-placeholder {
+    height: min(56vh, 380px);
+  }
+
+  .recipe-editor-step-images-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .recipe-step-substep-marker.is-interactive {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    margin: -6px -4px -6px -7px;
+  }
+
+  .recipe-step-substep-marker.is-interactive .recipe-step-substep-badge {
+    width: 30px;
+    height: 30px;
+  }
+
+  .recipe-step-auto-split-toggle,
+  .recipe-editor-step-tool-btn,
+  .recipe-editor-step-image-add-btn {
+    min-height: var(--tap-min);
+    padding: 0 var(--space-3);
+  }
+
+  .recipe-editor-step-image-actions .recipe-editor-step-image-icon-btn,
+  .workspace-overlay-root .workspace-overlay-body .recipe-editor-step-image-icon-btn {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  .recipe-editor-step-fields .text-input.recipe-editor-step-image-caption,
+  .recipe-editor-step-image-caption {
+    min-height: var(--control-height-touch);
+  }
 }
 
 @media (max-width: 767px) {

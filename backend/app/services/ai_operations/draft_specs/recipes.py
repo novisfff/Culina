@@ -10,7 +10,7 @@ from app.services.ai_contracts.draft_validation import (
     normalize_recipe_draft_for_tools,
 )
 from app.core.enums import ActivityHighlightKind
-from app.repos.media import build_media_map, get_media_assets_for_entities
+from app.repos.media import get_recipe_media_map
 from app.services.activity import ActivityHighlight
 from app.services.ai_auto_execution.policy_types import AICacheScope, DraftExecutionReceipt
 from app.services.ai_operations.recipe_cook import execute_recipe_cook_draft
@@ -25,6 +25,7 @@ from app.services.ai_operations.registry_types import (
     DraftResultMetadata,
     default_business_entity_records as _default_business_entity_records,
 )
+from app.services.media_references import media_reference_id
 from app.services.serializers import serialize_recipe
 from app.services.ai_operations.draft_specs.common import _base_config, _spec, _validate_single_target_operation_value
 
@@ -56,6 +57,51 @@ def _recipe_media_ids(payload: Any) -> list[str]:
     return []
 
 
+def _recipe_step_media_ids(payload: Any) -> list[str]:
+    if not isinstance(payload, dict):
+        return []
+    nested = payload.get("payload")
+    if not isinstance(nested, dict) or not isinstance(nested.get("steps"), list):
+        return []
+    media_ids: list[str] = []
+    for step in nested["steps"]:
+        if not isinstance(step, dict) or not isinstance(step.get("step_images"), list):
+            continue
+        for entry in step["step_images"]:
+            if not isinstance(entry, dict):
+                continue
+            media_id = entry.get("media_id") if "media_id" in entry else entry.get("mediaId")
+            if media_id is not None and str(media_id).strip():
+                media_ids.append(str(media_id).strip())
+    return media_ids
+
+
+def _canonicalize_recipe_before_for_approval(before: Any) -> Any:
+    if not isinstance(before, dict):
+        return before
+    raw_steps = before.get("steps")
+    if not isinstance(raw_steps, list):
+        return before
+    normalized_steps: list[Any] = []
+    for step in raw_steps:
+        if not isinstance(step, dict) or not isinstance(step.get("step_images"), list):
+            normalized_steps.append(step)
+            continue
+        normalized_images: list[Any] = []
+        for entry in step["step_images"]:
+            if not isinstance(entry, dict):
+                normalized_images.append(entry)
+                continue
+            normalized_images.append(
+                {
+                    **entry,
+                    "image": media_reference_id(entry.get("image")),
+                }
+            )
+        normalized_steps.append({**step, "step_images": normalized_images})
+    return {**before, "steps": normalized_steps}
+
+
 def _validate_recipe_approval_value(original: Any, submitted: Any) -> None:
     if (
         not isinstance(original, dict)
@@ -65,10 +111,18 @@ def _validate_recipe_approval_value(original: Any, submitted: Any) -> None:
         or not isinstance(submitted.get("payload"), dict)
     ):
         raise ValueError("菜谱草稿仅支持 recipe_operation.v1，请使用 action + payload 结构")
-    _validate_single_target_operation_value(original, submitted)
+    _validate_single_target_operation_value(
+        {**original, "before": _canonicalize_recipe_before_for_approval(original.get("before"))},
+        {**submitted, "before": _canonicalize_recipe_before_for_approval(submitted.get("before"))},
+    )
+    original_cover_ids = _recipe_media_ids(original)
     validate_submitted_attachment_subset(
-        original_media_ids=_recipe_media_ids(original),
+        original_media_ids=original_cover_ids,
         submitted_media_ids=_recipe_media_ids(submitted),
+    )
+    validate_submitted_attachment_subset(
+        original_media_ids=[*original_cover_ids, *_recipe_step_media_ids(original)],
+        submitted_media_ids=_recipe_step_media_ids(submitted),
     )
 
 
@@ -203,13 +257,10 @@ def _execute_recipe(context: DraftExecuteContext) -> DraftExecutionReceipt:
         user_id=context.user_id,
         payload=payload,
     )
-    media_map = build_media_map(
-        get_media_assets_for_entities(
-            context.db,
-            family_id=context.family_id,
-            entity_type="recipe",
-            entity_ids=[recipe.id],
-        )
+    media_map = get_recipe_media_map(
+        context.db,
+        family_id=context.family_id,
+        recipe_ids=[recipe.id],
     )
     scopes: list[AICacheScope] = ["recipe", "food"]
     if before_title is not None and recipe.title != before_title:
