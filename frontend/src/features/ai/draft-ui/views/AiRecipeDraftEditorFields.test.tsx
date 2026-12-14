@@ -126,4 +126,68 @@ describe('AiRecipeDraftEditorFields step_ingredients', () => {
     const nextAfterRemove = onRecipeChange.mock.calls.at(-1)?.[0] as AiGeneratedRecipeDraft;
     expect(nextAfterRemove.steps[0].step_images).toEqual([]);
   });
+
+  it('remaps previewStepIndices when removing a previewed step so shifted empty steps remain editable', async () => {
+    const user = userEvent.setup();
+    let draft: AiGeneratedRecipeDraft = {
+      ...makeDraft(),
+      steps: [
+        {
+          title: '上浆',
+          text: '1. 加盐抓拌起胶',
+          icon: 'bowl',
+          summary: '',
+          estimated_minutes: 3,
+          tip: '',
+          key_points: [],
+          step_ingredients: [],
+          step_images: [],
+        },
+        {
+          title: '空白后续步骤',
+          text: '',
+          icon: 'pan',
+          summary: '',
+          estimated_minutes: 2,
+          tip: '',
+          key_points: [],
+          step_ingredients: [],
+          step_images: [],
+        },
+      ],
+    };
+
+    const view = render(
+      <AiRecipeDraftEditorFields
+        recipe={draft}
+        readonly={false}
+        ingredients={[]}
+        ingredientOptions={[]}
+        onRecipeChange={(next) => {
+          draft = next;
+          view.rerender(
+            <AiRecipeDraftEditorFields
+              recipe={draft}
+              readonly={false}
+              ingredients={[]}
+              ingredientOptions={[]}
+              onRecipeChange={(updated) => {
+                draft = updated;
+              }}
+              onLoadResourceOptions={vi.fn().mockResolvedValue([])}
+            />,
+          );
+        }}
+        onLoadResourceOptions={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    // Switch step 1 into preview mode, then remove step 1
+    await user.click(screen.getByRole('button', { name: '预览排版' }));
+    expect(screen.queryByLabelText('步骤 1 步骤说明')).not.toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: '移除步骤' })[0]!);
+
+    // Shifted empty step 2 (now step 1) MUST render editable textarea, NOT get stuck in empty preview
+    expect(screen.getByLabelText('步骤 1 步骤说明')).toBeInTheDocument();
+  });
 });

@@ -204,6 +204,15 @@ export function AiRecipeDraftEditorFields(props: {
     setExpandedStepIndices((current) => (
       current.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i))
     ));
+    setPreviewStepIndices((current) => {
+      const next: Record<number, boolean> = {};
+      for (const [key, value] of Object.entries(current)) {
+        const idx = Number(key);
+        if (!value || Number.isNaN(idx) || idx === index) continue;
+        next[idx > index ? idx - 1 : idx] = true;
+      }
+      return next;
+    });
     props.onRecipeChange({
       ...props.recipe,
       steps: props.recipe.steps.filter((_, stepIndex) => stepIndex !== index),
@@ -497,41 +506,46 @@ export function AiRecipeDraftEditorFields(props: {
                   onChange={(event) => updateStep(index, { summary: event.target.value })}
                 />
               </label>
-              <div className="ai-resource-field ai-confirmation-copy-field">
-                <div className="ai-recipe-step-text-head">
-                  <span>步骤说明</span>
-                  {step.text.trim() ? (
-                    <button
-                      type="button"
-                      className="ai-recipe-step-preview-toggle"
-                      aria-pressed={Boolean(previewStepIndices[index])}
-                      onClick={() =>
-                        setPreviewStepIndices((current) => ({
-                          ...current,
-                          [index]: !current[index],
-                        }))
-                      }
-                    >
-                      {previewStepIndices[index] ? '编辑原文' : '预览排版'}
-                    </button>
-                  ) : null}
-                </div>
-                {previewStepIndices[index] ? (
-                  <div className="ai-recipe-step-preview-box">
-                    <RecipeStepRichContent text={step.text} variant="preview" />
+              {(() => {
+                const isStepPreviewing = Boolean(previewStepIndices[index] && step.text.trim());
+                return (
+                  <div className="ai-resource-field ai-confirmation-copy-field">
+                    <div className="ai-recipe-step-text-head">
+                      <span>步骤说明</span>
+                      {step.text.trim() ? (
+                        <button
+                          type="button"
+                          className="ai-recipe-step-preview-toggle"
+                          aria-pressed={isStepPreviewing}
+                          onClick={() =>
+                            setPreviewStepIndices((current) => ({
+                              ...current,
+                              [index]: !current[index],
+                            }))
+                          }
+                        >
+                          {isStepPreviewing ? '编辑原文' : '预览排版'}
+                        </button>
+                      ) : null}
+                    </div>
+                    {isStepPreviewing ? (
+                      <div className="ai-recipe-step-preview-box">
+                        <RecipeStepRichContent text={step.text} variant="preview" />
+                      </div>
+                    ) : (
+                      <textarea
+                        className="text-input"
+                        rows={3}
+                        value={step.text}
+                        disabled={props.readonly}
+                        aria-label={`步骤 ${index + 1} 步骤说明`}
+                        placeholder="写清处理方式、火候和时间"
+                        onChange={(event) => updateStep(index, { text: event.target.value })}
+                      />
+                    )}
                   </div>
-                ) : (
-                  <textarea
-                    className="text-input"
-                    rows={3}
-                    value={step.text}
-                    disabled={props.readonly}
-                    aria-label={`步骤 ${index + 1} 步骤说明`}
-                    placeholder="写清处理方式、火候和时间"
-                    onChange={(event) => updateStep(index, { text: event.target.value })}
-                  />
-                )}
-              </div>
+                );
+              })()}
               {(step.step_images ?? []).length > 0 ? (
                 <div className="ai-resource-field">
                   <span>步骤参考图（{(step.step_images ?? []).length} 张）</span>

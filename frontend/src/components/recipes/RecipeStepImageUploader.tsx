@@ -23,6 +23,7 @@ export function RecipeStepImageUploader(props: {
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
+  const uploadingRef = useRef(false);
   const latestImagesRef = useRef<readonly RecipeStepImageDraftItem[]>(props.images);
   latestImagesRef.current = props.images;
   const onChangeRef = useRef(props.onChange);
@@ -47,36 +48,38 @@ export function RecipeStepImageUploader(props: {
   }, []);
 
   async function handleFilesSelected(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0 || props.disabled) return;
+    if (!fileList || fileList.length === 0 || props.disabled || uploadingRef.current) return;
     setError(null);
-
-    const availableSlots = Math.max(0, MAX_STEP_IMAGES - latestImagesRef.current.length);
-    const files = Array.from(fileList).slice(0, availableSlots);
-    if (files.length === 0) {
-      setError(`每步最多上传 ${MAX_STEP_IMAGES} 张参考图`);
-      return;
-    }
-
-    for (const file of files) {
-      if (file.type && !ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase())) {
-        setError('仅支持 JPG、PNG、WebP 或 GIF 图片格式');
-        return;
-      }
-      if (file.size > MAX_UPLOAD_BYTES) {
-        setError('单张参考图不能超过 10MB，请压缩后重试');
-        return;
-      }
-    }
-
-    setUploadingCount((count) => count + files.length);
-    let failedCount = 0;
-    let lastErrorMessage = '参考图上传失败，请重试';
+    uploadingRef.current = true;
 
     try {
+      const availableSlots = Math.max(0, MAX_STEP_IMAGES - latestImagesRef.current.length);
+      const files = Array.from(fileList).slice(0, availableSlots);
+      if (files.length === 0) {
+        setError(`每步最多上传 ${MAX_STEP_IMAGES} 张参考图`);
+        return;
+      }
+
       for (const file of files) {
+        if (file.type && !ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase())) {
+          setError('仅支持 JPG、PNG、WebP 或 GIF 图片格式');
+          return;
+        }
+        if (file.size > MAX_UPLOAD_BYTES) {
+          setError('单张参考图不能超过 10MB，请压缩后重试');
+          return;
+        }
+      }
+
+      setUploadingCount((count) => count + files.length);
+      let failedCount = 0;
+      let lastErrorMessage = '参考图上传失败，请重试';
+
+      for (const file of files) {
+        if (!mountedRef.current) break;
         try {
           const asset = await mediaApi.uploadMedia(file, 'upload', `${props.stepLabel}参考图`);
-          if (!mountedRef.current) continue;
+          if (!mountedRef.current) break;
           const currentImages = latestImagesRef.current;
           if (currentImages.length >= MAX_STEP_IMAGES) continue;
           if (currentImages.some((item) => item.media_id === asset.id)) continue;
@@ -91,6 +94,7 @@ export function RecipeStepImageUploader(props: {
           latestImagesRef.current = nextImages;
           onChangeRef.current(nextImages);
         } catch (uploadError) {
+          if (!mountedRef.current) break;
           failedCount += 1;
           if (uploadError instanceof Error && uploadError.message) {
             lastErrorMessage = uploadError.message;
@@ -110,6 +114,7 @@ export function RecipeStepImageUploader(props: {
         );
       }
     } finally {
+      uploadingRef.current = false;
       if (mountedRef.current && inputRef.current) {
         inputRef.current.value = '';
       }
@@ -167,8 +172,10 @@ export function RecipeStepImageUploader(props: {
           type="file"
           accept="image/jpeg,image/png,image/webp,image/gif"
           multiple={remainingSlots > 1}
+          disabled={props.disabled || isUploading || remainingSlots === 0}
+          tabIndex={-1}
+          aria-hidden="true"
           className="recipe-editor-step-image-file-input"
-          aria-label={`${props.stepLabel}上传步骤参考图`}
           onChange={(event) => void handleFilesSelected(event.target.files)}
         />
       </div>

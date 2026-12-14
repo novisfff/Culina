@@ -509,4 +509,70 @@ describe('RecipeEditorView ingredient picker', () => {
     expect(currentImages[1]).toEqual(expect.objectContaining({ media_id: 'uploaded-2', caption: '' }));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('已保留成功上传的 1 张图片');
   });
+
+  it('aborts remaining file uploads on unmount and keeps hidden file input out of tab order', async () => {
+    let resolveFirstUpload!: (asset: MediaAsset) => void;
+    const firstUploadPromise = new Promise<MediaAsset>((resolve) => {
+      resolveFirstUpload = resolve;
+    });
+    const uploadSpy = vi.spyOn(mediaApi, 'uploadMedia').mockImplementationOnce(() => firstUploadPromise);
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <RecipeStepImageUploader
+          stepLabel="步骤 1"
+          images={[]}
+          onChange={vi.fn()}
+        />,
+      );
+    });
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.tabIndex).toBe(-1);
+    expect(fileInput?.getAttribute('aria-hidden')).toBe('true');
+
+    // Validation failure still clears fileInput.value
+    const badFile = new File(['bad'], 'note.txt', { type: 'text/plain' });
+    Object.defineProperty(fileInput!, 'files', { value: [badFile], configurable: true });
+    await act(async () => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('仅支持');
+    expect(fileInput!.value).toBe('');
+
+    // Multi-file upload aborted cleanly if component unmounts before file 1 finishes
+    const file1 = new File(['img-1'], 'one.png', { type: 'image/png' });
+    const file2 = new File(['img-2'], 'two.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', { value: [file1, file2], configurable: true });
+    act(() => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(fileInput!.disabled).toBe(true);
+
+    // Unmount while file 1 is still pending, then resolve file 1
+    await act(async () => {
+      root?.unmount();
+      root = null;
+    });
+    await act(async () => {
+      resolveFirstUpload({
+        id: 'uploaded-1',
+        name: 'one.png',
+        url: '/media/one.png',
+        source: 'upload',
+        alt: 'one',
+        created_at: '2026-12-14T00:00:00Z',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // File 2 MUST NOT have been uploaded after unmount
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+  });
 });

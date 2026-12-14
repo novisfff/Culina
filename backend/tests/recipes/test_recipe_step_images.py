@@ -791,3 +791,30 @@ class RecipeStepImagesTestCase(RecipeApiTestCase):
                 dry_run.normalized_payload["payload"]["steps"][0]["step_images"],
                 [{"media_id": step_photo, "caption": "组合更新需保留"}],
             )
+
+    def test_load_recipe_step_media_ids_uses_committed_probe_for_current_read(self) -> None:
+        from unittest.mock import patch
+        from app.ai.images.jobs import _load_recipe_step_media_ids
+
+        step_photo = self._seed_media("photo-probed-step", source=MediaSource.AI)
+        create_res = self.client.post(
+            "/api/recipes",
+            json=self._base_recipe_payload(
+                step_images=[{"media_id": step_photo, "caption": "并发刚写入"}],
+            ),
+        )
+        self.assertEqual(create_res.status_code, 201)
+        created = create_res.json()
+
+        with self.SessionLocal() as db:
+            step_ids = list(
+                db.scalars(select(RecipeStep.id).where(RecipeStep.recipe_id == created["id"]))
+            )
+            self.assertTrue(step_ids)
+            with patch(
+                "app.ai.images.jobs.probe_committed_mysql_ids",
+                return_value=(True, step_ids),
+            ) as probe_mock:
+                media_ids = _load_recipe_step_media_ids(db, recipe_id=created["id"])
+            probe_mock.assert_called_once()
+            self.assertEqual(media_ids, {step_photo})

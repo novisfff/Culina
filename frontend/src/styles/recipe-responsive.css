@@ -891,7 +891,12 @@
   }
 
   .workspace-overlay-root.recipe-step-lightbox-root {
-    padding: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    padding:
+      max(var(--space-4), env(safe-area-inset-top, 0px))
+      var(--space-4)
+      max(var(--space-4), env(safe-area-inset-bottom, 0px));
   }
 
   .recipe-step-lightbox-frame {

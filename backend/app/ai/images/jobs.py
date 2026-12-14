@@ -639,6 +639,51 @@ def _lock_linked_food_for_recipe(
     return next((food for food in locked_foods if food.recipe_id == recipe_id), None)
 
 
+def _load_recipe_step_media_ids(db: Session, *, recipe_id: str) -> set[str]:
+    from app.models.domain import RecipeStep
+
+    step_id_stmt = select(RecipeStep.id).where(RecipeStep.recipe_id == recipe_id)
+    probed, probed_step_ids = probe_committed_mysql_ids(db, step_id_stmt)
+    if probed:
+        candidate_step_ids = sorted(
+            {
+                *(str(step_id) for step_id in db.scalars(step_id_stmt) if step_id),
+                *probed_step_ids,
+            }
+        )
+        step_rows = (
+            list(
+                db.scalars(
+                    select(RecipeStep)
+                    .where(RecipeStep.id.in_(candidate_step_ids))
+                    .order_by(RecipeStep.id.asc())
+                    .with_for_update(read=True)
+                    .execution_options(populate_existing=True)
+                )
+            )
+            if candidate_step_ids
+            else []
+        )
+    else:
+        step_rows = list(
+            db.scalars(
+                select(RecipeStep)
+                .where(RecipeStep.recipe_id == recipe_id)
+                .order_by(RecipeStep.id.asc())
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+    preserved: set[str] = set()
+    for step in step_rows:
+        if step.recipe_id != recipe_id or not isinstance(step.step_images, list):
+            continue
+        for entry in step.step_images:
+            if isinstance(entry, dict) and entry.get("media_id"):
+                preserved.add(str(entry["media_id"]).strip())
+    return preserved
+
+
 def _should_skip_late_bind(
     *,
     current_assets: list[MediaAsset],
@@ -894,19 +939,11 @@ def _bind_generated_asset_to_target(
     set_committed_value(generated, "detached_at", None)
 
     if not append_to_existing:
-        preserved_step_media_ids: set[str] = set()
-        if job.target_entity_type == "recipe" and job.target_entity_id:
-            from app.models.domain import RecipeStep
-
-            step_image_rows = db.scalars(
-                select(RecipeStep.step_images).where(RecipeStep.recipe_id == job.target_entity_id)
-            )
-            for raw_step_images in step_image_rows:
-                if not isinstance(raw_step_images, list):
-                    continue
-                for entry in raw_step_images:
-                    if isinstance(entry, dict) and entry.get("media_id"):
-                        preserved_step_media_ids.add(str(entry["media_id"]).strip())
+        preserved_step_media_ids = (
+            _load_recipe_step_media_ids(db, recipe_id=job.target_entity_id)
+            if job.target_entity_type == "recipe" and job.target_entity_id
+            else set()
+        )
         detached_at = utcnow()
         for asset in current_assets:
             if asset.id == generated.id:
