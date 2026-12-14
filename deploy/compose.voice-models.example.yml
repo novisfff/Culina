@@ -1,0 +1,13 @@
+# Optional Docker Compose override for mounting offline cooking voice models
+# into the Culina frontend container without inflating the Git repo or Docker image.
+#
+# Usage:
+#   1. Populate /path/to/voice-models/v1/ (see docs/cooking-voice-deployment.md).
+#   2. Copy this file to your local deploy override directory and adjust the host path.
+#   3. Run:
+#        docker compose -f deploy/docker-compose.yml -f /path/to/compose.voice-models.yml up -d frontend
+
+services:
+  frontend:
+    volumes:
+      - ./voice-models:/usr/share/nginx/html/voice-models:ro

@@ -869,7 +869,8 @@
     white-space: nowrap;
   }
 
-  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-ai-quick-row {
+  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-ai-quick-row,
+  .app-mobile-keyboard-open .recipe-workspace-cook-mode .recipe-cook-voice-panel-guide {
     display: none;
   }
 
@@ -978,6 +979,7 @@
 @media (max-width: 1023px), (pointer: coarse) {
   .recipe-workspace-cook-mode .recipe-cook-voice-close-btn,
   .recipe-workspace-cook-mode .recipe-cook-voice-panel-btn,
+  .recipe-workspace-cook-mode .recipe-cook-voice-sensitivity-btn,
   .recipe-workspace-cook-mode .recipe-cook-voice-banner-action,
   .recipe-workspace-cook-mode .recipe-cook-voice-banner-close {
     min-height: var(--tap-min);

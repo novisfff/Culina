@@ -85,14 +85,22 @@ function resolveStatusMeta(voice: CookingVoiceControlValue): {
         ariaLabel: '追问窗口已开启，可直接继续说话，点击可暂停',
         liveAnnouncement: '可直接继续说话',
       };
-    case 'paused':
+    case 'paused': {
+      const pauseLabel = voice.pauseReason === 'manual_mic'
+        ? '手动录音中'
+        : voice.pauseReason === 'background'
+          ? '后台已暂停 · 点此恢复'
+          : voice.pauseReason === 'ios_interrupted' || voice.pauseReason === 'track_ended'
+            ? '音频中断 · 点此恢复'
+            : '已暂停 · 点此恢复';
       return {
-        label: voice.pauseReason === 'manual_mic' ? '手动录音中' : '已暂停 · 点此恢复',
-        compactLabel: voice.pauseReason === 'manual_mic' ? '手动语音输入中' : '免提已暂停 · 点此恢复',
+        label: pauseLabel,
+        compactLabel: pauseLabel,
         toneClass: 'is-paused',
-        ariaLabel: voice.pauseReason === 'manual_mic' ? '正在手动语音输入' : '免提语音已暂停，点击恢复监听',
+        ariaLabel: voice.pauseReason === 'manual_mic' ? '正在手动语音输入' : `${pauseLabel}`,
         liveAnnouncement: voice.pauseReason === 'manual_mic' ? '正在手动语音输入' : '免提语音已暂停',
       };
+    }
     case 'error':
       return {
         label: '唤醒不可用 · 重试',

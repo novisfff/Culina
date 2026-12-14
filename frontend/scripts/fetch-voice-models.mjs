@@ -11,9 +11,11 @@ export const VOICE_MODEL_VERSION = 'v1';
 export const DEFAULT_VOICE_MODEL_DIR = path.join(FRONTEND_ROOT, 'public', 'voice-models', VOICE_MODEL_VERSION);
 
 // Default pinyin variants for 「小灶小灶」 matching wenetspeech-3.3M ppinyin tokens.txt.
+// Omit inline `#threshold` overrides so runtime `config.keywordsThreshold` (standard vs noisy_kitchen)
+// takes effect cleanly inside sherpa-onnx ContextGraph::Build.
 export const DEFAULT_KEYWORDS_TXT = [
-  'x iǎo z ào x iǎo z ào :1.5 #0.25 @小灶小灶',
-  'x iǎo z ǎo x iǎo z ǎo :1.1 #0.30 @小灶小灶',
+  'x iǎo z ào x iǎo z ào :1.5 @小灶小灶',
+  'x iǎo z ǎo x iǎo z ǎo :1.1 @小灶小灶',
   '',
 ].join('\n');
 

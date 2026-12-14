@@ -298,4 +298,73 @@ describe('CookingAssistantPanel', () => {
     capturedOnReplyComplete?.('中火炒香番茄。');
     expect(speakSpy).not.toHaveBeenCalled();
   });
+
+  it('shows manual_mic pause copy without resume button and routes mute/quick-prompt stop through voiceControl.stopSpeaking', async () => {
+    const card = makeCard();
+    const stopSpeaking = vi.fn();
+    const view = render(
+      <CookingAssistantPanel
+        activeCookCard={card}
+        cookSession={makeSession()}
+        cookSteps={card.recipe.steps}
+        currentCookStep={card.recipe.steps[0]!}
+        cookPreview={null}
+        timers={[]}
+        activeTimerId="timer-1"
+        activeMobileTab="step"
+        voiceControl={{
+          state: 'paused',
+          isActive: true,
+          sttAvailable: true,
+          sensitivity: 'standard',
+          pauseReason: 'manual_mic',
+          loadProgress: null,
+          level: 0,
+          errorCode: null,
+          errorMessage: '',
+          feedback: null,
+          enable: vi.fn(async () => undefined),
+          disable: vi.fn(),
+          pause: vi.fn(),
+          resume: vi.fn(async () => undefined),
+          stopSpeaking,
+          setSensitivity: vi.fn(),
+          pauseForManualMic: vi.fn(),
+          resumeFromManualMic: vi.fn(),
+          dismissFeedback: vi.fn(),
+        }}
+        actions={{
+          goNextStep: vi.fn(),
+          goPreviousStep: vi.fn(),
+          jumpToStep: vi.fn(),
+          switchTab: vi.fn(),
+          startTimer: vi.fn(),
+          pauseTimer: vi.fn(),
+          resetTimer: vi.fn(),
+          addTimerSeconds: vi.fn(),
+          setTimer: vi.fn(),
+          resetCookSession: vi.fn(),
+          deleteTimer: vi.fn(),
+          finishCooking: vi.fn(),
+          openShoppingDialog: vi.fn(),
+        }}
+        onMessagesChange={vi.fn()}
+      />,
+    );
+
+    const toggleBtn = view.container.querySelector<HTMLButtonElement>('.recipe-cook-ai-toggle');
+    await userEvent.click(toggleBtn!);
+
+    expect(view.container.querySelector('.recipe-cook-voice-panel-text')?.textContent).toBe('手动录音中，结束后自动恢复免提监听');
+    expect(screen.queryByRole('button', { name: '恢复' })).toBeNull();
+
+    // Clicking the speaker mute button must disarm followup via voiceControl.stopSpeaking()
+    await userEvent.click(screen.getByRole('button', { name: '关闭小灶播报' }));
+    expect(stopSpeaking).toHaveBeenCalledTimes(1);
+
+    // Clicking a quick prompt chip also stops/disarms via voiceControl.stopSpeaking()
+    const quickChip = view.container.querySelector<HTMLButtonElement>('.recipe-cook-ai-quick-chip');
+    await userEvent.click(quickChip!);
+    expect(stopSpeaking).toHaveBeenCalledTimes(2);
+  });
 });

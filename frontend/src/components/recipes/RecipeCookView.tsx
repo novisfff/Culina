@@ -1635,6 +1635,7 @@ export function RecipeCookView({
                 ttsAvailable={ttsAvailable}
                 sharedPlayback={sharedPlayback}
                 voiceControl={voiceControl}
+                wakeLockDisabledHint={wakeLock.isSupported && !wakeLock.enabled}
                 assistantBridgeRef={assistantBridgeRef}
                 onMessagesChange={setCookAssistantMessages}
                 onSendingChange={setIsAssistantSending}
@@ -1657,6 +1658,7 @@ export function RecipeCookView({
             ttsAvailable={ttsAvailable}
             sharedPlayback={sharedPlayback}
             voiceControl={voiceControl}
+            wakeLockDisabledHint={wakeLock.isSupported && !wakeLock.enabled}
             assistantBridgeRef={assistantBridgeRef}
             openSignal={mobileAiOpenSignal}
             onMessagesChange={setCookAssistantMessages}

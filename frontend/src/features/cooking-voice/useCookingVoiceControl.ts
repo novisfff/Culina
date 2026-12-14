@@ -3,6 +3,11 @@ import { aiVoiceApi } from '../../api/aiVoiceApi';
 import type { RecipeStep } from '../../api/types/recipe';
 import type { CookingAssistantActionHandlers } from '../../components/recipes/cookingAssistantModel';
 import type { useVoicePlayback } from '../../hooks/useVoicePlayback';
+import {
+  COOKING_VOICE_SENSITIVITY_STORAGE_KEY,
+  readStringStorage,
+  writeStringStorage,
+} from '../../lib/storage';
 import { loadCookingVoiceRuntime, type CookingVoiceRuntimeBundle } from './cookingVoiceRuntimeLoader';
 import type {
   CookingVoiceErrorCode,
@@ -15,6 +20,7 @@ import type {
 
 const POST_SPEECH_COOLDOWN_MS = 300;
 const FEEDBACK_AUTO_DISMISS_MS = 4500;
+const FOLLOWUP_ARM_TTL_MS = 8000;
 
 type WebkitAudioWindow = Window & typeof globalThis & {
   webkitAudioContext?: typeof AudioContext;
@@ -59,7 +65,7 @@ export type CookingVoiceControlValue = {
   enable: () => Promise<void>;
   disable: () => void;
   pause: (reason?: CookingVoicePauseReason) => void;
-  resume: () => Promise<void>;
+  resume: (options?: { silentOnError?: boolean }) => Promise<void>;
   stopSpeaking: () => void;
   setSensitivity: (next: CookingVoiceSensitivity) => void;
   pauseForManualMic: () => void;
@@ -87,6 +93,19 @@ function extractErrorCode(reason: unknown): CookingVoiceErrorCode {
   return 'worker_init_failed';
 }
 
+function readStoredSensitivity(): CookingVoiceSensitivity {
+  const stored = readStringStorage(COOKING_VOICE_SENSITIVITY_STORAGE_KEY, 'standard');
+  return stored === 'noisy_kitchen' ? 'noisy_kitchen' : 'standard';
+}
+
+function isAppleMobileWebKit(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iP(?:hone|ad|od)/i.test(ua)) return true;
+  // iPadOS 13+ Safari reports MacIntel with multi-touch support.
+  return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
+}
+
 export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): CookingVoiceControlValue {
   const {
     sttAvailable,
@@ -102,7 +121,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   } = options;
 
   const [state, setState] = useState<CookingVoiceState>('off');
-  const [sensitivity, setSensitivityState] = useState<CookingVoiceSensitivity>('standard');
+  const [sensitivity, setSensitivityState] = useState<CookingVoiceSensitivity>(() => readStoredSensitivity());
   const [pauseReason, setPauseReason] = useState<CookingVoicePauseReason | null>(null);
   const [loadProgress, setLoadProgress] = useState<VoiceModelLoadProgress | null>(null);
   const [level, setLevel] = useState(0);
@@ -154,10 +173,14 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   const sttAbortRef = useRef<AbortController | null>(null);
   const cooldownTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
+  const followupArmTimerRef = useRef<number | null>(null);
+  const resumeTokenRef = useRef(0);
+  const activeResumeTokenRef = useRef<number | null>(null);
   const wasSpeakingRef = useRef(false);
   const wasAssistantSendingRef = useRef(false);
   const awaitingAiReplyRef = useRef(false);
   const relistenAfterSpeechRef = useRef(false);
+  const enterFollowupAfterTurnRef = useRef(false);
 
   const clearCooldownTimer = useCallback(() => {
     if (cooldownTimerRef.current !== null) {
@@ -172,6 +195,30 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       feedbackTimerRef.current = null;
     }
   }, []);
+
+  const clearFollowupArmTimer = useCallback(() => {
+    if (followupArmTimerRef.current !== null) {
+      window.clearTimeout(followupArmTimerRef.current);
+      followupArmTimerRef.current = null;
+    }
+  }, []);
+
+  const disarmFollowup = useCallback(() => {
+    clearFollowupArmTimer();
+    enterFollowupAfterTurnRef.current = false;
+  }, [clearFollowupArmTimer]);
+
+  const armFollowupTtl = useCallback((epoch: number) => {
+    clearFollowupArmTimer();
+    if (!enterFollowupAfterTurnRef.current) return;
+    followupArmTimerRef.current = window.setTimeout(() => {
+      followupArmTimerRef.current = null;
+      if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+      if (!latestContextRef.current.playback.isSpeaking) {
+        enterFollowupAfterTurnRef.current = false;
+      }
+    }, FOLLOWUP_ARM_TTL_MS);
+  }, [clearFollowupArmTimer]);
 
   const showTransientFeedback = useCallback((next: CookingVoiceFeedback, autoDismiss = true) => {
     clearFeedbackTimer();
@@ -194,8 +241,11 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   const teardownResources = useCallback(() => {
     sessionEpochRef.current += 1;
     clearCooldownTimer();
+    resumeTokenRef.current += 1;
+    activeResumeTokenRef.current = null;
     awaitingAiReplyRef.current = false;
     relistenAfterSpeechRef.current = false;
+    disarmFollowup();
 
     if (startAbortRef.current) {
       startAbortRef.current.abort();
@@ -217,7 +267,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     if (ctx && ctx.state !== 'closed') {
       void ctx.close().catch(() => undefined);
     }
-  }, [clearCooldownTimer]);
+  }, [clearCooldownTimer, disarmFollowup]);
 
   const disable = useCallback(() => {
     teardownResources();
@@ -234,12 +284,15 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     const current = stateRef.current;
     if (current === 'off' || current === 'error' || current === 'loading_models') return;
     clearCooldownTimer();
+    resumeTokenRef.current += 1;
+    activeResumeTokenRef.current = null;
     if (sttAbortRef.current) {
       sttAbortRef.current.abort();
       sttAbortRef.current = null;
     }
     awaitingAiReplyRef.current = false;
     relistenAfterSpeechRef.current = false;
+    disarmFollowup();
     engineRef.current?.pause();
     if (!latestContextRef.current.playback.isSpeaking) {
       engineRef.current?.setPlaybackMuted(false);
@@ -247,12 +300,14 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     setVoicePauseReason(reason);
     setLevel(0);
     setVoiceState('paused');
-  }, [clearCooldownTimer, setVoicePauseReason, setVoiceState]);
+  }, [clearCooldownTimer, disarmFollowup, setVoicePauseReason, setVoiceState]);
 
-  const resume = useCallback(async () => {
+  const resume = useCallback(async (resumeOptions?: { silentOnError?: boolean }) => {
     const engine = engineRef.current;
     if (!engine || stateRef.current !== 'paused') return;
     const epoch = sessionEpochRef.current;
+    const resumeToken = ++resumeTokenRef.current;
+    activeResumeTokenRef.current = resumeToken;
     try {
       const ctx = audioContextRef.current;
       if (ctx) {
@@ -262,29 +317,60 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       // can never leave workerCore.playbackMuted stuck at true.
       engine.setPlaybackMuted(latestContextRef.current.playback.isSpeaking);
       const resumed = await engine.resume();
-      if (!mountedRef.current || sessionEpochRef.current !== epoch || !resumed) return;
+      if (
+        !mountedRef.current
+        || sessionEpochRef.current !== epoch
+        || resumeTokenRef.current !== resumeToken
+        || !resumed
+      ) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        engine.pause();
+        setVoicePauseReason('background');
+        setVoiceState('paused');
+        return;
+      }
       engine.setPlaybackMuted(latestContextRef.current.playback.isSpeaking);
       setVoicePauseReason(null);
       setErrorCode(null);
       setErrorMessage('');
       setVoiceState(latestContextRef.current.playback.isSpeaking ? 'speaking' : 'standby');
     } catch (reason) {
-      if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+      if (
+        !mountedRef.current
+        || sessionEpochRef.current !== epoch
+        || resumeTokenRef.current !== resumeToken
+      ) {
+        return;
+      }
+      if (resumeOptions?.silentOnError) {
+        // Stay gracefully in paused state so user can tap once to resume with a user gesture.
+        return;
+      }
       const code = extractErrorCode(reason);
       const message = reason instanceof Error ? reason.message : '恢复语音唤醒失败';
       setErrorCode(code);
       setErrorMessage(message);
       setVoiceState('error');
+    } finally {
+      if (activeResumeTokenRef.current === resumeToken) {
+        activeResumeTokenRef.current = null;
+      }
     }
   }, [setVoicePauseReason, setVoiceState]);
 
   const stopSpeaking = useCallback(() => {
+    disarmFollowup();
+    relistenAfterSpeechRef.current = false;
     latestContextRef.current.playback.stop();
-  }, []);
+  }, [disarmFollowup]);
 
   const setSensitivity = useCallback((next: CookingVoiceSensitivity) => {
+    if (next === sensitivityRef.current) return;
     setSensitivityState(next);
     sensitivityRef.current = next;
+    writeStringStorage(COOKING_VOICE_SENSITIVITY_STORAGE_KEY, next);
     engineRef.current?.setSensitivity(next);
   }, []);
 
@@ -317,23 +403,43 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     engineRef.current?.enterStandby();
   }, [setVoiceState]);
 
+  const finishTurnToNextMode = useCallback((epoch: number) => {
+    if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+    if (stateRef.current === 'off' || stateRef.current === 'paused' || stateRef.current === 'error') {
+      return;
+    }
+    setLevel(0);
+    if (relistenAfterSpeechRef.current) {
+      relistenAfterSpeechRef.current = false;
+      setVoiceState('listening');
+      engineRef.current?.enterListening();
+      return;
+    }
+    if (enterFollowupAfterTurnRef.current) {
+      disarmFollowup();
+      setVoiceState('followup');
+      engineRef.current?.enterFollowup();
+      return;
+    }
+    setVoiceState('standby');
+    engineRef.current?.enterStandby();
+  }, [disarmFollowup, setVoiceState]);
+
   const speakWithEchoGuard = useCallback(async (
     epoch: number,
     speechText: string,
-    options?: { relistenAfter?: boolean },
+    options?: { relistenAfter?: boolean; followupAfter?: boolean },
   ) => {
     const latest = latestContextRef.current;
+    clearFollowupArmTimer();
+    relistenAfterSpeechRef.current = Boolean(options?.relistenAfter);
+    enterFollowupAfterTurnRef.current = Boolean(options?.followupAfter);
+
     if (!speechText || !latest.playback.isEnabled || !latest.playback.available) {
-      if (options?.relistenAfter) {
-        setVoiceState('listening');
-        engineRef.current?.enterListening();
-      } else {
-        returnToStandby(epoch);
-      }
+      finishTurnToNextMode(epoch);
       return;
     }
 
-    relistenAfterSpeechRef.current = Boolean(options?.relistenAfter);
     engineRef.current?.setPlaybackMuted(true);
     setVoiceState('speaking');
 
@@ -343,23 +449,18 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       if (!started) {
         engineRef.current?.setPlaybackMuted(false);
         relistenAfterSpeechRef.current = false;
+        disarmFollowup();
       }
       return;
     }
 
     // When `started === true`, playback is active (even before React commits isSpeaking=true);
-    // the isSpeaking true->false effect owns the 300ms cooldown unmute + standby/relisten transition.
+    // the isSpeaking true->false effect owns the 300ms cooldown unmute + standby/followup/relisten transition.
     if (!started) {
       engineRef.current?.setPlaybackMuted(false);
-      if (relistenAfterSpeechRef.current) {
-        relistenAfterSpeechRef.current = false;
-        setVoiceState('listening');
-        engineRef.current?.enterListening();
-      } else {
-        returnToStandby(epoch);
-      }
+      finishTurnToNextMode(epoch);
     }
-  }, [returnToStandby, setVoiceState]);
+  }, [clearFollowupArmTimer, disarmFollowup, finishTurnToNextMode, setVoiceState]);
 
   const isStoppedOrPaused = () => stateRef.current === 'off' || stateRef.current === 'paused';
 
@@ -367,6 +468,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
     if (isStoppedOrPaused()) return;
 
+    disarmFollowup();
+    relistenAfterSpeechRef.current = false;
     if (sttAbortRef.current) {
       sttAbortRef.current.abort();
     }
@@ -421,6 +524,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
 
       if (decision.kind === 'local_action') {
         if (decision.action === 'stop_speaking') {
+          disarmFollowup();
+          relistenAfterSpeechRef.current = false;
           latest.playback.stop();
           showTransientFeedback({ tone: 'neutral', text: decision.toastText, transcript: decision.cleanedText });
           returnToStandby(epoch);
@@ -444,7 +549,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
           transcript: decision.cleanedText,
         });
 
-        await speakWithEchoGuard(epoch, decision.speechText);
+        await speakWithEchoGuard(epoch, decision.speechText, { followupAfter: true });
         return;
       }
 
@@ -488,15 +593,30 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         transcript: decision.cleanedText,
         canOpenAssistant: true,
       }, false);
+      clearFollowupArmTimer();
+      enterFollowupAfterTurnRef.current = true;
       awaitingAiReplyRef.current = true;
+      let aiSendFailed = false;
       void Promise.resolve(
         bridge.sendMessage(decision.cleanedText, { openPanel: !latest.isPhoneViewport }),
-      ).finally(() => {
+      ).catch(() => {
+        aiSendFailed = true;
+        disarmFollowup();
+      }).finally(() => {
         if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
         if (awaitingAiReplyRef.current) {
           awaitingAiReplyRef.current = false;
-          if (!latestContextRef.current.playback.isSpeaking) {
-            returnToStandby(epoch);
+          const currentPlayback = latestContextRef.current.playback;
+          if (!currentPlayback.isSpeaking) {
+            if (aiSendFailed) {
+              returnToStandby(epoch);
+            } else if (currentPlayback.isEnabled && currentPlayback.available) {
+              // Keep enterFollowupAfterTurnRef bounded while async TTS synthesizes; stay in standby until speaking starts.
+              armFollowupTtl(epoch);
+              returnToStandby(epoch);
+            } else {
+              finishTurnToNextMode(epoch);
+            }
           }
         }
       });
@@ -518,7 +638,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       showTransientFeedback({ tone: 'danger', text: message });
       returnToStandby(epoch);
     }
-  }, [assistantBridgeRef, disable, pause, returnToStandby, setVoiceState, showTransientFeedback, speakWithEchoGuard]);
+  }, [armFollowupTtl, assistantBridgeRef, clearFollowupArmTimer, disable, disarmFollowup, finishTurnToNextMode, pause, returnToStandby, setVoiceState, showTransientFeedback, speakWithEchoGuard]);
 
   const enable = useCallback(async () => {
     if (!mountedRef.current) return;
@@ -588,8 +708,14 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         onWakeDetected: () => {
           if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
           if (stateRef.current === 'paused' || stateRef.current === 'off') return;
+          disarmFollowup();
           latestContextRef.current.playback.stop();
           engineRef.current?.playChime('wake');
+          setVoiceState('listening');
+        },
+        onFollowupSpeechStarted: () => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (stateRef.current !== 'followup') return;
           setVoiceState('listening');
         },
         onUtteranceWav: (wavBlob) => {
@@ -599,6 +725,12 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
           if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
           if (stateRef.current !== 'listening') return;
           engineRef.current?.playChime('timeout');
+          setLevel(0);
+          setVoiceState('standby');
+        },
+        onFollowupTimeout: () => {
+          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (stateRef.current !== 'followup') return;
           setLevel(0);
           setVoiceState('standby');
         },
@@ -617,6 +749,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
           }
           awaitingAiReplyRef.current = false;
           relistenAfterSpeechRef.current = false;
+          disarmFollowup();
           if (!latestContextRef.current.playback.isSpeaking) {
             engineRef.current?.setPlaybackMuted(false);
           }
@@ -634,9 +767,10 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       });
       engineRef.current = engine;
 
+      const startSensitivity = sensitivityRef.current;
       await engine.start({
         audioContext: sharedContext,
-        sensitivity: sensitivityRef.current,
+        sensitivity: startSensitivity,
         signal: startController.signal,
       });
 
@@ -647,7 +781,18 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         return;
       }
 
+      if (sensitivityRef.current !== startSensitivity) {
+        engine.setSensitivity(sensitivityRef.current);
+      }
+
       setLoadProgress(null);
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        engine.pause();
+        setVoicePauseReason('background');
+        setVoiceState('paused');
+        return;
+      }
+
       setVoiceState('standby');
       showTransientFeedback({ tone: 'success', text: '免提唤醒已开启，喊「小灶小灶」即可说话' });
     } catch (reason) {
@@ -665,7 +810,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       setErrorMessage(message);
       setVoiceState('error');
     }
-  }, [clearCooldownTimer, handleUtteranceWav, runtimeLoader, setVoicePauseReason, setVoiceState, showTransientFeedback, sttAvailable, teardownResources]);
+  }, [clearCooldownTimer, disarmFollowup, handleUtteranceWav, runtimeLoader, setVoicePauseReason, setVoiceState, showTransientFeedback, sttAvailable, teardownResources]);
 
   // Synchronize playback.isSpeaking with Worker echo-suppression mute & 300ms tail cooldown.
   useEffect(() => {
@@ -690,6 +835,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
 
     if (isSpeaking && !wasSpeaking) {
       clearCooldownTimer();
+      clearFollowupArmTimer();
       engineRef.current?.setPlaybackMuted(true);
       setLevel(0);
       setVoiceState('speaking');
@@ -710,29 +856,69 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         if (stateRef.current === 'paused') {
           return;
         }
-        if (relistenAfterSpeechRef.current) {
-          relistenAfterSpeechRef.current = false;
-          setVoiceState('listening');
-          engineRef.current?.enterListening();
-        } else {
-          setVoiceState('standby');
-          engineRef.current?.enterStandby();
-        }
+        finishTurnToNextMode(epoch);
       }, POST_SPEECH_COOLDOWN_MS);
     }
-  }, [clearCooldownTimer, playback.isSpeaking, setVoiceState]);
+  }, [clearCooldownTimer, clearFollowupArmTimer, finishTurnToNextMode, playback.isSpeaking, setVoiceState]);
 
-  // Sync AI stream completion when TTS is off so state returns smoothly from processing -> standby.
+  // Disarm pending follow-up if TTS fails or gets muted before speaking starts.
+  useEffect(() => {
+    if (!playback.isSpeaking && (playback.error || playback.errorCode || !playback.isEnabled)) {
+      disarmFollowup();
+    }
+  }, [disarmFollowup, playback.error, playback.errorCode, playback.isEnabled, playback.isSpeaking]);
+
+  // Sync AI stream completion when TTS is off so state transitions cleanly into followup or standby.
   useEffect(() => {
     const wasSending = wasAssistantSendingRef.current;
     wasAssistantSendingRef.current = isAssistantSending;
     if (wasSending && !isAssistantSending && awaitingAiReplyRef.current) {
       awaitingAiReplyRef.current = false;
       if (!playback.isSpeaking && stateRef.current === 'processing') {
-        returnToStandby(sessionEpochRef.current);
+        if (playback.isEnabled && playback.available) {
+          armFollowupTtl(sessionEpochRef.current);
+          returnToStandby(sessionEpochRef.current);
+        } else {
+          finishTurnToNextMode(sessionEpochRef.current);
+        }
       }
     }
-  }, [isAssistantSending, playback.isSpeaking, returnToStandby]);
+  }, [armFollowupTtl, finishTurnToNextMode, isAssistantSending, playback.available, playback.isEnabled, playback.isSpeaking, returnToStandby]);
+
+  // Pause cleanly when backgrounded (iOS Safari cuts mic in background); auto-resume on non-Apple foreground.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        const current = stateRef.current;
+        if (
+          current === 'standby'
+          || current === 'listening'
+          || current === 'processing'
+          || current === 'speaking'
+          || current === 'followup'
+        ) {
+          pause('background');
+        } else if (current === 'paused' && activeResumeTokenRef.current !== null) {
+          resumeTokenRef.current += 1;
+          activeResumeTokenRef.current = null;
+          engineRef.current?.pause();
+          setVoicePauseReason('background');
+        }
+        return;
+      }
+      if (
+        document.visibilityState === 'visible'
+        && stateRef.current === 'paused'
+        && pauseReasonRef.current === 'background'
+        && !isAppleMobileWebKit()
+      ) {
+        void resume({ silentOnError: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [pause, resume, setVoicePauseReason]);
 
   // Disable if STT capability turns unavailable mid-session.
   useEffect(() => {

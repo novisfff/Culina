@@ -210,7 +210,7 @@ export class CookingVoiceWorkerCore {
   }
 
   setSensitivity(sensitivity: CookingVoiceSensitivity): void {
-    if (this.disposed) return;
+    if (this.disposed || this.sensitivity === sensitivity) return;
     this.sensitivity = sensitivity;
     const preset = COOKING_VOICE_SENSITIVITY_PRESETS[sensitivity];
     this.kws.setThreshold(preset.keywordsThreshold);

@@ -203,11 +203,23 @@ describe('CookingVoiceWorkerCore', () => {
     expect(core.currentMode).toBe('standby');
   });
 
-  it('hot-updates sensitivity thresholds and disposes idempotently', () => {
+  it('hot-updates sensitivity thresholds, skips redundant same-value updates, and disposes idempotently', () => {
     const { core, kws, vad, feedFrames } = createHarness();
+    // Initial sensitivity is 'standard'; re-setting 'standard' is a no-op.
+    core.setSensitivity('standard');
+    expect(kws.setThreshold).not.toHaveBeenCalled();
+    expect(vad.setThreshold).not.toHaveBeenCalled();
+
     core.setSensitivity('noisy_kitchen');
+    expect(kws.setThreshold).toHaveBeenCalledTimes(1);
     expect(kws.setThreshold).toHaveBeenCalledWith(0.35);
+    expect(vad.setThreshold).toHaveBeenCalledTimes(1);
     expect(vad.setThreshold).toHaveBeenCalledWith(0.65);
+
+    // Repeating 'noisy_kitchen' does not rebuild KWS/VAD sessions.
+    core.setSensitivity('noisy_kitchen');
+    expect(kws.setThreshold).toHaveBeenCalledTimes(1);
+    expect(vad.setThreshold).toHaveBeenCalledTimes(1);
 
     core.dispose();
     core.dispose();
