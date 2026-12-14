@@ -84,6 +84,8 @@ def test_nginx_emits_browser_security_headers() -> None:
 
     assert "Content-Security-Policy" in config
     assert "default-src 'self'" in config
+    assert "script-src 'self' 'wasm-unsafe-eval';" in config
+    assert "'unsafe-eval'" not in config
     assert "https://fonts.googleapis.com" in config
     assert "https://fonts.gstatic.com" in config
     assert "img-src 'self' data: blob:" in config
@@ -119,6 +121,12 @@ def test_nginx_static_cache_locations_preserve_all_security_headers() -> None:
             'add_header Cache-Control "public, max-age=31536000, immutable";',
         ),
         ("location /assets/ {", 'add_header Cache-Control "public, max-age=3600, must-revalidate";'),
+        (
+            r'location ~* "^/voice-models/v[0-9]+/.*\.(?:wasm|onnx|js)$" {',
+            'add_header Cache-Control "public, max-age=31536000, immutable";',
+        ),
+        ("location /voice-models/ {", 'add_header Cache-Control "public, max-age=300, must-revalidate";'),
+        ("location /worklets/ {", 'add_header Cache-Control "public, max-age=3600, must-revalidate";'),
     )
     for marker, expected_cache_control in expected_blocks:
         start = config.index(marker)
@@ -135,6 +143,18 @@ def test_nginx_static_cache_locations_preserve_all_security_headers() -> None:
     assets_block = config[assets_start:config.index("\n    }", assets_start)]
     assert "try_files $uri =404;" in assets_block
     assert "immutable" not in assets_block
+    voice_immutable_start = config.index(r'location ~* "^/voice-models/v[0-9]+/.*\.(?:wasm|onnx|js)$" {')
+    voice_immutable_block = config[voice_immutable_start:config.index("\n    }", voice_immutable_start)]
+    assert "try_files $uri =404;" in voice_immutable_block
+    assert 'immutable" always;' not in voice_immutable_block
+    voice_meta_start = config.index("location /voice-models/ {")
+    voice_meta_block = config[voice_meta_start:config.index("\n    }", voice_meta_start)]
+    assert "try_files $uri =404;" in voice_meta_block
+    assert "immutable" not in voice_meta_block
+    worklets_start = config.index("location /worklets/ {")
+    worklets_block = config[worklets_start:config.index("\n    }", worklets_start)]
+    assert "try_files $uri =404;" in worklets_block
+    assert "immutable" not in worklets_block
 
 
 def test_nginx_only_honors_forwarded_ips_from_an_explicit_trusted_proxy() -> None:

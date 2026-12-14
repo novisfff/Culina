@@ -283,4 +283,158 @@ describe('useVoicePlayback', () => {
     expect(latest?.isEnabled).toBe(false);
     expect(latest?.isSpeaking).toBe(false);
   });
+
+  it('unlocks a caller-owned AudioContext and plays TTS via decodeAudioData without closing caller context on unmount', async () => {
+    const startedSources: Array<{
+      buffer: unknown;
+      onended: (() => void) | null;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    const fakeBuffer = { duration: 1.2 };
+    const fakeContext = {
+      state: 'suspended' as AudioContextState,
+      destination: {},
+      resume: vi.fn(async () => {
+        fakeContext.state = 'running';
+      }),
+      close: vi.fn(async () => {
+        fakeContext.state = 'closed';
+      }),
+      createBuffer: vi.fn(() => ({ duration: 0.0001 })),
+      decodeAudioData: vi.fn(async () => fakeBuffer),
+      createBufferSource: vi.fn(() => {
+        const source = {
+          buffer: null as unknown,
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        startedSources.push(source);
+        return source;
+      }),
+    };
+    vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'audio/mpeg' }),
+    );
+    renderProbe();
+
+    await act(async () => {
+      const unlocked = await latest?.unlock(fakeContext as unknown as AudioContext);
+      expect(unlocked).toBe(true);
+    });
+    expect(fakeContext.resume).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await latest?.speak('翻炒两分钟出锅。');
+    });
+
+    expect(fakeContext.decodeAudioData).toHaveBeenCalledTimes(1);
+    expect(latest?.isSpeaking).toBe(true);
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+
+    const ttsSource = startedSources[startedSources.length - 1];
+    expect(ttsSource?.buffer).toBe(fakeBuffer);
+    expect(ttsSource?.start).toHaveBeenCalledWith(0);
+
+    act(() => {
+      ttsSource?.onended?.();
+    });
+    expect(latest?.isSpeaking).toBe(false);
+
+    act(() => {
+      root?.unmount();
+    });
+    expect(fakeContext.close).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the primed HTMLAudio element if WebAudio decodeAudioData fails', async () => {
+    const fakeContext = {
+      state: 'running' as AudioContextState,
+      destination: {},
+      resume: vi.fn(async () => undefined),
+      close: vi.fn(async () => undefined),
+      createBuffer: vi.fn(() => ({ duration: 0.0001 })),
+      decodeAudioData: vi.fn(async () => {
+        throw new Error('EncodingError');
+      }),
+      createBufferSource: vi.fn(() => ({
+        buffer: null as unknown,
+        onended: null as (() => void) | null,
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+    };
+    vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob([new Uint8Array([5, 6, 7, 8])], { type: 'audio/mpeg' }),
+    );
+    renderProbe();
+
+    await act(async () => {
+      await latest?.unlock(fakeContext as unknown as AudioContext);
+    });
+    expect(createdAudioInstances).toHaveLength(1);
+
+    await act(async () => {
+      await latest?.speak('加少许生抽提鲜。');
+    });
+
+    expect(fakeContext.decodeAudioData).toHaveBeenCalledTimes(1);
+    expect(latest?.isSpeaking).toBe(true);
+    // Reuses the gesture-primed audio element instead of constructing a second blocked Audio().
+    expect(createdAudioInstances).toHaveLength(1);
+    expect(createdAudioInstances[0]?.src).toBe('blob:voice-test');
+    expect(createdAudioInstances[0]?.playCalls).toBe(2);
+
+    act(() => {
+      createdAudioInstances[0]?.onended?.();
+    });
+    expect(latest?.isSpeaking).toBe(false);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:voice-test');
+  });
+
+  it('falls back to HTMLAudio instead of stalling if AudioContext remains suspended after resume()', async () => {
+    const fakeContext = {
+      state: 'suspended' as AudioContextState,
+      destination: {},
+      resume: vi.fn(async () => undefined), // stays suspended
+      close: vi.fn(async () => undefined),
+      createBuffer: vi.fn(() => ({ duration: 0.0001 })),
+      decodeAudioData: vi.fn(async () => ({ duration: 1.0 })),
+      createBufferSource: vi.fn(() => ({
+        buffer: null as unknown,
+        onended: null as (() => void) | null,
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+        disconnect: vi.fn(),
+      })),
+    };
+    vi.spyOn(aiVoiceApi, 'synthesizeSpeech').mockResolvedValue(
+      new Blob([new Uint8Array([9, 10, 11, 12])], { type: 'audio/mpeg' }),
+    );
+    renderProbe();
+
+    await act(async () => {
+      await latest?.unlock(fakeContext as unknown as AudioContext);
+    });
+    await act(async () => {
+      await latest?.speak('关火盛出。');
+    });
+
+    expect(fakeContext.decodeAudioData).not.toHaveBeenCalled();
+    expect(latest?.isSpeaking).toBe(true);
+    expect(createdAudioInstances).toHaveLength(1);
+    expect(createdAudioInstances[0]?.src).toBe('blob:voice-test');
+
+    act(() => {
+      createdAudioInstances[0]?.onended?.();
+    });
+    expect(latest?.isSpeaking).toBe(false);
+  });
 });
