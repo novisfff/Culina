@@ -5,8 +5,10 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { formatDate, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
 import { isApiError } from '../../api/request';
 import { RecipeCover, RecipeUiIcon } from './RecipeWorkspaceCards';
+import { RecipeStepImageGallery } from './RecipeStepImageGallery';
+import { RecipeStepRichContent } from './RecipeStepRichContent';
 import { SHOW_RECIPE_PLAN_MANAGEMENT } from './RecipeWorkspaceOptions';
-import { getRecipeStepSummary, getRecipeStepTitle, resolveIngredientImageUrl } from './RecipeWorkspaceModel';
+import { getRecipeStepTitle, resolveIngredientImageUrl } from './RecipeWorkspaceModel';
 import { DIFFICULTY_LABELS, type RecipeCardViewModel } from './workspaceModel';
 
 function resolveAvailabilityTone(availability: RecipeCardViewModel['availability']) {
@@ -357,10 +359,18 @@ export function RecipeDetailView({
                   {selectedCard.recipe.steps.length > 0 ? selectedCard.recipe.steps.map((step, index) => (
                     <li key={step.id}>
                       <span className="recipe-detail-step-index">{index + 1}</span>
-                      <div>
+                      <div className="recipe-detail-step-content">
                         <strong>{getRecipeStepTitle(step, index)}</strong>
-                        <p>{getRecipeStepSummary(step)}</p>
-                        {step.tip ? <small>{step.tip}</small> : null}
+                        {step.summary && step.summary.trim() !== step.text.trim() ? (
+                          <p className="recipe-detail-step-summary">{step.summary.trim()}</p>
+                        ) : null}
+                        <RecipeStepRichContent text={step.text} variant="detail" />
+                        <RecipeStepImageGallery
+                          images={step.step_images}
+                          variant="detail"
+                          stepTitle={getRecipeStepTitle(step, index)}
+                        />
+                        {step.tip ? <small className="recipe-detail-step-tip">{step.tip}</small> : null}
                       </div>
                       {step.estimated_minutes ? <Badge>约 {step.estimated_minutes} 分钟</Badge> : null}
                     </li>

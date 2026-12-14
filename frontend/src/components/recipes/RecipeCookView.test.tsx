@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -439,5 +439,70 @@ describe('RecipeCookView redesigned cooking workbench', () => {
     );
 
     expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('auto-splits long legacy steps with substep checkboxes, inline timer pills, raw-text toggle, and step photo lightbox', async () => {
+    const toggleCookSubstep = vi.fn();
+    const startInlineStepTimer = vi.fn();
+    const longStepText =
+      '向带水的肉片中加入半茶勺盐和半茶勺食用小苏打，上手抓拌1分多钟，借助盐的渗透压让肉片把残余水分完全吃透，直至肉片起胶发黏、摸起来滑溜溜的。接着打入1个鸡蛋清，朝同一个方向不停搅拌1~2分钟，搅至蛋清被肉完全吸收、搅拌时有明显阻力（盆中出现少许白沫属正常现象，不用管）。最后加入1勺土豆淀粉（饭店常说的生粉），先上手抓匀备用。';
+    const recipe = makeRecipe();
+    recipe.steps[0] = {
+      ...recipe.steps[0]!,
+      text: longStepText,
+      step_images: [
+        {
+          media_id: 'photo-step-1',
+          caption: '抓至肉片起胶发黏状态',
+          image: {
+            id: 'photo-step-1',
+            name: 'step1.webp',
+            url: '/media/step1.webp',
+            source: 'upload',
+            alt: '肉片起胶',
+            created_at: '2026-12-14T00:00:00Z',
+          },
+        },
+      ],
+    };
+
+    const view = render(
+      <RecipeCookView
+        {...makeProps({
+          activeCookCard: makeCard(recipe),
+          cookSteps: recipe.steps,
+          currentCookStep: recipe.steps[0]!,
+          cookSession: makeSession({ currentStepIndex: 0, checkedSubstepKeys: { 'step-1': [0] } }),
+          toggleCookSubstep,
+          startInlineStepTimer,
+        })}
+      />,
+    );
+
+    // Auto-split bar & extracted note
+    expect(view.getByText(/已自动拆成 3 小步/)).toBeInTheDocument();
+    expect(view.getByText('盆中出现少许白沫属正常现象，不用管')).toBeInTheDocument();
+
+    // First substep is checked from session, second substep can be toggled
+    const secondCheck = view.getByRole('checkbox', { name: '标记第 2 小步完成' });
+    await userEvent.click(secondCheck);
+    expect(toggleCookSubstep).toHaveBeenCalledWith('step-1', 1);
+
+    // Inline duration chip triggers timer with parsed seconds
+    const timerChip = view.getByRole('button', { name: '开始 1~2分钟 倒计时' });
+    await userEvent.click(timerChip);
+    expect(startInlineStepTimer).toHaveBeenCalledWith(120, expect.stringContaining('1~2分钟'));
+
+    // Toggle raw text view and back
+    await userEvent.click(view.getByRole('button', { name: '查看原文' }));
+    expect(view.getByRole('button', { name: '恢复分步阅读' })).toBeInTheDocument();
+
+    // Step reference image opens accessible lightbox and closes cleanly
+    const photoButton = view.getByRole('button', { name: /放大查看参考图：抓至肉片起胶发黏状态/ });
+    await userEvent.click(photoButton);
+    const dialog = screen.getByRole('dialog', { name: /步骤参考图/ });
+    expect(dialog).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '关闭参考图预览' }));
+    expect(screen.queryByRole('dialog', { name: /步骤参考图/ })).not.toBeInTheDocument();
   });
 });

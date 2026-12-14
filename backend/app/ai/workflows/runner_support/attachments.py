@@ -27,6 +27,7 @@ def validate_current_attachment_ids(
     requested_media_ids: Sequence[str],
     current_attachments: Sequence[Mapping[str, Any]],
     existing_entity_type: str | None = None,
+    existing_entity_types: Sequence[str] | None = None,
     existing_entity_id: str | None = None,
 ) -> list[str]:
     allowed_ids = {
@@ -35,12 +36,22 @@ def validate_current_attachment_ids(
         if isinstance(item, Mapping)
     }
     allowed_ids.discard("")
-    if existing_entity_type and existing_entity_id:
+    entity_types = list(
+        dict.fromkeys(
+            entity_type
+            for entity_type in (
+                *(existing_entity_types or ()),
+                *([existing_entity_type] if existing_entity_type else ()),
+            )
+            if entity_type
+        )
+    )
+    if entity_types and existing_entity_id:
         allowed_ids.update(
             db.scalars(
                 select(MediaAsset.id).where(
                     MediaAsset.family_id == family_id,
-                    MediaAsset.entity_type == existing_entity_type,
+                    MediaAsset.entity_type.in_(entity_types),
                     MediaAsset.entity_id == existing_entity_id,
                 )
             )
@@ -82,6 +93,41 @@ _DRAFT_MEDIA_ENTITY_TYPES: dict[str, str] = {
     "food_profile": "food",
     "ingredient_profile": "ingredient",
 }
+
+
+def validate_recipe_step_attachment_ids(
+    db: Session,
+    *,
+    family_id: str,
+    steps: Any,
+    current_attachments: Sequence[Mapping[str, Any]],
+    existing_recipe_id: str | None = None,
+) -> None:
+    if not isinstance(steps, list):
+        return
+    requested_ids: list[str] = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        raw_images = step.get("step_images")
+        if not isinstance(raw_images, list):
+            continue
+        for entry in raw_images:
+            if not isinstance(entry, dict):
+                continue
+            media_id = str(entry.get("media_id") or entry.get("mediaId") or "").strip()
+            if media_id:
+                requested_ids.append(media_id)
+    if not requested_ids:
+        return
+    validate_current_attachment_ids(
+        db,
+        family_id=family_id,
+        requested_media_ids=requested_ids,
+        current_attachments=current_attachments,
+        existing_entity_types=("recipe_step", "recipe") if existing_recipe_id else None,
+        existing_entity_id=existing_recipe_id,
+    )
 
 
 def validate_draft_media_attachments(
@@ -129,6 +175,14 @@ def validate_draft_media_attachments(
             existing_entity_type=entity_type if top_target_id else None,
             existing_entity_id=top_target_id,
         )
+    if draft_type == "recipe" and isinstance(nested_payload, dict):
+        validate_recipe_step_attachment_ids(
+            db,
+            family_id=family_id,
+            steps=nested_payload.get("steps"),
+            current_attachments=current_attachments,
+            existing_recipe_id=top_target_id,
+        )
     operations = payload.get("operations")
     if isinstance(operations, list):
         for op_entry in operations:
@@ -153,6 +207,14 @@ def validate_draft_media_attachments(
                     current_attachments=current_attachments,
                     existing_entity_type=entity_type if op_target_id else None,
                     existing_entity_id=op_target_id,
+                )
+            if draft_type == "recipe" and isinstance(op_payload, dict):
+                validate_recipe_step_attachment_ids(
+                    db,
+                    family_id=family_id,
+                    steps=op_payload.get("steps"),
+                    current_attachments=current_attachments,
+                    existing_recipe_id=op_target_id,
                 )
     return payload
 

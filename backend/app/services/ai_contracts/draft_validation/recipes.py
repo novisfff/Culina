@@ -19,7 +19,7 @@ from app.services.ai_contracts.draft_validation.common import (
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.inventory_usage import build_cook_inventory_plan, serialize_cook_preview_item, tracks_quantity
 from app.services.recipe_ingredient_refs import normalize_recipe_ingredient_items
-from app.services.recipe_writes import normalize_step_ingredients
+from app.services.recipe_writes import normalize_step_images, normalize_step_ingredients
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -54,6 +54,7 @@ def _normalize_recipe_fields(
         {
             **step,
             "step_ingredients": normalize_step_ingredients(step.get("step_ingredients")),
+            "step_images": normalize_step_images(step.get("step_images")),
         }
         for step in recipe.get("steps", [])
     ]
@@ -333,8 +334,8 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
                 merged_steps.append(raw_step)
                 continue
             step_copy = dict(raw_step)
+            existing_idx = matched_existing_index.get(index)
             if "step_ingredients" not in step_copy or step_copy.get("step_ingredients") is None:
-                existing_idx = matched_existing_index.get(index)
                 if existing_idx is not None:
                     existing_si = normalize_step_ingredients(
                         getattr(existing_steps[existing_idx], "step_ingredients", None)
@@ -342,6 +343,13 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
                     if existing_si:
                         step_copy["step_ingredients"] = existing_si
                         backfilled_step_indices.add(index)
+            if "step_images" not in step_copy or step_copy.get("step_images") is None:
+                if existing_idx is not None:
+                    existing_imgs = normalize_step_images(
+                        getattr(existing_steps[existing_idx], "step_images", None)
+                    )
+                    if existing_imgs:
+                        step_copy["step_images"] = existing_imgs
             merged_steps.append(step_copy)
         recipe_input["steps"] = merged_steps
     normalized = _strip_transport_fields(CreateRecipeRequest.model_validate(recipe_input).model_dump(mode="json"))

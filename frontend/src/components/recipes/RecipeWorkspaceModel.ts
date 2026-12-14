@@ -12,6 +12,8 @@ import type {
   RecipePayload,
   RecipeScene,
   RecipeStep,
+  RecipeStepImage,
+  RecipeStepImagePayload,
   RecipeStepIngredient,
 } from '../../api/types/recipe';
 import type {
@@ -24,7 +26,15 @@ import { readJsonStorage, removeStorage, writeJsonStorage } from '../../lib/stor
 import type { AiRenderPayload } from '../../lib/aiImages';
 import { createMealBusinessDate } from '../../features/meals/MealComposerModel';
 import { buildIngredientPlaceholderSvg, emptyImages, splitTags, todayKey } from '../../lib/ui';
-import { MAX_STEP_INGREDIENTS, MEAL_TYPE_OPTIONS, OPTIONAL_INGREDIENT_NOTE_PATTERN } from './RecipeWorkspaceOptions';
+import {
+  MAX_STEP_IMAGE_CAPTION_LENGTH,
+  MAX_STEP_IMAGES,
+  MAX_STEP_INGREDIENTS,
+  MEAL_TYPE_OPTIONS,
+  OPTIONAL_INGREDIENT_NOTE_PATTERN,
+} from './RecipeWorkspaceOptions';
+import type { RecipeStepImageDraftItem } from './RecipeStepImageUploader';
+import { stripStepMarkdownToPlainText } from './recipeStepContentModel';
 import type { RecipeCardViewModel } from './workspaceModel';
 
 export type RecipeDraftIngredient = Omit<RecipeIngredient, 'quantity'> & {
@@ -50,6 +60,7 @@ export type RecipeStepDraft = {
   tip: string;
   keyPoints: string;
   stepIngredients?: RecipeStepIngredientDraft[];
+  stepImages?: RecipeStepImageDraftItem[];
 };
 
 export type RecipeFormState = {
@@ -160,6 +171,7 @@ export type RecipeCookSessionState = {
   currentStepIndex: number;
   checkedIngredientIds: string[];
   completedStepIds: string[];
+  checkedSubstepKeys?: Record<string, number[]>;
   timers: CookTimerState[];
   activeTimerId: string;
   servings: string;
@@ -196,7 +208,30 @@ export function createEmptyRecipeStepDraft(id = newDraftId('step')): RecipeStepD
     tip: '',
     keyPoints: '',
     stepIngredients: [],
+    stepImages: [],
   };
+}
+
+function buildStepImageDrafts(items: readonly RecipeStepImage[] | undefined): RecipeStepImageDraftItem[] {
+  return (items ?? [])
+    .filter((entry) => Boolean(entry?.media_id?.trim()))
+    .slice(0, MAX_STEP_IMAGES)
+    .map((entry) => ({
+      media_id: entry.media_id.trim(),
+      caption: (entry.caption ?? '').trim().slice(0, MAX_STEP_IMAGE_CAPTION_LENGTH),
+      image: entry.image ?? null,
+    }));
+}
+
+function buildStepImageDraftsFromPayload(items: readonly RecipeStepImagePayload[] | undefined): RecipeStepImageDraftItem[] {
+  return (items ?? [])
+    .filter((entry) => Boolean(entry?.media_id?.trim()))
+    .slice(0, MAX_STEP_IMAGES)
+    .map((entry) => ({
+      media_id: entry.media_id.trim(),
+      caption: (entry.caption ?? '').trim().slice(0, MAX_STEP_IMAGE_CAPTION_LENGTH),
+      image: null,
+    }));
 }
 
 function buildStepIngredientDrafts(items: readonly RecipeStepIngredient[] | undefined, stepId: string): RecipeStepIngredientDraft[] {
@@ -222,6 +257,7 @@ function buildRecipeStepDraft(step: RecipeStep): RecipeStepDraft {
     tip: step.tip || '',
     keyPoints: (step.key_points ?? []).join('\n'),
     stepIngredients: buildStepIngredientDrafts(step.step_ingredients, step.id),
+    stepImages: buildStepImageDrafts(step.step_images),
   };
 }
 
@@ -543,6 +579,13 @@ export function buildRecipePayload(
               note: item.note.trim().slice(0, 120),
             };
           }),
+        step_images: (step.stepImages ?? [])
+          .filter((item) => item.media_id.trim())
+          .slice(0, MAX_STEP_IMAGES)
+          .map((item) => ({
+            media_id: item.media_id.trim(),
+            caption: item.caption.trim().slice(0, MAX_STEP_IMAGE_CAPTION_LENGTH),
+          })),
       }))
       .filter((step) => step.text),
     tips: form.tips.trim(),
@@ -689,7 +732,7 @@ export function getRecipeStepTitle(step: Partial<Pick<RecipeStep, 'title'>>, ind
 }
 
 export function getRecipeStepSummary(step: Partial<Pick<RecipeStep, 'summary' | 'text'>>) {
-  return step.summary?.trim() || step.text?.trim() || '';
+  return step.summary?.trim() || stripStepMarkdownToPlainText(step.text ?? '') || '';
 }
 
 export function getRecipeStepIconName(icon: string | undefined): RecipeUiIconName {
@@ -748,6 +791,7 @@ export function buildDefaultCookSession(recipe: Pick<Recipe, 'servings' | 'steps
     currentStepIndex: 0,
     checkedIngredientIds: [],
     completedStepIds: [],
+    checkedSubstepKeys: {},
     timers: [
       {
         id: 'default-timer',
@@ -1266,6 +1310,16 @@ function isAiRecipeDraftStepIngredient(value: unknown): boolean {
   );
 }
 
+function isAiRecipeDraftStepImage(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<RecipeStepImagePayload>;
+  return (
+    typeof item.media_id === 'string' &&
+    item.media_id.trim().length > 0 &&
+    (item.caption === undefined || item.caption === null || typeof item.caption === 'string')
+  );
+}
+
 function isAiRecipeDraftStep(value: unknown): value is AiGeneratedRecipeDraft['steps'][number] {
   if (!value || typeof value !== 'object') return false;
   const step = value as Partial<AiGeneratedRecipeDraft['steps'][number]>;
@@ -1278,7 +1332,9 @@ function isAiRecipeDraftStep(value: unknown): value is AiGeneratedRecipeDraft['s
     (typeof step.tip === 'string' || step.tip === undefined) &&
     (isStringArray(step.key_points) || step.key_points === undefined) &&
     (step.step_ingredients === undefined ||
-      (Array.isArray(step.step_ingredients) && step.step_ingredients.every(isAiRecipeDraftStepIngredient)))
+      (Array.isArray(step.step_ingredients) && step.step_ingredients.every(isAiRecipeDraftStepIngredient))) &&
+    (step.step_images === undefined ||
+      (Array.isArray(step.step_images) && step.step_images.every(isAiRecipeDraftStepImage)))
   );
 }
 
@@ -1324,6 +1380,7 @@ export function buildRecipeFormFromGeneratedDraft(
                 tip: step.tip || '',
                 keyPoints: (step.key_points ?? []).join('\n'),
                 stepIngredients: buildStepIngredientDrafts(step.step_ingredients, id),
+                stepImages: buildStepImageDraftsFromPayload(step.step_images),
               };
             })
           : currentForm.steps,

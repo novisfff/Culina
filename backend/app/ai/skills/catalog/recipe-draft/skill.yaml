@@ -60,6 +60,7 @@ routing:
   - 查看番茄炒蛋菜谱。
   - 用鸡胸肉和西兰花设计一个低油菜谱。
   - 按这张照片整理菜谱，并把照片保存为菜谱图。
+  - 把第 3 步拆成清晰小步，并把这张照片保存为第 3 步参考图。
   - 把刚才基于库存的餐食想法整理成菜谱。
   exclude_examples:
   - 按这个菜谱做 3 份并扣减库存。
@@ -81,6 +82,6 @@ handoffs:
 attachment_policy:
   accepted_kinds: [image]
   usages: [draft_media_binding, image_generation_reference]
-  bindable_fields: [media_ids]
+  bindable_fields: [media_ids, step_images]
   current_message_only: true
   explicit_user_intent_required: true

@@ -85,4 +85,38 @@ describe('AiRecipeDraftEditorFields step_ingredients', () => {
       { ingredient_name: '鸡蛋', quantity: 3, unit: '个', note: '' },
     ]);
   });
+
+  it('preserves, previews, edits captions, and removes step_images in AI recipe draft cards', async () => {
+    const user = userEvent.setup();
+    const onRecipeChange = vi.fn();
+    const draft = makeDraft();
+    draft.steps[0] = {
+      ...draft.steps[0],
+      text: '1. 加盐抓拌 1~2分钟 至**起胶发黏**\n> 出现白沫不用管',
+      step_images: [{ media_id: 'photo-step-1', caption: '起胶状态' }],
+    };
+
+    render(
+      <AiRecipeDraftEditorFields
+        recipe={draft}
+        readonly={false}
+        ingredients={[]}
+        ingredientOptions={[]}
+        onRecipeChange={onRecipeChange}
+        onLoadResourceOptions={vi.fn().mockResolvedValue([])}
+      />,
+    );
+
+    // Preview light Markdown inside AI draft card
+    await user.click(screen.getByRole('button', { name: '预览排版' }));
+    expect(screen.getByText('出现白沫不用管')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '编辑原文' }));
+
+    // Edit step image caption & remove step image
+    const captionInput = screen.getByLabelText('步骤 1 第 1 张参考图图注');
+    expect(captionInput).toHaveValue('起胶状态');
+    await user.click(screen.getByRole('button', { name: '移除步骤 1 参考图 1' }));
+    const nextAfterRemove = onRecipeChange.mock.calls.at(-1)?.[0] as AiGeneratedRecipeDraft;
+    expect(nextAfterRemove.steps[0].step_images).toEqual([]);
+  });
 });

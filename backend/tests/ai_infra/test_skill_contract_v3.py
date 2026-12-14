@@ -181,7 +181,7 @@ def test_catalog_v3_attachment_policies_only_bind_current_message_images() -> No
     expected_fields = {
         "food_profile": ("media_ids",),
         "ingredient_profile": ("media_ids",),
-        "recipe_draft": ("media_ids",),
+        "recipe_draft": ("media_ids", "step_images"),
         "meal_log": ("mediaIds",),
     }
 
@@ -296,16 +296,18 @@ def test_recipe_and_meal_skills_distinguish_saved_media_from_context_images() ->
     registry = build_workspace_skill_registry()
     catalog_dir = Path(__file__).resolve().parents[2] / "app" / "ai" / "skills" / "catalog"
     cases = {
-        "recipe_draft": (catalog_dir / "recipe-draft" / "SKILL.md", "media_ids"),
-        "meal_log": (catalog_dir / "meal-record" / "SKILL.md", "mediaIds"),
+        "recipe_draft": (catalog_dir / "recipe-draft" / "SKILL.md", ("media_ids", "step_images")),
+        "meal_log": (catalog_dir / "meal-record" / "SKILL.md", ("mediaIds",)),
     }
 
-    for skill_key, (skill_path, field_name) in cases.items():
+    for skill_key, (skill_path, expected_bindable_fields) in cases.items():
         manifest = registry.get(skill_key).manifest
         skill_text = skill_path.read_text(encoding="utf-8")
         assert manifest.attachment_policy.current_message_only is True
         assert manifest.attachment_policy.explicit_user_intent_required is True
-        assert manifest.attachment_policy.bindable_fields == (field_name,)
+        assert manifest.attachment_policy.bindable_fields == expected_bindable_fields
+        for field_name in expected_bindable_fields:
+            assert field_name in skill_text
         assert any(
             ("图片" in example or "照片" in example) and ("保存" in example or "作为" in example)
             for example in manifest.routing.include_examples

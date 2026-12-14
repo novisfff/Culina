@@ -19,6 +19,17 @@ export interface RecipeStepIngredient {
   note?: string;
 }
 
+export interface RecipeStepImagePayload {
+  media_id: string;
+  caption?: string;
+}
+
+export interface RecipeStepImage {
+  media_id: string;
+  caption: string;
+  image: MediaAsset;
+}
+
 export interface RecipeStep {
   id: string;
   title: string;
@@ -29,6 +40,7 @@ export interface RecipeStep {
   tip?: string;
   key_points?: string[];
   step_ingredients?: RecipeStepIngredient[];
+  step_images?: RecipeStepImage[];
 }
 
 export interface Recipe {
@@ -115,6 +127,7 @@ export interface RecipePayload {
     tip?: string;
     key_points?: string[];
     step_ingredients?: RecipeStepIngredient[];
+    step_images?: RecipeStepImagePayload[];
   }>;
   tips: string;
   scene_tags?: string[];

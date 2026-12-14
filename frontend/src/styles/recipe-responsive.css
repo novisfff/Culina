@@ -866,6 +866,73 @@
   .recipe-editor-step-ing-note {
     grid-column: 1 / -1;
   }
+
+  /* Recipe step rich reading, substeps, gallery & editor responsive rules */
+  .recipe-step-rich.is-cook .recipe-step-substep-text,
+  .recipe-step-rich.is-cook .recipe-step-paragraph {
+    font-size: var(--text-base);
+    line-height: 1.68;
+  }
+
+  .recipe-step-substep-marker.is-interactive {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .recipe-step-auto-split-bar {
+    flex-wrap: wrap;
+  }
+
+  .recipe-step-auto-split-toggle {
+    min-height: 34px;
+  }
+
+  .recipe-step-gallery.is-cook[data-image-count="1"],
+  .recipe-step-gallery.is-preview[data-image-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .recipe-step-gallery.is-cook[data-image-count="2"],
+  .recipe-step-gallery.is-preview[data-image-count="2"],
+  .recipe-step-gallery.is-cook[data-image-count="3"],
+  .recipe-step-gallery.is-preview[data-image-count="3"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .recipe-step-lightbox-backdrop {
+    padding: var(--space-3);
+  }
+
+  .recipe-step-lightbox-frame {
+    padding: var(--space-3);
+    max-height: 92vh;
+  }
+
+  .recipe-step-lightbox-stage {
+    padding: var(--space-2);
+  }
+
+  .recipe-editor-step-tool-btn,
+  .recipe-editor-step-image-add-btn {
+    min-height: var(--tap-min);
+    padding: 0 var(--space-3);
+  }
+
+  .recipe-editor-step-images-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .recipe-editor-step-image-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .recipe-editor-step-fields .text-input.recipe-editor-step-image-caption,
+  .recipe-editor-step-image-caption {
+    min-height: var(--tap-min);
+  }
 }
 
 @media (max-width: 767px) {

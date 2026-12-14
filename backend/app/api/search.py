@@ -13,7 +13,7 @@ from app.core.utils import utcnow
 from app.db.session import get_db
 from app.db.transactions import commit_session
 from app.models.domain import Food, FoodPlanItem, Ingredient, Recipe
-from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities
+from app.repos.media import build_media_map, get_food_media_map, get_media_assets_for_entities, get_recipe_media_map
 from app.schemas.search import SearchIndexJobResponse, SearchResponseOut
 from app.services.search.hybrid import HybridSearchResult, hybrid_search
 from app.services.search.jobs import (
@@ -211,7 +211,7 @@ def _load_entities(
                 .options(selectinload(Recipe.ingredient_items), selectinload(Recipe.steps), selectinload(Recipe.cook_logs))
             )
         )
-        media_map = build_media_map(get_media_assets_for_entities(db, family_id=family_id, entity_type="recipe", entity_ids=[item.id for item in recipes]))
+        media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[item.id for item in recipes])
         now = utcnow()
         payloads.update(
             {

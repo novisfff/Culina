@@ -345,4 +345,77 @@ describe('RecipeEditorView ingredient picker', () => {
       ],
     });
   });
+
+  it('supports light Markdown formatting toolbar, preview toggle, and step reference image captions', async () => {
+    const updateStepDraft = vi.fn();
+    const longText =
+      '向带水的肉片中加入半茶勺盐和半茶勺食用小苏打，上手抓拌1分多钟，借助盐的渗透压让肉片把残余水分完全吃透，直至肉片起胶发黏、摸起来滑溜溜的。接着打入1个鸡蛋清，朝同一个方向不停搅拌1~2分钟，搅至蛋清被肉完全吸收。';
+    const form = {
+      ...recipeForm(),
+      steps: [
+        {
+          id: 'step-1',
+          title: '上浆嫩肉',
+          summary: '',
+          text: longText,
+          estimatedMinutes: '5',
+          icon: 'bowl',
+          tip: '',
+          keyPoints: '',
+          stepIngredients: [],
+          stepImages: [
+            {
+              media_id: 'photo-step-1',
+              caption: '原图注',
+              image: {
+                id: 'photo-step-1',
+                name: 'step1.webp',
+                url: '/media/step1.webp',
+                source: 'upload' as const,
+                alt: 'step1',
+                created_at: '2026-12-14T00:00:00Z',
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    await renderEditor({ form, updateStepDraft });
+
+    // One-click auto-split button converts dense text into light Markdown
+    const autoSplitBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('一键拆成小步'),
+    );
+    expect(autoSplitBtn).toBeDefined();
+    await act(async () => {
+      autoSplitBtn?.click();
+    });
+    expect(updateStepDraft).toHaveBeenCalledWith(
+      'step-1',
+      expect.objectContaining({ text: expect.stringContaining('1. ') }),
+    );
+
+    // Preview mode renders rich substeps cleanly
+    const previewBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('预览效果'),
+    );
+    expect(previewBtn).toBeDefined();
+    await act(async () => {
+      previewBtn?.click();
+    });
+    expect(container?.querySelector('.recipe-editor-step-preview-box')).not.toBeNull();
+
+    // Step image caption updates stepImages draft
+    const captionInput = container?.querySelector<HTMLInputElement>('.recipe-editor-step-image-caption');
+    expect(captionInput?.value).toBe('原图注');
+    await act(async () => {
+      changeInput(captionInput!, '起胶状态');
+    });
+    expect(updateStepDraft).toHaveBeenLastCalledWith('step-1', {
+      stepImages: [
+        expect.objectContaining({ media_id: 'photo-step-1', caption: '起胶状态' }),
+      ],
+    });
+  });
 });

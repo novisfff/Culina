@@ -36,6 +36,42 @@ def get_media_assets_for_entities(
     return list(db.scalars(statement))
 
 
+def get_media_assets_for_entity_types(
+    db: Session,
+    *,
+    family_id: str,
+    entity_types: Iterable[str],
+    entity_ids: Iterable[str],
+) -> list[MediaAsset]:
+    types = list(dict.fromkeys(entity_type for entity_type in entity_types if entity_type))
+    ids = list(dict.fromkeys(entity_id for entity_id in entity_ids if entity_id))
+    if not types or not ids:
+        return []
+    statement = select(MediaAsset).where(
+        MediaAsset.family_id == family_id,
+        MediaAsset.entity_type.in_(types),
+        MediaAsset.entity_id.in_(ids),
+    )
+    return list(db.scalars(statement))
+
+
+def get_recipe_media_map(
+    db: Session,
+    *,
+    family_id: str,
+    recipe_ids: Iterable[str],
+) -> dict[tuple[str, str], list[MediaAsset]]:
+    """Return a media map covering both recipe covers (`recipe`) and step photos (`recipe_step`)."""
+    return build_media_map(
+        get_media_assets_for_entity_types(
+            db,
+            family_id=family_id,
+            entity_types=("recipe", "recipe_step"),
+            entity_ids=recipe_ids,
+        )
+    )
+
+
 def build_media_map(assets: list[MediaAsset]) -> dict[tuple[str, str], list[MediaAsset]]:
     media_map: dict[tuple[str, str], list[MediaAsset]] = defaultdict(list)
     for asset in assets:

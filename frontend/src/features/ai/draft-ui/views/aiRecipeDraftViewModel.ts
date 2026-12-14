@@ -68,6 +68,22 @@ function recipeStepIngredientsFromUnknown(value: unknown): NonNullable<AiGenerat
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 }
 
+function recipeStepImagesFromUnknown(value: unknown): NonNullable<AiGeneratedRecipeDraft['steps'][number]['step_images']> {
+  const seen = new Set<string>();
+  return asDraftArray(value)
+    .map((item) => {
+      const mediaId = (asText(item.media_id) || asText(item.mediaId)).trim();
+      if (!mediaId || seen.has(mediaId)) return null;
+      seen.add(mediaId);
+      return {
+        media_id: mediaId,
+        caption: asText(item.caption).trim().slice(0, 80),
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .slice(0, 3);
+}
+
 function recipeStepsFromUnknown(value: unknown): AiGeneratedRecipeDraft['steps'] {
   return asDraftArray(value).map((item, index) => ({
     title: asText(item.title, `步骤 ${index + 1}`),
@@ -78,6 +94,7 @@ function recipeStepsFromUnknown(value: unknown): AiGeneratedRecipeDraft['steps']
     tip: asText(item.tip),
     key_points: Array.isArray(item.key_points) ? item.key_points.map(String).filter(Boolean) : [],
     step_ingredients: recipeStepIngredientsFromUnknown(item.step_ingredients ?? item.stepIngredients),
+    step_images: recipeStepImagesFromUnknown(item.step_images ?? item.stepImages),
   }));
 }
 

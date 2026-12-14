@@ -295,6 +295,8 @@ export function EatCookTaskBody(props: {
           toggleCookTimer: cookState.toggleCookTimer,
           addCookTimerSeconds: cookState.addCookTimerSeconds,
           toggleCookIngredient: cookState.toggleCookIngredient,
+          toggleCookSubstep: cookState.toggleCookSubstep,
+          startInlineStepTimer: cookState.startInlineStepTimer,
           timers: cookState.timers,
           activeTimerId: cookState.activeTimerId,
           addTimer: cookState.addTimer,

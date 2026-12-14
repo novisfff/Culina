@@ -19,8 +19,8 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 ## 工作模式
 
 - `query`：搜索或读取真实菜谱并摘要，不生成草稿。
-- `create`：根据用户目标构思结构，但进入草稿前必须批量解析所有正式配料并绑定真实 Ingredient ID；统一使用 `recipe_operation.v1`（`action=create`，所有菜谱字段放入 `payload` 内）；如实保留全部主料、辅料与主要调料（最多 40 项）及完整工序步骤（最多 24 步），不要为压缩行数省略、合并或把调料塞进其他食材备注；每步尽量填写 `step_ingredients`（引用 `ingredient_items` 的食材名称，分多步下料时填局部 `quantity`/`unit`/`note`）、`summary`、`tip`、`key_points` 与如实的 `estimated_minutes`（慢炖/慢蒸/醒发可超过 60 分钟）。
-- `update`：先读取完整真实菜谱（获取整数 `rowVersion`），在现有结构上合成完整结构，并在草稿顶层传入 `targetId` 与 `expectedRowVersion`；payload 至少包含 `title`、`servings`、`prep_minutes`、`difficulty`、`ingredient_items` 和 `steps`，并从 `recipe.read_by_id` 保留或同步更新既有步骤的 `step_ingredients`（仅在明确删除步骤用料时才传空数组）。
+- `create`：根据用户目标构思结构，但进入草稿前必须批量解析所有正式配料并绑定真实 Ingredient ID；统一使用 `recipe_operation.v1`（`action=create`，所有菜谱字段放入 `payload` 内）；如实保留全部主料、辅料与主要调料（最多 40 项）及完整工序步骤（最多 24 步），不要为压缩行数省略、合并或把调料塞进其他食材备注；每步尽量填写 `step_ingredients`（引用 `ingredient_items` 的食材名称，分多步下料时填局部 `quantity`/`unit`/`note`）、`summary`、`tip`、`key_points` 与如实的 `estimated_minutes`（慢炖/慢蒸/醒发可超过 60 分钟）。包含 2 个以上连续动作的步骤 `text` 使用受限做菜轻 Markdown：按顺序用 `1. ` 编号换行（或 `- `），用 `**...**` 标出关键火候、成色与完成状态判断，用 `> ` 另起一行写正常现象或防翻车备注，具体耗时写成明确数字与单位（如 `1~2分钟`、`30秒`）；单动作短步骤可直接写简洁句，严禁输出标题 `#`、表格、代码块、HTML 或外链图片 `![](...)`。
+- `update`：先读取完整真实菜谱（获取整数 `rowVersion`），在现有结构上合成完整结构，并在草稿顶层传入 `targetId` 与 `expectedRowVersion`；payload 至少包含 `title`、`servings`、`prep_minutes`、`difficulty`、`ingredient_items` 和 `steps`，并从 `recipe.read_by_id` 保留或同步更新既有步骤的 `step_ingredients` 与 `step_images`（仅在用户明确删除步骤用料或步骤参考图时才传空数组 `[]`，未改动时省略即可由服务端自动保留）。
 - 删除前先锁定真实目标并读取 `rowVersion`，使用 `action=delete` 并传入 `targetId` 与 `expectedRowVersion`。
 - `difficulty` 只能是 `easy`、`medium`、`hard`；步骤图标优先 `pan`、`tomato`、`bowl`、`timer`、`tip`、`plate`。
 
@@ -30,7 +30,7 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 - `track_quantity` 食材使用真实 `defaultUnit`、`supportedUnits`、`unitConversions`；无法换算时追问或进入食材档案，不保留 unsupported unit。
 - `not_track_quantity` 食材可以保留正式配料行但省略结构化 `quantity`/`unit`，把“少许/按口味”或精确克/勺用量写入 note 和步骤。
 - 主要调料、辅料和蘸料也要进入候选解析；不能为了避免缺档案或减少行数而全部藏进步骤或并入其他食材备注。原文明确说“不用/不放”的食材禁止加入 `ingredient_items`；只有点缀、极少量可选调味才可只写备注。
-- 当前消息图片只有在用户明确要求作为菜谱图或生成参考图时，才将 `currentAttachments` 中真实 `mediaId` 写入 `media_ids`；不得引用历史或跨家庭媒体。
+- 当前消息图片只有在用户明确要求作为菜谱图或生成参考图时，才将 `currentAttachments` 中真实 `mediaId` 写入 `media_ids`；只有用户明确要求保存为某一步的步骤参考图时，才写入该步的 `step_images`（每步最多 3 张，可附不超过 80 字的 `caption`）；不得编造 `media_id`，也不得引用历史或跨家庭媒体。
 - 接收 `subject.extra.mealIdea` 时只接受 `schemaVersion=meal_idea_subject.v1`；必须按当前家庭重新读取每个 `ingredientId`，任何 ID 缺失或跨家庭时停止并请求重新确认，不能按名称替换。
 
 ## 候选处理
@@ -39,8 +39,8 @@ description: 创建、补全、更新或删除菜谱正文和结构化配方草�
 - ambiguous 时调用 `human.request_input` 让用户选择真实候选；missing 时先整体说明缺哪些主料/主要调料、为何需要补档，再按用户列出顺序逐项处理。
 - 多菜谱任务按菜谱逐个闭环：解析本菜谱食材 -> 逐项确认缺失 Ingredient -> 生成本菜谱草稿 -> 再进入下一菜谱。不要先批量创建所有菜谱的缺失食材。
 - 更新、删除目标不唯一或删除影响不清时展示真实候选/影响摘要。历史 artifact 需要完整步骤或配料时先调用 `workspace.read_artifact`。
-- 图片归属不明或没有明确绑定意图时不传 `media_ids`。
-- 仅用于识别或理解的图片不写入 `media_ids`；只有用户明确说“保存为菜谱图”或“作为生成参考图”时才绑定。
+- 图片归属不明或没有明确绑定意图时不传 `media_ids` 与 `step_images`。
+- 仅用于识别或理解的图片不写入 `media_ids` 或 `step_images`；只有用户明确说“保存为菜谱图”“作为生成参考图”或“作为第 X 步参考图”时才绑定。
 
 ## Handoff
 

@@ -12,7 +12,7 @@ from app.models.domain import (
     Recipe,
     ShoppingListItem,
 )
-from app.repos.media import get_media_assets_for_entities
+from app.repos.media import get_media_assets_for_entities, get_recipe_media_map
 from app.services.ai_contracts.errors import AIConflictError
 from app.services.ai_contracts.occ import extract_supplied_row_version
 from app.services.clock import today_for_family
@@ -278,8 +278,20 @@ def _load_recipe_cook_plan_item(
     return plan_item
 
 def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> dict[str, Any]:
-    record = serialize_recipe(recipe, {})
-    media_count = len(record.get("images") or [])
+    media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[recipe.id])
+    record = serialize_recipe(recipe, media_map)
+    unique_media_ids = {
+        str(img.get("id") or "")
+        for img in (record.get("images") or [])
+        if isinstance(img, dict) and img.get("id")
+    }
+    for step in record.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        for step_img in step.get("step_images") or []:
+            if isinstance(step_img, dict) and step_img.get("media_id"):
+                unique_media_ids.add(str(step_img["media_id"]))
+    media_count = len(unique_media_ids)
     favorite_count = db.scalar(select(func.count(Food.id)).where(Food.family_id == family_id, Food.recipe_id == recipe.id, Food.favorite.is_(True))) or 0
     plan_item_count = db.scalar(
         select(func.count(FoodPlanItem.id))

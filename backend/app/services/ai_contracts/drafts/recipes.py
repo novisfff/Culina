@@ -78,9 +78,41 @@ class RecipeStepIngredientDraftModel(DraftContractModel):
         return value
 
 
+class RecipeStepImageDraftModel(DraftContractModel):
+    media_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="真实图片 ID（必须来自本轮 currentAttachments 或 recipe.read_by_id 中已有步骤图，不可编造）。",
+    )
+    caption: str = Field(
+        default="",
+        max_length=80,
+        description="可选：步骤参考图简短说明（最多 80 字，例如“抓至肉片起胶发黏”）。",
+    )
+
+    @field_validator("media_id", mode="before")
+    @classmethod
+    def _strip_media_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator("caption", mode="before")
+    @classmethod
+    def _strip_caption(cls, value: object) -> object:
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
 class RecipeStepDraftModel(DraftContractModel):
     title: str = Field(default="", description="可选步骤小标题（如备料、翻炒）。")
-    text: str = Field(min_length=1, description="步骤正文说明（必填）。")
+    text: str = Field(
+        min_length=1,
+        description="步骤正文说明（必填；多动作步骤建议用受限轻 Markdown：`1. ` 分步换行、`**重点**` 标出火候/成色、`> ` 写提示，禁用 HTML、表格、代码块与 `![](...)` 图片）。",
+    )
     icon: Literal["pan", "tomato", "bowl", "timer", "tip", "plate"] = Field(
         default="pan",
         description="步骤图标：pan（炒/煎）、tomato（备料）、bowl（调味/拌）、timer（焖煮/计时）、tip（技巧）、plate（装盘），默认 pan。",
@@ -102,6 +134,11 @@ class RecipeStepDraftModel(DraftContractModel):
         default=None,
         max_length=24,
         description="可选本步用到的食材列表（最多 24 项，引用 ingredient_items 名称；分次下料时可填本步 quantity/unit/note）。",
+    )
+    step_images: list[RecipeStepImageDraftModel] | None = Field(
+        default=None,
+        max_length=3,
+        description="可选本步参考图列表（最多 3 张，仅在用户明确指定绑定步骤图或更新保留原图时填写；更新时省略则自动保留原步骤图，传空数组 `[]` 表示清空）。",
     )
 
 
