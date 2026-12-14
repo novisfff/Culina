@@ -361,4 +361,25 @@ describe('useCookingVoiceControl', () => {
     expect(latest?.state).toBe('standby');
     expect(fakeEngine.setPlaybackMuted).toHaveBeenLastCalledWith(false);
   });
+
+  it('keeps paused state when onListenTimeout fires in the same tick right after onInterrupted', async () => {
+    renderProbe();
+    await act(async () => {
+      await latest?.enable();
+    });
+
+    act(() => {
+      latestCallbacks?.onWakeDetected('小灶小灶');
+    });
+    expect(latest?.state).toBe('listening');
+
+    // Both native callbacks fire before React commits the first setState('paused').
+    act(() => {
+      latestCallbacks?.onInterrupted('ios_interrupted');
+      latestCallbacks?.onListenTimeout();
+    });
+
+    expect(latest?.state).toBe('paused');
+    expect(latest?.pauseReason).toBe('ios_interrupted');
+  });
 });

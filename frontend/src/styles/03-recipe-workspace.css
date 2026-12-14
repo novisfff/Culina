@@ -2265,8 +2265,8 @@
 
 /* Left Column: Step Command Stage */
 .recipe-cook-step-stage {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   min-height: 0;
   height: 100%;
@@ -2279,6 +2279,7 @@
 .recipe-cook-step-rail {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -2380,6 +2381,7 @@
 }
 
 .recipe-cook-stage-scroll {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2920,6 +2922,7 @@
 .recipe-cook-step-actions {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
+  flex-shrink: 0;
   gap: 12px;
 }
 
@@ -6800,7 +6803,7 @@
   justify-content: space-between;
   flex-shrink: 0;
   gap: var(--space-3);
-  margin: var(--space-2) 0 0;
+  margin: 0;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-xs);
   border: 1px solid var(--line-soft);
