@@ -610,6 +610,40 @@ describe('useCookingVoiceControl', () => {
       });
       expect(latest?.state).toBe('paused');
       expect(latest?.pauseReason).toBe('background');
+
+      // Overlapping resume race: Resume #1 cancelled by hidden -> Resume #2 starts ->
+      // Resume #1 settles late (must NOT clear active resume token!) -> second hidden MUST still pause Resume #2
+      let resolveResume1: ((resumed: boolean) => void) | null = null;
+      let resolveResume2: ((resumed: boolean) => void) | null = null;
+      fakeEngine.resume = vi.fn()
+        .mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+          resolveResume1 = resolve;
+        }))
+        .mockImplementationOnce(() => new Promise<boolean>((resolve) => {
+          resolveResume2 = resolve;
+        }));
+
+      act(() => setVisibility('visible')); // starts Resume #1
+      act(() => setVisibility('hidden'));  // cancels Resume #1
+      act(() => setVisibility('visible')); // starts Resume #2
+
+      // Resume #1 finishes late with false while Resume #2 is still in flight
+      await act(async () => {
+        resolveResume1?.(false);
+        await Promise.resolve();
+      });
+
+      // Second hidden MUST still invoke engine.pause() to abort Resume #2
+      const pauseCallsBeforeSecondHidden = vi.mocked(fakeEngine.pause).mock.calls.length;
+      act(() => setVisibility('hidden'));
+      expect(vi.mocked(fakeEngine.pause).mock.calls.length).toBe(pauseCallsBeforeSecondHidden + 1);
+
+      await act(async () => {
+        resolveResume2?.(false);
+        await Promise.resolve();
+      });
+      expect(latest?.state).toBe('paused');
+      expect(latest?.pauseReason).toBe('background');
     } finally {
       if (originalVisibility) {
         Object.defineProperty(document, 'visibilityState', originalVisibility);

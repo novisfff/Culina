@@ -174,7 +174,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   const cooldownTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const followupArmTimerRef = useRef<number | null>(null);
-  const isResumingRef = useRef(false);
+  const resumeTokenRef = useRef(0);
+  const activeResumeTokenRef = useRef<number | null>(null);
   const wasSpeakingRef = useRef(false);
   const wasAssistantSendingRef = useRef(false);
   const awaitingAiReplyRef = useRef(false);
@@ -240,7 +241,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   const teardownResources = useCallback(() => {
     sessionEpochRef.current += 1;
     clearCooldownTimer();
-    isResumingRef.current = false;
+    resumeTokenRef.current += 1;
+    activeResumeTokenRef.current = null;
     awaitingAiReplyRef.current = false;
     relistenAfterSpeechRef.current = false;
     disarmFollowup();
@@ -282,7 +284,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     const current = stateRef.current;
     if (current === 'off' || current === 'error' || current === 'loading_models') return;
     clearCooldownTimer();
-    isResumingRef.current = false;
+    resumeTokenRef.current += 1;
+    activeResumeTokenRef.current = null;
     if (sttAbortRef.current) {
       sttAbortRef.current.abort();
       sttAbortRef.current = null;
@@ -303,7 +306,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     const engine = engineRef.current;
     if (!engine || stateRef.current !== 'paused') return;
     const epoch = sessionEpochRef.current;
-    isResumingRef.current = true;
+    const resumeToken = ++resumeTokenRef.current;
+    activeResumeTokenRef.current = resumeToken;
     try {
       const ctx = audioContextRef.current;
       if (ctx) {
@@ -313,7 +317,14 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       // can never leave workerCore.playbackMuted stuck at true.
       engine.setPlaybackMuted(latestContextRef.current.playback.isSpeaking);
       const resumed = await engine.resume();
-      if (!mountedRef.current || sessionEpochRef.current !== epoch || !resumed) return;
+      if (
+        !mountedRef.current
+        || sessionEpochRef.current !== epoch
+        || resumeTokenRef.current !== resumeToken
+        || !resumed
+      ) {
+        return;
+      }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         engine.pause();
         setVoicePauseReason('background');
@@ -326,7 +337,13 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       setErrorMessage('');
       setVoiceState(latestContextRef.current.playback.isSpeaking ? 'speaking' : 'standby');
     } catch (reason) {
-      if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+      if (
+        !mountedRef.current
+        || sessionEpochRef.current !== epoch
+        || resumeTokenRef.current !== resumeToken
+      ) {
+        return;
+      }
       if (resumeOptions?.silentOnError) {
         // Stay gracefully in paused state so user can tap once to resume with a user gesture.
         return;
@@ -337,8 +354,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       setErrorMessage(message);
       setVoiceState('error');
     } finally {
-      if (sessionEpochRef.current === epoch) {
-        isResumingRef.current = false;
+      if (activeResumeTokenRef.current === resumeToken) {
+        activeResumeTokenRef.current = null;
       }
     }
   }, [setVoicePauseReason, setVoiceState]);
@@ -882,7 +899,9 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
           || current === 'followup'
         ) {
           pause('background');
-        } else if (current === 'paused' && isResumingRef.current) {
+        } else if (current === 'paused' && activeResumeTokenRef.current !== null) {
+          resumeTokenRef.current += 1;
+          activeResumeTokenRef.current = null;
           engineRef.current?.pause();
           setVoicePauseReason('background');
         }
