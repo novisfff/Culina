@@ -1,0 +1,232 @@
+/* Shared read/preview styles for restricted cooking light Markdown steps.
+ * Imported by both `recipe-route.css` and `ai-route.css` so AI cold-start
+ * recipe draft previews render identically without loading the full recipe CSS. */
+
+.recipe-step-rich {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.recipe-step-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.recipe-step-rich.is-cook .recipe-step-blocks {
+  gap: var(--space-4);
+}
+
+.recipe-step-rich.is-detail .recipe-step-blocks {
+  gap: var(--space-2);
+}
+
+.recipe-step-substep {
+  min-width: 0;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.recipe-step-substep.is-checked .recipe-step-substep-text,
+.recipe-step-substep.is-checked .recipe-step-bold {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+
+.recipe-step-substep.is-checked .recipe-step-duration-chip {
+  opacity: 0.72;
+}
+
+.recipe-step-substep.is-checked .recipe-step-note {
+  opacity: 0.72;
+}
+
+.recipe-step-substep-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.recipe-step-substep-marker {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  line-height: 1;
+}
+
+.recipe-step-substep-marker.is-bullet {
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+}
+
+.recipe-step-substep-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+}
+
+.recipe-step-substep-marker.is-interactive {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  margin: 0 0 0 -2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.recipe-step-substep-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  line-height: 1;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, transform var(--motion-fast) ease;
+}
+
+.recipe-step-substep-marker.is-interactive.is-bullet .recipe-step-substep-badge {
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+}
+
+.recipe-step-substep-marker.is-interactive:hover .recipe-step-substep-badge {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.recipe-step-substep-marker.is-interactive:focus-visible {
+  outline: none;
+}
+
+.recipe-step-substep-marker.is-interactive:focus-visible .recipe-step-substep-badge {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.recipe-step-substep-marker.is-interactive.is-checked .recipe-step-substep-badge {
+  border-color: var(--success-line);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.recipe-step-substep-badge svg,
+.recipe-step-substep-marker svg {
+  width: 15px;
+  height: 15px;
+}
+
+.recipe-step-rich.is-detail .recipe-step-substep-marker {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+}
+
+.recipe-step-substep-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.recipe-step-substep-text,
+.recipe-step-paragraph {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.recipe-step-rich.is-cook .recipe-step-substep-text,
+.recipe-step-rich.is-cook .recipe-step-paragraph {
+  font-size: var(--text-md);
+  font-weight: 500;
+  line-height: 1.72;
+}
+
+.recipe-step-rich.is-preview .recipe-step-substep-text,
+.recipe-step-rich.is-preview .recipe-step-paragraph {
+  font-size: var(--text-body);
+  font-weight: 500;
+  line-height: 1.65;
+}
+
+.recipe-step-rich.is-detail .recipe-step-substep-text,
+.recipe-step-rich.is-detail .recipe-step-paragraph {
+  font-size: var(--text-meta);
+  font-weight: 400;
+  line-height: 1.62;
+  color: var(--text-soft);
+}
+
+.recipe-step-rich strong.recipe-step-bold,
+.recipe-step-bold {
+  display: inline;
+  margin: 0;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.recipe-step-duration-text {
+  font-weight: 700;
+  color: var(--accent-strong);
+}
+
+.recipe-step-substep-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.recipe-step-note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--warning-line);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: var(--surface-warm);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.recipe-step-rich.is-detail .recipe-step-note {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recipe-step-substep,
+  .recipe-step-substep-badge {
+    transition: none;
+  }
+}

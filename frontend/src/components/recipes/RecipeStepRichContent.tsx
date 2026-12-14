@@ -114,22 +114,24 @@ export function RecipeStepRichContent(props: {
                       className={`recipe-step-substep-marker is-interactive${isChecked ? ' is-checked' : ''}${block.ordered ? '' : ' is-bullet'}`}
                       onClick={() => props.onToggleSubstep?.(block.substepIndex)}
                     >
-                      {isChecked ? (
-                        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                          <path
-                            d="M3.5 8.4 6.6 11.4 12.6 5"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      ) : block.ordered ? (
-                        <span>{displayNumber}</span>
-                      ) : (
-                        <span className="recipe-step-substep-dot" aria-hidden="true" />
-                      )}
+                      <span className="recipe-step-substep-badge" aria-hidden="true">
+                        {isChecked ? (
+                          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                            <path
+                              d="M3.5 8.4 6.6 11.4 12.6 5"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        ) : block.ordered ? (
+                          displayNumber
+                        ) : (
+                          <span className="recipe-step-substep-dot" />
+                        )}
+                      </span>
                     </button>
                   ) : (
                     <span

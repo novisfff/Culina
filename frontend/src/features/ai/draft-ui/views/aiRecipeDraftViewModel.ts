@@ -77,7 +77,7 @@ function recipeStepImagesFromUnknown(value: unknown): NonNullable<AiGeneratedRec
       seen.add(mediaId);
       return {
         media_id: mediaId,
-        caption: asText(item.caption).trim().slice(0, 80),
+        caption: asText(item.caption).slice(0, 80),
       };
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null)

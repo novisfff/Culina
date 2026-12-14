@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useId, useRef } from 'react';
 import type { RecipeStepImage } from '../../api/types/recipe';
 import { resolveMediaUrl } from '../../lib/assets';
+import { MediaWithPlaceholder } from '../MediaPlaceholder';
+import { WorkspaceOverlayFrame } from '../ui-kit';
 
 export function RecipeStepImageLightbox(props: {
   images: readonly RecipeStepImage[];
@@ -11,36 +12,32 @@ export function RecipeStepImageLightbox(props: {
   onClose: () => void;
 }) {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const titleId = useId();
   const total = props.images.length;
   const safeIndex = Math.max(0, Math.min(props.activeIndex, Math.max(total - 1, 0)));
   const current = props.images[safeIndex];
 
-  useEffect(() => {
-    const previousActive = document.activeElement as HTMLElement | null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    closeButtonRef.current?.focus();
+  // Keep latest index/callback in refs so timer ticks or switching images never
+  // re-run the overlay mount lifecycle or steal keyboard focus back to close.
+  const navStateRef = useRef({ safeIndex, total, onChangeIndex: props.onChangeIndex });
+  navStateRef.current = { safeIndex, total, onChangeIndex: props.onChangeIndex };
 
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
+  useEffect(() => {
+    if (total <= 1) return undefined;
+    function handleArrowKey(event: KeyboardEvent) {
+      const { safeIndex: idx, total: count, onChangeIndex } = navStateRef.current;
+      if (count <= 1) return;
+      if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        props.onClose();
-      } else if (event.key === 'ArrowLeft' && total > 1) {
+        onChangeIndex((idx - 1 + count) % count);
+      } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        props.onChangeIndex((safeIndex - 1 + total) % total);
-      } else if (event.key === 'ArrowRight' && total > 1) {
-        event.preventDefault();
-        props.onChangeIndex((safeIndex + 1) % total);
+        onChangeIndex((idx + 1) % count);
       }
     }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = previousOverflow;
-      previousActive?.focus?.();
-    };
-  }, [props, safeIndex, total]);
+    window.addEventListener('keydown', handleArrowKey);
+    return () => window.removeEventListener('keydown', handleArrowKey);
+  }, [total]);
 
   if (!current) return null;
 
@@ -49,23 +46,28 @@ export function RecipeStepImageLightbox(props: {
     resolveMediaUrl(current.image, 'card') ??
     resolveMediaUrl(current.image, 'original');
   const altText = current.caption || props.stepTitle || `步骤参考图 ${safeIndex + 1}`;
+  const headingText = props.stepTitle ? `${props.stepTitle} · 步骤参考图` : '步骤参考图预览';
 
-  const content = (
-    <div
-      className="recipe-step-lightbox-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label={props.stepTitle ? `${props.stepTitle} 步骤参考图` : '步骤参考图预览'}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          props.onClose();
-        }
-      }}
+  return (
+    <WorkspaceOverlayFrame
+      portal
+      labelledBy={titleId}
+      initialFocusRef={closeButtonRef}
+      rootClassName="recipe-step-lightbox-root"
+      onClose={props.onClose}
     >
-      <div className="recipe-step-lightbox-frame">
+      <div
+        className="recipe-step-lightbox-frame workspace-overlay-panel"
+        data-workspace-overlay-panel="true"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <div className="recipe-step-lightbox-header">
           <div className="recipe-step-lightbox-title-group">
-            {props.stepTitle ? <strong className="recipe-step-lightbox-title">{props.stepTitle}</strong> : null}
+            <strong id={titleId} className="recipe-step-lightbox-title">
+              {headingText}
+            </strong>
             {total > 1 ? (
               <span className="recipe-step-lightbox-counter">
                 {safeIndex + 1} / {total}
@@ -112,10 +114,14 @@ export function RecipeStepImageLightbox(props: {
             </button>
           ) : null}
 
-          <img
+          <MediaWithPlaceholder
             src={largeUrl}
             alt={altText}
-            className="recipe-step-lightbox-image"
+            loading="eager"
+            className="recipe-step-lightbox-media"
+            imageClassName="recipe-step-lightbox-image"
+            loadingLabel="正在加载参考图…"
+            errorLabel="参考图加载失败"
           />
 
           {total > 1 ? (
@@ -143,8 +149,6 @@ export function RecipeStepImageLightbox(props: {
           <p className="recipe-step-lightbox-caption">{current.caption}</p>
         ) : null}
       </div>
-    </div>
+    </WorkspaceOverlayFrame>
   );
-
-  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

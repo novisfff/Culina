@@ -107,13 +107,17 @@ describe('recipeStepContentModel', () => {
   it('parses culinary durations accurately without false positives on doneness or counts', () => {
     expect(parseInlineDurationSeconds('30秒')).toBe(30);
     expect(parseInlineDurationSeconds('1分多钟')).toBe(90);
+    expect(parseInlineDurationSeconds('1~2分')).toBe(120);
     expect(parseInlineDurationSeconds('1~2分钟')).toBe(120);
     expect(parseInlineDurationSeconds('半小时')).toBe(1800);
     expect(parseInlineDurationSeconds('1.5小时')).toBe(5400);
     expect(parseInlineDurationSeconds('八分熟')).toBeNull();
+    expect(parseInlineDurationSeconds('7~8分熟')).toBeNull();
+    expect(parseInlineDurationSeconds('7-8分满')).toBeNull();
+    expect(parseInlineDurationSeconds('8~9分热')).toBeNull();
     expect(parseInlineDurationSeconds('2个')).toBeNull();
 
-    const shortStep = '牛肉煎至八分熟后盛出，放2勺生抽拌匀。';
+    const shortStep = '牛肉煎至7~8分熟后盛出，碗装7-8分满，油温烧至8~9分热，放2勺生抽拌匀。';
     const parsed = parseRecipeStepContent(shortStep);
     expect(parsed.format).toBe('plain');
     const tokens = parsed.blocks[0]?.kind === 'paragraph' ? parsed.blocks[0].tokens : [];

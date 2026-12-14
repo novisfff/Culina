@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { AiGeneratedRecipeDraft } from '../../../../api/types';
 import { AiRecipeDraftEditorFields } from './AiRecipeDraftEditorFields';
+import { recipeDraftFromRecord } from './aiRecipeDraftViewModel';
 
 function makeDraft(): AiGeneratedRecipeDraft {
   return {
@@ -112,9 +113,15 @@ describe('AiRecipeDraftEditorFields step_ingredients', () => {
     expect(screen.getByText('出现白沫不用管')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '编辑原文' }));
 
-    // Edit step image caption & remove step image
+    // Edit step image caption preserves typed spaces through record round-trip
     const captionInput = screen.getByLabelText('步骤 1 第 1 张参考图图注');
     expect(captionInput).toHaveValue('起胶状态');
+    await user.type(captionInput, ' ');
+    const nextAfterSpace = onRecipeChange.mock.calls.at(-1)?.[0] as AiGeneratedRecipeDraft;
+    expect(nextAfterSpace.steps[0].step_images?.[0]?.caption).toBe('起胶状态 ');
+    const roundTripped = recipeDraftFromRecord(nextAfterSpace as unknown as Record<string, unknown>);
+    expect(roundTripped.steps[0].step_images?.[0]?.caption).toBe('起胶状态 ');
+
     await user.click(screen.getByRole('button', { name: '移除步骤 1 参考图 1' }));
     const nextAfterRemove = onRecipeChange.mock.calls.at(-1)?.[0] as AiGeneratedRecipeDraft;
     expect(nextAfterRemove.steps[0].step_images).toEqual([]);

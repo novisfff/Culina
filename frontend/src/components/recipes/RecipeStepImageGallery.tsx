@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { RecipeStepImage } from '../../api/types/recipe';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
+import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { RecipeStepImageLightbox } from './RecipeStepImageLightbox';
 
 export function RecipeStepImageGallery(props: {
@@ -40,13 +41,14 @@ export function RecipeStepImageGallery(props: {
               aria-label={item.caption ? `放大查看参考图：${item.caption}` : `放大查看第 ${index + 1} 张参考图`}
             >
               <span className="recipe-step-gallery-media">
-                <img
+                <MediaWithPlaceholder
                   src={src}
                   srcSet={srcSet}
                   sizes={sizes}
                   alt={alt}
                   loading="lazy"
                   decoding="async"
+                  showLabel={false}
                 />
                 <span className="recipe-step-gallery-zoom-badge" aria-hidden="true">
                   查看大图

@@ -280,6 +280,14 @@ def _load_recipe_cook_plan_item(
 def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> dict[str, Any]:
     media_map = get_recipe_media_map(db, family_id=family_id, recipe_ids=[recipe.id])
     record = serialize_recipe(recipe, media_map)
+    assets_by_id = {
+        asset.id: asset
+        for asset in (
+            *media_map.get(("recipe", recipe.id), []),
+            *media_map.get(("recipe_step", recipe.id), []),
+        )
+    }
+    durable_steps: list[dict[str, Any]] = []
     unique_media_ids = {
         str(img.get("id") or "")
         for img in (record.get("images") or [])
@@ -288,9 +296,25 @@ def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> 
     for step in record.get("steps") or []:
         if not isinstance(step, dict):
             continue
+        durable_step_images: list[dict[str, Any]] = []
         for step_img in step.get("step_images") or []:
-            if isinstance(step_img, dict) and step_img.get("media_id"):
-                unique_media_ids.add(str(step_img["media_id"]))
+            if not isinstance(step_img, dict):
+                continue
+            media_id = str(step_img.get("media_id") or "").strip()
+            asset = assets_by_id.get(media_id)
+            if not media_id or asset is None:
+                continue
+            unique_media_ids.add(media_id)
+            durable_step_images.append(
+                {
+                    "media_id": media_id,
+                    "caption": str(step_img.get("caption") or "").strip()[:80],
+                    # Persist durable media reference (never short-lived signed tickets) so
+                    # rehydrate_media_access re-signs cleanly without breaking approval baseline equality.
+                    "image": _serialize_draft_media(asset),
+                }
+            )
+        durable_steps.append({**step, "step_images": durable_step_images})
     media_count = len(unique_media_ids)
     favorite_count = db.scalar(select(func.count(Food.id)).where(Food.family_id == family_id, Food.recipe_id == recipe.id, Food.favorite.is_(True))) or 0
     plan_item_count = db.scalar(
@@ -308,7 +332,7 @@ def _serialize_recipe_before(db: Session, *, family_id: str, recipe: Recipe) -> 
         "prep_minutes": record["prep_minutes"],
         "difficulty": record["difficulty"],
         "ingredient_items": record["ingredient_items"],
-        "steps": record["steps"],
+        "steps": durable_steps,
         "scene_tags": record["scene_tags"],
         "tips": record["tips"],
         "updatedAt": record["updated_at"].isoformat() if hasattr(record.get("updated_at"), "isoformat") else record.get("updated_at"),

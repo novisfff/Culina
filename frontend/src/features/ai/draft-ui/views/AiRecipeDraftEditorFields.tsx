@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AiGeneratedRecipeDraft, Difficulty, Ingredient, MediaAsset } from '../../../../api/types';
 import { resolveMediaUrl } from '../../../../lib/assets';
+import { MediaWithPlaceholder } from '../../../../components/MediaPlaceholder';
 import { StatusBadge } from '../../../../components/ui-kit';
 import { RecipeUiIcon } from '../../../../components/recipes/RecipeWorkspaceCards';
 import { RecipeStepRichContent } from '../../../../components/recipes/RecipeStepRichContent';
@@ -545,7 +546,13 @@ export function AiRecipeDraftEditorFields(props: {
                         <div key={`${entry.media_id}-${imgIndex}`} className="ai-recipe-step-image-row">
                           <div className="ai-recipe-step-image-thumb">
                             {thumbUrl ? (
-                              <img src={thumbUrl} alt={entry.caption || `步骤 ${index + 1} 参考图 ${imgIndex + 1}`} />
+                              <MediaWithPlaceholder
+                                src={thumbUrl}
+                                alt={entry.caption || `步骤 ${index + 1} 参考图 ${imgIndex + 1}`}
+                                loading="lazy"
+                                decoding="async"
+                                showLabel={false}
+                              />
                             ) : (
                               <span>图 {imgIndex + 1}</span>
                             )}

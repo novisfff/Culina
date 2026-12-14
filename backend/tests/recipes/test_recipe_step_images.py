@@ -117,6 +117,7 @@ class RecipeStepImagesTestCase(RecipeApiTestCase):
         family_id: str | None = None,
         entity_type: str | None = None,
         entity_id: str | None = None,
+        source: MediaSource = MediaSource.UPLOAD,
     ) -> str:
         target_family = family_id or self.family.id
         with self.SessionLocal() as db:
@@ -129,7 +130,7 @@ class RecipeStepImagesTestCase(RecipeApiTestCase):
                     name=f"{media_id}.webp",
                     url=f"/media/{target_family}/{media_id}.webp",
                     file_path=f"{target_family}/{media_id}.webp",
-                    source=MediaSource.UPLOAD,
+                    source=source,
                     alt=media_id,
                     entity_type=entity_type,
                     entity_id=entity_id,
@@ -512,3 +513,281 @@ class RecipeStepImagesTestCase(RecipeApiTestCase):
         self.assertIn("受限做菜轻 Markdown", system_prompt)
         self.assertIn("**...**", system_prompt)
         self.assertIn("禁止输出 `#`", system_prompt)
+
+    def test_before_snapshot_survives_rehydrate_and_approval_dto_roundtrip(self) -> None:
+        from fastapi.encoders import jsonable_encoder
+        from app.schemas.ai import AIApprovalRequestDTO
+        from app.services.media_access_projection import rehydrate_media_access
+
+        step_photo = self._seed_media("photo-rehydrate-step")
+        create_res = self.client.post(
+            "/api/recipes",
+            json=self._base_recipe_payload(
+                step_images=[{"media_id": step_photo, "caption": "起胶参考"}],
+            ),
+        )
+        self.assertEqual(create_res.status_code, 201)
+        created = create_res.json()
+
+        with self.SessionLocal() as db:
+            ctx = ToolContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-rehydrate",
+                run_id="run-rehydrate",
+            )
+            update_draft = {
+                "action": "update",
+                "targetId": created["id"],
+                "expectedRowVersion": created["row_version"],
+                "payload": {
+                    "title": "滑蛋嫩肉片（调整）",
+                    "servings": 2,
+                    "prep_minutes": 15,
+                    "difficulty": "medium",
+                    "ingredient_items": [
+                        {
+                            "ingredient_id": self.egg.id,
+                            "ingredient_name": self.egg.name,
+                            "quantity": 2,
+                            "unit": "个",
+                            "note": "",
+                        }
+                    ],
+                    "steps": [
+                        {"title": "上浆嫩肉", "text": "1. 加盐抓拌起胶", "icon": "bowl"},
+                        {"title": "滑炒出锅", "text": "中火滑炒 2 分钟。", "icon": "pan"},
+                        {"title": "装盘", "text": "趁热装盘。", "icon": "plate"},
+                    ],
+                    "tips": "",
+                    "scene_tags": ["家常菜"],
+                },
+            }
+            persisted = jsonable_encoder(recipe_create_draft(ctx, {"draft": update_draft})["draft"])
+            # Durable media reference persisted in before (no signed ticket URL stored in DB)
+            before_img = persisted["before"]["steps"][0]["step_images"][0]["image"]
+            self.assertNotIn("ticket=", str(before_img.get("url") or ""))
+
+            # Simulate HTTP delivery: rehydrate_media_access + Pydantic DTO JSON roundtrip (datetime -> Z)
+            rehydrated = rehydrate_media_access(db, family_id=self.family.id, payload=persisted)
+            dto = AIApprovalRequestDTO(
+                id="appr-1",
+                conversation_id="conv-rehydrate",
+                run_id="run-rehydrate",
+                draft_id="draft-1",
+                approval_type="recipe.update",
+                title="确认更新菜谱",
+                instruction="确认后更新",
+                approve_label="确认更新",
+                reject_label="取消",
+                require_reject_comment=False,
+                field_schema=[],
+                status="pending",
+                initial_values={"draft": rehydrated},
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+            client_roundtrip = dto.model_dump(mode="json")["initial_values"]["draft"]
+            self.assertIn("ticket=", client_roundtrip["before"]["steps"][0]["step_images"][0]["image"]["url"])
+
+            # Submitting the rehydrated draft verbatim MUST pass approval baseline validation
+            _validate_recipe_approval_value(persisted, client_roundtrip)
+
+            # Tampering with step image ID in before still fails closed
+            tampered_before = {
+                **client_roundtrip,
+                "before": {
+                    **client_roundtrip["before"],
+                    "steps": [
+                        {
+                            **client_roundtrip["before"]["steps"][0],
+                            "step_images": [
+                                {
+                                    **client_roundtrip["before"]["steps"][0]["step_images"][0],
+                                    "media_id": "photo-tampered",
+                                }
+                            ],
+                        },
+                        *client_roundtrip["before"]["steps"][1:],
+                    ],
+                },
+            }
+            with pytest.raises(ValueError, match="不能修改"):
+                _validate_recipe_approval_value(persisted, tampered_before)
+
+    def test_ai_cover_replace_preserves_shared_step_photo_and_dangling_json_does_not_self_lock(self) -> None:
+        from app.ai.images.jobs import _bind_generated_asset_to_target
+        from app.models.domain import AIImageGenerationJob
+
+        shared_photo = self._seed_media("photo-shared-cover-step", source=MediaSource.AI)
+        new_ai_cover = self._seed_media("photo-new-ai-cover", source=MediaSource.AI)
+
+        create_res = self.client.post(
+            "/api/recipes",
+            json=self._base_recipe_payload(
+                media_ids=[shared_photo],
+                step_images=[{"media_id": shared_photo, "caption": "复用封面作步骤参考"}],
+            ),
+        )
+        self.assertEqual(create_res.status_code, 201)
+        created = create_res.json()
+
+        # Replacing AI cover (append_to_existing=False) re-homes shared_photo to `recipe_step` instead of GC detach
+        with self.SessionLocal() as db:
+            job = AIImageGenerationJob(
+                id="img-job-replace-1",
+                family_id=self.family.id,
+                user_id=self.user.id,
+                status="succeeded",
+                target_entity_type="recipe",
+                target_entity_id=created["id"],
+                generated_media_id=new_ai_cover,
+                replace_anchor_media_id=shared_photo,
+                request_payload={"entity_type": "recipe", "mode": "text", "title": "滑蛋嫩肉片"},
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+            db.add(job)
+            db.flush()
+            status = _bind_generated_asset_to_target(
+                db,
+                job,
+                bump_parent=True,
+            )
+            db.commit()
+            self.assertEqual(status, "bound")
+
+            moved = db.get(MediaAsset, shared_photo)
+            assert moved is not None
+            self.assertEqual((moved.entity_type, moved.entity_id), ("recipe_step", created["id"]))
+            self.assertIsNone(moved.detached_at)
+
+            # Simulate a dangling JSON media_id (e.g. re-bound elsewhere) and verify AI update does NOT self-lock
+            step_row = db.scalar(select(RecipeStep).where(RecipeStep.recipe_id == created["id"]).order_by(RecipeStep.sort_order))
+            assert step_row is not None
+            step_row.step_images = [
+                {"media_id": shared_photo, "caption": "仍存活"},
+                {"media_id": "photo-deleted-elsewhere", "caption": "已失效悬空"},
+            ]
+            recipe_row = db.get(Recipe, created["id"])
+            assert recipe_row is not None
+            current_ver = int(recipe_row.row_version)
+            db.commit()
+
+            ctx = ToolContext(
+                db=db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-selflock",
+                run_id="run-selflock",
+            )
+            out = recipe_create_draft(
+                ctx,
+                {
+                    "draft": {
+                        "action": "update",
+                        "targetId": created["id"],
+                        "expectedRowVersion": current_ver,
+                        "payload": {
+                            "title": "滑蛋嫩肉片",
+                            "servings": 2,
+                            "prep_minutes": 15,
+                            "difficulty": "medium",
+                            "ingredient_items": [
+                                {
+                                    "ingredient_id": self.egg.id,
+                                    "ingredient_name": self.egg.name,
+                                    "quantity": 2,
+                                    "unit": "个",
+                                    "note": "",
+                                }
+                            ],
+                            "steps": [
+                                {"title": "上浆嫩肉", "text": "1. 加盐抓拌起胶", "icon": "bowl"},
+                                {"title": "滑炒出锅", "text": "中火滑炒 2 分钟。", "icon": "pan"},
+                                {"title": "装盘", "text": "趁热装盘。", "icon": "plate"},
+                            ],
+                            "tips": "",
+                            "scene_tags": ["家常菜"],
+                        },
+                    }
+                },
+            )
+            self.assertEqual(
+                out["draft"]["payload"]["steps"][0]["step_images"],
+                [{"media_id": shared_photo, "caption": "仍存活"}],
+            )
+
+    def test_changeset_deferred_ref_recipe_update_preserves_step_images(self) -> None:
+        from app.services.ai_operations.changeset_dry_run import run_draft_dry_run
+
+        step_photo = self._seed_media("photo-dag-step")
+        create_res = self.client.post(
+            "/api/recipes",
+            json=self._base_recipe_payload(
+                step_images=[{"media_id": step_photo, "caption": "组合更新需保留"}],
+            ),
+        )
+        self.assertEqual(create_res.status_code, 201)
+        created = create_res.json()
+
+        with self.SessionLocal() as db:
+            deferred_payload = {
+                "draftType": "recipe",
+                "schemaVersion": "recipe_operation.v1",
+                "action": "update",
+                "targetId": created["id"],
+                "expectedRowVersion": created["row_version"],
+                "payload": {
+                    "title": "滑蛋嫩肉片（加黑胡椒）",
+                    "servings": 2,
+                    "prep_minutes": 15,
+                    "difficulty": "medium",
+                    "ingredient_items": [
+                        {
+                            "ingredient_id": self.egg.id,
+                            "ingredient_name": self.egg.name,
+                            "quantity": 2,
+                            "unit": "个",
+                            "note": "",
+                        },
+                        {
+                            "ingredient_id": "$ref:ing_pepper",
+                            "ingredient_name": "黑胡椒",
+                            "quantity": 1,
+                            "unit": "克",
+                            "note": "",
+                        },
+                    ],
+                    "steps": [
+                        {"title": "上浆嫩肉", "text": "1. 加盐与黑胡椒抓拌起胶", "icon": "bowl"},
+                        {"title": "滑炒出锅", "text": "中火滑炒 2 分钟。", "icon": "pan"},
+                        {"title": "装盘", "text": "趁热装盘。", "icon": "plate"},
+                    ],
+                    "tips": "",
+                    "scene_tags": ["家常菜"],
+                },
+            }
+            dry_run = run_draft_dry_run(
+                db,
+                family_id=self.family.id,
+                user_id=self.user.id,
+                conversation_id="conv-dag",
+                draft_type="recipe",
+                payload=deferred_payload,
+                phase="proposal",
+                allow_deferred_refs=True,
+                deferred_producers={"ing_pepper": "ingredient_profile"},
+                deferred_producer_payloads={
+                    "ing_pepper": {
+                        "draftType": "ingredient_profile",
+                        "schemaVersion": "ingredient_profile_operation.v1",
+                        "operations": [{"action": "create", "payload": {"name": "黑胡椒", "default_unit": "克"}}],
+                    }
+                },
+            )
+            self.assertEqual(
+                dry_run.normalized_payload["payload"]["steps"][0]["step_images"],
+                [{"media_id": step_photo, "caption": "组合更新需保留"}],
+            )

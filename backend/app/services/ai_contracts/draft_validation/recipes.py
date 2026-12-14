@@ -207,6 +207,116 @@ def normalize_recipe_cook_draft(
     logger.info("ai_recipe_cook event=normalized version=%s", schema_version)
     return jsonable_encoder(normalized)
 
+def _match_incoming_steps_to_existing(
+    raw_steps: list[Any],
+    existing_steps: list[Any],
+) -> dict[int, int]:
+    existing_index_by_id = {
+        step.id: idx for idx, step in enumerate(existing_steps) if step.id
+    }
+    existing_indices_by_title: dict[str, list[int]] = {}
+    for idx, step in enumerate(existing_steps):
+        title_key = (step.title or "").strip().lower()
+        if title_key:
+            existing_indices_by_title.setdefault(title_key, []).append(idx)
+
+    incoming_title_counts: dict[str, int] = {}
+    for raw_step in raw_steps:
+        if isinstance(raw_step, dict):
+            title_key = str(raw_step.get("title") or "").strip().lower()
+            if title_key:
+                incoming_title_counts[title_key] = incoming_title_counts.get(title_key, 0) + 1
+
+    matched_existing_index: dict[int, int] = {}
+    consumed_existing_indices: set[int] = set()
+    # Pass 1: 1-to-1 match by explicit step id or mutually-unique step title
+    for index, raw_step in enumerate(raw_steps):
+        if not isinstance(raw_step, dict):
+            continue
+        step_id = str(raw_step.get("id") or "").strip()
+        if step_id and step_id in existing_index_by_id:
+            existing_idx = existing_index_by_id[step_id]
+            if existing_idx not in consumed_existing_indices:
+                matched_existing_index[index] = existing_idx
+                consumed_existing_indices.add(existing_idx)
+                continue
+        title_key = str(raw_step.get("title") or "").strip().lower()
+        if (
+            title_key
+            and incoming_title_counts.get(title_key) == 1
+            and len(existing_indices_by_title.get(title_key, [])) == 1
+        ):
+            existing_idx = existing_indices_by_title[title_key][0]
+            if existing_idx not in consumed_existing_indices:
+                matched_existing_index[index] = existing_idx
+                consumed_existing_indices.add(existing_idx)
+
+    # Pass 2: positional fallback only for same-length updates, unconsumed slot, and compatible title
+    if len(raw_steps) == len(existing_steps):
+        for index, raw_step in enumerate(raw_steps):
+            if index in matched_existing_index or index in consumed_existing_indices:
+                continue
+            if not isinstance(raw_step, dict):
+                continue
+            new_title = str(raw_step.get("title") or "").strip().lower()
+            old_title = (existing_steps[index].title or "").strip().lower()
+            if (
+                not new_title
+                or not old_title
+                or old_title == new_title
+                or old_title in new_title
+                or new_title in old_title
+            ):
+                matched_existing_index[index] = index
+                consumed_existing_indices.add(index)
+    return matched_existing_index
+
+
+def backfill_recipe_update_step_images(
+    db: Session,
+    *,
+    family_id: str,
+    recipe: Recipe,
+    raw_steps: list[Any],
+) -> list[Any]:
+    """Preserve live step_images on update proposals when a step omits step_images (or passes null).
+
+    Only backfills media IDs still actively bound to the target recipe (`recipe` or `recipe_step`)
+    so dangling JSON entries never self-lock AI updates. Explicit `[]` clears intentionally.
+    """
+    existing_steps = list(recipe.steps or [])
+    if not existing_steps:
+        return raw_steps
+    live_media_ids = set(
+        _bound_media_ids(db, family_id=family_id, entity_type="recipe", entity_id=recipe.id)
+    ) | set(
+        _bound_media_ids(db, family_id=family_id, entity_type="recipe_step", entity_id=recipe.id)
+    )
+    if not live_media_ids:
+        return raw_steps
+    matched_existing_index = _match_incoming_steps_to_existing(raw_steps, existing_steps)
+    merged_steps: list[Any] = []
+    for index, raw_step in enumerate(raw_steps):
+        if not isinstance(raw_step, dict):
+            merged_steps.append(raw_step)
+            continue
+        step_copy = dict(raw_step)
+        if "step_images" not in step_copy or step_copy.get("step_images") is None:
+            existing_idx = matched_existing_index.get(index)
+            if existing_idx is not None:
+                existing_imgs = [
+                    entry
+                    for entry in normalize_step_images(
+                        getattr(existing_steps[existing_idx], "step_images", None)
+                    )
+                    if entry["media_id"] in live_media_ids
+                ]
+                if existing_imgs:
+                    step_copy["step_images"] = existing_imgs
+        merged_steps.append(step_copy)
+    return merged_steps
+
+
 def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: dict[str, Any], phase: str = "proposal") -> dict[str, Any]:
     _reject_legacy_timestamp_occ(payload, phase=phase)
     action = str(payload.get("action") or "")
@@ -269,64 +379,12 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
     existing_steps = list(recipe.steps or [])
     backfilled_step_indices: set[int] = set()
     if phase == "proposal" and isinstance(raw_steps, list) and existing_steps:
-        existing_index_by_id = {
-            step.id: idx for idx, step in enumerate(existing_steps) if step.id
-        }
-        existing_indices_by_title: dict[str, list[int]] = {}
-        for idx, step in enumerate(existing_steps):
-            title_key = (step.title or "").strip().lower()
-            if title_key:
-                existing_indices_by_title.setdefault(title_key, []).append(idx)
-
-        incoming_title_counts: dict[str, int] = {}
-        for raw_step in raw_steps:
-            if isinstance(raw_step, dict):
-                title_key = str(raw_step.get("title") or "").strip().lower()
-                if title_key:
-                    incoming_title_counts[title_key] = incoming_title_counts.get(title_key, 0) + 1
-
-        matched_existing_index: dict[int, int] = {}
-        consumed_existing_indices: set[int] = set()
-        # Pass 1: 1-to-1 match by explicit step id or mutually-unique step title
-        for index, raw_step in enumerate(raw_steps):
-            if not isinstance(raw_step, dict):
-                continue
-            step_id = str(raw_step.get("id") or "").strip()
-            if step_id and step_id in existing_index_by_id:
-                existing_idx = existing_index_by_id[step_id]
-                if existing_idx not in consumed_existing_indices:
-                    matched_existing_index[index] = existing_idx
-                    consumed_existing_indices.add(existing_idx)
-                    continue
-            title_key = str(raw_step.get("title") or "").strip().lower()
-            if (
-                title_key
-                and incoming_title_counts.get(title_key) == 1
-                and len(existing_indices_by_title.get(title_key, [])) == 1
-            ):
-                existing_idx = existing_indices_by_title[title_key][0]
-                if existing_idx not in consumed_existing_indices:
-                    matched_existing_index[index] = existing_idx
-                    consumed_existing_indices.add(existing_idx)
-
-        # Pass 2: positional fallback only for same-length updates, unconsumed slot, and compatible title
-        if len(raw_steps) == len(existing_steps):
-            for index, raw_step in enumerate(raw_steps):
-                if index in matched_existing_index or index in consumed_existing_indices:
-                    continue
-                if not isinstance(raw_step, dict):
-                    continue
-                new_title = str(raw_step.get("title") or "").strip().lower()
-                old_title = (existing_steps[index].title or "").strip().lower()
-                if (
-                    not new_title
-                    or not old_title
-                    or old_title == new_title
-                    or old_title in new_title
-                    or new_title in old_title
-                ):
-                    matched_existing_index[index] = index
-                    consumed_existing_indices.add(index)
+        matched_existing_index = _match_incoming_steps_to_existing(raw_steps, existing_steps)
+        live_recipe_media_ids = set(
+            _bound_media_ids(db, family_id=family_id, entity_type="recipe", entity_id=recipe.id)
+        ) | set(
+            _bound_media_ids(db, family_id=family_id, entity_type="recipe_step", entity_id=recipe.id)
+        )
 
         merged_steps: list[Any] = []
         for index, raw_step in enumerate(raw_steps):
@@ -344,10 +402,14 @@ def _normalize_recipe_operation_draft(db: Session, *, family_id: str, payload: d
                         step_copy["step_ingredients"] = existing_si
                         backfilled_step_indices.add(index)
             if "step_images" not in step_copy or step_copy.get("step_images") is None:
-                if existing_idx is not None:
-                    existing_imgs = normalize_step_images(
-                        getattr(existing_steps[existing_idx], "step_images", None)
-                    )
+                if existing_idx is not None and live_recipe_media_ids:
+                    existing_imgs = [
+                        entry
+                        for entry in normalize_step_images(
+                            getattr(existing_steps[existing_idx], "step_images", None)
+                        )
+                        if entry["media_id"] in live_recipe_media_ids
+                    ]
                     if existing_imgs:
                         step_copy["step_images"] = existing_imgs
             merged_steps.append(step_copy)

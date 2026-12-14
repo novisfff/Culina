@@ -497,12 +497,56 @@ describe('RecipeCookView redesigned cooking workbench', () => {
     await userEvent.click(view.getByRole('button', { name: '查看原文' }));
     expect(view.getByRole('button', { name: '恢复分步阅读' })).toBeInTheDocument();
 
-    // Step reference image opens accessible lightbox and closes cleanly
+    // Step reference image opens accessible lightbox, keeps focus across timer ticks, and closes on Escape
+    recipe.steps[0] = {
+      ...recipe.steps[0]!,
+      step_images: [
+        ...recipe.steps[0]!.step_images!,
+        {
+          media_id: 'photo-step-2',
+          caption: '第二张参考图',
+          image: {
+            id: 'photo-step-2',
+            name: 'step2.webp',
+            url: '/media/step2.webp',
+            source: 'upload',
+            alt: '蛋清吸收',
+            created_at: '2026-12-14T00:00:00Z',
+          },
+        },
+      ],
+    };
+    const nextProps = makeProps({
+      activeCookCard: makeCard(recipe),
+      cookSteps: recipe.steps,
+      currentCookStep: recipe.steps[0]!,
+      cookSession: makeSession({ currentStepIndex: 0, checkedSubstepKeys: { 'step-1': [0] } }),
+      toggleCookSubstep,
+      startInlineStepTimer,
+    });
+    view.rerender(<RecipeCookView {...nextProps} />);
+
     const photoButton = view.getByRole('button', { name: /放大查看参考图：抓至肉片起胶发黏状态/ });
     await userEvent.click(photoButton);
     const dialog = screen.getByRole('dialog', { name: /步骤参考图/ });
     expect(dialog).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '关闭参考图预览' }));
+    expect(dialog.closest('.workspace-overlay-root')).not.toBeNull();
+
+    const nextPhotoButton = within(dialog).getByRole('button', { name: '下一张参考图' });
+    await userEvent.click(nextPhotoButton);
+    expect(within(dialog).getByText('2 / 2')).toBeInTheDocument();
+    expect(document.activeElement).toBe(nextPhotoButton);
+
+    // Simulate 1-second timer tick rerendering RecipeCookView: focus must stay on nextPhotoButton
+    view.rerender(
+      <RecipeCookView
+        {...nextProps}
+        timers={[{ ...nextProps.timers[0]!, seconds: 1, running: true }]}
+      />,
+    );
+    expect(document.activeElement).toBe(nextPhotoButton);
+
+    await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: /步骤参考图/ })).not.toBeInTheDocument();
   });
 });

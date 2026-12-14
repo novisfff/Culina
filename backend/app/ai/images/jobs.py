@@ -894,9 +894,28 @@ def _bind_generated_asset_to_target(
     set_committed_value(generated, "detached_at", None)
 
     if not append_to_existing:
+        preserved_step_media_ids: set[str] = set()
+        if job.target_entity_type == "recipe" and job.target_entity_id:
+            from app.models.domain import RecipeStep
+
+            step_image_rows = db.scalars(
+                select(RecipeStep.step_images).where(RecipeStep.recipe_id == job.target_entity_id)
+            )
+            for raw_step_images in step_image_rows:
+                if not isinstance(raw_step_images, list):
+                    continue
+                for entry in raw_step_images:
+                    if isinstance(entry, dict) and entry.get("media_id"):
+                        preserved_step_media_ids.add(str(entry["media_id"]).strip())
         detached_at = utcnow()
         for asset in current_assets:
             if asset.id == generated.id:
+                continue
+            if job.target_entity_type == "recipe" and asset.id in preserved_step_media_ids:
+                # Re-home shared step photos onto `recipe_step` instead of detaching into GC.
+                asset.entity_type = "recipe_step"
+                asset.entity_id = job.target_entity_id
+                asset.detached_at = None
                 continue
             asset.entity_type = None
             asset.entity_id = None

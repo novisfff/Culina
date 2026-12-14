@@ -3,8 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../api/client';
-import type { Ingredient } from '../../api/types';
+import { mediaApi } from '../../api/mediaApi';
+import type { Ingredient, MediaAsset } from '../../api/types';
 import { RecipeEditorView } from './RecipeEditorView';
+import { RecipeStepImageUploader, type RecipeStepImageDraftItem } from './RecipeStepImageUploader';
 import type { RecipeDraftIngredient, RecipeFormState } from './RecipeWorkspaceModel';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -417,5 +419,94 @@ describe('RecipeEditorView ingredient picker', () => {
         expect.objectContaining({ media_id: 'photo-step-1', caption: '起胶状态' }),
       ],
     });
+  });
+
+  it('preserves concurrent caption edits and successful partial uploads in RecipeStepImageUploader', async () => {
+    let resolveFirstUpload!: (asset: MediaAsset) => void;
+    const firstUploadPromise = new Promise<MediaAsset>((resolve) => {
+      resolveFirstUpload = resolve;
+    });
+    const uploadSpy = vi.spyOn(mediaApi, 'uploadMedia')
+      .mockImplementationOnce(() => firstUploadPromise)
+      .mockRejectedValueOnce(new Error('网络超时'));
+
+    let currentImages: RecipeStepImageDraftItem[] = [
+      {
+        media_id: 'existing-1',
+        caption: '旧图注',
+        image: {
+          id: 'existing-1',
+          name: 'existing.webp',
+          url: '/media/existing.webp',
+          source: 'upload',
+          alt: 'existing',
+          created_at: '2026-12-14T00:00:00Z',
+        },
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    const rerender = () => {
+      root?.render(
+        <RecipeStepImageUploader
+          stepLabel="步骤 1"
+          images={currentImages}
+          onChange={(next) => {
+            currentImages = next;
+            rerender();
+          }}
+        />,
+      );
+    };
+
+    await act(async () => {
+      rerender();
+    });
+
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).not.toBeNull();
+    const file1 = new File(['img-1'], 'one.png', { type: 'image/png' });
+    const file2 = new File(['img-2'], 'two.png', { type: 'image/png' });
+    Object.defineProperty(fileInput!, 'files', {
+      value: [file1, file2],
+      configurable: true,
+    });
+
+    // Start 2-file upload; do not resolve first upload yet
+    act(() => {
+      fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // Concurrently edit existing image caption while upload #1 is in flight
+    const captionInput = container.querySelector<HTMLInputElement>('.recipe-editor-step-image-caption');
+    expect(captionInput).not.toBeNull();
+    await act(async () => {
+      changeInput(captionInput!, '并发修改后的图注');
+    });
+    expect(currentImages[0]?.caption).toBe('并发修改后的图注');
+
+    // Now resolve upload #1 (upload #2 will fail)
+    await act(async () => {
+      resolveFirstUpload({
+        id: 'uploaded-2',
+        name: 'one.png',
+        url: '/media/one.png',
+        source: 'upload',
+        alt: 'one',
+        created_at: '2026-12-14T00:00:00Z',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
+    expect(currentImages).toHaveLength(2);
+    // Concurrent caption edit must survive upload completion, AND successful file 1 must be kept despite file 2 failing
+    expect(currentImages[0]).toEqual(expect.objectContaining({ media_id: 'existing-1', caption: '并发修改后的图注' }));
+    expect(currentImages[1]).toEqual(expect.objectContaining({ media_id: 'uploaded-2', caption: '' }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('已保留成功上传的 1 张图片');
   });
 });
