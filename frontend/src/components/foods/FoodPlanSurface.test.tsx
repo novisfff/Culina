@@ -278,4 +278,36 @@ describe('FoodPlanSurface desktop sidebar presentation', () => {
     expect(view.querySelector('.food-sidebar-plan-week .recipe-plan-day')).toBeNull();
     expect(view.querySelector('.food-sidebar-plan-week .recipe-plan-item')).toBeNull();
   });
+
+  it('renders a 下周 divider and yesterday badge in a rolling weekend sidebar window', () => {
+    const rollingDays = [
+      '2026-12-12',
+      '2026-12-13',
+      '2026-12-14',
+      '2026-12-15',
+      '2026-12-16',
+      '2026-12-17',
+      '2026-12-18',
+    ].map((date) => ({ date, label: date, items: [] }));
+
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root?.render(
+        <FoodPlanSurface
+          {...buildProps({
+            weekRange: { start: '2026-12-12', end: '2026-12-18' },
+            days: rollingDays,
+          })}
+          presentation="sidebar"
+          todayDate="2026-12-13"
+        />,
+      );
+    });
+
+    expect(container.querySelector('.food-sidebar-plan-week-divider')?.textContent).toBe('下周');
+    expect(container.querySelector('[data-date="2026-12-12"] small.is-yesterday')?.textContent).toBe('昨天');
+    expect(container.querySelector('[data-date="2026-12-13"] .food-sidebar-plan-day-label small')?.textContent).toBe('今天');
+  });
 });

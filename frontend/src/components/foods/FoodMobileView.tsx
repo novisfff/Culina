@@ -65,6 +65,9 @@ export function FoodMobileView(props: {
   canCreatePlan?: boolean;
   getPlanItemCoverAsset?: (item: FoodPlanItem) => MediaAsset | null | undefined;
   onOpenWeekPlan?: (date: string) => void;
+  onFoodPlanPreviousWeek?: () => void;
+  onFoodPlanCurrentWeek?: () => void;
+  onFoodPlanNextWeek?: () => void;
   onOpenPlanItem?: (item: FoodPlanItem) => void;
   onCreatePlan?: (defaults?: Partial<{ planDate: string; mealType: MealType }>) => void;
   resolveFoodAssetUrl: (url: string) => string;
@@ -148,6 +151,9 @@ export function FoodMobileView(props: {
           todayDate={props.todayDate}
           canCreatePlan={props.canCreatePlan}
           getPlanItemCoverAsset={props.getPlanItemCoverAsset}
+          onPreviousWeek={props.onFoodPlanPreviousWeek}
+          onCurrentWeek={props.onFoodPlanCurrentWeek}
+          onNextWeek={props.onFoodPlanNextWeek}
           onOpenWeekPlan={props.onOpenWeekPlan}
           onOpenPlanItem={props.onOpenPlanItem}
           onCreatePlan={props.onCreatePlan}

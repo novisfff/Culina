@@ -15,7 +15,13 @@ import {
   selectHomeInventoryActionGroups,
   type InventoryActionGroup,
 } from '../inventory/inventoryActionModel';
-import { addDateKeyDays } from '../../lib/date';
+import {
+  addDateKeyDays,
+  calendarDaysBetweenDateKeys,
+  isInNextCalendarWeek,
+  isRollingNextWeekBoundary,
+  parseDateKey,
+} from '../../lib/date';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import { formatDate, getFoodCover } from '../../lib/ui';
 
@@ -69,6 +75,10 @@ export type DashboardPlanDay = {
   totalCount: number;
   isToday: boolean;
   isSelected: boolean;
+  isYesterday?: boolean;
+  isPast?: boolean;
+  isNextWeek?: boolean;
+  isWeekBoundary?: boolean;
 };
 
 export type DashboardPlanProgress = {
@@ -322,6 +332,7 @@ export function buildHomeDashboardViewModel(input: {
     input.mobileRecommendationCursor ?? 0,
     1,
   );
+  const weekdayChars = ['日', '一', '二', '三', '四', '五', '六'];
   const dashboardPlanDays: DashboardPlanDay[] = Array.from({ length: 7 }, (_, index) => {
     const date = addDateKeyDays(input.foodPlanWeekRange.start, index);
     const dayItems = activeFoodPlanItems.filter((entry) => entry.plan_date === date);
@@ -330,15 +341,20 @@ export function buildHomeDashboardViewModel(input: {
       return { mealType, items };
     });
     const plannedMealCount = mealItems.filter((entry) => entry.items.length > 0).length;
+    const diffFromToday = calendarDaysBetweenDateKeys(date, input.today);
     return {
       date,
-      weekday: ['一', '二', '三', '四', '五', '六', '日'][index],
+      weekday: weekdayChars[parseDateKey(date).getDay()] ?? '一',
       dayLabel: formatDate(date).replace('周', ''),
       mealItems,
       plannedMealCount,
       totalCount: dayItems.length,
       isToday: date === input.today,
       isSelected: date === input.selectedDashboardPlanDate,
+      isYesterday: diffFromToday === -1,
+      isPast: diffFromToday < 0,
+      isNextWeek: isInNextCalendarWeek(date, input.today),
+      isWeekBoundary: isRollingNextWeekBoundary(date, index, input.today),
     };
   });
   const selectedDashboardPlanDay =

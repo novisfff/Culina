@@ -1125,6 +1125,30 @@
   color: var(--text);
 }
 
+.food-sidebar-plan-switcher button.is-today-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.food-sidebar-plan-week-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 2px 2px;
+  color: var(--plan);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.food-sidebar-plan-week-divider::before,
+.food-sidebar-plan-week-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--plan-line);
+}
+
 .food-sidebar-plan-switcher svg {
   width: 16px;
   height: 16px;
@@ -1300,22 +1324,61 @@
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 2px;
+  padding-top: 10px;
 }
 
 .food-plan-week-mobile-day {
+  position: relative;
   display: grid;
   align-content: center;
   justify-items: center;
   gap: 5px;
   min-width: 0;
-  min-height: 70px;
-  padding: 6px 2px;
+  min-height: 74px;
+  padding: 10px 2px 6px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
   text-align: center;
   transition: background-color var(--motion-fast) ease;
+}
+
+.food-plan-week-mobile-day.is-week-boundary::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 14px;
+  bottom: 12px;
+  width: 1px;
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--accent-line) 0,
+    var(--accent-line) 3px,
+    transparent 3px,
+    transparent 6px
+  );
+}
+
+.food-plan-week-mobile-boundary-tag {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  border: 1px solid var(--plan-line);
+  border-radius: var(--radius-pill);
+  background: var(--plan-soft);
+  color: var(--plan);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.food-plan-week-mobile-day.is-past:not([aria-pressed='true']) .food-plan-week-mobile-day-num {
+  color: var(--text-faint);
 }
 
 .food-plan-week-mobile-day:active {
@@ -1678,6 +1741,10 @@
   box-shadow: var(--shadow-sm);
 }
 
+.food-sidebar-plan-day.is-past:not(.expanded) .food-sidebar-plan-day-label strong {
+  color: var(--text-soft);
+}
+
 .food-sidebar-plan-day-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 20px;
@@ -1727,6 +1794,11 @@
   color: var(--accent-strong);
   font-size: var(--text-xs);
   font-weight: 700;
+}
+
+.food-sidebar-plan-day-label small.is-yesterday {
+  background: var(--surface-muted);
+  color: var(--text-soft);
 }
 
 .food-sidebar-plan-day-count {
@@ -3355,6 +3427,7 @@
 }
 
 .food-tablet-plan-date-rail button {
+  position: relative;
   display: grid;
   min-width: 0;
   min-height: 56px;
@@ -3366,6 +3439,27 @@
   background: transparent;
   color: var(--text-soft);
   text-align: center;
+}
+
+.food-tablet-plan-date-rail button.is-past:not([aria-pressed='true']) {
+  opacity: 0.78;
+}
+
+.food-tablet-week-boundary-tag {
+  position: absolute;
+  top: -8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 5px;
+  border: 1px solid var(--plan-line);
+  border-radius: var(--radius-pill);
+  background: var(--plan-soft);
+  color: var(--plan);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .food-tablet-plan-date-rail button[aria-pressed='true'] {

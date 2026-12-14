@@ -506,7 +506,7 @@ describe('HomeDashboard three-question desktop', () => {
     const desktop = desktopSurface(view);
     expect(desktop.textContent).toContain('今天吃什么');
     expect(desktop.querySelectorAll('[data-testid="home-recommendation-card"]')).toHaveLength(3);
-    expect(desktop.querySelectorAll('[aria-label="七天餐食计划"] button[aria-label^="选择 "]')).toHaveLength(7);
+    expect(desktop.querySelectorAll('[aria-label="近七天餐食计划"] button[aria-label^="选择 "]')).toHaveLength(7);
     expect(desktop.textContent).toContain('今天需要处理什么');
     expect(desktop.textContent).toContain('5 项待采购');
     expect(desktop.textContent).toContain('家里发生了什么');
@@ -858,7 +858,7 @@ describe('HomeDashboard three-question desktop', () => {
       onRetryRecommendations,
       onRetryFoodPlan,
     })} />));
-    expect(desktopSurface(view).textContent).toContain('正在同步本周餐食计划…');
+    expect(desktopSurface(view).textContent).toContain('正在同步餐食计划…');
     expect(desktopSurface(view).textContent).toContain('今日推荐暂时无法更新，请重试');
     expect(desktopSurface(view).textContent).toContain('餐食计划暂时无法更新，请重试');
   });
@@ -932,9 +932,11 @@ describe('HomeDashboard three-question desktop', () => {
     const desktop = desktopSurface(view);
     expect(desktop.textContent).toContain('今天需要处理什么');
     expect(desktop.querySelectorAll('[data-testid="home-action-group"]')).toHaveLength(2);
-    expect(desktop.textContent).toContain('番茄需要处理');
+    expect(desktop.textContent).toContain('番茄');
+    expect(desktop.textContent).toContain('已过期 2 天');
     expect(desktop.textContent).toContain('2 项待采购');
-    expect(desktop.textContent).toContain('鸡蛋库存不足');
+    expect(desktop.textContent).toContain('鸡蛋');
+    expect(desktop.textContent).toContain('库存不足');
     expect(desktop.textContent).not.toContain('豆腐');
     expect(buttonByText(desktop, '查看全部')).toBeTruthy();
   });
@@ -952,7 +954,10 @@ describe('HomeDashboard three-question desktop', () => {
       '处理完这一项后，今天暂时没有其他需要处理的事。',
     );
     expect(homeStyles).toMatch(
-      /\.home-required-actions\.is-single-action \{[^}]*grid-template-rows: auto auto minmax\(0, 1fr\);/s,
+      /\.home-required-actions \{[^}]*display: flex;[^}]*flex-direction: column;/s,
+    );
+    expect(homeStyles).toMatch(
+      /\.home-required-footer \{[^}]*margin-top: auto;/s,
     );
   });
 
@@ -1451,7 +1456,7 @@ describe('HomeDashboard meal recording ownership', () => {
     });
     const calendar = view.querySelector('[data-testid="home-week-plan"]');
     expect(calendar?.getAttribute('data-state')).toBe('loading');
-    expect(calendar?.textContent).toContain('正在同步本周餐食计划…');
+    expect(calendar?.textContent).toContain('正在同步餐食计划…');
     expect(calendar?.querySelector('.home-compact-skeleton')).not.toBeNull();
     expect(calendar?.textContent).not.toContain('当日还没有安排餐食');
   });

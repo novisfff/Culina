@@ -1,8 +1,9 @@
-import { useId, useState } from 'react';
 import { DashboardIcon } from '../../app/shellIcons';
 import type { FoodPlanItem, MealType } from '../../api/types';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
+import { FoodMobileWeekPlanCard, type MobileWeekPlanDay } from '../../components/foods/FoodMobileWeekPlanCard';
 import { StateBlock } from '../../components/ui-kit';
+import { todayKey } from '../../lib/date';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import {
@@ -43,8 +44,6 @@ export function HomeCompactCalendar(props: {
   resolvePlanItemCoverUrl?: (item: FoodPlanItem) => string | undefined;
   mobile?: boolean;
 }) {
-  const [isMobileDetailExpanded, setIsMobileDetailExpanded] = useState(false);
-  const mobileDetailId = useId();
   const weekPlanState = props.weekPlanState ?? DEFAULT_WEEK_PLAN_STATE;
   const isInitialLoading = weekPlanState.phase === 'loading';
   const isInitialError = weekPlanState.phase === 'error';
@@ -56,24 +55,8 @@ export function HomeCompactCalendar(props: {
     selectedDay?.mealItems.flatMap((meal) => meal.items) ?? [],
   );
   const isSelectedDayEmpty = Boolean(selectedDay && selectedDayProgress.totalCount === 0);
-  const isCurrentWeek = props.days.some((day) => day.isToday);
-  const selectedDateLabel = selectedDay
-    ? selectedDay.dayLabel.endsWith(selectedDay.weekday)
-      ? selectedDay.dayLabel.slice(0, -selectedDay.weekday.length)
-      : selectedDay.dayLabel
-    : props.selectedSummary;
-  const weekDateRange =
-    props.days.length > 0
-      ? formatDashboardPlanRange({ start: props.days[0].date, end: props.days[props.days.length - 1].date })
-      : '';
-  const selectedDayTitle = selectedDay
-    ? `${selectedDay.isToday ? '今天' : `周${selectedDay.weekday}`} · ${selectedDateLabel}`
-    : '已选日期';
-  const selectedDayPlanSummary = isSelectedDayEmpty
-    ? '当日还没有安排餐食'
-    : selectedDayProgress.totalCount
-      ? `${selectedDay?.plannedMealCount ?? 0} 个餐次 · ${selectedDayProgress.totalCount} 项餐食安排 · 已记录 ${selectedDayProgress.recordedCount} 项`
-      : '当天还没有安排餐食';
+  const todayInWindow = props.days.find((day) => day.isToday);
+  const isCurrentWindow = Boolean(todayInWindow);
 
   const calendarDataState = showCalendarSkeleton
     ? 'loading'
@@ -83,11 +66,68 @@ export function HomeCompactCalendar(props: {
         ? 'empty'
         : 'ready';
 
+  if (props.mobile) {
+    const mobileDays: MobileWeekPlanDay[] = props.days.map((day) => ({
+      date: day.date,
+      label: day.dayLabel,
+      items: day.mealItems.flatMap((meal) => meal.items),
+    }));
+    const weekRange = props.days.length > 0
+      ? { start: props.days[0].date, end: props.days[props.days.length - 1].date }
+      : { start: props.selectedDate || todayKey(), end: props.selectedDate || todayKey() };
+    const inferredToday = todayInWindow?.date ?? todayKey();
+
+    return (
+      <FoodMobileWeekPlanCard
+        title="近期怎么吃"
+        subtitleSuffix="滚动 7 天"
+        weekRange={weekRange}
+        days={mobileDays}
+        todayDate={inferredToday}
+        selectedDate={props.selectedDate}
+        onSelectDate={props.onSelectDate}
+        onPreviousWeek={props.onPreviousWeek}
+        onCurrentWeek={props.onCurrentWeek}
+        onNextWeek={props.onNextWeek}
+        collapsible
+        defaultExpanded={false}
+        showOpenWeekHeaderButton={false}
+        showOpenFullFooterLink
+        weekPlanState={weekPlanState}
+        onRetry={props.onRetry}
+        testId="mobile-week-plan"
+        stripTestId="mobile-home-calendar-days"
+        dataState={calendarDataState}
+        resolvePlanItemCoverUrl={props.resolvePlanItemCoverUrl}
+        onOpenWeekPlan={props.onOpenFullWeek}
+        onOpenPlanItem={props.onOpenPlanDetail}
+        onCreatePlan={(defaults) => props.onAddMeal(defaults?.planDate ?? props.selectedDate, defaults?.mealType ?? 'dinner')}
+      />
+    );
+  }
+
+  const selectedDateLabel = selectedDay
+    ? selectedDay.dayLabel.endsWith(selectedDay.weekday)
+      ? selectedDay.dayLabel.slice(0, -selectedDay.weekday.length)
+      : selectedDay.dayLabel
+    : props.selectedSummary;
+  const weekDateRange =
+    props.days.length > 0
+      ? formatDashboardPlanRange({ start: props.days[0].date, end: props.days[props.days.length - 1].date })
+      : '';
+
+  function handleDesktopReturnToday() {
+    if (todayInWindow) {
+      props.onSelectDate(todayInWindow.date);
+    }
+    props.onCurrentWeek();
+  }
+
   return (
     <section
-      className={props.mobile ? 'home-compact-calendar is-mobile-calendar' : 'home-compact-calendar'}
-      aria-label="七天餐食计划"
-      data-testid={props.mobile ? 'mobile-week-plan' : 'home-week-plan'}
+      className="home-compact-calendar"
+      aria-label="近七天餐食计划"
+      data-testid="home-week-plan"
       data-state={calendarDataState}
     >
       <header className="home-compact-calendar-head">
@@ -96,45 +136,31 @@ export function HomeCompactCalendar(props: {
             <DashboardIcon name="calendar" />
           </span>
           <div>
-            <h3>这周怎么吃</h3>
-            <p>快速看看每天的餐食安排</p>
+            <h3>近期怎么吃</h3>
+            <p>从昨天起向后看 5 天，周末也能直接安排下周餐食</p>
           </div>
         </div>
         {weekDateRange && <span className="home-compact-week-range">{weekDateRange}</span>}
-        {props.mobile ? (
-          <>
-            <div className="home-compact-week-controls is-mobile-controls">
-              <button type="button" aria-label="上一周" onClick={props.onPreviousWeek}>
-                <DashboardIcon name="arrow-left" />
-              </button>
-              <button type="button" aria-label="下一周" onClick={props.onNextWeek}>
-                <DashboardIcon name="arrow-right" />
-              </button>
-            </div>
-            {!isCurrentWeek && (
-              <button className="home-compact-mobile-current-week" type="button" onClick={props.onCurrentWeek}>
-                回到本周
-              </button>
-            )}
-          </>
-        ) : (
-          <div className="home-compact-week-controls">
-            <button type="button" aria-label="上一周" onClick={props.onPreviousWeek}>
-              <DashboardIcon name="arrow-left" />
-            </button>
-            <button className="home-compact-current-week" type="button" onClick={props.onCurrentWeek}>
-              本周
-            </button>
-            <button type="button" aria-label="下一周" onClick={props.onNextWeek}>
-              <DashboardIcon name="arrow-right" />
-            </button>
-          </div>
-        )}
+        <div className="home-compact-week-controls">
+          <button type="button" aria-label="前 7 天" onClick={props.onPreviousWeek}>
+            <DashboardIcon name="arrow-left" />
+          </button>
+          <button
+            className={`home-compact-current-week${isCurrentWindow && selectedDay?.isToday ? ' is-today-active' : ''}`}
+            type="button"
+            onClick={handleDesktopReturnToday}
+          >
+            今天
+          </button>
+          <button type="button" aria-label="后 7 天" onClick={props.onNextWeek}>
+            <DashboardIcon name="arrow-right" />
+          </button>
+        </div>
       </header>
 
       {isSwitchingWeek ? (
         <div className="home-compact-week-status" role="status" aria-live="polite">
-          正在同步本周餐食计划…
+          正在同步餐食计划…
         </div>
       ) : null}
 
@@ -157,15 +183,13 @@ export function HomeCompactCalendar(props: {
         />
       ) : (
         <>
-          <div
-            className={props.mobile ? 'home-compact-days is-mobile-grid' : 'home-compact-days'}
-            data-testid={props.mobile ? 'mobile-home-calendar-days' : undefined}
-          >
+          <div className="home-compact-days">
             {props.days.map((day) => {
               const progress = getDashboardPlanProgress(day.mealItems.flatMap((meal) => meal.items));
               const dateLabel = day.dayLabel.endsWith(day.weekday)
                 ? day.dayLabel.slice(0, -day.weekday.length)
                 : day.dayLabel;
+              const weekdayLabel = day.isToday ? '今天' : day.isYesterday ? '昨天' : `周${day.weekday}`;
               return (
                 <button
                   key={day.date}
@@ -175,81 +199,39 @@ export function HomeCompactCalendar(props: {
                   className={[
                     day.date === props.selectedDate ? 'is-selected' : '',
                     day.isToday ? 'is-today' : '',
+                    day.isPast ? 'is-past' : '',
+                    day.isWeekBoundary ? 'is-week-boundary' : '',
                     progress.totalCount > 0 ? 'has-plan' : '',
                     progress.state === 'partial' ? 'is-partial' : '',
                     progress.state === 'complete' ? 'is-complete' : '',
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  onClick={() => {
-                    props.onSelectDate(day.date);
-                    if (props.mobile) {
-                      setIsMobileDetailExpanded(true);
-                    }
-                  }}
+                  onClick={() => props.onSelectDate(day.date)}
                 >
+                  {day.isWeekBoundary ? (
+                    <span className="home-compact-week-boundary-tag" aria-hidden="true">下周</span>
+                  ) : null}
                   <span className="home-compact-day-date">
-                    <span className="home-compact-day-weekday">{day.isToday ? '今天' : `周${day.weekday}`}</span>
-                    <strong>
-                      {props.mobile ? (
-                        <span className="home-compact-mobile-day-number">{Number.parseInt(day.date.slice(-2), 10)}</span>
-                      ) : (
-                        dateLabel
-                      )}
-                    </strong>
+                    <span className="home-compact-day-weekday">{weekdayLabel}</span>
+                    <strong>{dateLabel}</strong>
                   </span>
                   <span className="home-compact-day-status">
                     <i aria-hidden="true" />
                     {progress.totalCount > 0 && (
-                      <span>{props.mobile ? `${progress.totalCount}项` : progress.label}</span>
+                      <span>{progress.label}</span>
                     )}
                   </span>
                 </button>
               );
             })}
           </div>
-          {props.mobile && (
-            <button
-              className={[
-                'home-compact-day-toggle',
-                isSelectedDayEmpty ? 'is-empty-day' : '',
-                isMobileDetailExpanded ? 'is-expanded' : '',
-              ].filter(Boolean).join(' ')}
-              type="button"
-              aria-label={isMobileDetailExpanded ? '收起当天安排' : '展开当天安排'}
-              aria-expanded={isMobileDetailExpanded}
-              aria-controls={mobileDetailId}
-              onClick={() => setIsMobileDetailExpanded((expanded) => !expanded)}
-            >
-              {isSelectedDayEmpty && (
-                <img
-                  className="home-compact-day-toggle-art"
-                  src="/assets/home-week-day-empty.webp"
-                  alt=""
-                  aria-hidden="true"
-                  loading="lazy"
-                  decoding="async"
-                  draggable={false}
-                />
-              )}
-              <span className="home-compact-day-toggle-copy">
-                <strong>{selectedDayTitle}</strong>
-                <small>{selectedDayPlanSummary}</small>
-              </span>
-              <span className="home-compact-day-toggle-action">
-                <span>{isMobileDetailExpanded ? '收起' : '展开安排'}</span>
-                <DashboardIcon name="arrow-right" />
-              </span>
-            </button>
-          )}
+
           <div
-            id={props.mobile ? mobileDetailId : undefined}
             className={[
               'home-compact-day-detail',
-              props.mobile ? 'is-mobile-collapsible' : '',
               isSwitchingWeek ? 'is-updating' : '',
             ].filter(Boolean).join(' ')}
-            hidden={Boolean(props.mobile && !isMobileDetailExpanded)}
           >
             {isSelectedDayEmpty ? (
               <div className="home-compact-week-empty" data-testid="home-day-empty">
@@ -299,45 +281,47 @@ export function HomeCompactCalendar(props: {
                   ))}
                 </div>
                 <button
-                  className={
-                    props.mobile
-                      ? 'home-compact-full-week-button is-mobile-button is-empty-day-button'
-                      : 'home-compact-full-week-button is-empty-day-button'
-                  }
+                  className="home-compact-full-week-button is-empty-day-button"
                   type="button"
-                  aria-label="整周餐食计划"
+                  aria-label="完整餐食日历"
                   onClick={() => props.onOpenFullWeek(props.selectedDate)}
                 >
-                  <span>整周餐食计划</span>
+                  <span>完整餐食日历</span>
                   <DashboardIcon name="arrow-right" />
                 </button>
               </div>
             ) : (
               <>
-                {!props.mobile && (
-                  <div className="home-compact-day-detail-head">
-                    <div className="home-compact-day-summary-copy">
-                      <span>{selectedDay?.isToday ? '今天' : selectedDay ? `周${selectedDay.weekday}` : '已选日期'}</span>
-                      <strong>{selectedDateLabel}</strong>
-                      <small>
-                        {selectedDayProgress.totalCount
-                          ? `${selectedDay?.plannedMealCount ?? 0} 个餐次 · ${selectedDayProgress.totalCount} 项餐食安排 · 已记录 ${selectedDayProgress.recordedCount} 项`
-                          : '当天还没有安排餐食'}
-                      </small>
-                    </div>
-                    <button
-                      className="home-compact-full-week-button"
-                      type="button"
-                      aria-label="整周餐食计划"
-                      onClick={() => props.onOpenFullWeek(props.selectedDate)}
-                    >
-                      <span>整周餐食计划</span>
-                      <DashboardIcon name="arrow-right" />
-                    </button>
+                <div className="home-compact-day-detail-head">
+                  <div className="home-compact-day-summary-copy">
+                    <span>
+                      {selectedDay?.isToday
+                        ? '今天'
+                        : selectedDay?.isYesterday
+                          ? '昨天'
+                          : selectedDay
+                            ? `周${selectedDay.weekday}`
+                            : '已选日期'}
+                    </span>
+                    <strong>{selectedDateLabel}</strong>
+                    <small>
+                      {selectedDayProgress.totalCount
+                        ? `${selectedDay?.plannedMealCount ?? 0} 个餐次 · ${selectedDayProgress.totalCount} 项餐食安排 · 已记录 ${selectedDayProgress.recordedCount} 项`
+                        : '当天还没有安排餐食'}
+                    </small>
                   </div>
-                )}
+                  <button
+                    className="home-compact-full-week-button"
+                    type="button"
+                    aria-label="完整餐食日历"
+                    onClick={() => props.onOpenFullWeek(props.selectedDate)}
+                  >
+                    <span>完整餐食日历</span>
+                    <DashboardIcon name="arrow-right" />
+                  </button>
+                </div>
                 <div
-                  className={props.mobile ? 'home-compact-meal-grid is-mobile-list' : 'home-compact-meal-grid'}
+                  className="home-compact-meal-grid"
                   aria-label={`${selectedDateLabel}餐次安排`}
                 >
                   {selectedDay?.mealItems.map((meal) => {
@@ -444,17 +428,6 @@ export function HomeCompactCalendar(props: {
                     );
                   })}
                 </div>
-                {props.mobile && (
-                  <button
-                    className="home-compact-full-week-button is-mobile-button"
-                    type="button"
-                    aria-label="整周餐食计划"
-                    onClick={() => props.onOpenFullWeek(props.selectedDate)}
-                  >
-                    <span>整周餐食计划</span>
-                    <DashboardIcon name="arrow-right" />
-                  </button>
-                )}
               </>
             )}
           </div>

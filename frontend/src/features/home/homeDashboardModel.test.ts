@@ -594,6 +594,42 @@ describe('homeDashboardModel', () => {
     });
     expect(model.dashboardPlanDays).toHaveLength(7);
   });
+
+  it('computes real weekdays and rolling weekend boundary flags when window crosses into next week', () => {
+    const model = buildHomeDashboardViewModel({
+      inventoryItems: [],
+      inventoryActionGroups: [],
+      availableIngredientCount: 0,
+      shoppingItems: [],
+      foodPlanItems: [],
+      foodRecommendations: null,
+      recipes: [],
+      mealLogs: [],
+      today: '2026-12-13',
+      selectedDashboardPlanDate: '2026-12-13',
+      foodPlanWeekRange: { start: '2026-12-12', end: '2026-12-18' },
+    });
+
+    expect(model.dashboardPlanDays.map((day) => day.weekday)).toEqual(['六', '日', '一', '二', '三', '四', '五']);
+    expect(model.dashboardPlanDays[0]).toMatchObject({
+      date: '2026-12-12',
+      isYesterday: true,
+      isPast: true,
+      isNextWeek: false,
+      isWeekBoundary: false,
+    });
+    expect(model.dashboardPlanDays[1]).toMatchObject({
+      date: '2026-12-13',
+      isToday: true,
+      isPast: false,
+      isWeekBoundary: false,
+    });
+    expect(model.dashboardPlanDays[2]).toMatchObject({
+      date: '2026-12-14',
+      isNextWeek: true,
+      isWeekBoundary: true,
+    });
+  });
 });
 
 const expiredTomato: InventoryActionGroup = {

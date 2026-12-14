@@ -1,7 +1,14 @@
 import type { FoodPlanItem, MealType, MediaAsset } from '../../api/types/food';
 import { DashboardIcon } from '../../app/shellIcons';
 import { buildMediaSizes, buildMediaSrcSet, resolveMediaUrl } from '../../lib/assets';
-import { parseDateKey, parseDateKeyParts, todayKey } from '../../lib/date';
+import {
+  calendarDaysBetweenDateKeys,
+  isInNextCalendarWeek,
+  isRollingNextWeekBoundary,
+  parseDateKey,
+  parseDateKeyParts,
+  todayKey,
+} from '../../lib/date';
 import { isFoodPlanRecorded } from '../../lib/foodPlan';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
@@ -23,17 +30,26 @@ const MEAL_SLOTS: Array<{
   { mealType: 'snack', icon: 'cloche', emptyPrompt: '下午茶、夜宵或水果小点', toneClass: 'tone-snack' },
 ];
 
-function getDayMeta(dateKey: string, currentDate: string) {
+function getDayMeta(dateKey: string, currentDate: string, index: number) {
   const { year, month, day } = parseDateKeyParts(dateKey);
   const weekdayIndex = parseDateKey(dateKey).getDay();
-  const isToday = dateKey === currentDate;
+  const diffFromToday = calendarDaysBetweenDateKeys(dateKey, currentDate);
+  const isToday = diffFromToday === 0;
+  const isYesterday = diffFromToday === -1;
+  const isPast = diffFromToday < 0;
+  const isNextWeek = isInNextCalendarWeek(dateKey, currentDate);
+  const isWeekBoundary = isRollingNextWeekBoundary(dateKey, index, currentDate);
   return {
     year,
     month,
     day,
-    weekdayChar: WEEKDAY_SHORT_CHARS[weekdayIndex],
+    weekdayChar: isToday ? '今' : isYesterday ? '昨' : WEEKDAY_SHORT_CHARS[weekdayIndex],
     weekdayLabel: WEEKDAY_FULL_LABELS[weekdayIndex],
     isToday,
+    isYesterday,
+    isPast,
+    isNextWeek,
+    isWeekBoundary,
     isWeekend: weekdayIndex === 0 || weekdayIndex === 6,
     headline: isToday ? `今天 · ${month}月${day}日 ${WEEKDAY_FULL_LABELS[weekdayIndex]}` : `${month}月${day}日 ${WEEKDAY_FULL_LABELS[weekdayIndex]}`,
   };
@@ -62,11 +78,17 @@ export function FoodPlanWeekMobilePage(props: {
   onBack: () => void;
 }) {
   const currentDate = props.todayDate ?? todayKey();
-  const selectedDay = props.days.find((day) => day.date === props.selectedDate)
-    ?? props.days.find((day) => day.date === currentDate)
-    ?? props.days[0];
+  const selectedDayIndex = (() => {
+    const exact = props.days.findIndex((day) => day.date === props.selectedDate);
+    if (exact >= 0) return exact;
+    const todayIdx = props.days.findIndex((day) => day.date === currentDate);
+    return todayIdx >= 0 ? todayIdx : 0;
+  })();
+  const selectedDay = props.days[selectedDayIndex];
   const activeDate = selectedDay?.date ?? props.selectedDate;
-  const activeMeta = selectedDay ? getDayMeta(selectedDay.date, currentDate) : getDayMeta(currentDate, currentDate);
+  const activeMeta = selectedDay
+    ? getDayMeta(selectedDay.date, currentDate, selectedDayIndex)
+    : getDayMeta(currentDate, currentDate, 0);
   const totalWeekItems = props.days.reduce((total, day) => total + day.items.length, 0);
   const plannedDayCount = props.days.filter((day) => day.items.length > 0).length;
   const recordedWeekItems = props.days.reduce(
@@ -110,10 +132,10 @@ export function FoodPlanWeekMobilePage(props: {
         ) : null}
       </header>
 
-      <section className="food-plan-week-mobile-calendar" aria-label="本周日历">
+      <section className="food-plan-week-mobile-calendar" aria-label="近七天日历">
         <div className="food-plan-week-mobile-cal-head">
           <div className="food-plan-week-mobile-cal-meta">
-            <strong>{totalWeekItems > 0 ? `已规划 ${plannedDayCount}/7 天` : '本周餐单'}</strong>
+            <strong>{totalWeekItems > 0 ? `已规划 ${plannedDayCount}/7 天` : '近 7 天餐单'}</strong>
             <small>
               {totalWeekItems > 0
                 ? (recordedWeekItems > 0 ? `已记录 ${recordedWeekItems} 餐` : '点选日期查看当日安排')
@@ -121,10 +143,10 @@ export function FoodPlanWeekMobilePage(props: {
             </small>
           </div>
           {(props.onPreviousWeek || props.onCurrentWeek || props.onNextWeek) ? (
-            <div className="food-plan-week-mobile-switcher" aria-label="切换餐食计划周">
+            <div className="food-plan-week-mobile-switcher" aria-label="切换近七天日期范围">
               <button
                 type="button"
-                aria-label="上一周"
+                aria-label="前 7 天"
                 onClick={props.onPreviousWeek}
                 disabled={!props.onPreviousWeek}
               >
@@ -132,15 +154,20 @@ export function FoodPlanWeekMobilePage(props: {
               </button>
               <button
                 type="button"
-                className={isCurrentWeekShown ? 'is-current-week' : undefined}
-                onClick={props.onCurrentWeek}
+                className={isCurrentWeekShown && activeMeta.isToday ? 'is-current-week' : undefined}
+                onClick={() => {
+                  if (isCurrentWeekShown) {
+                    props.onSelectDate(currentDate);
+                  }
+                  props.onCurrentWeek?.();
+                }}
                 disabled={!props.onCurrentWeek}
               >
-                本周
+                今天
               </button>
               <button
                 type="button"
-                aria-label="下一周"
+                aria-label="后 7 天"
                 onClick={props.onNextWeek}
                 disabled={!props.onNextWeek}
               >
@@ -152,7 +179,7 @@ export function FoodPlanWeekMobilePage(props: {
 
         <div className="food-plan-week-mobile-days" aria-label="选择日期">
           {props.days.map((day, index) => {
-            const meta = getDayMeta(day.date, currentDate);
+            const meta = getDayMeta(day.date, currentDate, index);
             const isSelected = day.date === activeDate;
             const visibleDots = day.items.slice(0, 3);
             const showMonthHint = meta.day === 1 && index > 0;
@@ -164,13 +191,18 @@ export function FoodPlanWeekMobilePage(props: {
                 className={[
                   'food-plan-week-mobile-day',
                   meta.isToday ? 'is-today' : '',
+                  meta.isPast ? 'is-past' : '',
                   meta.isWeekend ? 'is-weekend' : '',
+                  meta.isWeekBoundary ? 'is-week-boundary' : '',
                   day.items.length > 0 ? 'has-items' : '',
                 ].filter(Boolean).join(' ')}
                 aria-pressed={isSelected}
                 aria-label={`${meta.headline}，${day.items.length > 0 ? `已安排 ${day.items.length} 项` : '暂无安排'}`}
                 onClick={() => props.onSelectDate(day.date)}
               >
+                {meta.isWeekBoundary ? (
+                  <span className="food-plan-week-mobile-boundary-tag" aria-hidden="true">下周</span>
+                ) : null}
                 <span className="food-plan-week-mobile-day-weekday">{meta.weekdayChar}</span>
                 <span className="food-plan-week-mobile-day-num">{meta.day}</span>
                 <span className="food-plan-week-mobile-day-indicator" aria-hidden="true">
