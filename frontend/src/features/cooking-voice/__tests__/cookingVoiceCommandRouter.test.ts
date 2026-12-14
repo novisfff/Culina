@@ -57,7 +57,7 @@ describe('cookingVoiceCommandRouter helpers', () => {
     expect(parseChineseInteger('无效')).toBeNull();
   });
 
-  it('parses spoken Chinese durations within [1s, 180min]', () => {
+  it('parses spoken Chinese durations including decimals, hundreds, and X个半小时 within [1s, 180min]', () => {
     expect(parseChineseDurationSeconds('计时五分钟')).toBe(300);
     expect(parseChineseDurationSeconds('倒计时两分半')).toBe(150);
     expect(parseChineseDurationSeconds('定时 1 分 30 秒')).toBe(90);
@@ -65,6 +65,11 @@ describe('cookingVoiceCommandRouter helpers', () => {
     expect(parseChineseDurationSeconds('45秒')).toBe(45);
     expect(parseChineseDurationSeconds('一小时二十分钟')).toBe(4800);
     expect(parseChineseDurationSeconds('半小时')).toBe(1800);
+    expect(parseChineseDurationSeconds('一个半小时')).toBe(5400);
+    expect(parseChineseDurationSeconds('两个半小时')).toBe(9000);
+    expect(parseChineseDurationSeconds('1.5分钟')).toBe(90);
+    expect(parseChineseDurationSeconds('0.5分钟')).toBe(30);
+    expect(parseChineseDurationSeconds('一百二十秒')).toBe(120);
     expect(parseChineseDurationSeconds('五小时')).toBeNull(); // > 180min rejected
     expect(parseChineseDurationSeconds('0秒')).toBeNull();
   });
@@ -235,5 +240,37 @@ describe('routeCookingVoiceCommand', () => {
       kind: 'ai_fallback',
       cleanedText: '没有料酒可以用什么代替',
     });
+    // Question marks and negated/contextual duration phrases must NOT hijack timer controls.
+    expect(routeCookingVoiceCommand('定时五分钟？', BASE_CTX)).toEqual({
+      kind: 'ai_fallback',
+      cleanedText: '定时五分钟',
+    });
+    expect(routeCookingVoiceCommand('不用计时五分钟了', BASE_CTX)).toEqual({
+      kind: 'ai_fallback',
+      cleanedText: '不用计时五分钟了',
+    });
+    expect(routeCookingVoiceCommand('加点水焖五分钟', BASE_CTX)).toEqual({
+      kind: 'ai_fallback',
+      cleanedText: '加点水焖五分钟',
+    });
+    const pauseNamedTimer = routeCookingVoiceCommand('暂停三分钟的倒计时', BASE_CTX);
+    expect(pauseNamedTimer.kind).toBe('local_action');
+    if (pauseNamedTimer.kind === 'local_action') {
+      expect(pauseNamedTimer.action).toBe('pause_timer');
+    }
+    const deleteNamedTimer = routeCookingVoiceCommand('把五分钟的计时删掉', BASE_CTX);
+    expect(deleteNamedTimer.kind).toBe('high_risk_guard');
+    if (deleteNamedTimer.kind === 'high_risk_guard') {
+      expect(deleteNamedTimer.riskAction).toBe('delete_timer');
+    }
+    // Countup mode must report honestly instead of claiming to extend a countdown.
+    const actions = createMockActions();
+    const addInCountup = routeCookingVoiceCommand('加两分钟', { ...BASE_CTX, activeTimerMode: 'countup' });
+    expect(addInCountup.kind).toBe('local_action');
+    if (addInCountup.kind === 'local_action') {
+      addInCountup.execute(actions);
+      expect(actions.addTimerSeconds).not.toHaveBeenCalled();
+      expect(addInCountup.toastText).toContain('正计时');
+    }
   });
 });

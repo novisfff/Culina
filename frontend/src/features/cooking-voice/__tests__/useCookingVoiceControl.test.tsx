@@ -95,7 +95,7 @@ beforeEach(() => {
   fakeEngine = {
     start: vi.fn(async () => undefined),
     pause: vi.fn(),
-    resume: vi.fn(async () => undefined),
+    resume: vi.fn(async () => true),
     enterStandby: vi.fn(),
     enterListening: vi.fn(),
     enterFollowup: vi.fn(),
@@ -128,7 +128,7 @@ beforeEach(() => {
     isSpeaking: false,
     error: '',
     errorCode: null,
-    speak: vi.fn(async () => undefined),
+    speak: vi.fn(async () => true),
     stop: vi.fn(),
     unlock: vi.fn(async () => true),
   };
@@ -308,5 +308,57 @@ describe('useCookingVoiceControl', () => {
     });
     expect(latest?.state).toBe('paused');
     expect(fakeEngine.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps playback muted until isSpeaking finishes (even before React commits isSpeaking) and unmutes cleanly after pause-during-speaking', async () => {
+    vi.spyOn(aiVoiceApi, 'transcribeAudio').mockResolvedValue({
+      text: '小灶小灶',
+      language: 'zh',
+      duration_seconds: 0.4,
+    });
+
+    renderProbe({ isSpeaking: false });
+    await act(async () => {
+      await latest?.enable();
+    });
+
+    // Trigger empty_wake_only -> speak() resolves true BEFORE React commits isSpeaking=true.
+    await act(async () => {
+      latestCallbacks?.onUtteranceWav(new Blob(['wav'], { type: 'audio/wav' }), {
+        durationMs: 400,
+        captureMode: 'two_step',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Must remain muted & in speaking (NOT prematurely unmuted or enterListening).
+    expect(latest?.state).toBe('speaking');
+    expect(fakeEngine.setPlaybackMuted).toHaveBeenCalledWith(true);
+    expect(fakeEngine.enterListening).not.toHaveBeenCalled();
+
+    // Now React commits isSpeaking=true, then finishes -> 300ms cooldown -> enters listening!
+    renderProbe({ isSpeaking: true });
+    renderProbe({ isSpeaking: false });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(fakeEngine.setPlaybackMuted).toHaveBeenCalledWith(false);
+    expect(fakeEngine.enterListening).toHaveBeenCalledTimes(1);
+    expect(latest?.state).toBe('listening');
+
+    // Simulate pause-during-speaking (manual mic interrupt) -> playback stops while paused -> resume must unmute!
+    renderProbe({ isSpeaking: true });
+    act(() => {
+      latest?.pauseForManualMic();
+    });
+    renderProbe({ isSpeaking: false });
+    expect(fakeEngine.setPlaybackMuted).toHaveBeenLastCalledWith(false);
+    await act(async () => {
+      latest?.resumeFromManualMic();
+      await Promise.resolve();
+    });
+    expect(latest?.state).toBe('standby');
+    expect(fakeEngine.setPlaybackMuted).toHaveBeenLastCalledWith(false);
   });
 });

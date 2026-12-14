@@ -37,6 +37,7 @@ export type UseCookingVoiceControlOptions = {
   isPhoneViewport: boolean;
   currentStepIndex: number;
   cookSteps: RecipeStep[];
+  activeTimerMode?: 'countup' | 'countdown';
   actions: CookingAssistantActionHandlers;
   playback: ReturnType<typeof useVoicePlayback>;
   assistantBridgeRef: { current: CookingVoiceAssistantBridge | null };
@@ -92,6 +93,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     isPhoneViewport,
     currentStepIndex,
     cookSteps,
+    activeTimerMode,
     actions,
     playback,
     assistantBridgeRef,
@@ -120,6 +122,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   const latestContextRef = useRef({
     currentStepIndex,
     cookSteps,
+    activeTimerMode,
     isPhoneViewport,
     actions,
     playback,
@@ -127,6 +130,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
   latestContextRef.current = {
     currentStepIndex,
     cookSteps,
+    activeTimerMode,
     isPhoneViewport,
     actions,
     playback,
@@ -227,6 +231,9 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     awaitingAiReplyRef.current = false;
     relistenAfterSpeechRef.current = false;
     engineRef.current?.pause();
+    if (!latestContextRef.current.playback.isSpeaking) {
+      engineRef.current?.setPlaybackMuted(false);
+    }
     setPauseReason(reason);
     setLevel(0);
     setState('paused');
@@ -241,12 +248,16 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       if (ctx) {
         void latestContextRef.current.playback.unlock(ctx);
       }
-      await engine.resume();
-      if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+      // Sync playback mute bit before resuming so a pause-during-speaking transition
+      // can never leave workerCore.playbackMuted stuck at true.
+      engine.setPlaybackMuted(latestContextRef.current.playback.isSpeaking);
+      const resumed = await engine.resume();
+      if (!mountedRef.current || sessionEpochRef.current !== epoch || !resumed) return;
+      engine.setPlaybackMuted(latestContextRef.current.playback.isSpeaking);
       setPauseReason(null);
       setErrorCode(null);
       setErrorMessage('');
-      setState('standby');
+      setState(latestContextRef.current.playback.isSpeaking ? 'speaking' : 'standby');
     } catch (reason) {
       if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
       const code = extractErrorCode(reason);
@@ -296,9 +307,55 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     engineRef.current?.enterStandby();
   }, []);
 
+  const speakWithEchoGuard = useCallback(async (
+    epoch: number,
+    speechText: string,
+    options?: { relistenAfter?: boolean },
+  ) => {
+    const latest = latestContextRef.current;
+    if (!speechText || !latest.playback.isEnabled || !latest.playback.available) {
+      if (options?.relistenAfter) {
+        setState('listening');
+        engineRef.current?.enterListening();
+      } else {
+        returnToStandby(epoch);
+      }
+      return;
+    }
+
+    relistenAfterSpeechRef.current = Boolean(options?.relistenAfter);
+    engineRef.current?.setPlaybackMuted(true);
+    setState('speaking');
+
+    const started = await latest.playback.speak(speechText);
+    if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+    if (stateRef.current === 'off' || stateRef.current === 'paused' || stateRef.current === 'error') {
+      if (!started) {
+        engineRef.current?.setPlaybackMuted(false);
+        relistenAfterSpeechRef.current = false;
+      }
+      return;
+    }
+
+    // When `started === true`, playback is active (even before React commits isSpeaking=true);
+    // the isSpeaking true->false effect owns the 300ms cooldown unmute + standby/relisten transition.
+    if (!started) {
+      engineRef.current?.setPlaybackMuted(false);
+      if (relistenAfterSpeechRef.current) {
+        relistenAfterSpeechRef.current = false;
+        setState('listening');
+        engineRef.current?.enterListening();
+      } else {
+        returnToStandby(epoch);
+      }
+    }
+  }, [returnToStandby]);
+
+  const isStoppedOrPaused = () => stateRef.current === 'off' || stateRef.current === 'paused';
+
   const handleUtteranceWav = useCallback(async (epoch: number, wavBlob: Blob) => {
     if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
-    if (stateRef.current === 'off' || stateRef.current === 'paused') return;
+    if (isStoppedOrPaused()) return;
 
     if (sttAbortRef.current) {
       sttAbortRef.current.abort();
@@ -320,7 +377,12 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       if (sttAbortRef.current === controller) {
         sttAbortRef.current = null;
       }
-      if (!mountedRef.current || sessionEpochRef.current !== epoch || controller.signal.aborted) {
+      if (
+        !mountedRef.current
+        || sessionEpochRef.current !== epoch
+        || controller.signal.aborted
+        || isStoppedOrPaused()
+      ) {
         return;
       }
 
@@ -338,26 +400,12 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         stepCount: latest.cookSteps.length,
         cookSteps: latest.cookSteps,
         isPhoneViewport: latest.isPhoneViewport,
+        activeTimerMode: latest.activeTimerMode,
       });
 
       if (decision.kind === 'empty_wake_only') {
         showTransientFeedback({ tone: 'neutral', text: decision.toastText });
-        if (latest.playback.isEnabled && latest.playback.available) {
-          relistenAfterSpeechRef.current = true;
-          engineRef.current?.setPlaybackMuted(true);
-          setState('speaking');
-          await latest.playback.speak(decision.speechText);
-          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
-          if (!latestContextRef.current.playback.isSpeaking && relistenAfterSpeechRef.current) {
-            relistenAfterSpeechRef.current = false;
-            engineRef.current?.setPlaybackMuted(false);
-            setState('listening');
-            engineRef.current?.enterListening();
-          }
-        } else {
-          setState('listening');
-          engineRef.current?.enterListening();
-        }
+        await speakWithEchoGuard(epoch, decision.speechText, { relistenAfter: true });
         return;
       }
 
@@ -386,18 +434,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
           transcript: decision.cleanedText,
         });
 
-        if (decision.speechText && latest.playback.isEnabled && latest.playback.available) {
-          engineRef.current?.setPlaybackMuted(true);
-          setState('speaking');
-          await latest.playback.speak(decision.speechText);
-          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
-          if (!latestContextRef.current.playback.isSpeaking) {
-            engineRef.current?.setPlaybackMuted(false);
-            returnToStandby(epoch);
-          }
-        } else {
-          returnToStandby(epoch);
-        }
+        await speakWithEchoGuard(epoch, decision.speechText);
         return;
       }
 
@@ -421,17 +458,8 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
                 }
               }
             });
-        } else if (latest.playback.isEnabled && latest.playback.available) {
-          engineRef.current?.setPlaybackMuted(true);
-          setState('speaking');
-          await latest.playback.speak(decision.speechText);
-          if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
-          if (!latestContextRef.current.playback.isSpeaking) {
-            engineRef.current?.setPlaybackMuted(false);
-            returnToStandby(epoch);
-          }
         } else {
-          returnToStandby(epoch);
+          await speakWithEchoGuard(epoch, decision.speechText);
         }
         return;
       }
@@ -466,7 +494,13 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       if (sttAbortRef.current === controller) {
         sttAbortRef.current = null;
       }
-      if (!mountedRef.current || sessionEpochRef.current !== epoch || controller.signal.aborted || isAbortError(reason)) {
+      if (
+        !mountedRef.current
+        || sessionEpochRef.current !== epoch
+        || controller.signal.aborted
+        || isAbortError(reason)
+        || isStoppedOrPaused()
+      ) {
         return;
       }
       engineRef.current?.playChime('error');
@@ -474,7 +508,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
       showTransientFeedback({ tone: 'danger', text: message });
       returnToStandby(epoch);
     }
-  }, [assistantBridgeRef, disable, pause, returnToStandby, showTransientFeedback]);
+  }, [assistantBridgeRef, disable, pause, returnToStandby, showTransientFeedback, speakWithEchoGuard]);
 
   const enable = useCallback(async () => {
     if (!mountedRef.current) return;
@@ -553,6 +587,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         },
         onListenTimeout: () => {
           if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
+          if (stateRef.current !== 'listening') return;
           engineRef.current?.playChime('timeout');
           setLevel(0);
           setState('standby');
@@ -566,6 +601,15 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         onInterrupted: (reason) => {
           if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
           clearCooldownTimer();
+          if (sttAbortRef.current) {
+            sttAbortRef.current.abort();
+            sttAbortRef.current = null;
+          }
+          awaitingAiReplyRef.current = false;
+          relistenAfterSpeechRef.current = false;
+          if (!latestContextRef.current.playback.isSpeaking) {
+            engineRef.current?.setPlaybackMuted(false);
+          }
           setPauseReason(reason);
           setLevel(0);
           setState('paused');
@@ -620,8 +664,19 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     wasSpeakingRef.current = isSpeaking;
 
     const current = stateRef.current;
-    const active = current !== 'off' && current !== 'error' && current !== 'loading_models' && current !== 'paused';
-    if (!active) return;
+    if (current === 'off' || current === 'error' || current === 'loading_models') {
+      return;
+    }
+
+    // Even while paused (e.g. interrupted by manual mic during playback), always
+    // unmute the worker once TTS stops so resuming later never stays silently muted.
+    if (current === 'paused') {
+      if (!isSpeaking && wasSpeaking) {
+        clearCooldownTimer();
+        engineRef.current?.setPlaybackMuted(false);
+      }
+      return;
+    }
 
     if (isSpeaking && !wasSpeaking) {
       clearCooldownTimer();
@@ -638,10 +693,13 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
         cooldownTimerRef.current = null;
         if (!mountedRef.current || sessionEpochRef.current !== epoch) return;
         if (latestContextRef.current.playback.isSpeaking) return;
-        if (stateRef.current === 'off' || stateRef.current === 'paused' || stateRef.current === 'error') {
+        if (stateRef.current === 'off' || stateRef.current === 'error') {
           return;
         }
         engineRef.current?.setPlaybackMuted(false);
+        if (stateRef.current === 'paused') {
+          return;
+        }
         if (relistenAfterSpeechRef.current) {
           relistenAfterSpeechRef.current = false;
           setState('listening');

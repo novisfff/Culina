@@ -583,6 +583,7 @@ export function RecipeCookView({
       setPendingExitTarget(target);
       return;
     }
+    disableVoiceRef.current();
     exitCookMode(target);
   }
 
@@ -1255,12 +1256,20 @@ export function RecipeCookView({
     isPhoneViewport,
     currentStepIndex: cookSession.currentStepIndex,
     cookSteps,
+    activeTimerMode: activeTimer?.mode,
     actions: assistantActions,
     playback: sharedPlayback,
     assistantBridgeRef,
     isAssistantSending,
   });
   disableVoiceRef.current = voiceControl.disable;
+
+  const handlePrimaryStepAdvance = useCallback(() => {
+    if (isLastStep) {
+      disableVoiceRef.current();
+    }
+    completeCurrentCookStepAndContinue();
+  }, [completeCurrentCookStepAndContinue, isLastStep]);
 
   const handleOpenAssistantFromVoice = useCallback(() => {
     if (assistantBridgeRef.current) {
@@ -1507,17 +1516,6 @@ export function RecipeCookView({
         </div>
       ) : null}
 
-      {isPhoneViewport && voiceControl.isActive ? (
-        <div className="recipe-cook-voice-mobile-strip">
-          <CookingVoiceStatusPill voice={voiceControl} variant="mobile" />
-        </div>
-      ) : null}
-
-      <CookingVoiceFeedbackBanner
-        voice={voiceControl}
-        onOpenAssistant={handleOpenAssistantFromVoice}
-      />
-
       <div className="recipe-cook-layout">
         <section className="recipe-cook-step-stage">
           {!isPhoneViewport ? (
@@ -1546,6 +1544,17 @@ export function RecipeCookView({
             </div>
           ) : null}
 
+          {isPhoneViewport && voiceControl.isActive ? (
+            <div className="recipe-cook-voice-mobile-strip">
+              <CookingVoiceStatusPill voice={voiceControl} variant="mobile" />
+            </div>
+          ) : null}
+
+          <CookingVoiceFeedbackBanner
+            voice={voiceControl}
+            onOpenAssistant={handleOpenAssistantFromVoice}
+          />
+
           <div className="recipe-cook-stage-scroll" ref={stageScrollRef}>
             {renderActiveStepCard()}
             {renderNextUpStrip()}
@@ -1564,7 +1573,7 @@ export function RecipeCookView({
               tone="primary"
               className={isLastStep ? 'is-finish' : ''}
               type="button"
-              onClick={completeCurrentCookStepAndContinue}
+              onClick={handlePrimaryStepAdvance}
             >
               {isLastStep ? (isPhoneViewport ? '完成烹饪' : '完成本步并结束烹饪') : '完成本步，进入下一步'}
             </ActionButton>
@@ -1783,6 +1792,7 @@ export function RecipeCookView({
           const target = pendingExitTarget;
           setPendingExitTarget(null);
           if (target) {
+            disableVoiceRef.current();
             exitCookMode(target);
           }
         }}

@@ -155,7 +155,7 @@ describe('useVoicePlayback', () => {
     }));
     renderProbe();
 
-    let speakPromise: Promise<void> | undefined;
+    let speakPromise: Promise<boolean> | undefined;
     act(() => {
       speakPromise = latest?.speak('请继续下一步。');
     });

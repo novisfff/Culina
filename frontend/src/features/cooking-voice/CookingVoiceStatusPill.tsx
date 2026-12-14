@@ -31,6 +31,7 @@ function resolveStatusMeta(voice: CookingVoiceControlValue): {
   compactLabel: string;
   toneClass: string;
   ariaLabel: string;
+  liveAnnouncement: string;
 } {
   switch (voice.state) {
     case 'loading_models': {
@@ -38,68 +39,93 @@ function resolveStatusMeta(voice: CookingVoiceControlValue): {
       const suffix = pct > 0 ? ` ${pct}%` : '…';
       return {
         label: `准备语音模型${suffix}`,
-        compactLabel: `准备中${suffix}`,
+        compactLabel: `准备语音模型${suffix}`,
         toneClass: 'is-loading',
-        ariaLabel: `正在准备语音唤醒模型${suffix}`,
+        ariaLabel: `正在准备语音唤醒模型${suffix}，点击取消`,
+        liveAnnouncement: `正在准备语音唤醒模型${suffix}`,
       };
     }
     case 'standby':
       return {
         label: '喊「小灶小灶」',
-        compactLabel: '小灶待命',
+        compactLabel: '免提待命中 · 喊「小灶小灶」',
         toneClass: 'is-standby',
         ariaLabel: '免提语音已就绪，喊小灶小灶唤醒，点击可暂停',
+        liveAnnouncement: '免提语音已就绪，喊小灶小灶即可唤醒',
       };
     case 'listening':
       return {
         label: '正在听你说…',
-        compactLabel: '正在听…',
+        compactLabel: '正在听你说…',
         toneClass: 'is-listening',
         ariaLabel: '正在聆听语音指令，点击可暂停',
+        liveAnnouncement: '正在听你说',
       };
     case 'processing':
       return {
         label: '正在处理…',
-        compactLabel: '处理中…',
+        compactLabel: '正在识别处理…',
         toneClass: 'is-processing',
-        ariaLabel: '正在识别与处理语音指令',
+        ariaLabel: '正在识别与处理语音指令，点击可暂停',
+        liveAnnouncement: '正在识别处理语音指令',
       };
     case 'speaking':
       return {
         label: '播报中 · 点此停播',
-        compactLabel: '播报中',
+        compactLabel: '小灶播报中 · 点此停播',
         toneClass: 'is-speaking',
         ariaLabel: '小灶正在语音播报，点击停止播报',
+        liveAnnouncement: '小灶正在语音播报',
       };
     case 'followup':
       return {
         label: '可继续说话…',
-        compactLabel: '可追问…',
+        compactLabel: '可继续说话…',
         toneClass: 'is-followup',
-        ariaLabel: '追问窗口已开启，可直接继续说话',
+        ariaLabel: '追问窗口已开启，可直接继续说话，点击可暂停',
+        liveAnnouncement: '可直接继续说话',
       };
     case 'paused':
       return {
         label: voice.pauseReason === 'manual_mic' ? '手动录音中' : '已暂停 · 点此恢复',
-        compactLabel: voice.pauseReason === 'manual_mic' ? '录音中' : '点此恢复',
+        compactLabel: voice.pauseReason === 'manual_mic' ? '手动语音输入中' : '免提已暂停 · 点此恢复',
         toneClass: 'is-paused',
         ariaLabel: voice.pauseReason === 'manual_mic' ? '正在手动语音输入' : '免提语音已暂停，点击恢复监听',
+        liveAnnouncement: voice.pauseReason === 'manual_mic' ? '正在手动语音输入' : '免提语音已暂停',
       };
     case 'error':
       return {
         label: '唤醒不可用 · 重试',
-        compactLabel: '唤醒失败',
+        compactLabel: '唤醒不可用 · 点此重试',
         toneClass: 'is-error',
         ariaLabel: voice.errorMessage || '免提语音唤醒不可用，点击重试',
+        liveAnnouncement: voice.errorMessage || '免提语音唤醒不可用',
       };
     default:
       return {
         label: '免提唤醒',
-        compactLabel: '喊小灶',
+        compactLabel: '开启免提唤醒',
         toneClass: 'is-off',
         ariaLabel: voice.sttAvailable ? '开启做菜免提语音唤醒（喊小灶小灶）' : '语音识别未配置，无法开启免提唤醒',
+        liveAnnouncement: '',
       };
   }
+}
+
+function resolveMobileHeaderActionLabel(voice: CookingVoiceControlValue): string {
+  if (!voice.sttAvailable && voice.state === 'off') {
+    return '语音识别未配置，无法开启免提唤醒';
+  }
+  if (voice.state === 'off' || voice.state === 'error') {
+    return '开启免提语音唤醒（喊小灶小灶）';
+  }
+  if (voice.state === 'speaking') {
+    return '停止小灶语音播报';
+  }
+  if (voice.state === 'paused') {
+    return voice.pauseReason === 'manual_mic' ? '正在手动语音输入' : '恢复免提语音唤醒';
+  }
+  return '关闭免提语音唤醒';
 }
 
 export function CookingVoiceMobileHeaderButton({
@@ -108,7 +134,9 @@ export function CookingVoiceMobileHeaderButton({
   voice: CookingVoiceControlValue;
 }) {
   const meta = resolveStatusMeta(voice);
+  const actionLabel = resolveMobileHeaderActionLabel(voice);
   const disabled = !voice.sttAvailable && voice.state === 'off';
+  const showActiveRing = voice.isActive && voice.state !== 'paused';
 
   const handleClick = () => {
     if (disabled) return;
@@ -132,14 +160,14 @@ export function CookingVoiceMobileHeaderButton({
   return (
     <button
       type="button"
-      className={`recipe-cook-mobile-icon-btn recipe-cook-voice-mobile-btn ${meta.toneClass}${voice.isActive ? ' active' : ''}`}
+      className={`recipe-cook-mobile-icon-btn recipe-cook-voice-mobile-btn ${meta.toneClass}${showActiveRing ? ' active' : ''}`}
       disabled={disabled}
       aria-pressed={voice.isActive}
-      aria-label={meta.ariaLabel}
-      title={voice.errorMessage || meta.ariaLabel}
+      aria-label={actionLabel}
+      title={voice.errorMessage || actionLabel}
       onClick={handleClick}
     >
-      <CookingVoiceMicIcon active={voice.isActive} />
+      <CookingVoiceMicIcon active={showActiveRing} />
     </button>
   );
 }
@@ -177,9 +205,11 @@ export function CookingVoiceStatusPill({
     voice.pause('manual');
   };
 
+  // Mobile pill intentionally avoids `.recipe-cook-util-pill` so `@layer responsive`
+  // utility styles cannot override the 8 semantic voice state colors.
   const baseClass = variant === 'desktop'
     ? `recipe-cook-status-chip recipe-cook-voice-chip ${meta.toneClass}`
-    : `recipe-cook-util-pill recipe-cook-voice-pill ${meta.toneClass}`;
+    : `recipe-cook-voice-pill ${meta.toneClass}`;
 
   return (
     <div className={`recipe-cook-voice-control-group is-${variant}`}>
@@ -197,10 +227,16 @@ export function CookingVoiceStatusPill({
         ) : (
           <CookingVoiceMicIcon active={voice.state === 'listening' || voice.state === 'speaking' || voice.state === 'followup'} />
         )}
-        <span className="recipe-cook-voice-label" role="status" aria-live="polite">
+        <span className="recipe-cook-voice-label">
           {variant === 'desktop' ? meta.label : meta.compactLabel}
         </span>
       </button>
+
+      {meta.liveAnnouncement ? (
+        <span className="recipe-cook-voice-sr-only" role="status" aria-live="polite">
+          {meta.liveAnnouncement}
+        </span>
+      ) : null}
 
       {voice.isActive ? (
         <button
