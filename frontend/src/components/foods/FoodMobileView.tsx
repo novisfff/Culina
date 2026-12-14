@@ -7,7 +7,10 @@ import { FOOD_TYPE_LABELS, MEAL_TYPE_LABELS, getFoodCoverAsset } from '../../lib
 import { usePagedList } from '../../hooks/usePagedList';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { ActionButton, OptionChipGroup, SearchField, StateBlock, StatusBadge, type StatusBadgeTone } from '../ui-kit';
-import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
+import {
+  resolveMobileSceneCoverSource,
+  resolveMobileSceneTitleDensity,
+} from './FoodMobileSceneModel';
 import { FoodMobileWeekPlanCard, type MobileWeekPlanDay } from './FoodMobileWeekPlanCard';
 import { describeExpiry, getDaysUntil, isFoodExpiring, type FoodCookingSummary } from './FoodWorkspaceHelpers';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
@@ -173,11 +176,13 @@ export function FoodMobileView(props: {
             <div className="mobile-food-scene-grid" key={`scene-page-${pageIndex}`}>
               {page.map((item) => {
                 const cover = resolveMobileSceneCoverSource(item, props.recipes, props.resolveFoodAssetUrl);
+                const titleDensity = resolveMobileSceneTitleDensity(item.title);
                 return (
                   <button
                     key={item.key}
                     className={cover.source === 'fallback' ? 'is-fallback' : undefined}
                     type="button"
+                    title={item.title}
                     onClick={item.onClick}
                   >
                     <MediaWithPlaceholder
@@ -192,7 +197,7 @@ export function FoodMobileView(props: {
                       errorLabel="场景图加载失败"
                     />
                     <span>
-                      <strong>{item.title}</strong>
+                      <strong data-title-density={titleDensity}>{item.title}</strong>
                       <small>{item.count} 种食物</small>
                     </span>
                     <b aria-hidden="true">

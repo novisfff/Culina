@@ -140,4 +140,15 @@ describe('Food legacy style cleanup', () => {
     expect(foodDetailStyles).toMatch(/@media \(min-width: 768px\) \{[\s\S]*?\.workspace-drawer\.food-detail-drawer[\s\S]*?grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);[\s\S]*?grid-column: auto;/);
     expect(foodStyles).not.toContain('.food-filter-shell .workspace-toolbar-actions');
   });
+
+  it('keeps mobile scene cards equal-height with single-line adaptive title tiers', () => {
+    const mobileViewSource = readFileSync(resolve(repoRoot, 'src/components/foods/FoodMobileView.tsx'), 'utf8');
+    const mobileStyles = readFileSync(resolve(repoRoot, 'src/styles/food-responsive.css'), 'utf8');
+
+    expect(mobileViewSource).toContain('data-title-density={titleDensity}');
+    expect(mobileStyles).toMatch(/\.mobile-food-scene-grid button \{[^}]*height: 118px;[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+    expect(mobileStyles).toMatch(/\.mobile-food-scene-grid strong,\s*\.mobile-food-scene-grid small \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/);
+    expect(mobileStyles).toContain('.mobile-food-scene-grid strong[data-title-density="compact"]');
+    expect(mobileStyles).toContain('.mobile-food-scene-grid strong[data-title-density="dense"]');
+  });
 });

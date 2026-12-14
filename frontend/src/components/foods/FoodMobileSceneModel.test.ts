@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Food, MediaAsset, Recipe } from '../../api/types';
-import { resolveMobileSceneCoverSource } from './FoodMobileSceneModel';
+import {
+  resolveMobileSceneCoverSource,
+  resolveMobileSceneTitleDensity,
+} from './FoodMobileSceneModel';
 
 const sceneAsset: MediaAsset = {
   id: 'media-scene',
@@ -100,5 +103,18 @@ describe('mobile food scene cover source', () => {
     const cover = resolveMobileSceneCoverSource({ imageFood: { ...food, images: [] } }, [] as Recipe[]);
 
     expect(cover).toEqual({ source: 'fallback' });
+  });
+});
+
+describe('mobile food scene title density', () => {
+  it('keeps short titles at normal size, scales medium titles down one step, and caps long titles at dense', () => {
+    expect(resolveMobileSceneTitleDensity('家常菜')).toBe('normal');
+    expect(resolveMobileSceneTitleDensity('高蛋白减脂')).toBe('normal');
+    expect(resolveMobileSceneTitleDensity('BBQ')).toBe('normal');
+    expect(resolveMobileSceneTitleDensity('工作日快手菜')).toBe('compact');
+    expect(resolveMobileSceneTitleDensity('主页未归类作品')).toBe('compact');
+    expect(resolveMobileSceneTitleDensity('15分钟快手菜')).toBe('compact');
+    expect(resolveMobileSceneTitleDensity('周末家庭聚餐大硬菜')).toBe('dense');
+    expect(resolveMobileSceneTitleDensity('工作日15分钟快手晚餐')).toBe('dense');
   });
 });
