@@ -30,6 +30,18 @@ export type MobileSceneCoverSource = {
   source: 'scene' | 'food' | 'fallback';
 };
 
+export type MobileSceneTitleDensity = 'normal' | 'compact' | 'dense';
+
+export function resolveMobileSceneTitleDensity(title: string): MobileSceneTitleDensity {
+  let visualUnits = 0;
+  for (const ch of title.trim()) {
+    visualUnits += /[\u0000-\u00ff]/.test(ch) ? 0.55 : 1;
+  }
+  if (visualUnits <= 5) return 'normal';
+  if (visualUnits <= 7.5) return 'compact';
+  return 'dense';
+}
+
 export function resolveMobileSceneCoverSource(
   item: MobileSceneCoverInput,
   recipes: Recipe[],
