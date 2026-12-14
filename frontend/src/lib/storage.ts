@@ -89,3 +89,6 @@ export const reconciliationDraftKey = (familyId: string, userId: string) =>
 /** Preferred AI thinking tier for new conversations. Scoped to family + user only. */
 export const aiPreferredThinkingTierKey = (familyId: string, userId: string) =>
   `culina:ai-preferred-thinking-tier:${familyId}:${userId}`;
+
+/** Preferred kitchen noise sensitivity preset for hands-free cooking voice control. */
+export const COOKING_VOICE_SENSITIVITY_STORAGE_KEY = 'culina:cooking-voice-sensitivity';

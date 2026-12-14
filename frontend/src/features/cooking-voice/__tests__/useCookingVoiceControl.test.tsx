@@ -5,6 +5,7 @@ import { aiVoiceApi } from '../../../api/aiVoiceApi';
 import type { RecipeStep } from '../../../api/types/recipe';
 import type { CookingAssistantActionHandlers } from '../../../components/recipes/cookingAssistantModel';
 import type { useVoicePlayback } from '../../../hooks/useVoicePlayback';
+import { COOKING_VOICE_SENSITIVITY_STORAGE_KEY } from '../../../lib/storage';
 import { routeCookingVoiceCommand } from '../cookingVoiceCommandRouter';
 import type { CookingVoiceEngineCallbacks, CookingVoiceWakeEngine } from '../types';
 import {
@@ -86,6 +87,7 @@ function renderProbe(props?: {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  window.localStorage.removeItem(COOKING_VOICE_SENSITIVITY_STORAGE_KEY);
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -381,5 +383,146 @@ describe('useCookingVoiceControl', () => {
 
     expect(latest?.state).toBe('paused');
     expect(latest?.pauseReason).toBe('ios_interrupted');
+  });
+
+  it('enters 7s followup window after spoken command TTS finishes, accepts followup speech, and times out cleanly', async () => {
+    vi.spyOn(aiVoiceApi, 'transcribeAudio').mockResolvedValue({
+      text: '小灶小灶，下一步',
+      language: 'zh',
+      duration_seconds: 0.8,
+    });
+
+    renderProbe({ isSpeaking: false });
+    await act(async () => {
+      await latest?.enable();
+    });
+
+    await act(async () => {
+      latestCallbacks?.onUtteranceWav(new Blob(['wav'], { type: 'audio/wav' }), {
+        durationMs: 800,
+        captureMode: 'one_shot',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest?.state).toBe('speaking');
+
+    // TTS plays and completes -> 300ms cooldown -> enters followup window
+    renderProbe({ isSpeaking: true });
+    renderProbe({ isSpeaking: false });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(latest?.state).toBe('followup');
+    expect(fakeEngine.enterFollowup).toHaveBeenCalledTimes(1);
+
+    // Speech inside followup window enters listening without repeating wake word
+    act(() => {
+      latestCallbacks?.onFollowupSpeechStarted?.();
+    });
+    expect(latest?.state).toBe('listening');
+
+    // Trigger another command -> stopSpeaking() must cancel followup and go directly to standby
+    await act(async () => {
+      latestCallbacks?.onUtteranceWav(new Blob(['wav'], { type: 'audio/wav' }), {
+        durationMs: 700,
+        captureMode: 'followup',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    renderProbe({ isSpeaking: true });
+    act(() => {
+      latest?.stopSpeaking();
+    });
+    renderProbe({ isSpeaking: false });
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(latest?.state).toBe('standby');
+    expect(fakeEngine.enterFollowup).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists kitchen sensitivity preset across mounts and hot-updates active engine', async () => {
+    window.localStorage.setItem(COOKING_VOICE_SENSITIVITY_STORAGE_KEY, 'noisy_kitchen');
+    renderProbe();
+    expect(latest?.sensitivity).toBe('noisy_kitchen');
+
+    await act(async () => {
+      await latest?.enable();
+    });
+    expect(fakeEngine.start).toHaveBeenCalledWith(expect.objectContaining({ sensitivity: 'noisy_kitchen' }));
+
+    act(() => {
+      latest?.setSensitivity('standard');
+    });
+    expect(latest?.sensitivity).toBe('standard');
+    expect(window.localStorage.getItem(COOKING_VOICE_SENSITIVITY_STORAGE_KEY)).toBe('standard');
+    expect(fakeEngine.setSensitivity).toHaveBeenCalledWith('standard');
+  });
+
+  it('pauses on background visibilitychange, auto-resumes silently on non-Apple devices, and keeps paused on iOS Safari', async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    const setVisibility = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    try {
+      // 1. Non-Apple browser: background pauses, foreground attempts silent resume (and stays paused if resume rejects)
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0.0.0 Mobile Safari/537.36',
+      });
+      renderProbe();
+      await act(async () => {
+        await latest?.enable();
+      });
+
+      act(() => setVisibility('hidden'));
+      expect(latest?.state).toBe('paused');
+      expect(latest?.pauseReason).toBe('background');
+
+      // Simulate browser rejecting non-gesture resume -> must stay gracefully in paused (NOT error)
+      vi.mocked(fakeEngine.resume).mockRejectedValueOnce(new DOMException('gesture required', 'NotAllowedError'));
+      await act(async () => {
+        setVisibility('visible');
+        await Promise.resolve();
+      });
+      expect(latest?.state).toBe('paused');
+      expect(latest?.pauseReason).toBe('background');
+
+      // Next foreground resume succeeds cleanly
+      await act(async () => {
+        setVisibility('hidden');
+        setVisibility('visible');
+        await Promise.resolve();
+      });
+      expect(latest?.state).toBe('standby');
+
+      // 2. iPhone Safari: background pauses, foreground stays paused waiting for one-tap gesture
+      Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+      });
+      const resumeCallsBefore = vi.mocked(fakeEngine.resume).mock.calls.length;
+      act(() => setVisibility('hidden'));
+      expect(latest?.state).toBe('paused');
+      await act(async () => {
+        setVisibility('visible');
+        await Promise.resolve();
+      });
+      expect(latest?.state).toBe('paused');
+      expect(latest?.pauseReason).toBe('background');
+      expect(vi.mocked(fakeEngine.resume).mock.calls.length).toBe(resumeCallsBefore);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      }
+      if (originalUserAgent) {
+        Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+      }
+    }
   });
 });

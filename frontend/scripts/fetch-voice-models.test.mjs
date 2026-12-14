@@ -66,9 +66,11 @@ describe('fetch-voice-models manifest and verification', () => {
     expect(emptyManifest.mismatches).toHaveLength(MODEL_FILE_SPECS.length);
   });
 
-  it('rejects unsafe path traversal filenames', () => {
+  it('rejects unsafe path traversal filenames and keeps DEFAULT_KEYWORDS_TXT free of inline threshold overrides', () => {
     expect(() => assertSafeModelFileName('../secret.txt')).toThrow(/Unsafe voice model file name/);
     expect(() => assertSafeModelFileName('dir/model.onnx')).toThrow(/Unsafe voice model file name/);
     expect(() => assertSafeModelFileName('')).toThrow(/Unsafe voice model file name/);
+    expect(DEFAULT_KEYWORDS_TXT).toContain('@小灶小灶');
+    expect(DEFAULT_KEYWORDS_TXT).not.toMatch(/#\d/);
   });
 });
