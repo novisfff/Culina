@@ -48,18 +48,75 @@ export function useMealEnrichmentState(args: {
   const [isSaving, setIsSaving] = useState(false);
   const savingRef = useRef(false);
   const mealIdRef = useRef(args.meal.id);
+  const lastSyncedVersionRef = useRef(args.meal.row_version);
+  const conflictVersionRef = useRef<number | null>(null);
+  const dirtyFieldsRef = useRef<{
+    notes: boolean;
+    participants: boolean;
+    photos: boolean;
+    entryRatings: Set<string>;
+  }>({
+    notes: false,
+    participants: false,
+    photos: false,
+    entryRatings: new Set(),
+  });
   const photoUploader = useDirectImageUploader();
 
   useEffect(() => {
     if (mealIdRef.current === args.meal.id) {
+      if (
+        conflictVersionRef.current !== null
+        && args.meal.row_version <= conflictVersionRef.current
+      ) {
+        return;
+      }
+      if (args.meal.row_version === lastSyncedVersionRef.current) {
+        return;
+      }
+      lastSyncedVersionRef.current = args.meal.row_version;
+      conflictVersionRef.current = null;
       setBaselineMeal(args.meal);
-      setEntryRatings((current) => mergeMealEntryRatingDraft({ meal: args.meal, current }));
+      if (!dirtyFieldsRef.current.notes) {
+        setNotes(args.meal.notes);
+      }
+      if (!dirtyFieldsRef.current.participants) {
+        setParticipants(args.meal.participant_user_ids);
+      }
+      if (!dirtyFieldsRef.current.photos) {
+        const nextPhotos = args.meal.photos.slice(0, MAX_MEAL_PHOTOS);
+        setPhotos(nextPhotos);
+        setActivePhoto((current) =>
+          current && nextPhotos.some((photo) => photo.id === current.id) ? current : null,
+        );
+      }
+      setEntryRatings((current) =>
+        Object.fromEntries(
+          args.meal.food_entries.map((entry) => [
+            entry.id,
+            dirtyFieldsRef.current.entryRatings.has(entry.id)
+            && Object.prototype.hasOwnProperty.call(current, entry.id)
+              ? current[entry.id]
+              : entry.rating == null
+                ? ''
+                : String(entry.rating),
+          ]),
+        ),
+      );
       setExpectedRowVersion(args.meal.row_version);
       setStaleMessage(null);
       setSaveError(null);
       return;
     }
     mealIdRef.current = args.meal.id;
+    lastSyncedVersionRef.current = args.meal.row_version;
+    conflictVersionRef.current = null;
+    dirtyFieldsRef.current = {
+      notes: false,
+      participants: false,
+      photos: false,
+      entryRatings: new Set(),
+    };
     setBaselineMeal(args.meal);
     setNotes(args.meal.notes);
     setEntryRatings(buildMealEntryRatingDraft(args.meal));
@@ -73,16 +130,19 @@ export function useMealEnrichmentState(args: {
   }, [args.meal.id, args.meal.row_version]);
 
   function updateNotes(nextNotes: string) {
+    dirtyFieldsRef.current.notes = true;
     setSaveError(null);
     setNotes(nextNotes);
   }
 
   function toggleParticipant(memberId: string, checked: boolean) {
+    dirtyFieldsRef.current.participants = true;
     setSaveError(null);
     setParticipants((current) => (checked ? [...current, memberId] : current.filter((item) => item !== memberId)));
   }
 
   function updateEntryRating(entryId: string, value: string) {
+    dirtyFieldsRef.current.entryRatings.add(entryId);
     setSaveError(null);
     setEntryRatings((current) => ({ ...current, [entryId]: value }));
   }
@@ -120,6 +180,13 @@ export function useMealEnrichmentState(args: {
     setSaveError(null);
     try {
       await args.updateMealLog(args.meal.id, payload);
+      dirtyFieldsRef.current = {
+        notes: false,
+        participants: false,
+        photos: false,
+        entryRatings: new Set(),
+      };
+      conflictVersionRef.current = null;
       setStaleMessage(null);
       setSaveError(null);
       args.onSaved?.();
@@ -130,6 +197,8 @@ export function useMealEnrichmentState(args: {
         // server baseline & expected_row_version so a reviewed resubmit diffs
         // ratings against the latest server state and never drops local ratings.
         if (current) {
+          conflictVersionRef.current = current.row_version;
+          lastSyncedVersionRef.current = current.row_version;
           setBaselineMeal(current);
           setEntryRatings((draft) => mergeMealEntryRatingDraft({ meal: current, current: draft }));
           setExpectedRowVersion(current.row_version);
@@ -159,6 +228,7 @@ export function useMealEnrichmentState(args: {
     const uploadedAssets = await photoUploader.uploadFiles(selectedFiles, buildMealTitle(args.meal));
     if (uploadedAssets.length === 0) return;
 
+    dirtyFieldsRef.current.photos = true;
     setPhotos((current) => [...current, ...uploadedAssets].slice(0, MAX_MEAL_PHOTOS));
     if (files.length > remainingCount) {
       photoUploader.setError('已添加前 6 张照片，其余照片未上传');
@@ -166,6 +236,7 @@ export function useMealEnrichmentState(args: {
   }
 
   function removePhoto(photoId: string) {
+    dirtyFieldsRef.current.photos = true;
     setSaveError(null);
     setPhotos((current) => current.filter((photo) => photo.id !== photoId));
   }
