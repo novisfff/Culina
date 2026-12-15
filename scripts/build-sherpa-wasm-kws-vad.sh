@@ -126,7 +126,7 @@ em++ -O3 -msimd128 \
   -sINITIAL_MEMORY=33554432 \
   -sMAXIMUM_MEMORY=134217728 \
   -sFORCE_FILESYSTEM=1 \
-  -sEXPORTED_RUNTIME_METHODS='["FS","HEAPF32","HEAPU8","UTF8ToString","stringToUTF8","lengthBytesUTF8","setValue","getValue"]' \
+  -sEXPORTED_RUNTIME_METHODS='["FS","UTF8ToString","stringToUTF8","lengthBytesUTF8","setValue","getValue"]' \
   -sEXPORTED_FUNCTIONS="${EXPORTED_FUNCTIONS}" \
   -o /tmp/culina-wasm-out/sherpa-onnx-kws-vad.js
 
