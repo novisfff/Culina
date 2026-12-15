@@ -377,8 +377,6 @@ export function CookingAssistantPanel({
     hideTrigger ? 'hide-trigger' : '',
     assistantState.isOpen ? 'open' : 'collapsed',
     assistantState.isClosing ? 'closing' : '',
-    assistantState.isFloatingPositioned && dockMode === 'floating' ? 'floating-positioned' : '',
-    assistantState.isFloatingDragging && dockMode === 'floating' ? 'dragging' : '',
   ].filter(Boolean).join(' ');
 
   const isPanelHidden = !assistantState.isOpen || assistantState.isClosing;
@@ -516,17 +514,7 @@ export function CookingAssistantPanel({
         <button
           className="recipe-cook-ai-toggle"
           type="button"
-          onPointerDown={assistantState.startFloatingDrag}
-          onPointerMove={assistantState.moveFloatingDrag}
-          onPointerUp={assistantState.endFloatingDrag}
-          onPointerCancel={assistantState.endFloatingDrag}
-          onClick={(event) => {
-            if (assistantState.consumeFloatingDragClick()) {
-              event.preventDefault();
-              return;
-            }
-            assistantState.togglePanel();
-          }}
+          onClick={assistantState.togglePanel}
           aria-expanded={!isPanelHidden}
         >
           <span><img src={avatarSrc} alt="小灶头像" draggable={false} /></span>
@@ -542,13 +530,7 @@ export function CookingAssistantPanel({
       >
         <div
           className="recipe-cook-ai-drag-bar"
-          onPointerDown={(event) => {
-            assistantState.startMobileSheetDrag(event);
-            assistantState.startFloatingDrag(event);
-          }}
-          onPointerMove={assistantState.moveFloatingDrag}
-          onPointerUp={assistantState.endFloatingDrag}
-          onPointerCancel={assistantState.endFloatingDrag}
+          onPointerDown={assistantState.startMobileSheetDrag}
           aria-label="拖动小灶窗口，向下拖动可收起"
         />
         <div className="recipe-cook-ai-head">

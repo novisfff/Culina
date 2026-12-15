@@ -4063,19 +4063,6 @@
     --recipe-cook-ai-avatar-slide-x: 330px;
   }
 
-  .recipe-cook-ai-assistant.floating-positioned {
-    left: var(--recipe-cook-ai-left, auto);
-    top: var(--recipe-cook-ai-top, auto);
-    right: auto;
-    bottom: auto;
-  }
-
-  .recipe-cook-ai-assistant.dragging,
-  .recipe-cook-ai-assistant.dragging * {
-    cursor: grabbing;
-    user-select: none;
-  }
-
   .recipe-cook-ai-assistant:not(.is-docked).open {
     width: min(420px, calc(100vw - 32px));
     height: min(500px, calc(100vh - 32px));
