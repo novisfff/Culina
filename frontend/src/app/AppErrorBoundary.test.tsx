@@ -20,6 +20,7 @@ describe('AppErrorBoundary', () => {
       expect(screen.getByRole('alert')).toBeInTheDocument();
       expect(screen.getByText('页面暂时遇到一点问题')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: '重试当前页面' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '刷新整个应用' })).toBeInTheDocument();
     } finally {
       spy.mockRestore();
     }
@@ -33,7 +34,10 @@ describe('AppErrorBoundary', () => {
           <ThrowingChild message="Failed to fetch dynamically imported module /assets/chunk.js" />
         </AppErrorBoundary>,
       );
+      expect(screen.getByRole('status')).toHaveClass('is-update');
+      expect(screen.getByText('发现新版本')).toBeInTheDocument();
       expect(screen.getByText('页面版本已更新')).toBeInTheDocument();
+      expect(screen.getByText('已保存的数据和登录状态不会丢失')).toBeInTheDocument();
       const button = screen.getByRole('button', { name: '刷新页面' });
       expect(button).toBeInTheDocument();
       fireEvent.click(button);
