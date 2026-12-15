@@ -39,6 +39,7 @@ function getAudioContextCtor(): typeof AudioContext | null {
 export function useVoicePlayback(options?: { available?: boolean }) {
   const available = options?.available ?? true;
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speakingText, setSpeakingText] = useState('');
   const [isEnabledState, setIsEnabledState] = useState(() => available);
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState<string | null>(null);
@@ -103,6 +104,7 @@ export function useVoicePlayback(options?: { available?: boolean }) {
     clearObjectAudio();
     if (mountedRef.current) {
       setIsSpeaking(false);
+      setSpeakingText('');
     }
   }, [clearBufferSource, clearObjectAudio]);
 
@@ -270,6 +272,7 @@ export function useVoicePlayback(options?: { available?: boolean }) {
                   stop();
                 }
               };
+              setSpeakingText(normalized);
               setIsSpeaking(true);
               source.start(0);
               return true;
@@ -303,6 +306,7 @@ export function useVoicePlayback(options?: { available?: boolean }) {
           stop();
         }
       };
+      setSpeakingText(normalized);
       setIsSpeaking(true);
       await audio.play();
       if (!mountedRef.current || playbackIdRef.current !== playbackId || controller.signal.aborted) {
@@ -333,6 +337,7 @@ export function useVoicePlayback(options?: { available?: boolean }) {
     isEnabled,
     setIsEnabled,
     isSpeaking,
+    speakingText,
     error,
     errorCode,
     speak,

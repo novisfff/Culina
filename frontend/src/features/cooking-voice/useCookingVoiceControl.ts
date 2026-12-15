@@ -62,6 +62,7 @@ export type CookingVoiceControlValue = {
   errorCode: CookingVoiceErrorCode | null;
   errorMessage: string;
   feedback: CookingVoiceFeedback | null;
+  speakingText?: string;
   enable: () => Promise<void>;
   disable: () => void;
   pause: (reason?: CookingVoicePauseReason) => void;
@@ -950,6 +951,7 @@ export function useCookingVoiceControl(options: UseCookingVoiceControlOptions): 
     errorCode,
     errorMessage,
     feedback,
+    speakingText: playback.speakingText ?? '',
     enable,
     disable,
     pause,

@@ -15,8 +15,8 @@ import { resolveAssetUrl } from '../../lib/assets';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 import { useVoicePlayback } from '../../hooks/useVoicePlayback';
 import {
-  CookingVoiceFeedbackBanner,
   CookingVoiceMobileHeaderButton,
+  CookingVoiceMobileThumbBar,
   CookingVoiceStatusPill,
 } from '../../features/cooking-voice/CookingVoiceStatusPill';
 import {
@@ -1291,6 +1291,7 @@ export function RecipeCookView({
         <button
           className="workspace-back-link recipe-cook-exit-btn"
           type="button"
+          aria-label={cookBackLabel}
           onClick={() => requestCookExit(cookBackTarget)}
         >
           <span aria-hidden="true">‹</span>
@@ -1418,7 +1419,11 @@ export function RecipeCookView({
                 </button>
               ) : null}
 
-              <CookingVoiceStatusPill voice={voiceControl} variant="desktop" />
+              <CookingVoiceStatusPill
+                voice={voiceControl}
+                variant="desktop"
+                wakeLockDisabledHint={wakeLock.isSupported && !wakeLock.enabled}
+              />
             </div>
 
             <div className="recipe-cook-header-progress">
@@ -1453,11 +1458,11 @@ export function RecipeCookView({
               aria-expanded={isAssistantOpen}
               title="问小灶"
             >
-              <span className="recipe-cook-mobile-xiaozao-ring">
+              <span className={`recipe-cook-mobile-xiaozao-ring is-voice-${voiceControl.state}`}>
                 <span className="recipe-cook-ai-avatar-clip">
                   <img src={xiaozaoAvatarSrc} alt="" draggable={false} />
                 </span>
-                <span className={`recipe-cook-ai-avatar-dot${isAssistantSending ? ' is-busy' : ''}`} aria-hidden="true" />
+                <span className={`recipe-cook-ai-avatar-dot is-voice-${voiceControl.state}${isAssistantSending ? ' is-busy' : ''}`} aria-hidden="true" />
               </span>
             </button>
           </div>
@@ -1544,21 +1549,17 @@ export function RecipeCookView({
             </div>
           ) : null}
 
-          {isPhoneViewport && voiceControl.isActive ? (
-            <div className="recipe-cook-voice-mobile-strip">
-              <CookingVoiceStatusPill voice={voiceControl} variant="mobile" />
-            </div>
-          ) : null}
-
-          <CookingVoiceFeedbackBanner
-            voice={voiceControl}
-            onOpenAssistant={handleOpenAssistantFromVoice}
-          />
-
           <div className="recipe-cook-stage-scroll" ref={stageScrollRef}>
             {renderActiveStepCard()}
             {renderNextUpStrip()}
           </div>
+
+          {isPhoneViewport ? (
+            <CookingVoiceMobileThumbBar
+              voice={voiceControl}
+              onOpenAssistant={handleOpenAssistantFromVoice}
+            />
+          ) : null}
 
           <div className="recipe-cook-step-actions">
             <ActionButton
