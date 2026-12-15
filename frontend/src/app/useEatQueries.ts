@@ -109,10 +109,13 @@ export function useEatQueries(args: {
     return [...baseMealLogs, ...extraMealLogs.filter((item) => !seen.has(item.id))];
   }, [baseMealLogs, extraMealLogs]);
 
+  const hasLiveMealLogInList = Boolean(
+    args.needsMealLogs && mealLogs.some((item) => item.id === args.detailMealLogId),
+  );
   const needsMealLogDetailFallback = Boolean(
     args.isAuthenticated
     && args.detailMealLogId
-    && !mealLogs.some((item) => item.id === args.detailMealLogId)
+    && !hasLiveMealLogInList
     && (!args.needsMealLogs || mealLogsQuery.isSuccess || mealLogsQuery.isError)
   );
   const mealLogDetailQuery = useQuery({
