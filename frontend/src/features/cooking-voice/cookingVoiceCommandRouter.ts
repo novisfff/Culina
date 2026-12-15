@@ -6,6 +6,9 @@ const MIN_TIMER_SECONDS = 1;
 const MAX_TIMER_SECONDS = 180 * 60; // 180 minutes hard safety cap
 
 const WAKE_WORD_PREFIX_RE = /^(?:[喂哎嗨嗯啊哦哈\s，,。、！？!?]*)(?:(?:小灶|小早|小照|小赵|小造){1,2})(?:[\s，,。、！？!?:：；;…~～-]*)/u;
+// Single trailing wake-word syllable leaked by one-shot pre-roll (e.g. "灶，下一步" / "造下一步" / "到，倒计时").
+const WAKE_TAIL_PUNCT_RE = /^(?:灶|造|早|照|赵|到|找)[\s，,。、！？!?:：；;…~～]+/u;
+const WAKE_TAIL_DIRECT_RE = /^(?:灶|造|照|赵)(?=.{2,})/u;
 const TRAILING_PUNCT_RE = /[\s，,。、！？!?:：；;…~～.-]+$/gu;
 const LEADING_PUNCT_RE = /^[\s，,。、！？!?:：；;…~～.-]+/gu;
 
@@ -98,12 +101,13 @@ export type CookingVoiceRouteDecision =
 
 export function stripWakeWordPrefix(raw: string): string {
   let cleaned = raw.trim().replace(LEADING_PUNCT_RE, '');
-  // Strip up to 2 leading wake-word repetitions (e.g. 150ms pre-roll leftover).
+  // Strip up to 2 leading wake-word repetitions (e.g. pre-roll leftover).
   for (let pass = 0; pass < 2; pass += 1) {
     const next = cleaned.replace(WAKE_WORD_PREFIX_RE, '').trim();
     if (next === cleaned) break;
     cleaned = next;
   }
+  cleaned = cleaned.replace(WAKE_TAIL_PUNCT_RE, '').replace(WAKE_TAIL_DIRECT_RE, '').trim();
   return cleaned.replace(LEADING_PUNCT_RE, '').replace(TRAILING_PUNCT_RE, '').trim();
 }
 
@@ -366,7 +370,7 @@ export function routeCookingVoiceCommand(
   }
 
   // 5. Step navigation fast commands.
-  if (/^(?:好了|可以了|弄好了|请|帮我)?(?:下[一1]?步|下[一1]?项|继续下[一1]?步|进入下[一1]?步)$/.test(cleaned)) {
+  if (/^(?:好了|可以了|弄好了|请|帮我)?(?:到|切到|切换到|跳到|去|进入|继续)?(?:下[一1]?步|下[一1]?项)$/.test(cleaned)) {
     const nextIndex = context.currentStepIndex + 1;
     if (nextIndex >= context.stepCount) {
       return {

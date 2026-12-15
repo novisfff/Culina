@@ -44,6 +44,12 @@ describe('cookingVoiceCommandRouter helpers', () => {
     expect(stripWakeWordPrefix('小灶小灶，下一步')).toBe('下一步');
     expect(stripWakeWordPrefix('小早小早 帮我计时五分钟。')).toBe('帮我计时五分钟');
     expect(stripWakeWordPrefix('喂，小照，油烧到几成热？')).toBe('油烧到几成热');
+    expect(stripWakeWordPrefix('灶，倒计时三分钟')).toBe('倒计时三分钟');
+    expect(stripWakeWordPrefix('造下一步')).toBe('下一步');
+    expect(stripWakeWordPrefix('到，这一步火候怎么判断')).toBe('这一步火候怎么判断');
+    // Ordinary sentences starting with 早/到 must NOT be corrupted
+    expect(stripWakeWordPrefix('早上吃什么')).toBe('早上吃什么');
+    expect(stripWakeWordPrefix('到锅里煮多久')).toBe('到锅里煮多久');
     expect(stripWakeWordPrefix('小灶小灶')).toBe('');
   });
 
@@ -94,6 +100,18 @@ describe('routeCookingVoiceCommand', () => {
       expect(actions.goNextStep).toHaveBeenCalledTimes(1);
       expect(next.speechText).toContain('第 3 步');
       expect(next.speechText).toContain('大火快炒');
+    }
+
+    const nextNatural = routeCookingVoiceCommand('到下一步。', BASE_CTX);
+    expect(nextNatural.kind).toBe('local_action');
+    if (nextNatural.kind === 'local_action') {
+      expect(nextNatural.action).toBe('next_step');
+    }
+
+    const nextCut = routeCookingVoiceCommand('切到下一步', BASE_CTX);
+    expect(nextCut.kind).toBe('local_action');
+    if (nextCut.kind === 'local_action') {
+      expect(nextCut.action).toBe('next_step');
     }
 
     // Last step must NOT trigger silent goNextStep/finish dialog.
