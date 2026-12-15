@@ -109,10 +109,10 @@ describe('CookingVoiceWorkerCore', () => {
     expect(kws.reset).toHaveBeenCalledTimes(1);
   });
 
-  it('captures one-shot utterance ("小灶小灶，帮我计时五分钟") including 500ms lookahead pre-roll and 200ms post-roll', () => {
+  it('captures one-shot utterance ("小灶小灶，帮我计时五分钟") including 350ms lookahead pre-roll and 200ms post-roll', () => {
     const { core, events, feedFrames } = createHarness({ wakeOnKwsFrame: 25 });
 
-    // 25 speech frames (~800ms) trigger wake at 25*512 = 12800 samples so full 500ms pre-roll is available.
+    // 25 speech frames (~800ms) trigger wake at 25*512 = 12800 samples so full 350ms pre-roll is available.
     feedFrames(25, true, 0.2);
     expect(events).toEqual([{ type: 'WAKE_DETECTED', keyword: '小灶小灶' }]);
     expect(core.currentMode).toBe('listening');
@@ -126,9 +126,9 @@ describe('CookingVoiceWorkerCore', () => {
     if (wavEvent && wavEvent.type === 'UTTERANCE_WAV') {
       expect(wavEvent.captureMode).toBe('one_shot');
       expect(wavEvent.wavBuffer.byteLength).toBeGreaterThan(44);
-      // 500ms pre-roll + 640ms speech + 200ms post-roll ~= 1340ms
-      expect(wavEvent.durationMs).toBeGreaterThanOrEqual(1200);
-      expect(wavEvent.durationMs).toBeLessThanOrEqual(1500);
+      // 350ms pre-roll + 640ms speech + 200ms post-roll ~= 1190ms
+      expect(wavEvent.durationMs).toBeGreaterThanOrEqual(1050);
+      expect(wavEvent.durationMs).toBeLessThanOrEqual(1350);
     }
     expect(core.currentMode).toBe('paused');
   });
