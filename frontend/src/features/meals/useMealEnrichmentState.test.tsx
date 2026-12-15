@@ -245,4 +245,114 @@ describe('useMealEnrichmentState 409 recovery', () => {
     });
     expect(result.current.saveError).toBeNull();
   });
+
+  it('syncs untouched notes, ratings, participants, and photos when a fresher server version arrives while keeping dirty edits intact', () => {
+    const updateMealLog = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ meal }) => useMealEnrichmentState({ meal, isUpdating: false, updateMealLog }),
+      { initialProps: { meal: mealLog({ row_version: 1, notes: '旧备注', participant_user_ids: ['user-1'], photos: [] }) } },
+    );
+
+    const serverPhoto = {
+      id: 'photo-1',
+      name: 'meal.jpg',
+      url: '/media/meal.jpg',
+      source: 'upload' as const,
+      alt: '餐食照',
+      created_at: '2026-07-15T12:00:00.000Z',
+    };
+    const refreshedMeal = mealLog({
+      row_version: 2,
+      notes: '最新备注',
+      participant_user_ids: ['user-1', 'user-2'],
+      photos: [serverPhoto],
+      food_entries: [
+        {
+          id: 'entry-1',
+          food_id: 'food-1',
+          food_name: '番茄炒蛋',
+          servings: 1,
+          note: '',
+          rating: 4.5,
+        },
+      ],
+    });
+
+    // While untouched (pristine), all fields must sync to the newer server version.
+    rerender({ meal: refreshedMeal });
+    expect(result.current.notes).toBe('最新备注');
+    expect(result.current.participants).toEqual(['user-1', 'user-2']);
+    expect(result.current.entryRatings['entry-1']).toBe('4.5');
+    expect(result.current.photos).toEqual([serverPhoto]);
+    expect(result.current.expectedRowVersion).toBe(2);
+
+    // Once user edits notes locally, a subsequent server update preserves dirty notes while syncing untouched participants.
+    act(() => {
+      result.current.setNotes('本地未保存备注');
+    });
+    rerender({
+      meal: {
+        ...refreshedMeal,
+        row_version: 3,
+        notes: '别人改的备注',
+        participant_user_ids: ['user-1', 'user-2', 'user-3'],
+      },
+    });
+    expect(result.current.notes).toBe('本地未保存备注');
+    expect(result.current.participants).toEqual(['user-1', 'user-2', 'user-3']);
+    expect(result.current.expectedRowVersion).toBe(3);
+  });
+
+  it('keeps 409 conflict warning and local draft when background refetch delivers the same conflict version', async () => {
+    const serverMeal = mealLog({
+      notes: '服务器备注',
+      row_version: 9,
+      food_entries: [
+        {
+          id: 'entry-1',
+          food_id: 'food-1',
+          food_name: '番茄炒蛋',
+          servings: 1,
+          note: '',
+          rating: 2,
+        },
+      ],
+      participant_user_ids: ['user-2'],
+    });
+    const updateMealLog = vi.fn(async () => {
+      throw new ApiError({
+        status: 409,
+        detail: '这餐已被其他人更新',
+        path: '/api/meal-logs/meal-1',
+        payload: {
+          detail: {
+            code: 'meal_log_stale',
+            message: '这餐已被其他人更新',
+            current: serverMeal,
+            recovery_hint: 'refresh_and_review',
+          },
+        },
+      });
+    });
+
+    const { result, rerender } = renderHook(
+      ({ meal }) => useMealEnrichmentState({ meal, isUpdating: false, updateMealLog }),
+      { initialProps: { meal: mealLog({ row_version: 3, participant_user_ids: ['user-1'] }) } },
+    );
+
+    act(() => {
+      result.current.setNotes('本地冲突草稿');
+    });
+    await act(async () => {
+      await result.current.save(false);
+    });
+    expect(result.current.staleMessage).toContain('请查看最新内容后再保存');
+
+    // Query invalidation on 409 refetches serverMeal (row_version 9); warning and draft must remain intact.
+    rerender({ meal: serverMeal });
+    expect(result.current.staleMessage).toContain('请查看最新内容后再保存');
+    expect(result.current.notes).toBe('本地冲突草稿');
+    expect(result.current.participants).toEqual(['user-1']);
+    expect(result.current.expectedRowVersion).toBe(9);
+  });
 });

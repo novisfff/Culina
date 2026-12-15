@@ -3,6 +3,7 @@ import { api } from '../../api/client';
 import { queryKeys } from '../../api/queryKeys';
 import { isApiError } from '../../api/request';
 import { invalidateAfterFoodPlanChanged, invalidateAfterFoodPlanCompleted, invalidateAfterFoodSceneChanged } from '../../api/cacheInvalidation';
+import { syncMealLogInCache } from './mealLogCacheSync';
 
 export function useFoodPlanMutations() {
   const queryClient = useQueryClient();
@@ -43,7 +44,8 @@ export function useFoodPlanMutations() {
     mutationFn: ({ itemId, payload }: { itemId: string; payload: Parameters<typeof api.completeFoodPlanItem>[1] }) =>
       api.completeFoodPlanItem(itemId, payload),
     retry: false,
-    onSuccess: async (_mealLog, variables) => {
+    onSuccess: async (mealLog, variables) => {
+      syncMealLogInCache(queryClient, mealLog);
       const deductedStock = Boolean(
         variables.payload.deduct_food_stock || variables.payload.deduct_linked_ingredient,
       );

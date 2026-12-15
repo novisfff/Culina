@@ -171,6 +171,7 @@ function App() {
     foods,
     foodRecommendations,
     mealLogs,
+    needsMealLogDetailFallback,
     mealLogDetailQuery,
     mealLogDetail,
     resetMealLogDetail,
@@ -701,13 +702,17 @@ function App() {
     navigation.state.primaryTab !== 'home'
       ? null
       : (homeMealEnrichmentRequest?.mealLog
-        ?? mealLogs.find((meal) => meal.id === homeMealEnrichmentRequest?.mealLogId)
-        ?? (homeEnrichmentFallbackMealLogId && mealLogDetail?.id === homeEnrichmentFallbackMealLogId
-          ? mealLogDetail
-          : null));
+        ?? (needsMealLogDetailFallback
+          ? (homeEnrichmentFallbackMealLogId && mealLogDetail?.id === homeEnrichmentFallbackMealLogId
+            ? mealLogDetail
+            : null)
+          : (mealLogs.find((meal) => meal.id === homeMealEnrichmentRequest?.mealLogId)
+            ?? (homeEnrichmentFallbackMealLogId && mealLogDetail?.id === homeEnrichmentFallbackMealLogId
+              ? mealLogDetail
+              : null))));
   async function saveHomeMealEnrichment(meal: MealLog, payload: UpdateMealLogPayload) {
     // Plan complete already creates the meal via completeFoodPlanItem; enrichment only patches it.
-    await updateMealMutation.mutateAsync({ mealLogId: meal.id, payload });
+    return updateMealMutation.mutateAsync({ mealLogId: meal.id, payload });
   }
 
   const {

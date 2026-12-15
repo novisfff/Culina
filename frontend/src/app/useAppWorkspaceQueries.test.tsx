@@ -794,4 +794,48 @@ describe('useAppWorkspaceQueries', () => {
     expect(missingHarness.current().mealLogDetailQuery.isError).toBe(false);
     expect(missingHarness.current().mealLogDetail).toBeNull();
   });
+
+  it('fetches authoritative mealLogDetail on home even when a disabled stale mealLogs list already contains that meal id', async () => {
+    const staleMeal = {
+      id: 'meal-1',
+      family_id: 'family-1',
+      notes: '旧备注',
+      participant_user_ids: ['user-1'],
+      row_version: 1,
+    } as MealLog;
+    const freshMeal = {
+      ...staleMeal,
+      notes: '新备注',
+      participant_user_ids: ['user-1', 'user-2'],
+      row_version: 2,
+    } as MealLog;
+    vi.spyOn(api, 'getMealLogs').mockResolvedValue(
+      attachPaginationMeta([staleMeal], { total: 1, hasMore: false }),
+    );
+    const getMealLog = vi.spyOn(api, 'getMealLog').mockResolvedValue(freshMeal);
+
+    // First visit Eat history so mealLogsQuery populates the shared cache.
+    const harness = renderWorkspaceQueries({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: { baseView: 'history', discoverSection: 'all', task: null },
+    });
+    await flushQueries();
+    expect(harness.current().mealLogs[0]?.row_version).toBe(1);
+
+    // Switch to Home (needsMealLogs=false) and open the same meal record from a completed plan.
+    harness.rerender(navigationForPrimary('home'), {
+      needsMealLogs: false,
+      detailMealLogId: 'meal-1',
+    });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await flushQueries();
+      if (harness.current().mealLogDetail?.row_version === 2) break;
+    }
+
+    expect(harness.current().needsMealLogDetailFallback).toBe(true);
+    expect(getMealLog).toHaveBeenCalledWith('meal-1');
+    expect(harness.current().mealLogDetail).toEqual(freshMeal);
+    harness.unmount();
+  });
 });
