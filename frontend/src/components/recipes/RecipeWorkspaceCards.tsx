@@ -146,6 +146,12 @@ export function RecipeUiIcon(props: { name: RecipeUiIconName; className?: string
           <path d="M5 12h14" />
         </svg>
       );
+    case 'moon':
+      return (
+        <svg {...common}>
+          <path d="M20.2 14.3A8.2 8.2 0 1 1 9.7 3.8a6.6 6.6 0 0 0 10.5 10.5Z" />
+        </svg>
+      );
     case 'pause':
       return (
         <svg {...common}>
@@ -205,6 +211,13 @@ export function RecipeUiIcon(props: { name: RecipeUiIconName; className?: string
       return (
         <svg {...common}>
           <path d="m12 4.2 2.4 4.9 5.4.8-3.9 3.8.9 5.4-4.8-2.5-4.8 2.5.9-5.4-3.9-3.8 5.4-.8L12 4.2Z" />
+        </svg>
+      );
+    case 'sun':
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2.75v2M12 19.25v2M5.46 5.46l1.42 1.42M17.12 17.12l1.42 1.42M2.75 12h2M19.25 12h2M5.46 18.54l1.42-1.42M17.12 6.88l1.42-1.42" />
         </svg>
       );
     case 'tag':

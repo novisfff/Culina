@@ -15,8 +15,8 @@ import { resolveAssetUrl } from '../../lib/assets';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 import { useVoicePlayback } from '../../hooks/useVoicePlayback';
 import {
-  CookingVoiceFeedbackBanner,
   CookingVoiceMobileHeaderButton,
+  CookingVoiceMobileThumbBar,
   CookingVoiceStatusPill,
 } from '../../features/cooking-voice/CookingVoiceStatusPill';
 import {
@@ -24,6 +24,7 @@ import {
   type CookingVoiceAssistantBridge,
 } from '../../features/cooking-voice/useCookingVoiceControl';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
+import { DashboardIcon } from '../../app/shellIcons';
 import { ActionButton, ConfirmDialog, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
 import { CookingAssistantPanel } from './CookingAssistantPanel';
 import { RecipeStepActionIllustration, resolveCookStepActionMeta } from './RecipeStepActionIllustration';
@@ -620,16 +621,20 @@ export function RecipeCookView({
           disabled={currentServings <= 1}
           aria-label="减少份量"
         >
-          −
+          <span className="recipe-cook-stepper-cap" aria-hidden="true">
+            <RecipeUiIcon name="minus" />
+          </span>
         </button>
-        <span>{formatCookQuantity(currentServings)} 人份</span>
+        <span className="recipe-cook-servings-value">{formatCookQuantity(currentServings)} 人份</span>
         <button
           type="button"
           onClick={() => handleStepServings(1)}
           disabled={currentServings >= 12}
           aria-label="增加份量"
         >
-          +
+          <span className="recipe-cook-stepper-cap" aria-hidden="true">
+            <RecipeUiIcon name="plus" />
+          </span>
         </button>
       </div>
     );
@@ -729,7 +734,7 @@ export function RecipeCookView({
             }}
             aria-current={isCurrent ? 'step' : undefined}
           >
-            <span className="step-overview-num">{isDone ? '✓' : index + 1}</span>
+            <span className="step-overview-num">{isDone ? <RecipeUiIcon name="check" /> : index + 1}</span>
             <div className="step-overview-item-body">
               <strong>{getRecipeStepTitle(step, index)}</strong>
               <small>{getRecipeStepSummary(step)}</small>
@@ -787,7 +792,7 @@ export function RecipeCookView({
                     }}
                     aria-label={`删除计时器 ${timer.name}`}
                   >
-                    ×
+                    <DashboardIcon name="x" />
                   </button>
                 ) : null}
               </div>
@@ -801,7 +806,7 @@ export function RecipeCookView({
           aria-label="新增计时器"
           title="新增并行计时器"
         >
-          +
+          <RecipeUiIcon name="plus" />
         </button>
       </div>
 
@@ -817,7 +822,7 @@ export function RecipeCookView({
                   disabled={cookTimerPicker.minutes <= 0}
                   onClick={() => updatePickerMinutes(cookTimerPicker.minutes - 1)}
                 >
-                  −
+                  <RecipeUiIcon name="minus" />
                 </button>
                 <input
                   id="recipe-cook-custom-minutes"
@@ -834,7 +839,7 @@ export function RecipeCookView({
                   disabled={cookTimerPicker.minutes >= 59}
                   onClick={() => updatePickerMinutes(cookTimerPicker.minutes + 1)}
                 >
-                  +
+                  <RecipeUiIcon name="plus" />
                 </button>
               </div>
             </div>
@@ -848,7 +853,7 @@ export function RecipeCookView({
                   disabled={cookTimerPicker.seconds <= 0}
                   onClick={() => updatePickerSeconds(Math.max(0, cookTimerPicker.seconds - 10))}
                 >
-                  −
+                  <RecipeUiIcon name="minus" />
                 </button>
                 <input
                   id="recipe-cook-custom-seconds"
@@ -865,7 +870,7 @@ export function RecipeCookView({
                   disabled={cookTimerPicker.seconds >= 59}
                   onClick={() => updatePickerSeconds(Math.min(59, cookTimerPicker.seconds + 10))}
                 >
-                  +
+                  <RecipeUiIcon name="plus" />
                 </button>
               </div>
             </div>
@@ -1002,7 +1007,7 @@ export function RecipeCookView({
           <div className={`recipe-cook-step-illus-badge ${currentStepMeta.toneClass}`} aria-hidden="true">
             <RecipeStepActionIllustration icon={currentCookStep?.icon} />
             <span className="recipe-cook-step-illus-num">
-              {isCurrentStepDone ? '✓' : String(cookSession.currentStepIndex + 1).padStart(2, '0')}
+              {isCurrentStepDone ? <RecipeUiIcon name="check" /> : String(cookSession.currentStepIndex + 1).padStart(2, '0')}
             </span>
           </div>
           <div className="recipe-cook-step-banner-titles">
@@ -1140,7 +1145,10 @@ export function RecipeCookView({
           <div className="recipe-cook-chef-note">
             {currentCookStep.tip ? (
               <div className="recipe-cook-chef-tip">
-                <strong>✦ 小贴士</strong>
+                <strong>
+                  <RecipeUiIcon name="sparkle" />
+                  <span>小贴士</span>
+                </strong>
                 <span>{currentCookStep.tip}</span>
               </div>
             ) : null}
@@ -1202,7 +1210,8 @@ export function RecipeCookView({
             </span>
           </span>
           <span className="recipe-cook-next-up-meta">
-            {nextStep.estimated_minutes ? `约 ${nextStep.estimated_minutes} 分钟 ›` : '查看 ›'}
+            <span>{nextStep.estimated_minutes ? `约 ${nextStep.estimated_minutes} 分钟` : '查看'}</span>
+            <RecipeUiIcon name="chevronRight" />
           </span>
         </button>
       );
@@ -1291,10 +1300,13 @@ export function RecipeCookView({
         <button
           className="workspace-back-link recipe-cook-exit-btn"
           type="button"
+          aria-label={cookBackLabel}
           onClick={() => requestCookExit(cookBackTarget)}
         >
-          <span aria-hidden="true">‹</span>
-          <span>{cookBackLabel}</span>
+          <span className="recipe-cook-mobile-cap" aria-hidden="true">
+            <RecipeUiIcon name="chevronLeft" />
+          </span>
+          <span className="recipe-cook-exit-label">{cookBackLabel}</span>
         </button>
 
         <div className="recipe-cook-header-identity">
@@ -1357,7 +1369,7 @@ export function RecipeCookView({
                           }}
                           aria-label="关闭缺料提示"
                         >
-                          ×
+                          <DashboardIcon name="x" />
                         </button>
                       </div>
                       <div className="recipe-cook-shortage-tags">
@@ -1413,12 +1425,16 @@ export function RecipeCookView({
                   aria-pressed={wakeLock.enabled}
                   onClick={wakeLock.toggle}
                 >
-                  <span aria-hidden="true">{wakeLock.enabled ? '☀' : '☾'}</span>
+                  <RecipeUiIcon name={wakeLock.enabled ? 'sun' : 'moon'} />
                   <span>{wakeLock.enabled ? '屏幕常亮' : '自动息屏'}</span>
                 </button>
               ) : null}
 
-              <CookingVoiceStatusPill voice={voiceControl} variant="desktop" />
+              <CookingVoiceStatusPill
+                voice={voiceControl}
+                variant="desktop"
+                wakeLockDisabledHint={wakeLock.isSupported && !wakeLock.enabled}
+              />
             </div>
 
             <div className="recipe-cook-header-progress">
@@ -1441,7 +1457,9 @@ export function RecipeCookView({
                 title={wakeLock.enabled ? '屏幕常亮中' : '自动息屏'}
                 onClick={wakeLock.toggle}
               >
-                <span aria-hidden="true">{wakeLock.enabled ? '☀' : '☾'}</span>
+                <span className="recipe-cook-mobile-cap" aria-hidden="true">
+                  <RecipeUiIcon name={wakeLock.enabled ? 'sun' : 'moon'} />
+                </span>
               </button>
             ) : null}
             <CookingVoiceMobileHeaderButton voice={voiceControl} />
@@ -1453,11 +1471,11 @@ export function RecipeCookView({
               aria-expanded={isAssistantOpen}
               title="问小灶"
             >
-              <span className="recipe-cook-mobile-xiaozao-ring">
+              <span className={`recipe-cook-mobile-xiaozao-ring is-voice-${voiceControl.state}`}>
                 <span className="recipe-cook-ai-avatar-clip">
                   <img src={xiaozaoAvatarSrc} alt="" draggable={false} />
                 </span>
-                <span className={`recipe-cook-ai-avatar-dot${isAssistantSending ? ' is-busy' : ''}`} aria-hidden="true" />
+                <span className={`recipe-cook-ai-avatar-dot is-voice-${voiceControl.state}${isAssistantSending ? ' is-busy' : ''}`} aria-hidden="true" />
               </span>
             </button>
           </div>
@@ -1487,14 +1505,16 @@ export function RecipeCookView({
             className="recipe-cook-util-pill"
             onClick={() => setMobileSheet('ingredients')}
           >
-            用料 {cookSession.checkedIngredientIds.length}/{activeCookCard.recipe.ingredient_items.length}
+            <DashboardIcon name="list" />
+            <span>用料 {cookSession.checkedIngredientIds.length}/{activeCookCard.recipe.ingredient_items.length}</span>
           </button>
           <button
             type="button"
             className="recipe-cook-util-pill"
             onClick={() => setMobileSheet('steps')}
           >
-            步骤 {cookSession.currentStepIndex + 1}/{cookSteps.length}
+            <RecipeUiIcon name="clipboard" />
+            <span>步骤 {cookSession.currentStepIndex + 1}/{cookSteps.length}</span>
           </button>
           {activeShortages.length > 0 ? (
             <button
@@ -1532,7 +1552,7 @@ export function RecipeCookView({
                       aria-current={isCurrent ? 'step' : undefined}
                       title={`步骤 ${index + 1}：${getRecipeStepTitle(step, index)}`}
                     >
-                      <span className="recipe-cook-step-node-num">{isDone ? '✓' : index + 1}</span>
+                      <span className="recipe-cook-step-node-num">{isDone ? <RecipeUiIcon name="check" /> : index + 1}</span>
                       <span className="recipe-cook-step-node-label">{getRecipeStepTitle(step, index)}</span>
                     </button>
                     {index < cookSteps.length - 1 ? (
@@ -1544,30 +1564,28 @@ export function RecipeCookView({
             </div>
           ) : null}
 
-          {isPhoneViewport && voiceControl.isActive ? (
-            <div className="recipe-cook-voice-mobile-strip">
-              <CookingVoiceStatusPill voice={voiceControl} variant="mobile" />
-            </div>
-          ) : null}
-
-          <CookingVoiceFeedbackBanner
-            voice={voiceControl}
-            onOpenAssistant={handleOpenAssistantFromVoice}
-          />
-
           <div className="recipe-cook-stage-scroll" ref={stageScrollRef}>
             {renderActiveStepCard()}
             {renderNextUpStrip()}
           </div>
 
+          {isPhoneViewport ? (
+            <CookingVoiceMobileThumbBar
+              voice={voiceControl}
+              onOpenAssistant={handleOpenAssistantFromVoice}
+            />
+          ) : null}
+
           <div className="recipe-cook-step-actions">
             <ActionButton
               tone="secondary"
               type="button"
+              className="recipe-cook-prev-step-btn"
               onClick={() => moveCookStep(-1)}
               disabled={cookSession.currentStepIndex <= 0}
             >
-              {isPhoneViewport ? '上一步' : '‹ 上一步'}
+              {!isPhoneViewport ? <RecipeUiIcon name="chevronLeft" /> : null}
+              <span>上一步</span>
             </ActionButton>
             <ActionButton
               tone="primary"

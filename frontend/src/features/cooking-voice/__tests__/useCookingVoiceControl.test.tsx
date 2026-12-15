@@ -131,6 +131,7 @@ beforeEach(() => {
     isEnabled: true,
     setIsEnabled: vi.fn(),
     isSpeaking: false,
+    speakingText: '',
     error: '',
     errorCode: null,
     speak: vi.fn(async () => true),
