@@ -75,4 +75,29 @@ describe('ModelAudioOptions', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(input).toHaveAttribute('aria-invalid', 'true');
   });
+
+  it('shows live hotword count, parsed chips, single-item removal, and clear action', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const binding = createEmptyFamilyModelDraft().bindings.find((item) => item.capability === 'stt')!;
+    render(
+      <ModelAudioOptions
+        binding={{ ...binding, hotwords: ['藜麦', '鹰嘴豆', '干锅花菜'] }}
+        dashscope
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+
+    expect(screen.getByText('3 / 32')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: '已识别热词列表' })).toHaveTextContent('藜麦');
+
+    await user.click(screen.getByRole('button', { name: '移除热词 鹰嘴豆' }));
+    expect(onChange).toHaveBeenLastCalledWith({ hotwords: ['藜麦', '干锅花菜'] });
+    expect(screen.getByText('2 / 32')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '清空' }));
+    expect(onChange).toHaveBeenLastCalledWith({ hotwords: [] });
+    expect(screen.getByText('0 / 32')).toBeInTheDocument();
+  });
 });

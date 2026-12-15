@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FamilyModelBindingDraft, FamilyModelTtsBindingDraft } from '../../api/types/modelUsage';
 import { DEFAULT_TTS_SPEED } from './familyModelSettingsModel';
 import { STT_LANGUAGE_PRESETS } from './familyModelSettingsOptions';
@@ -19,12 +19,22 @@ export function ModelAudioOptions({ binding, dashscope, disabled, onChange, onVa
   onChange: (patch: Partial<FamilyModelBindingDraft>) => void;
   onValidityChange?: (valid: boolean) => void;
 }) {
+  const hotwordsId = useId();
   const [hotwords, setHotwords] = useState(binding.capability === 'stt' ? binding.hotwords.join('、') : '');
   const savedWords = binding.capability === 'stt' ? binding.hotwords.join('、') : '';
   useEffect(() => { setHotwords(savedWords); }, [savedWords]);
 
-  const words = [...new Set(hotwords.split(/[,，、\n]/).map((word) => word.trim()).filter(Boolean))];
-  const validWords = words.length <= 32 && words.every((word) => word.length <= 80);
+  const parseHotwords = (raw: string) => [...new Set(raw.split(/[,，、\n]/).map((word) => word.trim()).filter(Boolean))];
+  const isHotwordsValid = (items: string[]) => items.length <= 32 && items.every((word) => word.length <= 80);
+
+  const words = parseHotwords(hotwords);
+  const validWords = isHotwordsValid(words);
+  const commitHotwordsList = (nextWords: string[]) => {
+    setHotwords(nextWords.join('、'));
+    const nextValid = isHotwordsValid(nextWords);
+    onValidityChange?.(nextValid);
+    if (nextValid) onChange({ hotwords: nextWords });
+  };
   const model = binding.requested_model.trim().toLowerCase();
   const fixedWav = dashscope && binding.capability === 'tts'
     && (model.startsWith('qwen-tts') || model.startsWith('qwen3-tts')) && !model.includes('-realtime');
@@ -63,31 +73,81 @@ export function ModelAudioOptions({ binding, dashscope, disabled, onChange, onVa
           <small>优先按所选语言识别厨房口语；选「自动识别」则由模型自行判断。</small>
         </div>
 
-        <label className="family-model-settings-field">
-          <span>识别热词</span>
+        <div className="family-model-settings-field family-model-settings-hotwords-field">
+          <div className="family-model-settings-hotwords-head">
+            <label htmlFor={hotwordsId}>识别热词</label>
+            <div className="family-model-settings-hotwords-meta">
+              {words.length > 0 && !disabled ? (
+                <button
+                  type="button"
+                  className="family-model-settings-hotwords-clear"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => commitHotwordsList([])}
+                >
+                  清空
+                </button>
+              ) : null}
+              <span
+                className={`family-model-settings-hotwords-count ${!validWords ? 'is-invalid' : words.length > 0 ? 'is-filled' : ''}`}
+                aria-live="polite"
+              >
+                {words.length} / 32
+              </span>
+            </div>
+          </div>
           <textarea
+            id={hotwordsId}
+            className="family-model-settings-hotwords-input"
             aria-label="识别热词"
-            rows={2}
+            rows={3}
             value={hotwords}
             disabled={disabled}
             aria-invalid={!validWords}
-            placeholder="如：藜麦、鹰嘴豆、干锅花菜"
+            placeholder="例如：藜麦、鹰嘴豆、干锅花菜（用逗号、顿号或换行分隔）"
             onChange={(event) => {
               const next = event.target.value;
               setHotwords(next);
-              const nextWords = [...new Set(next.split(/[,，、\n]/).map((word) => word.trim()).filter(Boolean))];
-              onValidityChange?.(nextWords.length <= 32 && nextWords.every((word) => word.length <= 80));
+              onValidityChange?.(isHotwordsValid(parseHotwords(next)));
             }}
             onBlur={() => {
-              if (validWords) onChange({ hotwords: words });
+              if (validWords && words.join('、') !== savedWords) onChange({ hotwords: words });
             }}
           />
-          <small>
+          {words.length > 0 ? (
+            <div className="family-model-settings-hotwords-tags" role="list" aria-label="已识别热词列表">
+              {words.map((word) => {
+                const tooLong = word.length > 80;
+                return (
+                  <span
+                    key={word}
+                    role="listitem"
+                    className={`family-model-settings-hotword-chip ${tooLong ? 'is-too-long' : ''}`}
+                  >
+                    <span className="family-model-settings-hotword-chip-text">{word}</span>
+                    {!disabled ? (
+                      <button
+                        type="button"
+                        className="family-model-settings-hotword-chip-remove"
+                        aria-label={`移除热词 ${word}`}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => commitHotwordsList(words.filter((item) => item !== word))}
+                      >
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                          <path d="M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5" />
+                        </svg>
+                      </button>
+                    ) : null}
+                  </span>
+                );
+              })}
+            </div>
+          ) : null}
+          <small role={validWords ? undefined : 'alert'}>
             {validWords
-              ? '用逗号或顿号分隔家中常说菜名与调料，最多 32 个；DashScope 与 OpenAI Whisper 均会自动生效。'
+              ? '用逗号、顿号或换行分隔家中常说菜名与调料，最多 32 个；DashScope 与 OpenAI Whisper 均会自动生效。'
               : '最多 32 个热词，每个不超过 80 字；当前修改尚未保存。'}
           </small>
-        </label>
+        </div>
       </div>
     );
   }
