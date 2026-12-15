@@ -85,20 +85,35 @@ describe('AudioRingBuffer', () => {
 });
 
 describe('CookingVoiceWorkerCore', () => {
-  it('gates KWS behind VAD in standby so silent background does not invoke KWS', () => {
+  it('gates KWS behind VAD in standby, prepends 300ms onset pre-roll, holds 650ms hangover for Zipformer lookahead, and resets when idle', () => {
     const { kws, feedFrames } = createHarness();
-    feedFrames(20, false);
+    feedFrames(20, false, 0.05);
     expect(kws.acceptWaveform).not.toHaveBeenCalled();
 
-    feedFrames(3, true);
+    // First speech frame receives 300ms pre-roll (4800 samples) + current frame (512 samples) = 5312 samples
+    feedFrames(3, true, 0.4);
     expect(kws.acceptWaveform).toHaveBeenCalledTimes(3);
+    const firstChunk = vi.mocked(kws.acceptWaveform).mock.calls[0]?.[0];
+    expect(firstChunk?.length).toBe(4800 + FRAME);
+    const secondChunk = vi.mocked(kws.acceptWaveform).mock.calls[1]?.[0];
+    expect(secondChunk?.length).toBe(FRAME);
+
+    // Silence within 650ms hangover (~20 frames = 640ms) keeps feeding trailing frames so Zipformer2 flushes
+    feedFrames(20, false, 0.0);
+    expect(kws.acceptWaveform).toHaveBeenCalledTimes(23);
+    expect(kws.reset).not.toHaveBeenCalled();
+
+    // Once hangover expires (> 650ms), KWS resets and returns to zero-CPU sleep
+    feedFrames(2, false, 0.0);
+    expect(kws.acceptWaveform).toHaveBeenCalledTimes(23);
+    expect(kws.reset).toHaveBeenCalledTimes(1);
   });
 
-  it('captures one-shot utterance ("小灶小灶，帮我计时五分钟") including 150ms pre-roll and 200ms post-roll', () => {
-    const { core, events, feedFrames } = createHarness({ wakeOnKwsFrame: 5 });
+  it('captures one-shot utterance ("小灶小灶，帮我计时五分钟") including 500ms lookahead pre-roll and 200ms post-roll', () => {
+    const { core, events, feedFrames } = createHarness({ wakeOnKwsFrame: 25 });
 
-    // 5 speech frames trigger wake at 5*512 = 2560 samples.
-    feedFrames(5, true, 0.2);
+    // 25 speech frames (~800ms) trigger wake at 25*512 = 12800 samples so full 500ms pre-roll is available.
+    feedFrames(25, true, 0.2);
     expect(events).toEqual([{ type: 'WAKE_DETECTED', keyword: '小灶小灶' }]);
     expect(core.currentMode).toBe('listening');
 
@@ -111,9 +126,9 @@ describe('CookingVoiceWorkerCore', () => {
     if (wavEvent && wavEvent.type === 'UTTERANCE_WAV') {
       expect(wavEvent.captureMode).toBe('one_shot');
       expect(wavEvent.wavBuffer.byteLength).toBeGreaterThan(44);
-      // 150ms pre-roll + 640ms speech + 200ms post-roll ~= 990ms
-      expect(wavEvent.durationMs).toBeGreaterThanOrEqual(850);
-      expect(wavEvent.durationMs).toBeLessThanOrEqual(1150);
+      // 500ms pre-roll + 640ms speech + 200ms post-roll ~= 1340ms
+      expect(wavEvent.durationMs).toBeGreaterThanOrEqual(1200);
+      expect(wavEvent.durationMs).toBeLessThanOrEqual(1500);
     }
     expect(core.currentMode).toBe('paused');
   });

@@ -12,7 +12,8 @@ export const WORKER_SAMPLE_RATE = 16000;
 const RING_BUFFER_SAMPLES = WORKER_SAMPLE_RATE * 2; // 2.0s rolling audio history
 const ONE_SHOT_WINDOW_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.6); // 600ms
 const ONE_SHOT_CONFIRM_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.128); // 4 frames (128ms)
-const ONE_SHOT_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.15); // 150ms
+const STANDBY_KWS_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.3); // 300ms pre-roll before VAD onset
+const ONE_SHOT_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.5); // 500ms covers Zipformer2 lookahead latency
 const TWO_STEP_PRE_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.35); // 350ms (> max noisy_kitchen 240ms onset)
 const POST_ROLL_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 0.2); // 200ms
 const END_SILENCE_SAMPLES = Math.round(WORKER_SAMPLE_RATE * 1.1); // 1100ms
@@ -128,6 +129,7 @@ export class CookingVoiceWorkerCore {
 
   // Standby VAD hangover tracking
   private lastStandbySpeechSample = -Infinity;
+  private standbyKwsActive = false;
 
   // Listening & capture state
   private listenStartSample = 0;
@@ -184,15 +186,19 @@ export class CookingVoiceWorkerCore {
       this.kws.reset();
       this.vad.reset();
       this.lastStandbySpeechSample = -Infinity;
+      this.standbyKwsActive = false;
     } else if (nextMode === 'listening') {
       this.listenStartSample = this.ringBuffer.totalSamples;
       this.vad.reset();
+      this.standbyKwsActive = false;
     } else if (nextMode === 'followup') {
       this.followupStartSample = this.ringBuffer.totalSamples;
       this.vad.reset();
+      this.standbyKwsActive = false;
     } else if (nextMode === 'paused') {
       this.kws.reset();
       this.vad.reset();
+      this.standbyKwsActive = false;
     }
   }
 
@@ -206,6 +212,7 @@ export class CookingVoiceWorkerCore {
       this.kws.reset();
       this.vad.reset();
       this.lastStandbySpeechSample = -Infinity;
+      this.standbyKwsActive = false;
     }
   }
 
@@ -228,7 +235,7 @@ export class CookingVoiceWorkerCore {
     const isSpeech = this.vad.isSpeech(samples);
 
     if (this.mode === 'standby') {
-      this.handleStandbyFrame(samples, isSpeech, frameEndSample);
+      this.handleStandbyFrame(samples, isSpeech, frameStartSample, frameEndSample);
       return;
     }
 
@@ -242,21 +249,46 @@ export class CookingVoiceWorkerCore {
     }
   }
 
-  private handleStandbyFrame(samples: Float32Array, isSpeech: boolean, frameEndSample: number): void {
+  private handleStandbyFrame(
+    samples: Float32Array,
+    isSpeech: boolean,
+    frameStartSample: number,
+    frameEndSample: number,
+  ): void {
     const hangoverSamples = Math.round((this.preset.vadHangoverMs / 1000) * WORKER_SAMPLE_RATE);
     if (isSpeech) {
       this.lastStandbySpeechSample = frameEndSample;
     }
     const withinHangover = frameEndSample - this.lastStandbySpeechSample <= hangoverSamples;
     if (!isSpeech && !withinHangover) {
+      if (this.standbyKwsActive) {
+        this.standbyKwsActive = false;
+        this.kws.reset();
+      }
       return;
     }
 
-    const keyword = this.kws.acceptWaveform(samples);
+    let kwsInput = samples;
+    if (!this.standbyKwsActive) {
+      this.standbyKwsActive = true;
+      const preRoll = this.ringBuffer.sliceRange(
+        Math.max(0, frameStartSample - STANDBY_KWS_PRE_ROLL_SAMPLES),
+        frameStartSample,
+      );
+      if (preRoll.length > 0) {
+        const merged = new Float32Array(preRoll.length + samples.length);
+        merged.set(preRoll, 0);
+        merged.set(samples, preRoll.length);
+        kwsInput = merged;
+      }
+    }
+
+    const keyword = this.kws.acceptWaveform(kwsInput);
     if (!keyword) {
       return;
     }
 
+    this.standbyKwsActive = false;
     this.kws.reset();
     // Reset VAD state on wake so Silero's internal silence hysteresis from the
     // wake word itself cannot masquerade as continuing one-shot command speech.
