@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DashboardIcon } from '../../app/shellIcons';
 import type { CookingVoiceControlValue } from './useCookingVoiceControl';
 
 export function CookingVoiceMicIcon({ active = false }: { active?: boolean }) {
@@ -54,6 +55,24 @@ function CookingVoiceSpeakerIcon() {
       <path d="M11 5 6 9H2v6h4l5 4V5Z" />
       <path d="M15.5 8.5a5 5 0 0 1 0 7" />
       <path d="M19 5.5a9.5 9.5 0 0 1 0 13" />
+    </svg>
+  );
+}
+
+function CookingVoiceAlertIcon() {
+  return (
+    <svg
+      className="recipe-cook-voice-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 7v6.5" />
+      <path d="M12 17.2h.01" />
     </svg>
   );
 }
@@ -266,11 +285,13 @@ export function CookingVoiceMobileHeaderButton({
       title={voice.errorMessage || actionLabel}
       onClick={handleClick}
     >
-      {voice.state === 'listening' ? (
-        <CookingVoiceWaveBars count={3} />
-      ) : (
-        <CookingVoiceMicIcon active={showActiveRing} />
-      )}
+      <span className="recipe-cook-mobile-cap" aria-hidden="true">
+        {voice.state === 'listening' ? (
+          <CookingVoiceWaveBars count={3} />
+        ) : (
+          <CookingVoiceMicIcon active={showActiveRing} />
+        )}
+      </span>
     </button>
   );
 }
@@ -510,7 +531,9 @@ export function CookingVoiceSpeechBubble({
           <div className="recipe-cook-voice-bubble is-error">
             <div className="recipe-cook-voice-bubble-top">
               <div className="recipe-cook-voice-bubble-title-wrap">
-                <span className="recipe-cook-voice-bubble-badge is-error" aria-hidden="true">!</span>
+                <span className="recipe-cook-voice-bubble-badge is-error" aria-hidden="true">
+                  <CookingVoiceAlertIcon />
+                </span>
                 <strong>免提语音不可用</strong>
               </div>
               <button
@@ -519,7 +542,9 @@ export function CookingVoiceSpeechBubble({
                 aria-label="关闭语音提醒"
                 onClick={voice.disable}
               >
-                ×
+                <span className="recipe-cook-voice-bubble-close-cap" aria-hidden="true">
+                  <DashboardIcon name="x" />
+                </span>
               </button>
             </div>
             <p className="recipe-cook-voice-bubble-body">{voice.errorMessage}</p>
@@ -529,7 +554,7 @@ export function CookingVoiceSpeechBubble({
                 className="recipe-cook-voice-bubble-btn"
                 onClick={onOpenAssistant}
               >
-                打字问小灶
+                <span className="recipe-cook-voice-bubble-cap">打字问小灶</span>
               </button>
               {canRetry ? (
                 <button
@@ -537,7 +562,7 @@ export function CookingVoiceSpeechBubble({
                   className="recipe-cook-voice-bubble-btn is-danger"
                   onClick={() => void voice.enable()}
                 >
-                  重新授权
+                  <span className="recipe-cook-voice-bubble-cap">重新授权</span>
                 </button>
               ) : null}
             </div>
@@ -565,8 +590,10 @@ export function CookingVoiceSpeechBubble({
                 className="recipe-cook-voice-bubble-stop-btn"
                 onClick={voice.stopSpeaking}
               >
-                <span className="recipe-cook-voice-stop-square" aria-hidden="true" />
-                <span>停播</span>
+                <span className="recipe-cook-voice-bubble-cap">
+                  <span className="recipe-cook-voice-stop-square" aria-hidden="true" />
+                  <span>停播</span>
+                </span>
               </button>
             </div>
             <p className="recipe-cook-voice-bubble-quote">
@@ -579,7 +606,8 @@ export function CookingVoiceSpeechBubble({
                 className="recipe-cook-voice-bubble-link"
                 onClick={onOpenAssistant}
               >
-                展开完整对话 ›
+                <span>展开完整对话</span>
+                <DashboardIcon name="chevron" />
               </button>
             </div>
             <CookingVoiceBubbleTail />
@@ -610,7 +638,9 @@ export function CookingVoiceSpeechBubble({
           <div className="recipe-cook-voice-bubble-shadow is-warm">
             <div className={`recipe-cook-voice-bubble ${toneClass}`}>
               <div className="recipe-cook-voice-bubble-ai-row">
-                <span className="recipe-cook-voice-bubble-badge is-ai" aria-hidden="true">✦</span>
+                <span className="recipe-cook-voice-bubble-badge is-ai" aria-hidden="true">
+                  <DashboardIcon name="sparkles" />
+                </span>
                 <div className="recipe-cook-voice-bubble-copy">
                   {fb.transcript ? <em>「{fb.transcript}」</em> : null}
                   <strong>{fb.text}</strong>
@@ -620,7 +650,10 @@ export function CookingVoiceSpeechBubble({
                   className="recipe-cook-voice-bubble-btn is-accent"
                   onClick={onOpenAssistant}
                 >
-                  看回复 ›
+                  <span className="recipe-cook-voice-bubble-cap">
+                    <span>看回复</span>
+                    <DashboardIcon name="chevron" />
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -628,7 +661,9 @@ export function CookingVoiceSpeechBubble({
                   aria-label="关闭语音反馈"
                   onClick={voice.dismissFeedback}
                 >
-                  ×
+                  <span className="recipe-cook-voice-bubble-close-cap" aria-hidden="true">
+                    <DashboardIcon name="x" />
+                  </span>
                 </button>
               </div>
               <CookingVoiceBubbleTail />
@@ -649,7 +684,7 @@ export function CookingVoiceSpeechBubble({
           <div className={`recipe-cook-voice-bubble ${toneClass}`}>
             <div className="recipe-cook-voice-bubble-fb-row">
               <span className={`recipe-cook-voice-bubble-badge ${fb.tone === 'danger' ? 'is-error' : 'is-success'}`} aria-hidden="true">
-                {fb.tone === 'danger' ? '!' : '✓'}
+                {fb.tone === 'danger' ? <CookingVoiceAlertIcon /> : <DashboardIcon name="check" />}
               </span>
               <div className="recipe-cook-voice-bubble-copy">
                 {fb.transcript ? <em>「{fb.transcript}」</em> : null}
@@ -661,7 +696,9 @@ export function CookingVoiceSpeechBubble({
                 aria-label="关闭语音反馈"
                 onClick={voice.dismissFeedback}
               >
-                ×
+                <span className="recipe-cook-voice-bubble-close-cap" aria-hidden="true">
+                  <DashboardIcon name="x" />
+                </span>
               </button>
             </div>
             <div className="recipe-cook-voice-bubble-fadebar" aria-hidden="true">
@@ -715,7 +752,7 @@ export function CookingVoiceMobileThumbBar({
                 className="recipe-cook-voice-thumb-btn is-primary"
                 onClick={() => void voice.enable()}
               >
-                重试
+                <span className="recipe-cook-voice-thumb-btn-cap">重试</span>
               </button>
             ) : null}
             <button
@@ -724,7 +761,9 @@ export function CookingVoiceMobileThumbBar({
               aria-label="关闭语音提示"
               onClick={voice.disable}
             >
-              ×
+              <span className="recipe-cook-voice-thumb-close-cap" aria-hidden="true">
+                <DashboardIcon name="x" />
+              </span>
             </button>
           </div>
         </div>
@@ -749,7 +788,7 @@ export function CookingVoiceMobileThumbBar({
               className="recipe-cook-voice-thumb-btn"
               onClick={voice.disable}
             >
-              取消
+              <span className="recipe-cook-voice-thumb-btn-cap">取消</span>
             </button>
           </div>
           <div className="recipe-cook-voice-thumb-progress" aria-hidden="true">
@@ -780,7 +819,7 @@ export function CookingVoiceMobileThumbBar({
                 className="recipe-cook-voice-thumb-btn is-primary"
                 onClick={onOpenAssistant}
               >
-                看小灶
+                <span className="recipe-cook-voice-thumb-btn-cap">看小灶</span>
               </button>
             ) : null}
             <button
@@ -789,7 +828,9 @@ export function CookingVoiceMobileThumbBar({
               aria-label="关闭语音反馈"
               onClick={voice.dismissFeedback}
             >
-              ×
+              <span className="recipe-cook-voice-thumb-close-cap" aria-hidden="true">
+                <DashboardIcon name="x" />
+              </span>
             </button>
           </div>
         </div>
@@ -815,7 +856,9 @@ export function CookingVoiceMobileThumbBar({
               aria-label="切换厨房拾音模式"
               onClick={() => voice.setSensitivity(voice.sensitivity === 'noisy_kitchen' ? 'standard' : 'noisy_kitchen')}
             >
-              {voice.sensitivity === 'noisy_kitchen' ? '抗噪中' : '常规'}
+              <span className="recipe-cook-voice-thumb-btn-cap">
+                {voice.sensitivity === 'noisy_kitchen' ? '抗噪中' : '常规'}
+              </span>
             </button>
           ) : null}
           {voice.state === 'speaking' ? (
@@ -824,7 +867,10 @@ export function CookingVoiceMobileThumbBar({
               className="recipe-cook-voice-thumb-btn"
               onClick={voice.stopSpeaking}
             >
-              停播
+              <span className="recipe-cook-voice-thumb-btn-cap">
+                <span className="recipe-cook-voice-stop-square" aria-hidden="true" />
+                <span>停播</span>
+              </span>
             </button>
           ) : null}
           {voice.state === 'listening' || voice.state === 'followup' ? (
@@ -833,7 +879,9 @@ export function CookingVoiceMobileThumbBar({
               className="recipe-cook-voice-thumb-btn"
               onClick={() => voice.pause('manual')}
             >
-              {voice.state === 'followup' ? '结束' : '取消'}
+              <span className="recipe-cook-voice-thumb-btn-cap">
+                {voice.state === 'followup' ? '结束' : '取消'}
+              </span>
             </button>
           ) : null}
           {isPausedResumable ? (
@@ -842,7 +890,7 @@ export function CookingVoiceMobileThumbBar({
               className="recipe-cook-voice-thumb-btn is-primary"
               onClick={() => void voice.resume()}
             >
-              恢复
+              <span className="recipe-cook-voice-thumb-btn-cap">恢复</span>
             </button>
           ) : null}
           <button
@@ -851,7 +899,9 @@ export function CookingVoiceMobileThumbBar({
             aria-label="关闭免提语音唤醒"
             onClick={voice.disable}
           >
-            ×
+            <span className="recipe-cook-voice-thumb-close-cap" aria-hidden="true">
+              <DashboardIcon name="x" />
+            </span>
           </button>
         </div>
         {voice.state === 'followup' ? (
