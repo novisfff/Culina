@@ -12,9 +12,11 @@ import { DashboardIcon } from '../../app/shellIcons';
 import { AiVoiceInputButton } from '../../features/ai/workspace/AiVoiceInputButton';
 import { useAiThreadAutoScroll } from '../../features/ai/workspace/useAiThreadAutoScroll';
 import {
+  CookingVoiceLeadCue,
   CookingVoiceMicIcon,
   CookingVoiceSpeechBubble,
-  CookingVoiceWaveBars,
+  isRetryableVoiceError,
+  resolveCookingVoiceDisplay,
 } from '../../features/cooking-voice/CookingVoiceStatusPill';
 import type {
   CookingVoiceAssistantBridge,
@@ -398,106 +400,37 @@ export function CookingAssistantPanel({
 
   const voiceState = voiceControl?.state ?? 'off';
   const voiceRingClass = voiceControl ? ` is-voice-${voiceState}` : '';
-  const isVoiceRetryable = voiceControl
-    ? voiceControl.errorCode !== 'stt_unavailable'
-      && voiceControl.errorCode !== 'insecure_context'
-      && voiceControl.errorCode !== 'models_not_installed'
-    : false;
+  const isVoiceRetryable = voiceControl ? isRetryableVoiceError(voiceControl.errorCode) : false;
   const currentStepDisplayTitle = currentCookStep?.title?.trim() || `第 ${cookSession.currentStepIndex + 1} 步`;
 
-  const dockedMeta = (() => {
-    if (!voiceControl || voiceState === 'off') {
-      return {
-        title: '小灶陪做',
-        sub: assistant.isSending ? '正在思考回复…' : '可开启免提唤醒，或随时问火候与计时',
-      };
+  const voiceDisplay = voiceControl ? resolveCookingVoiceDisplay(voiceControl, assistant.isSending) : null;
+  const dockedMeta = voiceDisplay
+    ? { title: voiceDisplay.dockTitle, sub: voiceDisplay.dockSub }
+    : { title: '小灶陪做', sub: assistant.isSending ? '正在思考回复…' : '可开启免提唤醒，或随时问火候与计时' };
+  const panelVoiceCopy = voiceDisplay?.panelText ?? '';
+
+  const dockVoiceAction = (() => {
+    if (!voiceControl) return null;
+    if (voiceState === 'listening' || voiceState === 'followup') {
+      return { label: voiceState === 'followup' ? '结束' : '取消', cls: '', onClick: () => voiceControl.pause('manual') };
     }
-    if (voiceState === 'loading_models') {
-      const pct = voiceControl.loadProgress?.percent ?? 0;
-      return {
-        title: '正在准备唤醒模型',
-        sub: pct > 0 ? `首次开启需下载（${pct}%），后续秒开` : '首次开启准备中，后续自动秒开',
-      };
+    if (voiceState === 'loading_models') return { label: '取消', cls: ' is-muted', onClick: voiceControl.disable };
+    if (voiceState === 'paused' && voiceControl.pauseReason !== 'manual_mic') {
+      return { label: '恢复', cls: ' is-primary', onClick: () => void voiceControl.resume() };
     }
-    if (voiceState === 'listening') {
-      return {
-        title: '正在听你说…',
-        sub: '可直接说“下一步”“倒计时3分钟”或问火候',
-      };
+    if (voiceState === 'error' && isVoiceRetryable && !voiceControl.errorMessage) {
+      return { label: '重试', cls: ' is-danger', onClick: () => void voiceControl.enable() };
     }
-    if (voiceState === 'processing') {
-      return {
-        title: '正在识别处理…',
-        sub: '正在理解你的语音指令',
-      };
-    }
-    if (voiceState === 'speaking') {
-      return {
-        title: '小灶正在播报',
-        sub: '喊「小灶小灶」或点停播可随时打断',
-      };
-    }
-    if (voiceState === 'followup') {
-      return {
-        title: '还在听，可直接继续说',
-        sub: '不用再喊「小灶小灶」',
-      };
-    }
-    if (voiceState === 'paused') {
-      const sub = voiceControl.pauseReason === 'manual_mic'
-        ? '手动录音中，结束后自动恢复'
-        : voiceControl.pauseReason === 'background'
-          ? '刚从后台返回，点恢复继续免提监听'
-          : voiceControl.pauseReason === 'ios_interrupted' || voiceControl.pauseReason === 'track_ended'
-            ? '音频已中断，点恢复继续监听'
-            : '点恢复即可继续语音操控';
-      return {
-        title: voiceControl.pauseReason === 'manual_mic' ? '手动录音中' : '免提监听已暂停',
-        sub,
-      };
-    }
-    if (voiceState === 'error') {
-      return {
-        title: '免提语音暂不可用',
-        sub: isVoiceRetryable ? '允许麦克风权限后可重试' : '手动打字或点麦克风仍可问小灶',
-      };
-    }
-    return {
-      title: '小灶陪做',
-      sub: assistant.isSending ? '正在思考回复…' : '免提待命中 · 喊「小灶小灶」即可说话',
-    };
+    return null;
   })();
 
-  const panelVoiceCopy = (() => {
-    if (!voiceControl) return '';
-    if (!voiceControl.sttAvailable && voiceState === 'off') {
-      return '未配置语音识别，暂不可开启免提';
-    }
-    switch (voiceState) {
-      case 'off':
-        return '免提唤醒未开启';
-      case 'error':
-        return voiceControl.errorMessage || '免提语音唤醒不可用';
-      case 'loading_models':
-        return `准备唤醒模型${voiceControl.loadProgress?.percent ? ` ${voiceControl.loadProgress.percent}%` : '…'}`;
-      case 'listening':
-        return '正在听你说…';
-      case 'processing':
-        return '正在识别处理…';
-      case 'speaking':
-        return '小灶播报中';
-      case 'followup':
-        return '还在听，可直接继续说';
-      case 'paused':
-        return voiceControl.pauseReason === 'manual_mic'
-          ? '手动录音中，结束后自动恢复免提监听'
-          : voiceControl.pauseReason === 'background'
-            ? '后台已暂停，点恢复继续监听'
-            : '免提已暂停，点恢复继续监听';
-      default:
-        return '喊「小灶小灶」唤醒';
-    }
-  })();
+  const renderVoiceProgress = (cls: string) => (
+    voiceState === 'followup'
+      ? <div className={`${cls} is-followup`} aria-hidden="true"><span /></div>
+      : voiceState === 'loading_models'
+        ? <div className={`${cls} is-loading`} aria-hidden="true"><span style={{ width: `${Math.max(8, Math.min(100, voiceControl?.loadProgress?.percent ?? 12))}%` }} /></div>
+        : null
+  );
 
   return (
     <>
@@ -532,14 +465,8 @@ export function CookingAssistantPanel({
                   ) : null}
                 </div>
                 <small className="recipe-cook-ai-dock-sub">
-                  {voiceState === 'listening' ? (
-                    <CookingVoiceWaveBars count={5} />
-                  ) : voiceState === 'followup' ? (
-                    <CookingVoiceWaveBars count={4} />
-                  ) : voiceState === 'standby' ? (
-                    <span className="recipe-cook-voice-dot is-breathe" aria-hidden="true" />
-                  ) : voiceState === 'loading_models' || voiceState === 'processing' ? (
-                    <span className="recipe-cook-voice-spinner" aria-hidden="true" />
+                  {voiceState === 'listening' || voiceState === 'followup' || voiceState === 'standby' || voiceState === 'loading_models' || voiceState === 'processing' ? (
+                    <CookingVoiceLeadCue state={voiceState} bars={voiceState === 'listening' ? 5 : 4} />
                   ) : null}
                   <span>{dockedMeta.sub}</span>
                 </small>
@@ -547,62 +474,28 @@ export function CookingAssistantPanel({
             </div>
 
             <div className="recipe-cook-ai-dock-actions">
-              {voiceControl ? (
-                voiceState === 'listening' || voiceState === 'followup' ? (
-                  <button
-                    type="button"
-                    className="recipe-cook-ai-dock-voice-action"
-                    onClick={() => voiceControl.pause('manual')}
-                  >
-                    <span className="recipe-cook-ai-dock-voice-cap">
-                      {voiceState === 'followup' ? '结束' : '取消'}
-                    </span>
-                  </button>
-                ) : voiceState === 'loading_models' ? (
-                  <button
-                    type="button"
-                    className="recipe-cook-ai-dock-voice-action is-muted"
-                    onClick={voiceControl.disable}
-                  >
-                    <span className="recipe-cook-ai-dock-voice-cap">取消</span>
-                  </button>
-                ) : voiceState === 'paused' && voiceControl.pauseReason !== 'manual_mic' ? (
-                  <button
-                    type="button"
-                    className="recipe-cook-ai-dock-voice-action is-primary"
-                    onClick={() => void voiceControl.resume()}
-                  >
-                    <span className="recipe-cook-ai-dock-voice-cap">恢复</span>
-                  </button>
-                ) : voiceState === 'error' && isVoiceRetryable && !voiceControl.errorMessage ? (
-                  <button
-                    type="button"
-                    className="recipe-cook-ai-dock-voice-action is-danger"
-                    onClick={() => void voiceControl.enable()}
-                  >
-                    <span className="recipe-cook-ai-dock-voice-cap">重试</span>
-                  </button>
-                ) : voiceState === 'off' || voiceState === 'standby' || voiceState === 'processing' ? (
-                  <button
-                    type="button"
-                    className={`recipe-cook-ai-dock-mic-btn${voiceControl.isActive ? ' is-active' : ''}`}
-                    disabled={!voiceControl.sttAvailable && voiceState === 'off'}
-                    aria-pressed={voiceControl.isActive}
-                    aria-label={voiceControl.isActive ? '暂停免提语音监听' : '开启免提语音唤醒'}
-                    title={voiceControl.isActive ? '点击暂停免提' : '一键开启免提唤醒'}
-                    onClick={() => {
-                      if (voiceControl.isActive) {
-                        voiceControl.pause('manual');
-                      } else {
-                        void voiceControl.enable();
-                      }
-                    }}
-                  >
-                    <span className="recipe-cook-ai-dock-mic-cap" aria-hidden="true">
-                      <CookingVoiceMicIcon active={voiceControl.isActive} />
-                    </span>
-                  </button>
-                ) : null
+              {dockVoiceAction ? (
+                <button
+                  type="button"
+                  className={`recipe-cook-ai-dock-voice-action${dockVoiceAction.cls}`}
+                  onClick={dockVoiceAction.onClick}
+                >
+                  <span className="recipe-cook-ai-dock-voice-cap">{dockVoiceAction.label}</span>
+                </button>
+              ) : voiceControl && (voiceState === 'off' || voiceState === 'standby' || voiceState === 'processing') ? (
+                <button
+                  type="button"
+                  className={`recipe-cook-ai-dock-mic-btn${voiceControl.isActive ? ' is-active' : ''}`}
+                  disabled={!voiceControl.sttAvailable && voiceState === 'off'}
+                  aria-pressed={voiceControl.isActive}
+                  aria-label={voiceControl.isActive ? '暂停免提语音监听' : '开启免提语音唤醒'}
+                  title={voiceControl.isActive ? '点击暂停免提' : '一键开启免提唤醒'}
+                  onClick={() => (voiceControl.isActive ? voiceControl.pause('manual') : void voiceControl.enable())}
+                >
+                  <span className="recipe-cook-ai-dock-mic-cap" aria-hidden="true">
+                    <CookingVoiceMicIcon active={voiceControl.isActive} />
+                  </span>
+                </button>
               ) : null}
 
               <button
@@ -616,15 +509,7 @@ export function CookingAssistantPanel({
               </button>
             </div>
 
-            {voiceState === 'followup' ? (
-              <div className="recipe-cook-ai-dock-progress is-followup" aria-hidden="true">
-                <span />
-              </div>
-            ) : voiceState === 'loading_models' ? (
-              <div className="recipe-cook-ai-dock-progress is-loading" aria-hidden="true">
-                <span style={{ width: `${Math.max(8, Math.min(100, voiceControl?.loadProgress?.percent ?? 12))}%` }} />
-              </div>
-            ) : null}
+            {renderVoiceProgress('recipe-cook-ai-dock-progress')}
           </div>
         </div>
       ) : (
@@ -730,35 +615,23 @@ export function CookingAssistantPanel({
         {voiceControl ? (
           <div className={`recipe-cook-voice-panel-guide is-state-${voiceState}${voiceControl.isActive ? ' is-active' : ''}`}>
             <div className="recipe-cook-voice-panel-top">
-              {voiceState === 'listening' || voiceState === 'followup' ? (
-                <CookingVoiceWaveBars count={3} />
-              ) : voiceState === 'loading_models' || voiceState === 'processing' ? (
-                <span className="recipe-cook-voice-spinner" aria-hidden="true" />
-              ) : (
-                <span className={`recipe-cook-voice-panel-dot is-${voiceState}`} aria-hidden="true" />
-              )}
+              <CookingVoiceLeadCue state={voiceState} bars={3} dotFallback />
               <span className="recipe-cook-voice-panel-text">{panelVoiceCopy}</span>
               <div className="recipe-cook-voice-panel-actions">
                 {voiceControl.isActive && voiceState !== 'paused' && voiceState !== 'loading_models' ? (
                   <div className="recipe-cook-voice-sensitivity-group" role="radiogroup" aria-label="厨房抗噪档位">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={voiceControl.sensitivity === 'standard'}
-                      className={`recipe-cook-voice-sensitivity-btn${voiceControl.sensitivity === 'standard' ? ' is-selected' : ''}`}
-                      onClick={() => voiceControl.setSensitivity('standard')}
-                    >
-                      <span className="recipe-cook-voice-sensitivity-cap">常规</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={voiceControl.sensitivity === 'noisy_kitchen'}
-                      className={`recipe-cook-voice-sensitivity-btn${voiceControl.sensitivity === 'noisy_kitchen' ? ' is-selected' : ''}`}
-                      onClick={() => voiceControl.setSensitivity('noisy_kitchen')}
-                    >
-                      <span className="recipe-cook-voice-sensitivity-cap">抗噪</span>
-                    </button>
+                    {([['standard', '常规'], ['noisy_kitchen', '抗噪']] as const).map(([mode, text]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        role="radio"
+                        aria-checked={voiceControl.sensitivity === mode}
+                        className={`recipe-cook-voice-sensitivity-btn${voiceControl.sensitivity === mode ? ' is-selected' : ''}`}
+                        onClick={() => voiceControl.setSensitivity(mode)}
+                      >
+                        <span className="recipe-cook-voice-sensitivity-cap">{text}</span>
+                      </button>
+                    ))}
                   </div>
                 ) : null}
                 {voiceState === 'paused' && voiceControl.pauseReason !== 'manual_mic' ? (
@@ -813,15 +686,7 @@ export function CookingAssistantPanel({
                 <span className="recipe-cook-voice-wakelock-hint">建议保持屏幕常亮，锁屏会暂停监听</span>
               </div>
             ) : null}
-            {voiceState === 'followup' ? (
-              <div className="recipe-cook-voice-panel-progress is-followup" aria-hidden="true">
-                <span />
-              </div>
-            ) : voiceState === 'loading_models' ? (
-              <div className="recipe-cook-voice-panel-progress is-loading" aria-hidden="true">
-                <span style={{ width: `${Math.max(8, Math.min(100, voiceControl.loadProgress?.percent ?? 12))}%` }} />
-              </div>
-            ) : null}
+            {renderVoiceProgress('recipe-cook-voice-panel-progress')}
           </div>
         ) : null}
 
