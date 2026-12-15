@@ -6,10 +6,14 @@ export type FoodIconName =
   | 'bowl'
   | 'calendar'
   | 'cloche'
+  | 'edit'
   | 'heart'
   | 'heartFilled'
   | 'home'
   | 'clock'
+  | 'package'
+  | 'pin'
+  | 'play'
   | 'plus'
   | 'receipt'
   | 'search'
@@ -86,6 +90,34 @@ export function FoodUiIcon(props: { name: FoodIconName; className?: string }) {
           <path {...strokeProps} d="M9.5 5h5" />
           <path {...strokeProps} d="M3 20h18" />
         </>
+      )}
+      {props.name === 'edit' && (
+        <>
+          <path {...strokeProps} d="M12 20h9" />
+          <path {...strokeProps} d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </>
+      )}
+      {props.name === 'package' && (
+        <>
+          <path {...strokeProps} d="M21 8l-9-5-9 5v8l9 5 9-5V8Z" />
+          <path {...strokeProps} d="M3.3 7.3 12 12l8.7-4.7" />
+          <path {...strokeProps} d="M12 22V12" />
+        </>
+      )}
+      {props.name === 'pin' && (
+        <>
+          <path {...strokeProps} d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10Z" />
+          <circle {...strokeProps} cx="12" cy="11" r="2.2" />
+        </>
+      )}
+      {props.name === 'play' && (
+        <path
+          d="M8 5v14l11-7Z"
+          fill="currentColor"
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinejoin="round"
+        />
       )}
       {props.name === 'heart' && (
         <path {...strokeProps} d="M20.4 5.6a5 5 0 0 0-7.1 0L12 6.9l-1.3-1.3a5 5 0 0 0-7.1 7.1L12 21l8.4-8.3a5 5 0 0 0 0-7.1Z" />

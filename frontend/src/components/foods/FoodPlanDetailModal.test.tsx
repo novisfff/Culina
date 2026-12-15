@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Food, FoodPlanItem } from '../../api/types';
+import type { Food, FoodPlanItem, Recipe } from '../../api/types';
 import { FoodPlanDetailModal } from './FoodPlanDetailModal';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -83,11 +83,13 @@ function findButton(view: HTMLElement, text: string) {
 
 function renderModal(options: {
   food?: Food | null;
+  recipes?: Recipe[];
   item?: FoodPlanItem;
   form?: { planDate: string; mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack'; note: string; baseRowVersion: number };
   isCompleting?: boolean;
   isEditing?: boolean;
   isUpdatingPlan?: boolean;
+  includeRecordEaten?: boolean;
   onDelete?: ReturnType<typeof vi.fn>;
 } = {}) {
   const item = options.item ?? buildPlanItem();
@@ -103,7 +105,7 @@ function renderModal(options: {
       <FoodPlanDetailModal
         item={item}
         food={options.food === undefined ? null : options.food}
-        recipes={[]}
+        recipes={options.recipes ?? []}
         form={options.form ?? { planDate: '2026-07-07', mealType: 'dinner', note: '', baseRowVersion: item.row_version }}
         isEditing={Boolean(options.isEditing)}
         isUpdatingPlan={options.isUpdatingPlan}
@@ -115,7 +117,7 @@ function renderModal(options: {
         onReloadLatest={onReloadLatest}
         onSubmit={vi.fn()}
         onComplete={onComplete}
-        onRecordEaten={onRecordEaten}
+        onRecordEaten={options.includeRecordEaten === false ? undefined : onRecordEaten}
         onOpenMealRecord={onOpenMealRecord}
         onDelete={onDelete}
         resolveAssetUrl={() => ''}
@@ -283,5 +285,62 @@ describe('FoodPlanDetailModal', () => {
     expect(dateButtons[0]?.textContent).toContain('周三7/15');
     expect(dateButtons[1]?.textContent).toContain('今天');
     expect(dateButtons[2]?.textContent).toContain('明天');
+  });
+
+  it('omits empty note placeholder and shows dedicated note card when note is present', () => {
+    const emptyNote = renderModal({ item: { ...buildPlanItem(), note: '' } });
+    expect(emptyNote.view.textContent).not.toContain('还没有备注');
+    expect(emptyNote.view.querySelector('.food-plan-detail-note')).toBeNull();
+
+    act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+
+    const withNote = renderModal({ item: { ...buildPlanItem(), note: '少油、提前腌制 20 分钟' } });
+    expect(withNote.view.querySelector('.food-plan-detail-note')?.textContent).toContain('少油、提前腌制 20 分钟');
+  });
+
+  it('marks direct-record recipe actions segmented and falls back cleanly when onRecordEaten is omitted', () => {
+    const withDirect = renderModal({
+      item: { ...buildPlanItem(), recipe_id: 'recipe-1', recipe_title: '番茄炒蛋' },
+      food: { ...buildFood(), recipe_id: 'recipe-1' },
+      recipes: [
+        {
+          id: 'recipe-1',
+          family_id: 'family-1',
+          title: '番茄炒蛋',
+          servings: 2,
+          prep_minutes: 15,
+          difficulty: 'easy',
+          ingredient_items: [],
+          steps: [],
+          tips: '',
+          images: [],
+          cook_logs: [],
+          row_version: 1,
+          created_at: '2026-07-07T00:00:00Z',
+          updated_at: '2026-07-07T00:00:00Z',
+        },
+      ],
+    });
+    expect(withDirect.view.querySelector('.recipe-plan-detail-actions.is-recipe.has-direct-record')).not.toBeNull();
+    expect(withDirect.view.querySelector('.food-plan-detail-manage-group.is-segmented')).not.toBeNull();
+    expect(withDirect.view.querySelector('.food-plan-detail-facts')?.getAttribute('data-fact-count')).toBe('3');
+    expect(withDirect.view.querySelector('.food-plan-detail-fact-pill.tone-success')?.textContent).toContain('已关联');
+    expect(withDirect.view.textContent).toContain('约 15 分钟');
+
+    act(() => root?.unmount());
+    container?.remove();
+    root = null;
+    container = null;
+
+    const withoutDirect = renderModal({
+      item: { ...buildPlanItem(), recipe_id: 'recipe-1', recipe_title: '番茄炒蛋' },
+      includeRecordEaten: false,
+    });
+    expect(withoutDirect.view.querySelector('.recipe-plan-detail-actions.is-recipe')).not.toBeNull();
+    expect(withoutDirect.view.querySelector('.recipe-plan-detail-actions.has-direct-record')).toBeNull();
+    expect(withoutDirect.view.querySelector('.food-plan-detail-manage-group.is-segmented')).toBeNull();
   });
 });
