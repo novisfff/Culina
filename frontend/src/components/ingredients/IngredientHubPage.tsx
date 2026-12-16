@@ -441,6 +441,8 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
           props.isPhoneViewport ? (
             <>
               <IngredientMobileView
+                activePanel={props.activePanel}
+                onSwitchPanel={props.openWorkspacePanel}
                 allAlertsCount={props.allAlertsCount}
                 stockedIngredientCount={props.stockedIngredientCount}
                 pendingShoppingCount={props.pendingShoppingCount}
@@ -448,6 +450,8 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
                 catalogSearch={props.catalogSearch}
                 appliedCatalogSearch={props.appliedCatalogSearch}
                 setCatalogSearch={props.setCatalogSearch}
+                shoppingSearch={props.shoppingSearch}
+                setShoppingSearch={props.setShoppingSearch}
                 mobileIngredientFilter={props.mobileIngredientFilter}
                 setMobileIngredientFilter={props.setMobileIngredientFilter}
                 mobileInventoryEntryFilter={props.mobileInventoryEntryFilter}
