@@ -78,6 +78,13 @@ function scrollMobileWorkspaceToTop() {
   document.body.scrollTop = 0;
 }
 
+function scrollMobileSectionIntoView(elementId: string) {
+  window.requestAnimationFrame(() => {
+    const target = document.getElementById(elementId);
+    target?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  });
+}
+
 function focusMobileIngredientSearch(tab: 'inventory' | 'shopping') {
   if (tab === 'shopping') {
     focusMobileInput('mobile-shopping-search', { containerSelector: '.mobile-shopping-tools' });
@@ -400,6 +407,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
               onClick={() => {
                 if (mobileTab !== 'inventory') switchMobileTab('inventory');
                 handleMobileQuickFilterChange('alerted');
+                scrollMobileSectionIntoView('mobile-ingredient-library');
               }}
             >
               {props.renderIcon('bell')}
@@ -474,6 +482,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                   props.setMobileInventoryEntryFilter('stocked');
                   props.setMobileIngredientFilter('all');
                   props.setMobileStorageFocus('all');
+                  scrollMobileSectionIntoView('mobile-ingredient-inventory-filter');
                 }}
               >
                 <span className="metric-btn-val">
@@ -485,7 +494,10 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
               <button
                 type="button"
                 className={props.allAlertsCount > 0 ? 'metric-btn tone-alert has-alert' : 'metric-btn tone-alert'}
-                onClick={() => handleMobileQuickFilterChange('alerted')}
+                onClick={() => {
+                  handleMobileQuickFilterChange('alerted');
+                  scrollMobileSectionIntoView('mobile-ingredient-library');
+                }}
               >
                 <span className="metric-btn-val">
                   <span className="metric-btn-dot" aria-hidden="true" />
@@ -740,7 +752,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
         </div>
       </section>
 
-      <div className="mobile-ingredient-inventory-status-filter">
+      <div id="mobile-ingredient-inventory-filter" className="mobile-ingredient-inventory-status-filter">
         <OptionChipGroup
           ariaLabel="库存筛选"
           value={props.mobileInventoryEntryFilter}
@@ -751,7 +763,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
         />
       </div>
 
-      <section className="mobile-ingredient-panel mobile-ingredient-library">
+      <section id="mobile-ingredient-library" className="mobile-ingredient-panel mobile-ingredient-library">
         <div className="mobile-ingredient-section-head">
           <h2>
             库存

@@ -689,4 +689,83 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
     fireEvent.click(goInventoryBtn!);
     expect(emptyView.container.querySelector('#mobile-ingredient-tab-inventory')?.getAttribute('aria-selected')).toBe('true');
   });
+
+  it('scrolls down to the mobile inventory list when tapping stocked or alert summary metrics', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+
+    try {
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <IngredientWorkspace
+            {...makeWorkspaceProps({
+              ingredients: [
+                {
+                  id: 'ing-1',
+                  family_id: 'family-1',
+                  name: '番茄',
+                  category: '蔬菜',
+                  default_storage: '冷藏',
+                  default_unit: '个',
+                  tracking_mode: 'quantity',
+                  low_stock_threshold: 2,
+                  image: null,
+                  is_archived: false,
+                  row_version: 1,
+                } as never,
+              ],
+              inventoryItems: [
+                {
+                  id: 'inv-1',
+                  family_id: 'family-1',
+                  ingredient_id: 'ing-1',
+                  quantity: 1,
+                  unit: '个',
+                  storage_location: '冷藏',
+                  expiry_date: '2026-07-01',
+                  status: 'available',
+                  row_version: 1,
+                } as never,
+              ],
+            })}
+            isPhoneViewport={true}
+          />
+        </QueryClientProvider>,
+      );
+
+      const stockedBtn = view.container.querySelector<HTMLButtonElement>('.mobile-ingredient-metrics .metric-btn.tone-stocked');
+      const alertBtn = view.container.querySelector<HTMLButtonElement>('.mobile-ingredient-metrics .metric-btn.tone-alert');
+      expect(stockedBtn).not.toBeNull();
+      expect(alertBtn).not.toBeNull();
+
+      fireEvent.click(stockedBtn!);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.instances[0]).toBe(view.container.querySelector('#mobile-ingredient-inventory-filter'));
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'smooth' });
+
+      fireEvent.click(alertBtn!);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(scrollIntoView.mock.instances[1]).toBe(view.container.querySelector('#mobile-ingredient-library'));
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'smooth' });
+    } finally {
+      rafSpy.mockRestore();
+      if (originalScrollIntoView === undefined) {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      } else {
+        Object.defineProperty(Element.prototype, 'scrollIntoView', {
+          configurable: true,
+          value: originalScrollIntoView,
+        });
+      }
+    }
+  });
 });
