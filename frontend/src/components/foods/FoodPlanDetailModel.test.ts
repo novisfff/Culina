@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Food } from '../../api/types';
-import { getFoodPlanDetailFacts } from './FoodPlanDetailModel';
+import type { Food, Recipe } from '../../api/types';
+import { getFoodPlanDetailFacts, getFoodPlanDetailFactViews } from './FoodPlanDetailModel';
 
 function buildFood(overrides: Partial<Food> = {}): Food {
   return {
@@ -77,5 +77,70 @@ describe('getFoodPlanDetailFacts', () => {
       { label: '存放位置', value: '冷藏' },
       { label: '到期日', value: '4 天后到期' },
     ]);
+  });
+});
+
+describe('getFoodPlanDetailFactViews', () => {
+  it('enriches linked recipe facts with success badge and prep minutes', () => {
+    const linkedRecipe: Recipe = {
+      id: 'recipe-1',
+      family_id: 'family-1',
+      title: '干煎鸡翅',
+      servings: 2,
+      prep_minutes: 25,
+      difficulty: 'easy',
+      ingredient_items: [],
+      steps: [],
+      tips: '',
+      images: [],
+      cook_logs: [],
+      row_version: 1,
+      created_at: '2026-07-10T00:00:00Z',
+      updated_at: '2026-07-10T00:00:00Z',
+    };
+
+    expect(
+      getFoodPlanDetailFactViews(
+        buildFood({
+          type: 'selfMade',
+          category: '家常菜',
+          suitable_meal_types: ['lunch', 'dinner'],
+          recipe_id: 'recipe-1',
+        }),
+        [linkedRecipe],
+        '2026-07-14',
+      ),
+    ).toEqual([
+      { icon: 'list', label: '分类', value: '家常菜' },
+      { icon: 'clock', label: '适合餐别', value: '午餐、晚餐', muted: false },
+      {
+        icon: 'bookOpen',
+        label: '关联菜谱',
+        value: '已关联',
+        badgeTone: 'success',
+        subvalue: '约 25 分钟',
+        muted: false,
+      },
+    ]);
+  });
+
+  it('maps ready-made expiry dates to warning and danger semantic tones', () => {
+    const nearExpiry = getFoodPlanDetailFactViews(buildFood({ expiry_date: '2026-07-17' }), [], '2026-07-14');
+    expect(nearExpiry[3]).toMatchObject({
+      icon: 'calendar',
+      label: '到期日',
+      value: '3 天后到期',
+      badgeTone: 'warning',
+      muted: false,
+    });
+
+    const expired = getFoodPlanDetailFactViews(buildFood({ expiry_date: '2026-07-12' }), [], '2026-07-14');
+    expect(expired[3]).toMatchObject({
+      icon: 'calendar',
+      label: '到期日',
+      value: '已过期 2 天',
+      badgeTone: 'danger',
+      muted: false,
+    });
   });
 });
