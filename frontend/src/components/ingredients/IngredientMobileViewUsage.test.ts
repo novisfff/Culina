@@ -175,4 +175,14 @@ describe('IngredientMobileView shared overlay usage', () => {
     });
   });
 
+  it('unifies mobile metrics and quick actions into a single workbench card without redundant header summary', () => {
+    const mobileSource = readFileSync(sourcePath, 'utf8');
+    const mobileCss = readFileSync(resolve(__dirname, '../../styles/ingredients-responsive.css'), 'utf8');
+
+    expect(mobileSource).toContain('className="mobile-ingredient-workbench"');
+    expect(mobileSource).not.toContain('mobile-ingredient-hero-summary');
+    expect(mobileCss).toContain('.mobile-ingredient-workbench');
+    expect(mobileCss).toContain('.mobile-ingredient-workbench .mobile-ingredient-actions');
+  });
+
 });
