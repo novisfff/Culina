@@ -523,6 +523,12 @@
     max-width: 100%;
   }
 
+  #mobile-ingredient-priority,
+  #mobile-ingredient-inventory-filter,
+  #mobile-ingredient-library {
+    scroll-margin-top: calc(var(--tap-min) + var(--space-9) + var(--space-1));
+  }
+
   .mobile-ingredient-workbench {
     background: var(--surface-2);
     border: 1px solid var(--line-soft);
