@@ -412,9 +412,6 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
       <header className="mobile-ingredient-hero">
         <div className="mobile-ingredient-hero-head">
           <h1>食材</h1>
-          <p className="mobile-ingredient-hero-summary">
-            {totalStockedCount} 项有库存 · {props.allAlertsCount} 提醒 · {props.pendingShoppingCount} 待买
-          </p>
         </div>
       </header>
 
@@ -461,12 +458,6 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
         </div>
       </div>
 
-      {props.operationBanner ? (
-        <div className="mobile-ingredient-operation-banner">
-          {props.operationBanner}
-        </div>
-      ) : null}
-
       {mobileTab === 'inventory' ? (
         <div
           id="mobile-ingredient-panel-inventory"
@@ -474,71 +465,80 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
           role="tabpanel"
           aria-labelledby="mobile-ingredient-tab-inventory"
         >
-          <div className="mobile-ingredient-metrics" aria-label="食材摘要">
-            <button
-              type="button"
-              className="metric-btn tone-stocked"
-              onClick={() => {
-                props.setMobileInventoryEntryFilter('stocked');
-                props.setMobileIngredientFilter('all');
-                props.setMobileStorageFocus('all');
-              }}
-            >
-              <span className="metric-btn-icon">{props.renderIcon('stocked')}</span>
-              <div className="metric-btn-content">
-                <strong>{totalStockedCount}</strong>
-                <span>有库存</span>
-              </div>
-            </button>
-            <button
-              type="button"
-              className={props.allAlertsCount > 0 ? 'metric-btn tone-alert has-alert' : 'metric-btn tone-alert'}
-              onClick={() => handleMobileQuickFilterChange('alerted')}
-            >
-              <span className="metric-btn-icon">{props.renderIcon('bell')}</span>
-              <div className="metric-btn-content">
-                <strong>{props.allAlertsCount}</strong>
-                <span>提醒</span>
-              </div>
-            </button>
-            <button
-              type="button"
-              className="metric-btn tone-shopping"
-              aria-label={`查看待买清单，共 ${props.pendingShoppingCount} 项`}
-              onClick={() => switchMobileTab('shopping')}
-            >
-              <span className="metric-btn-icon">{props.renderIcon('shopping')}</span>
-              <div className="metric-btn-content">
-                <strong>{props.pendingShoppingCount}</strong>
-                <span>待买</span>
-              </div>
-              <span className="metric-btn-arrow" aria-hidden="true">→</span>
-            </button>
-          </div>
-          <div className="mobile-ingredient-actions">
-            {props.openReconciliation ? (
+          <section className="mobile-ingredient-workbench" aria-label="食材概览与快捷操作">
+            <div className="mobile-ingredient-metrics" aria-label="食材摘要">
               <button
-                className="mobile-ingredient-primary"
                 type="button"
-                onClick={() => props.openReconciliation?.({ scope: 'suggested' })}
+                className="metric-btn tone-stocked"
+                onClick={() => {
+                  props.setMobileInventoryEntryFilter('stocked');
+                  props.setMobileIngredientFilter('all');
+                  props.setMobileStorageFocus('all');
+                }}
               >
-                {props.renderIcon('stocked')}
-                快速盘点
+                <span className="metric-btn-val">
+                  <span className="metric-btn-dot" aria-hidden="true" />
+                  <strong>{totalStockedCount}</strong>
+                </span>
+                <span className="metric-btn-label">有库存</span>
               </button>
-            ) : null}
-            <button
-              className={props.openReconciliation ? 'mobile-ingredient-secondary' : 'mobile-ingredient-primary'}
-              type="button"
-              onClick={() => props.openInventoryOverlay()}
-            >
-              {props.renderIcon('plus')}
-              快速入库
-            </button>
-            <button className="mobile-ingredient-secondary" type="button" onClick={() => props.openShoppingOverlay()}>
-              {props.renderIcon('shopping')}
-              加采购
-            </button>
-          </div>
+              <button
+                type="button"
+                className={props.allAlertsCount > 0 ? 'metric-btn tone-alert has-alert' : 'metric-btn tone-alert'}
+                onClick={() => handleMobileQuickFilterChange('alerted')}
+              >
+                <span className="metric-btn-val">
+                  <span className="metric-btn-dot" aria-hidden="true" />
+                  <strong>{props.allAlertsCount}</strong>
+                </span>
+                <span className="metric-btn-label">提醒</span>
+              </button>
+              <button
+                type="button"
+                className="metric-btn tone-shopping"
+                aria-label={`查看待买清单，共 ${props.pendingShoppingCount} 项`}
+                onClick={() => switchMobileTab('shopping')}
+              >
+                <span className="metric-btn-val">
+                  <span className="metric-btn-dot" aria-hidden="true" />
+                  <strong>{props.pendingShoppingCount}</strong>
+                </span>
+                <span className="metric-btn-label">
+                  待买 <span className="metric-btn-chevron" aria-hidden="true">›</span>
+                </span>
+              </button>
+            </div>
+            <div className="mobile-ingredient-actions">
+              {props.openReconciliation ? (
+                <button
+                  className="mobile-ingredient-primary"
+                  type="button"
+                  onClick={() => props.openReconciliation?.({ scope: 'suggested' })}
+                >
+                  {props.renderIcon('stocked')}
+                  快速盘点
+                </button>
+              ) : null}
+              <button
+                className={props.openReconciliation ? 'mobile-ingredient-secondary' : 'mobile-ingredient-primary'}
+                type="button"
+                onClick={() => props.openInventoryOverlay()}
+              >
+                {props.renderIcon('plus')}
+                快速入库
+              </button>
+              <button className="mobile-ingredient-secondary" type="button" onClick={() => props.openShoppingOverlay()}>
+                {props.renderIcon('shopping')}
+                加采购
+              </button>
+            </div>
+          </section>
+
+          {props.operationBanner ? (
+            <div className="mobile-ingredient-operation-banner">
+              {props.operationBanner}
+            </div>
+          ) : null}
 
       <section
         id="mobile-ingredient-priority"
@@ -1088,6 +1088,11 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
           role="tabpanel"
           aria-labelledby="mobile-ingredient-tab-shopping"
         >
+          {props.operationBanner ? (
+            <div className="mobile-ingredient-operation-banner">
+              {props.operationBanner}
+            </div>
+          ) : null}
           {props.shoppingReadError && props.mobileShoppingCards.length > 0 ? (
             <div className="dashboard-inline-feedback" role="alert">
               <span>采购清单同步失败，当前显示上次已加载的内容。</span>

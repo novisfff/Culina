@@ -8457,7 +8457,7 @@
 }
 
 .mobile-ingredient-operation-banner {
-  margin-top: var(--space-3);
+  margin: 0;
 }
 
 .mobile-ingredient-shopping-history-bar {

@@ -114,6 +114,32 @@ export function operationTypeEyebrow(operationType: InventoryOperationResult['op
   }
 }
 
+function BannerCheckIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="m6 12.4 4 4L18.5 8" />
+    </svg>
+  );
+}
+
+function BannerClockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4l2.5 2" />
+    </svg>
+  );
+}
+
+function BannerUndoIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M7 8.5A6.5 6.5 0 1 1 6.7 15" />
+      <path d="M7 5v3.5h3.5" />
+    </svg>
+  );
+}
+
 export function InventoryOperationBanner(props: InventoryOperationBannerProps) {
   const nowFn = props.now ?? Date.now;
   const [nowMs, setNowMs] = useState(() => nowFn());
@@ -149,30 +175,49 @@ export function InventoryOperationBanner(props: InventoryOperationBannerProps) {
 
   const canRevert = shouldTick && isOperationStillRevertible(operation, nowMs);
   const title = operation.summary.title || operationTypeLabel(operation.operation_type);
-  const statusCopy =
+  const statusPillLabel =
     operation.status === 'reverted'
       ? '已撤销'
       : canRevert
-        ? `可在 ${compactTimeLabel(operation.revertible_until)} 前撤销`
-      : '已超过可撤销时间';
+        ? `剩余 ${formatCountdown(remainingMs)}`
+        : '已超过可撤销时间';
+  const detailCopy = canRevert
+    ? `可在 ${compactTimeLabel(operation.revertible_until)} 前撤销 · 恢复本次全部变更`
+    : operation.summary.description || '可在变更记录中查看详情';
 
   return (
     <section
-      className={['inventory-operation-banner', props.className].filter(Boolean).join(' ')}
+      className={[
+        'inventory-operation-banner',
+        canRevert ? 'is-revertible' : 'is-expired',
+        props.className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
       aria-label="最近库存变更"
       data-operation-id={operation.operation_id}
     >
-      <div className="inventory-operation-banner-copy">
-        <p className="eyebrow">最近变更</p>
-        <strong>
-          {title}
-          {canRevert ? ` · ${statusCopy}` : ` · ${statusCopy}`}
-        </strong>
-        <p className="subtle" aria-live="polite">
-          {canRevert
-            ? `剩余 ${formatCountdown(remainingMs)} · 撤销会恢复这次变更的全部内容`
-            : operation.summary.description || '可在变更记录中查看详情'}
-        </p>
+      <div className="inventory-operation-banner-main">
+        <span className="inventory-operation-banner-icon" aria-hidden="true">
+          {canRevert ? <BannerCheckIcon /> : <BannerClockIcon />}
+        </span>
+        <div className="inventory-operation-banner-copy">
+          <div className="inventory-operation-banner-head">
+            <strong className="inventory-operation-banner-title">{title}</strong>
+            <span
+              className={
+                canRevert
+                  ? 'inventory-operation-banner-pill'
+                  : 'inventory-operation-banner-pill is-muted'
+              }
+              aria-live={canRevert ? 'polite' : undefined}
+            >
+              {canRevert ? <BannerClockIcon /> : null}
+              <span>{statusPillLabel}</span>
+            </span>
+          </div>
+          <p className="inventory-operation-banner-sub">{detailCopy}</p>
+        </div>
       </div>
       <div className="inventory-operation-banner-actions">
         {props.onView || props.onOpenHistory ? (
@@ -180,6 +225,7 @@ export function InventoryOperationBanner(props: InventoryOperationBannerProps) {
             tone="secondary"
             size="compact"
             type="button"
+            className="inventory-operation-banner-view"
             disabled={Boolean(props.busy)}
             onClick={() => {
               if (props.onView) {
@@ -194,13 +240,15 @@ export function InventoryOperationBanner(props: InventoryOperationBannerProps) {
         ) : null}
         {canRevert && props.onRevert ? (
           <ActionButton
-            tone="primary"
+            tone="soft"
             size="compact"
             type="button"
+            className="inventory-operation-banner-undo"
             disabled={Boolean(props.busy)}
             onClick={() => props.onRevert?.(operation.operation_id)}
           >
-            撤销本次变更
+            <BannerUndoIcon />
+            <span>撤销本次变更</span>
           </ActionButton>
         ) : null}
       </div>

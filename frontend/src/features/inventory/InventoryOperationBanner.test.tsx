@@ -122,6 +122,8 @@ describe('InventoryOperationBanner helpers', () => {
 describe('InventoryOperationBanner', () => {
   it('renders live countdown copy and eligible actions', () => {
     const props = renderBanner();
+    const banner = container!.querySelector('.inventory-operation-banner');
+    expect(banner?.classList.contains('is-revertible')).toBe(true);
     expect(container!.textContent).toContain('本次购买已记录');
     expect(container!.textContent).toContain('可在');
     expect(container!.textContent).toContain('前撤销');
@@ -135,6 +137,8 @@ describe('InventoryOperationBanner', () => {
     const revert = Array.from(container!.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('撤销本次变更'),
     );
+    expect(revert?.classList.contains('soft-button')).toBe(true);
+    expect(revert?.classList.contains('solid-button')).toBe(false);
     act(() => {
       view!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       revert!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -151,6 +155,7 @@ describe('InventoryOperationBanner', () => {
       },
       now: () => Date.parse('2026-07-11T08:05:00.000Z'),
     });
+    expect(container!.querySelector('.inventory-operation-banner')?.classList.contains('is-expired')).toBe(true);
     expect(container!.textContent).toContain('已超过可撤销时间');
     expect(container!.textContent).not.toContain('撤销本次变更');
 
