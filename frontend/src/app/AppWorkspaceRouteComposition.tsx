@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { api, isApiError } from '../api/client';
 import type { InventoryOperationResult, MembershipSummary, UserSummary } from '../api/types';
 import { businessDateKey } from '../lib/date';
 import { AppWorkspaceRouter } from './AppWorkspaceRouter';
+import { AppEatMealTaskBody } from './AppWorkspaceEntries';
 import { AppAiWorkspaceRoute } from './AppAiWorkspaceRoute';
 import { AppFoodWorkspaceRoute } from './AppFoodWorkspaceRoute';
 import { AppIngredientWorkspaceRoute } from './AppIngredientWorkspaceRoute';
@@ -369,6 +370,14 @@ function EatRouteComposer({
   const isHistoryBaseView = navigation.state.eat.baseView === 'history';
   const needsDiscoverContent = !isHistoryBaseView || eat.cookResumePromptOpen;
   const needsHistoryContent = isHistoryBaseView;
+  const mealDetailTask =
+    navigation.state.eat.task?.kind === 'meal-detail' ? navigation.state.eat.task : null;
+  const activeMealDetailLog = mealDetailTask
+    ? (queries.mealLogs.find((meal) => meal.id === mealDetailTask.mealLogId)
+      ?? (queries.mealLogDetail?.id === mealDetailTask.mealLogId
+        ? queries.mealLogDetail
+        : null))
+    : null;
 
   return (
     <AppEatWorkspaceRoute
@@ -396,6 +405,28 @@ function EatRouteComposer({
         if (queries.mealLogDetailQuery.isError) void queries.mealLogDetailQuery.refetch();
       }}
       taskBodyArgs={taskBodyArgs}
+      mealTaskContent={
+        activeMealDetailLog ? (
+          <Suspense fallback={null}>
+            <AppEatMealTaskBody
+              mealLog={activeMealDetailLog}
+              foodPlanItems={taskBodyArgs.foodPlanItems}
+              foods={taskBodyArgs.foods}
+              members={taskBodyArgs.members}
+              isUpdatingMeal={taskBodyArgs.isUpdatingMeal}
+              isDeletingMeal={taskBodyArgs.isDeletingMeal}
+              updateMealLog={taskBodyArgs.updateMealLog}
+              deleteMealLog={taskBodyArgs.deleteMealLog}
+              updateMealComposition={taskBodyArgs.updateMealComposition}
+              revertMealRecordOperation={taskBodyArgs.revertMealRecordOperation}
+              revertRecipeCookLog={taskBodyArgs.revertRecipeCookLog}
+              onMealDeleted={taskBodyArgs.onMealDeleted}
+              onNotify={taskBodyArgs.onNotify}
+              onClose={taskBodyArgs.onClose}
+            />
+          </Suspense>
+        ) : undefined
+      }
       discoverContent={
         needsDiscoverContent ? (
           <AppFoodWorkspaceRoute

@@ -12,6 +12,9 @@ export const AppHomeDashboard = lazy(() =>
 export const AppMealLogWorkspace = lazy(() =>
   import('./routeEntries/mealLog').then((module) => module.loadMealLogWorkspace()),
 );
+export const AppEatMealTaskBody = lazy(() =>
+  import('./routeEntries/mealLog').then((module) => module.loadEatMealTaskBody()),
+);
 export const AppFoodWorkspace = lazy(() =>
   import('./routeEntries/food').then((module) => module.loadFoodWorkspace()),
 );

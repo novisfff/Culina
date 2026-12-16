@@ -12,7 +12,7 @@ import {
 } from '../../components/ui-kit';
 import { MEAL_TYPE_LABELS } from '../../lib/ui';
 import { MealCompositionEditor } from './MealCompositionEditor';
-import { MealDetailPreview } from './MealDetailPreview';
+import { MealDetailPreview, formatMealDetailSubtitle } from './MealDetailPreview';
 import { MealEnrichmentModal } from './MealEnrichmentModal';
 import { MealHistorySurface } from './MealHistorySurface';
 import { MealInlineRating } from './MealInlineRating';
@@ -632,10 +632,15 @@ export function MealLogWorkspace(props: Props) {
         <WorkspaceOverlayFrame onClose={closeMealModal}>
           <WorkspaceModal
             title="这餐详情"
-            description="查看这次用餐的内容与记录"
+            description={formatMealDetailSubtitle(activeModalMeal)}
             eyebrow="餐食记录"
             className="meal-log-modal meal-log-preview-modal"
             onClose={closeMealModal}
+            footerInfo={
+              <span className="meal-log-preview-footer-hint">
+                可在「编辑这顿」中评分、补充备注、上传照片或撤回记录
+              </span>
+            }
             footerActions={
               <FormActions
                 className="meal-log-preview-modal-actions"
@@ -660,6 +665,7 @@ export function MealLogWorkspace(props: Props) {
               participantMembers={activeModalParticipantMembers}
               members={props.members}
               onOpenPhoto={setActivePreviewPhotoId}
+              onEditMeal={() => setModalMode('enrich')}
             />
           </WorkspaceModal>
         </WorkspaceOverlayFrame>
@@ -794,3 +800,5 @@ export function MealLogWorkspace(props: Props) {
     </>
   );
 }
+
+export { EatMealTaskBody } from '../eat/taskBodies/EatMealTaskBody';

@@ -756,6 +756,20 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
       expect(scrollIntoView).toHaveBeenCalledTimes(2);
       expect(scrollIntoView.mock.instances[1]).toBe(view.container.querySelector('#mobile-ingredient-library'));
       expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'smooth' });
+
+      const coldStorageBtn = Array.from(
+        view.container.querySelectorAll<HTMLButtonElement>('.mobile-ingredient-storage-row button'),
+      ).find((button) => button.textContent?.includes('冷藏'));
+      expect(coldStorageBtn).toBeDefined();
+
+      fireEvent.click(coldStorageBtn!);
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
+      expect(scrollIntoView.mock.instances[2]).toBe(view.container.querySelector('#mobile-ingredient-library'));
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'start', behavior: 'smooth' });
+
+      // Tapping the already-active storage tile deselects it without scrolling away.
+      fireEvent.click(coldStorageBtn!);
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
     } finally {
       rafSpy.mockRestore();
       if (originalScrollIntoView === undefined) {

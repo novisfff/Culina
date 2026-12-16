@@ -3,7 +3,6 @@ import type {
   Food,
   FoodPlanItem,
   MealType,
-  Member,
   Recipe,
 } from '../../../api/types/food';
 import type {
@@ -11,19 +10,15 @@ import type {
   MealLog,
   RecordMealPayload,
   RecordMealResponse,
-  UpdateMealCompositionPayload,
-  UpdateMealLogPayload,
 } from '../../../api/types/meal';
 import { getDefaultMealType, normalizeFoodType } from '../../../components/foods/FoodWorkspaceHelpers';
 import {
   ActionButton,
-  FormActions,
   StateBlock,
   WorkspaceModal,
   WorkspaceOverlayFrame,
 } from '../../../components/ui-kit';
 import { RouteBackedOverlayScope, useTaskBackGuard } from '../../../lib/historyBackStack';
-import { formatDateTime, MEAL_TYPE_LABELS } from '../../../lib/ui';
 import { MealComposer } from '../../meals/MealComposer';
 import {
   canSubmitWithCandidateResolution,
@@ -32,13 +27,6 @@ import {
   reconcilePlannedMealFoods,
   type MealCandidateResolution,
 } from '../../meals/MealComposerModel';
-import { MealCompositionEditor } from '../../meals/MealCompositionEditor';
-import { MealEnrichmentModal } from '../../meals/MealEnrichmentModal';
-import { MealHistorySurface } from '../../meals/MealHistorySurface';
-import { MealLogDeletionDialog } from '../../meals/MealLogDeletionDialog';
-import { MealLogIcon } from '../../meals/MealLogIcons';
-import { useMealLogDeletion, type MealLogDeletionOutcome } from '../../meals/useMealLogDeletion';
-import { buildMealTitle, getMealTone } from '../../meals/MealLogWorkspaceModel';
 import { MealQuickRecordView } from '../../meals/MealQuickRecordView';
 import {
   buildMealQuickRecordViewProps,
@@ -55,218 +43,6 @@ function resolveErrorMessage(reason: unknown, fallback: string) {
     return reason.message;
   }
   return fallback;
-}
-
-export function EatMealTaskBody(props: {
-  mealLog: MealLog;
-  foodPlanItems: FoodPlanItem[];
-  foods?: Food[];
-  members: Member[];
-  isUpdatingMeal?: boolean;
-  isDeletingMeal?: boolean;
-  updateMealLog: (mealLogId: string, payload: UpdateMealLogPayload) => Promise<unknown>;
-  deleteMealLog?: (mealLogId: string, expectedRowVersion: number) => Promise<unknown>;
-  updateMealComposition?: (mealLogId: string, payload: UpdateMealCompositionPayload) => Promise<MealLog>;
-  revertMealRecordOperation?: (operationId: string) => Promise<unknown>;
-  revertRecipeCookLog?: (cookLogId: string) => Promise<unknown>;
-  onMealDeleted?: (mealLogId: string) => void;
-  onNotify?: (notice: { tone: 'success' | 'warning' | 'danger'; title: string; message: string }) => void;
-  onClose: () => void;
-}) {
-  const [isEnrichOpen, setIsEnrichOpen] = useState(false);
-  const [isCompositionOpen, setIsCompositionOpen] = useState(false);
-  const [compositionFooter, setCompositionFooter] = useState({ busy: false, primaryLabel: '保存这顿' });
-  const mealDeletion = useMealLogDeletion();
-  const compositionFormId = 'eat-meal-composition-editor-form';
-  const isCompositionBusy = Boolean(props.isUpdatingMeal || compositionFooter.busy);
-
-  function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome, targetMeal: MealLog) {
-    setIsEnrichOpen(false);
-    setIsCompositionOpen(false);
-    props.onMealDeleted?.(targetMeal.id);
-    props.onClose();
-    props.onNotify?.({
-      tone: 'success',
-      title: outcome === 'reverted' ? '已撤回餐食记录' : '已删除餐食记录',
-      message:
-        outcome === 'reverted'
-          ? '已撤回本次记录，关联的库存与餐食计划已同步还原。'
-          : '已删除这条餐食记录。',
-    });
-  }
-
-  return (
-    <>
-      <WorkspaceOverlayFrame
-        rootClassName="eat-task-body-overlay-root"
-        historyBackEntry={false}
-        onClose={props.onClose}
-      >
-        <WorkspaceModal
-          title="这餐详情"
-          description="查看这次餐食的评价、备注和照片。"
-          eyebrow="记录"
-          className="meal-log-modal meal-log-enrich-modal meal-log-preview-modal"
-          onClose={props.onClose}
-          footerActions={
-            <FormActions
-              className="meal-log-preview-modal-actions"
-              primaryLabel="编辑这顿"
-              onPrimary={() => setIsEnrichOpen(true)}
-              secondaryLabel="关闭"
-              onSecondary={props.onClose}
-            >
-              {props.updateMealComposition ? (
-                <ActionButton
-                  tone="secondary"
-                  type="button"
-                  onClick={() => setIsCompositionOpen(true)}
-                >
-                  调整组合
-                </ActionButton>
-              ) : null}
-            </FormActions>
-          }
-        >
-          <MealHistorySurface
-            mode="detail"
-            meal={props.mealLog}
-            detailContent={
-              <div className="meal-log-preview-detail" data-testid="eat-meal-task-body">
-                <div className="meal-enrichment-summary">
-                  <span className={`meal-enrichment-meal-pill ${getMealTone(props.mealLog.meal_type)}`}>
-                    <span className="meal-log-icon-slot">
-                      <MealLogIcon name="done" />
-                    </span>
-                    {MEAL_TYPE_LABELS[props.mealLog.meal_type]}
-                  </span>
-                  <strong>{buildMealTitle(props.mealLog)}</strong>
-                  <span className="meal-enrichment-summary-divider" />
-                  <small>{formatDateTime(props.mealLog.created_at)}</small>
-                </div>
-            <p className="eat-meal-task-notes">{props.mealLog.notes || '这条记录没有备注。'}</p>
-                <ul className="eat-meal-task-foods">
-                  {props.mealLog.food_entries.map((entry) => (
-                    <li key={entry.id}>
-                      <strong>{entry.food_name || '未命名食物'}</strong>
-                      <span>
-                        {entry.rating == null
-                          ? '—'
-                          : `★ ${entry.rating.toFixed(1).replace(/\.0$/, '')} 分`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            }
-          />
-        </WorkspaceModal>
-      </WorkspaceOverlayFrame>
-
-      <MealEnrichmentModal
-        open={isEnrichOpen}
-        meal={props.mealLog}
-        members={props.members}
-        availableFoods={props.foods}
-        isUpdating={Boolean(props.isUpdatingMeal)}
-        isDeleting={Boolean(props.isDeletingMeal || mealDeletion.isLoadingCheck)}
-        updateMealLog={props.updateMealLog}
-        onTriggerDelete={
-          props.deleteMealLog
-            ? () => {
-                void mealDeletion.openCheck(props.mealLog);
-              }
-            : undefined
-        }
-        onClose={() => setIsEnrichOpen(false)}
-        overlayRootClassName="eat-task-body-overlay-root"
-      />
-
-      {isCompositionOpen && props.updateMealComposition ? (
-        <WorkspaceOverlayFrame
-          rootClassName="eat-task-body-overlay-root"
-          closeOnBackdrop={!isCompositionBusy}
-          busy={isCompositionBusy}
-          onClose={() => {
-            if (!isCompositionBusy) setIsCompositionOpen(false);
-          }}
-        >
-          <WorkspaceModal
-            title="调整组合"
-            description="添加或移除这顿包含的食物"
-            className="meal-log-modal meal-log-composition-modal"
-            busy={isCompositionBusy}
-            onClose={() => {
-              if (!isCompositionBusy) setIsCompositionOpen(false);
-            }}
-            footerActions={
-              <FormActions
-                className="meal-composition-editor-actions"
-                primaryLabel={compositionFooter.primaryLabel}
-                primaryType="submit"
-                primaryForm={compositionFormId}
-                isSubmitting={isCompositionBusy}
-                secondaryLabel="取消"
-                onSecondary={() => {
-                  if (!isCompositionBusy) setIsCompositionOpen(false);
-                }}
-              />
-            }
-          >
-            <MealCompositionEditor
-              formId={compositionFormId}
-              meal={props.mealLog}
-              availableFoods={props.foods ?? []}
-              busy={Boolean(props.isUpdatingMeal)}
-              onFooterStateChange={setCompositionFooter}
-              onSubmit={(payload) => props.updateMealComposition!(props.mealLog.id, payload)}
-              onSaved={() => setIsCompositionOpen(false)}
-              onRequestDeleteMeal={
-                props.deleteMealLog
-                  ? () => {
-                      void mealDeletion.openCheck(props.mealLog);
-                    }
-                  : undefined
-              }
-              onClose={() => {
-                if (!isCompositionBusy) setIsCompositionOpen(false);
-              }}
-            />
-          </WorkspaceModal>
-        </WorkspaceOverlayFrame>
-      ) : null}
-
-      <MealLogDeletionDialog
-        open={mealDeletion.open}
-        portal
-        meal={mealDeletion.meal}
-        check={mealDeletion.check}
-        isLoadingCheck={mealDeletion.isLoadingCheck}
-        checkError={mealDeletion.checkError}
-        isSubmitting={mealDeletion.isSubmitting}
-        submittingAction={mealDeletion.submittingAction}
-        actionError={mealDeletion.actionError}
-        isStaleConflict={mealDeletion.isStaleConflict}
-        onConfirmDelete={() =>
-          void mealDeletion.confirmDelete({
-            deleteMealLog: props.deleteMealLog,
-            onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
-          })
-        }
-        onRevertInstead={
-          props.revertMealRecordOperation || props.revertRecipeCookLog
-            ? (revertKind, operationId) =>
-                void mealDeletion.revertInstead(revertKind, operationId, {
-                  revertMealRecordOperation: props.revertMealRecordOperation,
-                  revertRecipeCookLog: props.revertRecipeCookLog,
-                  onSuccess: (outcome, targetMeal) => handleMealDeletionSuccess(outcome, targetMeal),
-                })
-            : undefined
-        }
-        onCancel={mealDeletion.close}
-      />
-    </>
-  );
 }
 
 /**

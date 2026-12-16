@@ -388,4 +388,16 @@
   .workspace-overlay-root .workspace-modal.meal-log-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label {
     display: none;
   }
+
+  .workspace-overlay-root .workspace-modal.meal-log-preview-modal > .workspace-overlay-footer .ui-form-actions.meal-log-preview-modal-actions .ui-form-actions-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  }
+
+  .workspace-overlay-root .workspace-modal.meal-log-preview-modal > .workspace-overlay-footer .ui-form-actions.meal-log-preview-modal-actions[data-primary-placement="after-extra"] .ui-form-actions-row > button:nth-of-type(n) {
+    grid-column: auto;
+  }
+
+  .workspace-overlay-root .workspace-modal.meal-log-preview-modal > .workspace-overlay-footer .ui-form-actions.meal-log-preview-modal-actions[data-primary-placement="after-extra"] .ui-form-actions-row > button:only-of-type {
+    grid-column: 1 / -1;
+  }
 }
