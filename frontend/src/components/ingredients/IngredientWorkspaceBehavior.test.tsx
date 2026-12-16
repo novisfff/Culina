@@ -428,9 +428,19 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
 
     // Single-tree mobile rendering: desktop view is not mounted at all
     expect(view.container.querySelector('.ingredients-desktop-view')).toBeNull();
-    // Vertical library list instead of horizontal scroller
+    // Vertical library list instead of horizontal scroller on default 家里库存 tab
     expect(view.container.querySelector('.mobile-ingredient-library-list')).not.toBeNull();
     expect(view.container.querySelector('.mobile-ingredient-library-scroller')).toBeNull();
+    expect(view.container.querySelector('#mobile-ingredient-shopping')).toBeNull();
+
+    // Tapping top 待买 metric card switches directly to the dedicated 待买清单 tab
+    const shoppingMetricBtn = view.container.querySelector<HTMLButtonElement>('.mobile-ingredient-metrics .metric-btn.tone-shopping');
+    expect(shoppingMetricBtn).not.toBeNull();
+    fireEvent.click(shoppingMetricBtn!);
+
+    expect(view.container.querySelector('#mobile-ingredient-shopping')).not.toBeNull();
+    expect(view.container.querySelector('#mobile-ingredient-tab-shopping')?.getAttribute('aria-selected')).toBe('true');
+
     // Collapsible completed shopping history
     const historyToggle = view.container.querySelector<HTMLButtonElement>('.mobile-ingredient-shopping-history-toggle');
     expect(historyToggle?.textContent).toContain('已购买记录（1 项）');
@@ -534,6 +544,10 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
       </QueryClientProvider>,
     );
 
+    const mobileShoppingTab = mobileView.container.querySelector<HTMLButtonElement>('#mobile-ingredient-tab-shopping');
+    expect(mobileShoppingTab).not.toBeNull();
+    fireEvent.click(mobileShoppingTab!);
+
     const historyToggle = mobileView.container.querySelector<HTMLButtonElement>('.mobile-ingredient-shopping-history-toggle');
     expect(historyToggle?.textContent).toContain('已购买记录（88 项）');
     fireEvent.click(historyToggle!);
@@ -543,5 +557,136 @@ describe('IngredientWorkspace search isolation and reload stability', () => {
     expect(loadMoreMobileBtn).toBeDefined();
     fireEvent.click(loadMoreMobileBtn!);
     expect(onLoadMoreMobile).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports mobile shopping search, group filtering, empty state, and two-way tab switching', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <IngredientWorkspace
+          {...makeWorkspaceProps({
+            ingredients: [
+              {
+                id: 'ing-chicken',
+                family_id: 'family-1',
+                name: '鸡翅中',
+                category: '肉禽',
+                default_storage: '冷冻',
+                default_unit: 'g',
+                min_stock: 500,
+                shelf_life_days: 30,
+                notes: '',
+                archived_at: null,
+                created_at: '2026-12-01T00:00:00Z',
+                updated_at: '2026-12-01T00:00:00Z',
+                row_version: 1,
+              } as never,
+              {
+                id: 'ing-oyster',
+                family_id: 'family-1',
+                name: '蚝油',
+                category: '调料',
+                default_storage: '常温',
+                default_unit: '瓶',
+                min_stock: 1,
+                shelf_life_days: 180,
+                notes: '',
+                archived_at: null,
+                created_at: '2026-12-01T00:00:00Z',
+                updated_at: '2026-12-01T00:00:00Z',
+                row_version: 1,
+              } as never,
+            ],
+            inventoryItems: [],
+          })}
+          isPhoneViewport={true}
+          shoppingItems={[
+            {
+              id: 's-chicken',
+              family_id: 'family-1',
+              title: '鸡翅中',
+              quantity: 500,
+              unit: 'g',
+              done: false,
+              reason: '干煎鸡翅需要',
+              ingredient_id: 'ing-chicken',
+              food_id: null,
+              quantity_mode: 'exact',
+              display_label: null,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-01T00:00:00Z',
+              row_version: 1,
+            } as never,
+            {
+              id: 's-oyster',
+              family_id: 'family-1',
+              title: '蚝油',
+              quantity: 1,
+              unit: '瓶',
+              done: false,
+              reason: '常备调料补货',
+              ingredient_id: 'ing-oyster',
+              food_id: null,
+              quantity_mode: 'exact',
+              display_label: null,
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-01T00:00:00Z',
+              row_version: 1,
+            } as never,
+          ]}
+        />
+      </QueryClientProvider>,
+    );
+
+    const shoppingTab = view.container.querySelector<HTMLButtonElement>('#mobile-ingredient-tab-shopping')!;
+    const inventoryTab = view.container.querySelector<HTMLButtonElement>('#mobile-ingredient-tab-inventory')!;
+    fireEvent.click(shoppingTab);
+
+    expect(view.container.querySelector('.mobile-shopping-hero-card')?.textContent).toContain('共 2 项待买');
+    expect(view.container.textContent).toContain('鸡翅中');
+    expect(view.container.textContent).toContain('蚝油');
+
+    // Filter to 调料常备
+    const seasoningFilterBtn = Array.from(view.container.querySelectorAll<HTMLButtonElement>('.mobile-shopping-filter-pill')).find((b) =>
+      b.textContent?.includes('调料常备'),
+    );
+    expect(seasoningFilterBtn).toBeDefined();
+    fireEvent.click(seasoningFilterBtn!);
+    expect(view.container.textContent).toContain('蚝油');
+    expect(view.container.textContent).not.toContain('鸡翅中');
+
+    // Search within 待买清单
+    fireEvent.click(seasoningFilterBtn!);
+    const searchInput = view.container.querySelector<HTMLInputElement>('#mobile-shopping-search')!;
+    fireEvent.change(searchInput, { target: { value: '干煎鸡翅' } });
+    expect(view.container.textContent).toContain('鸡翅中');
+    expect(view.container.textContent).not.toContain('蚝油');
+
+    // Switch back to 家里库存
+    fireEvent.click(inventoryTab);
+    expect(inventoryTab.getAttribute('aria-selected')).toBe('true');
+    expect(view.container.querySelector('.mobile-ingredient-library-list')).not.toBeNull();
+    view.unmount();
+
+    // Empty shopping list renders calm empty card without duplicate hero banner
+    const emptyClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const emptyView = render(
+      <QueryClientProvider client={emptyClient}>
+        <IngredientWorkspace
+          {...makeWorkspaceProps({ ingredients: [], inventoryItems: [] })}
+          isPhoneViewport={true}
+          shoppingItems={[]}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(emptyView.container.querySelector<HTMLButtonElement>('#mobile-ingredient-tab-shopping')!);
+    expect(emptyView.container.querySelector('.mobile-shopping-hero-card')).toBeNull();
+    expect(emptyView.container.querySelector('.mobile-shopping-empty-card')?.textContent).toContain('当前没有待买内容');
+    const goInventoryBtn = Array.from(emptyView.container.querySelectorAll<HTMLButtonElement>('.mobile-shopping-empty-actions button')).find((b) =>
+      b.textContent?.trim() === '去看家里库存',
+    );
+    expect(goInventoryBtn).toBeDefined();
+    fireEvent.click(goInventoryBtn!);
+    expect(emptyView.container.querySelector('#mobile-ingredient-tab-inventory')?.getAttribute('aria-selected')).toBe('true');
   });
 });
