@@ -3400,8 +3400,9 @@
   aspect-ratio: 4 / 3;
 }
 
-/* Family activity modal inherits workspace overlay shell; keep body scroll local. */
-.family-settings-overlay-root .family-activity-viewer-modal .workspace-overlay-body {
+/* Family activity modal inherits workspace overlay shell; keep list scroll local. */
+.family-settings-overlay-root .family-activity-viewer-modal .workspace-overlay-body,
+.family-settings-overlay-root .family-activity-viewer-modal .family-activity-viewer-scroll-body {
   overscroll-behavior: contain;
 }
 

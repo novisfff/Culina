@@ -4,6 +4,10 @@ import { addDateKeyDays, getWeekRange, todayKey, toDateKey } from '../../lib/dat
 
 export type FamilyActivityDatePreset = 'all' | 'today' | 'week' | 'month' | 'custom';
 
+export type FamilyActivityDomain = 'inventory' | 'plan' | 'shopping' | 'recipe' | 'ai' | 'family';
+
+export type FamilyActivityActionTone = 'create' | 'update' | 'delete' | 'archive' | 'invite';
+
 export type FamilyActivityFilters = {
   datePreset: FamilyActivityDatePreset;
   startDate: string;
@@ -21,6 +25,7 @@ export type FamilyActivityOption = {
 export type FamilyActivityGroup = {
   key: string;
   label: string;
+  isToday: boolean;
   items: ActivityLog[];
 };
 
@@ -67,15 +72,51 @@ export const FAMILY_ACTIVITY_ENTITY_LABELS: Record<string, string> = {
   Family: '家庭',
   Membership: '成员',
   User: '成员',
+  FamilySearchProfile: '搜索配置',
   Ingredient: '食材',
   InventoryItem: '库存',
+  InventoryOperation: '库存盘点',
+  IngredientInventoryState: '库存状态',
   ShoppingListItem: '采购清单',
   Recipe: '菜谱',
+  RecipeCookLog: '做菜记录',
   FoodPlanItem: '餐食计划',
   MealLog: '餐食记录',
   Food: '食物',
+  FoodScene: '饮食场景',
   family_memory: '小灶记住的事',
+  AIOperation: '小灶助手',
+  ai_operation: '小灶助手',
+  FamilyModelConfiguration: 'AI 配置',
+  FamilyModelPriceVersion: '模型价格',
+  family_model_provider_profile: '模型服务',
 };
+
+const INVENTORY_ENTITIES = new Set([
+  'Ingredient',
+  'InventoryItem',
+  'InventoryOperation',
+  'IngredientInventoryState',
+]);
+
+const RECIPE_ENTITIES = new Set([
+  'Recipe',
+  'RecipeCookLog',
+  'Food',
+  'MealLog',
+  'FoodScene',
+]);
+
+const AI_ENTITIES = new Set([
+  'family_memory',
+  'AIOperation',
+  'ai_operation',
+  'FamilyModelConfiguration',
+  'FamilyModelPriceVersion',
+  'family_model_provider_profile',
+]);
+
+const AI_SUMMARY_PREFIX = /^AI\s+/i;
 
 export function familyActivityActionLabel(action: string) {
   return FAMILY_ACTIVITY_ACTION_LABELS[action] ?? action;
@@ -85,14 +126,69 @@ export function familyActivityEntityLabel(entityType: string) {
   return FAMILY_ACTIVITY_ENTITY_LABELS[entityType] ?? entityType;
 }
 
+export function familyActivityDomain(log: Pick<ActivityLog, 'entity_type'>): FamilyActivityDomain {
+  if (log.entity_type === 'ShoppingListItem') return 'shopping';
+  if (log.entity_type === 'FoodPlanItem') return 'plan';
+  if (INVENTORY_ENTITIES.has(log.entity_type)) return 'inventory';
+  if (RECIPE_ENTITIES.has(log.entity_type)) return 'recipe';
+  if (AI_ENTITIES.has(log.entity_type)) return 'ai';
+  return 'family';
+}
+
 export function familyActivityIconName(log: Pick<ActivityLog, 'entity_type' | 'action'>): DashboardIconName {
-  if (log.entity_type === 'ShoppingListItem') return 'cart';
-  if (log.entity_type === 'Ingredient' || log.entity_type === 'InventoryItem') return 'leaf';
-  if (log.entity_type === 'FoodPlanItem') return 'calendar';
-  if (log.entity_type === 'family_memory') return 'list';
+  const domain = familyActivityDomain(log);
+  if (domain === 'shopping') return 'cart';
+  if (domain === 'inventory') return 'leaf';
+  if (domain === 'plan') return 'calendar';
+  if (domain === 'recipe') return 'pot';
+  if (domain === 'ai') return 'sparkles';
   if (log.action === 'invite') return 'user-plus';
-  if (log.action === 'create') return 'plus';
-  return 'edit';
+  return 'family';
+}
+
+export function familyActivityActionTone(action: string): FamilyActivityActionTone {
+  if (action === 'create') return 'create';
+  if (action === 'delete' || action === 'revert') return 'delete';
+  if (action === 'archive') return 'archive';
+  if (action === 'invite') return 'invite';
+  return 'update';
+}
+
+export function formatFamilyActivitySummary(log: Pick<ActivityLog, 'summary' | 'entity_type'>): {
+  text: string;
+  isAi: boolean;
+} {
+  const trimmed = log.summary.trim();
+  const hasPrefix = AI_SUMMARY_PREFIX.test(trimmed);
+  const stripped = hasPrefix ? trimmed.replace(AI_SUMMARY_PREFIX, '').trim() : trimmed;
+  const isAiEntity = log.entity_type === 'AIOperation' || log.entity_type === 'ai_operation';
+  return {
+    text: stripped || trimmed,
+    isAi: hasPrefix || isAiEntity,
+  };
+}
+
+export function familyActivityActorInitial(actorName?: string | null): string {
+  const trimmed = actorName?.trim() ?? '';
+  return Array.from(trimmed)[0] ?? '家';
+}
+
+export function familyActivityActorTone(actorId: string): 1 | 2 | 3 {
+  let hash = 0;
+  for (let index = 0; index < actorId.length; index += 1) {
+    hash = (hash * 31 + actorId.charCodeAt(index)) >>> 0;
+  }
+  return ((hash % 3) + 1) as 1 | 2 | 3;
+}
+
+export function formatFamilyActivityTime(createdAt: string): string {
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
 }
 
 export function resolveFamilyActivityDateRange(
@@ -157,27 +253,44 @@ export function buildFamilyActivityEntityOptions(logs: ActivityLog[]): FamilyAct
     .sort((first, second) => first.label.localeCompare(second.label, 'zh-CN'));
 }
 
-export function groupFamilyActivitiesByDate(logs: ActivityLog[]): FamilyActivityGroup[] {
+export function groupFamilyActivitiesByDate(
+  logs: ActivityLog[],
+  currentDateKey = todayKey()
+): FamilyActivityGroup[] {
   const groups = new Map<string, ActivityLog[]>();
+  const yesterdayKey = addDateKeyDays(currentDateKey, -1);
+
   logs.forEach((log) => {
     const key = toDateKey(new Date(log.created_at));
     groups.set(key, [...(groups.get(key) ?? []), log]);
   });
 
-  return Array.from(groups.entries()).map(([key, items]) => ({
-    key,
-    label: new Intl.DateTimeFormat('zh-CN', {
+  return Array.from(groups.entries()).map(([key, items]) => {
+    const formattedDate = new Intl.DateTimeFormat('zh-CN', {
       month: 'long',
       day: 'numeric',
       weekday: 'short',
-    }).format(new Date(`${key}T00:00:00`)),
-    items,
-  }));
+    })
+      .format(new Date(`${key}T00:00:00`))
+      .replace(/日(?=周)/, '日 ');
+    const isToday = key === currentDateKey;
+    const label = isToday
+      ? `今天 · ${formattedDate}`
+      : key === yesterdayKey
+        ? `昨天 · ${formattedDate}`
+        : formattedDate;
+    return {
+      key,
+      label,
+      isToday,
+      items,
+    };
+  });
 }
 
 export function familyActivityEmptyDescription(hasFilters: boolean) {
   if (hasFilters) {
-    return '没有符合筛选条件的家庭活动，可以换个日期或记录人看看。';
+    return '当前筛选条件下还没有匹配的活动记录，可以切换日期范围或清空筛选试试。';
   }
   return '记录餐食、采购、食材和家庭信息后，这里会展示协作动态。';
 }
@@ -189,6 +302,10 @@ export function hasFamilyActivityFilters(filters: FamilyActivityFilters) {
     Boolean(filters.action) ||
     Boolean(filters.entityType)
   );
+}
+
+export function countSecondaryFamilyActivityFilters(filters: FamilyActivityFilters) {
+  return [filters.actorId, filters.entityType, filters.action].filter(Boolean).length;
 }
 
 export function resolveFamilyActivityViewerPhase(input: {
