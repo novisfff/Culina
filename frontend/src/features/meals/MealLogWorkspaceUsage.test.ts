@@ -411,7 +411,7 @@ describe('MealLogWorkspace photo-first timeline', () => {
   });
 
   it('renders unified EatMealTaskBody detail without duplicate close button or raw bullet dashes', async () => {
-    const { EatMealTaskBody } = await import('../eat/taskBodies/EatMealTaskBodies');
+    const { EatMealTaskBody } = await import('../eat/taskBodies/EatMealTaskBody');
     const meal = mealLog({
       meal_type: 'lunch',
       food_entries: [

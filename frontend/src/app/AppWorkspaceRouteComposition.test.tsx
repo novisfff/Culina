@@ -467,4 +467,51 @@ describe('AppWorkspaceRouteComposition', () => {
     expect(sharedFoodsQuery.refetch).toHaveBeenCalledTimes(1);
     expect(sharedRecipesQuery.refetch).toHaveBeenCalledTimes(1);
   });
+
+  it('passes lazy mealTaskContent only when eat meal-detail resolves a meal log', () => {
+    const mealLog = {
+      id: 'meal-1',
+      meal_type: 'lunch',
+      eaten_at: '2026-12-16T12:00:00Z',
+      food_entries: [],
+      participant_user_ids: [],
+      photos: [],
+      notes: '',
+      row_version: 1,
+    };
+    const props = makeProps({
+      ...initialNavigationState,
+      primaryTab: 'eat',
+      eat: {
+        ...initialNavigationState.eat,
+        baseView: 'discover',
+        task: { kind: 'meal-detail', mealLogId: 'meal-1', returnTo: 'discover' },
+      },
+    });
+    props.queries = {
+      ...props.queries,
+      mealLogs: [mealLog] as unknown as AppWorkspaceRouteCompositionProps['queries']['mealLogs'],
+    };
+
+    const { rerender } = render(<AppWorkspaceRouteComposition {...props} />);
+    const withMealProps = eatRouteSpy.mock.calls[0]?.[0] as { mealTaskContent?: unknown };
+    expect(withMealProps.mealTaskContent).toBeDefined();
+
+    eatRouteSpy.mockClear();
+    rerender(
+      <AppWorkspaceRouteComposition
+        {...makeProps({
+          ...initialNavigationState,
+          primaryTab: 'eat',
+          eat: {
+            ...initialNavigationState.eat,
+            baseView: 'discover',
+            task: null,
+          },
+        })}
+      />,
+    );
+    const withoutMealProps = eatRouteSpy.mock.calls[0]?.[0] as { mealTaskContent?: unknown };
+    expect(withoutMealProps.mealTaskContent).toBeUndefined();
+  });
 });

@@ -37,8 +37,8 @@ import { EatRecipeTaskBody } from './taskBodies/EatRecipeTaskBody';
 export { EatRecipeTaskBody } from './taskBodies/EatRecipeTaskBody';
 import { EatCookTaskBody } from './taskBodies/EatCookTaskBody';
 export { EatCookTaskBody } from './taskBodies/EatCookTaskBody';
-import { EatMealTaskBody, EatMealCreateTaskBody } from './taskBodies/EatMealTaskBodies';
-export { EatMealTaskBody, EatMealCreateTaskBody } from './taskBodies/EatMealTaskBodies';
+import { EatMealCreateTaskBody } from './taskBodies/EatMealTaskBodies';
+export { EatMealCreateTaskBody } from './taskBodies/EatMealTaskBodies';
 export function buildEatTaskBodies(args: {
   resolvedTask: ResolvedEatTask;
   recipes: Recipe[];
@@ -275,29 +275,6 @@ export function buildEatTaskBodies(args: {
           onResumePromptChange={args.onCookResumePromptChange}
           sessionScope={args.sessionScope ?? null}
           isPhoneViewport={args.isPhoneViewport}
-        />
-      ),
-    };
-  }
-
-  if (resolved.kind === 'meal') {
-    return {
-      mealTaskContent: (
-        <EatMealTaskBody
-          mealLog={resolved.mealLog}
-          foodPlanItems={args.foodPlanItems}
-          foods={args.foods}
-          members={args.members}
-          isUpdatingMeal={args.isUpdatingMeal}
-          isDeletingMeal={args.isDeletingMeal}
-          updateMealLog={args.updateMealLog}
-          deleteMealLog={args.deleteMealLog}
-          updateMealComposition={args.updateMealComposition}
-          revertMealRecordOperation={args.revertMealRecordOperation}
-          revertRecipeCookLog={args.revertRecipeCookLog}
-          onMealDeleted={args.onMealDeleted}
-          onNotify={args.onNotify}
-          onClose={args.onClose}
         />
       ),
     };

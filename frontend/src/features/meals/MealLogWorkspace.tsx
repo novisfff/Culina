@@ -800,3 +800,5 @@ export function MealLogWorkspace(props: Props) {
     </>
   );
 }
+
+export { EatMealTaskBody } from '../eat/taskBodies/EatMealTaskBody';
