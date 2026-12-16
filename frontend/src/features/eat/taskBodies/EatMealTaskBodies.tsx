@@ -23,7 +23,6 @@ import {
   WorkspaceOverlayFrame,
 } from '../../../components/ui-kit';
 import { RouteBackedOverlayScope, useTaskBackGuard } from '../../../lib/historyBackStack';
-import { formatDateTime, MEAL_TYPE_LABELS } from '../../../lib/ui';
 import { MealComposer } from '../../meals/MealComposer';
 import {
   canSubmitWithCandidateResolution,
@@ -33,12 +32,13 @@ import {
   type MealCandidateResolution,
 } from '../../meals/MealComposerModel';
 import { MealCompositionEditor } from '../../meals/MealCompositionEditor';
+import { MealDetailPreview, formatMealDetailSubtitle } from '../../meals/MealDetailPreview';
 import { MealEnrichmentModal } from '../../meals/MealEnrichmentModal';
 import { MealHistorySurface } from '../../meals/MealHistorySurface';
 import { MealLogDeletionDialog } from '../../meals/MealLogDeletionDialog';
-import { MealLogIcon } from '../../meals/MealLogIcons';
+import { MealPhotoLightbox } from '../../meals/MealLogEnrichment';
 import { useMealLogDeletion, type MealLogDeletionOutcome } from '../../meals/useMealLogDeletion';
-import { buildMealTitle, getMealTone } from '../../meals/MealLogWorkspaceModel';
+import { buildMealTitle, getParticipantMembers } from '../../meals/MealLogWorkspaceModel';
 import { MealQuickRecordView } from '../../meals/MealQuickRecordView';
 import {
   buildMealQuickRecordViewProps,
@@ -75,10 +75,17 @@ export function EatMealTaskBody(props: {
 }) {
   const [isEnrichOpen, setIsEnrichOpen] = useState(false);
   const [isCompositionOpen, setIsCompositionOpen] = useState(false);
+  const [activePreviewPhotoId, setActivePreviewPhotoId] = useState<string | null>(null);
   const [compositionFooter, setCompositionFooter] = useState({ busy: false, primaryLabel: '保存这顿' });
   const mealDeletion = useMealLogDeletion();
   const compositionFormId = 'eat-meal-composition-editor-form';
   const isCompositionBusy = Boolean(props.isUpdatingMeal || compositionFooter.busy);
+  const participantMembers = useMemo(
+    () => getParticipantMembers(props.mealLog, props.members),
+    [props.mealLog, props.members],
+  );
+  const activePreviewPhoto =
+    props.mealLog.photos.find((photo) => photo.id === activePreviewPhotoId) ?? null;
 
   function handleMealDeletionSuccess(outcome: MealLogDeletionOutcome, targetMeal: MealLog) {
     setIsEnrichOpen(false);
@@ -104,17 +111,20 @@ export function EatMealTaskBody(props: {
       >
         <WorkspaceModal
           title="这餐详情"
-          description="查看这次餐食的评价、备注和照片。"
-          eyebrow="记录"
-          className="meal-log-modal meal-log-enrich-modal meal-log-preview-modal"
+          description={formatMealDetailSubtitle(props.mealLog)}
+          eyebrow="餐食记录"
+          className="meal-log-modal meal-log-preview-modal"
           onClose={props.onClose}
+          footerInfo={
+            <span className="meal-log-preview-footer-hint">
+              可在「编辑这顿」中评分、补充备注、上传照片或撤回记录
+            </span>
+          }
           footerActions={
             <FormActions
               className="meal-log-preview-modal-actions"
               primaryLabel="编辑这顿"
               onPrimary={() => setIsEnrichOpen(true)}
-              secondaryLabel="关闭"
-              onSecondary={props.onClose}
             >
               {props.updateMealComposition ? (
                 <ActionButton
@@ -132,32 +142,15 @@ export function EatMealTaskBody(props: {
             mode="detail"
             meal={props.mealLog}
             detailContent={
-              <div className="meal-log-preview-detail" data-testid="eat-meal-task-body">
-                <div className="meal-enrichment-summary">
-                  <span className={`meal-enrichment-meal-pill ${getMealTone(props.mealLog.meal_type)}`}>
-                    <span className="meal-log-icon-slot">
-                      <MealLogIcon name="done" />
-                    </span>
-                    {MEAL_TYPE_LABELS[props.mealLog.meal_type]}
-                  </span>
-                  <strong>{buildMealTitle(props.mealLog)}</strong>
-                  <span className="meal-enrichment-summary-divider" />
-                  <small>{formatDateTime(props.mealLog.created_at)}</small>
-                </div>
-            <p className="eat-meal-task-notes">{props.mealLog.notes || '这条记录没有备注。'}</p>
-                <ul className="eat-meal-task-foods">
-                  {props.mealLog.food_entries.map((entry) => (
-                    <li key={entry.id}>
-                      <strong>{entry.food_name || '未命名食物'}</strong>
-                      <span>
-                        {entry.rating == null
-                          ? '—'
-                          : `★ ${entry.rating.toFixed(1).replace(/\.0$/, '')} 分`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <MealDetailPreview
+                meal={props.mealLog}
+                foods={props.foods ?? []}
+                participantMembers={participantMembers}
+                members={props.members}
+                onOpenPhoto={setActivePreviewPhotoId}
+                onEditMeal={() => setIsEnrichOpen(true)}
+                testId="eat-meal-task-body"
+              />
             }
           />
         </WorkspaceModal>
@@ -265,6 +258,16 @@ export function EatMealTaskBody(props: {
         }
         onCancel={mealDeletion.close}
       />
+
+      {activePreviewPhoto ? (
+        <MealPhotoLightbox
+          photo={activePreviewPhoto}
+          photos={props.mealLog.photos}
+          title={buildMealTitle(props.mealLog)}
+          onSelectPhoto={(nextPhoto) => setActivePreviewPhotoId(nextPhoto.id)}
+          onClose={() => setActivePreviewPhotoId(null)}
+        />
+      ) : null}
     </>
   );
 }

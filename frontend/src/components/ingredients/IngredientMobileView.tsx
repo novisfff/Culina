@@ -738,11 +738,15 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
               key={item.key}
               className={props.mobileStorageFocus === item.key ? `active tone-${item.tone}` : `tone-${item.tone}`}
               type="button"
-              onClick={() =>
+              onClick={() => {
+                const isSelecting = props.mobileStorageFocus !== item.key;
                 props.setMobileStorageFocus((current) =>
                   current === item.key ? 'all' : (item.key as InventoryStorageFocus)
-                )
-              }
+                );
+                if (isSelecting) {
+                  scrollMobileSectionIntoView('mobile-ingredient-library');
+                }
+              }}
             >
               <span>{props.renderStorageIllustration(item.key)}</span>
               <strong>{item.label}</strong>

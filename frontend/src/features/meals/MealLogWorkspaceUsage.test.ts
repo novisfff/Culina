@@ -402,9 +402,44 @@ describe('MealLogWorkspace photo-first timeline', () => {
     expect(detail.getByRole('img', { name: '盒装牛奶' })).toBeVisible();
     expect(detail.getByRole('img', { name: '番茄鸡蛋面' })).toBeVisible();
     expect(detail.getAllByText('未评分')).toHaveLength(2);
-    expect(detail.getByText('还没有选择参与的家人')).toBeVisible();
-    expect(detail.getByText('还没有备注')).toBeVisible();
-    expect(detail.getByText('还没有餐食照片')).toBeVisible();
+    expect(detail.getByText('还没有补充记录细节')).toBeVisible();
+    expect(detail.queryByText('还没有选择参与的家人')).not.toBeInTheDocument();
+    expect(detail.queryByText('还没有餐食照片')).not.toBeInTheDocument();
+    expect(detail.queryByRole('button', { name: /^关闭$/ })).not.toBeInTheDocument();
+    expect(detail.getByRole('button', { name: '调整组合' })).toBeVisible();
+    expect(detail.getByRole('button', { name: '编辑这顿' })).toBeVisible();
+  });
+
+  it('renders unified EatMealTaskBody detail without duplicate close button or raw bullet dashes', async () => {
+    const { EatMealTaskBody } = await import('../eat/taskBodies/EatMealTaskBodies');
+    const meal = mealLog({
+      meal_type: 'lunch',
+      food_entries: [
+        { id: 'e1', food_id: 'food-1', food_name: '干煎鸡翅', servings: 1, note: '', rating: null },
+      ],
+      participant_user_ids: [],
+      notes: '',
+      photos: [],
+    });
+    render(
+      createElement(EatMealTaskBody, {
+        mealLog: meal,
+        foodPlanItems: [],
+        foods: [food('food-1', '干煎鸡翅')],
+        members: [],
+        updateMealLog: vi.fn(async () => meal),
+        updateMealComposition: vi.fn(async () => meal),
+        onClose: vi.fn(),
+      }),
+    );
+
+    const dialog = screen.getByRole('dialog', { name: '这餐详情' });
+    const detail = within(dialog);
+    expect(detail.getByTestId('eat-meal-task-body')).toBeVisible();
+    expect(detail.getByText('这顿吃了什么')).toBeVisible();
+    expect(detail.getByText('未评分')).toBeVisible();
+    expect(detail.getByText('还没有补充记录细节')).toBeVisible();
+    expect(detail.queryByText('这条记录没有备注。')).not.toBeInTheDocument();
     expect(detail.queryByRole('button', { name: /^关闭$/ })).not.toBeInTheDocument();
     expect(detail.getByRole('button', { name: '调整组合' })).toBeVisible();
     expect(detail.getByRole('button', { name: '编辑这顿' })).toBeVisible();
