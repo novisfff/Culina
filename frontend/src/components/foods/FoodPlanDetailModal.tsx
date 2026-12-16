@@ -18,7 +18,9 @@ import {
   WorkspaceModal,
   WorkspaceOverlayFrame,
 } from '../ui-kit';
+import { FoodPlanDateMealNoteFields } from './FoodPlanDialogParts';
 import { getFoodPlanDetailFactViews } from './FoodPlanDetailModel';
+import { MEAL_OPTIONS } from './FoodWorkspaceOptions';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
 
 export type FoodPlanDetailFormState = {
@@ -55,13 +57,6 @@ type Props = {
   overlayRootClassName?: string;
 };
 
-const MEAL_OPTIONS: Array<{ value: MealType; label: string }> = [
-  { value: 'breakfast', label: '早餐' },
-  { value: 'lunch', label: '午餐' },
-  { value: 'dinner', label: '晚餐' },
-  { value: 'snack', label: '加餐' },
-];
-
 function getDateParts(dateKey: string) {
   const { month, day } = parseDateKeyParts(dateKey);
   const date = parseDateKey(dateKey);
@@ -87,6 +82,14 @@ export function FoodPlanDetailModal(props: Props) {
     ? [props.form.planDate, ...baseDateOptions].sort((left, right) => left.localeCompare(right))
     : baseDateOptions;
   const cover = props.food ? getFoodCover(props.food, props.recipes) : undefined;
+  const planDateItems = planDateOptions.map((date) => {
+    const dateParts = getDateParts(date);
+    return {
+      value: date,
+      label: getPlanDateOptionLabel(date, todayDate, dateParts.weekday),
+      display: `${dateParts.month}/${dateParts.day}`,
+    };
+  });
   const planDetailFormId = 'food-plan-detail-form';
   const facts = getFoodPlanDetailFactViews(props.food, props.recipes, todayDate);
   const trimmedNote = (props.item.note ?? '').trim();
@@ -117,19 +120,27 @@ export function FoodPlanDetailModal(props: Props) {
   const primaryViewLabel = isRecorded ? (
     <>
       <span>餐食记录</span>
-      <FoodUiIcon name="arrowRight" className="food-plan-detail-action-icon" />
-    </>
-  ) : props.item.recipe_id ? (
-    <>
-      <FoodUiIcon name="play" className="food-plan-detail-action-icon" />
-      <span>开始做</span>
+      <FoodUiIcon name="arrowRight" />
     </>
   ) : (
     <>
-      <FoodUiIcon name="check" className="food-plan-detail-action-icon" />
-      <span>记录这餐</span>
+      <FoodUiIcon name={props.item.recipe_id ? 'play' : 'check'} />
+      <span>{props.item.recipe_id ? '开始做' : '记录这餐'}</span>
     </>
   );
+
+  const deleteAction = !isRecorded ? (
+    <ActionButton
+      tone="tertiary"
+      type="button"
+      className="ui-form-actions-danger food-plan-detail-action-delete"
+      onClick={requestDeleteConfirmation}
+      disabled={isBusy || (props.isEditing && hasStaleEditDraft)}
+    >
+      <FoodUiIcon name="trash" />
+      <span>删除</span>
+    </ActionButton>
+  ) : null;
 
   const footerActions = props.isEditing ? (
     <FormActions
@@ -150,20 +161,7 @@ export function FoodPlanDetailModal(props: Props) {
       >
         取消修改
       </ActionButton>
-      {!isRecorded ? (
-        <div className="food-plan-detail-manage-group is-single">
-          <ActionButton
-            tone="tertiary"
-            type="button"
-            className="ui-form-actions-danger food-plan-detail-action-delete"
-            onClick={requestDeleteConfirmation}
-            disabled={isBusy || hasStaleEditDraft}
-          >
-            <FoodUiIcon name="trash" className="food-plan-detail-action-icon" />
-            <span>删除</span>
-          </ActionButton>
-        </div>
-      ) : null}
+      {deleteAction ? <div className="food-plan-detail-manage-group is-single">{deleteAction}</div> : null}
     </FormActions>
   ) : (
     <FormActions
@@ -188,17 +186,12 @@ export function FoodPlanDetailModal(props: Props) {
           onClick={props.onRecordEaten}
           disabled={Boolean(isBusy || props.recordEatenDisabled)}
         >
-          <FoodUiIcon name="check" className="food-plan-detail-action-icon" />
+          <FoodUiIcon name="check" />
           <span>直接记录这餐</span>
         </ActionButton>
       ) : null}
-      {!isRecorded ? (
-        <div
-          className={[
-            'food-plan-detail-manage-group',
-            hasDirectRecord ? 'is-segmented' : '',
-          ].filter(Boolean).join(' ')}
-        >
+      {deleteAction ? (
+        <div className={hasDirectRecord ? 'food-plan-detail-manage-group is-segmented' : 'food-plan-detail-manage-group'}>
           <ActionButton
             tone="secondary"
             type="button"
@@ -206,19 +199,10 @@ export function FoodPlanDetailModal(props: Props) {
             onClick={() => props.onEditingChange(true)}
             disabled={isBusy}
           >
-            <FoodUiIcon name="edit" className="food-plan-detail-action-icon" />
+            <FoodUiIcon name="edit" />
             <span>修改</span>
           </ActionButton>
-          <ActionButton
-            tone="tertiary"
-            type="button"
-            className="ui-form-actions-danger food-plan-detail-action-delete"
-            onClick={requestDeleteConfirmation}
-            disabled={isBusy}
-          >
-            <FoodUiIcon name="trash" className="food-plan-detail-action-icon" />
-            <span>删除</span>
-          </ActionButton>
+          {deleteAction}
         </div>
       ) : null}
     </FormActions>
@@ -226,7 +210,7 @@ export function FoodPlanDetailModal(props: Props) {
 
   const footerInfo = isRecorded ? (
     <span className="food-plan-detail-footer-recorded-hint">
-      <FoodUiIcon name="check" className="food-plan-detail-action-icon" />
+      <FoodUiIcon name="check" />
       <span>已关联家庭餐食记录</span>
     </span>
   ) : undefined;
@@ -282,7 +266,7 @@ export function FoodPlanDetailModal(props: Props) {
             <div className="recipe-plan-detail-summary">
               <span className={isRecorded ? 'badge tone-ready' : 'badge tone-plan'}>
                 {isRecorded ? (
-                  <FoodUiIcon name="check" className="food-plan-detail-status-icon" />
+                  <FoodUiIcon name="check" />
                 ) : (
                   <span className="food-plan-detail-status-dot" aria-hidden="true" />
                 )}
@@ -325,15 +309,13 @@ export function FoodPlanDetailModal(props: Props) {
               {facts.map((fact) => (
                 <div key={fact.label} className="food-plan-detail-fact">
                   <dt>
-                    <FoodUiIcon name={fact.icon} className="food-plan-detail-fact-icon" />
+                    <FoodUiIcon name={fact.icon} />
                     <span>{fact.label}</span>
                   </dt>
                   <dd className={fact.muted ? 'is-muted' : undefined}>
                     {fact.badgeTone ? (
                       <span className={`food-plan-detail-fact-pill tone-${fact.badgeTone}`}>
-                        {fact.badgeTone === 'success' ? (
-                          <FoodUiIcon name="check" className="food-plan-detail-fact-pill-icon" />
-                        ) : null}
+                        {fact.badgeTone === 'success' ? <FoodUiIcon name="check" /> : null}
                         <span>{fact.value}</span>
                       </span>
                     ) : (
@@ -382,56 +364,19 @@ export function FoodPlanDetailModal(props: Props) {
                 </div>
               ) : null}
               <div className="food-plan-detail-edit-panel">
-                <div className="recipe-plan-form-row">
-                  <label className="recipe-plan-date-field">
-                    <span>计划日期</span>
-                    <div className="recipe-plan-date-strip" role="radiogroup" aria-label="计划日期">
-                      {planDateOptions.map((date) => {
-                        const dateParts = getDateParts(date);
-                        return (
-                          <button
-                            key={date}
-                            type="button"
-                            className={props.form.planDate === date ? 'active' : ''}
-                            aria-pressed={props.form.planDate === date}
-                            disabled={isBusy || isRecorded}
-                            onClick={() => props.onChangeForm({ ...props.form, planDate: date })}
-                          >
-                            <span>{getPlanDateOptionLabel(date, todayDate, dateParts.weekday)}</span>
-                            <strong>{dateParts.month}/{dateParts.day}</strong>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </label>
-                  <label className="recipe-plan-meal-field">
-                    <span>餐次</span>
-                    <div className="recipe-plan-meal-segment" role="radiogroup" aria-label="餐次">
-                      {MEAL_OPTIONS.map((item) => (
-                        <button
-                          key={item.value}
-                          type="button"
-                          className={props.form.mealType === item.value ? 'active' : ''}
-                          aria-pressed={props.form.mealType === item.value}
-                          disabled={isBusy || isRecorded}
-                          onClick={() => props.onChangeForm({ ...props.form, mealType: item.value })}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
-                  </label>
-                </div>
-                <label className="recipe-plan-note-field">
-                  <span>备注</span>
-                  <input
-                    className="text-input"
-                    value={props.form.note}
-                    placeholder="比如：少油、提前解冻、留一份便当"
-                    onChange={(event) => props.onChangeForm({ ...props.form, note: event.target.value })}
-                    disabled={isBusy || isRecorded}
-                  />
-                </label>
+                <FoodPlanDateMealNoteFields
+                  planDate={props.form.planDate}
+                  mealType={props.form.mealType}
+                  note={props.form.note}
+                  todayDate={todayDate}
+                  planDateOptions={planDateItems}
+                  mealOptions={MEAL_OPTIONS}
+                  notePlaceholder="比如：少油、提前解冻、留一份便当"
+                  disabled={isBusy || isRecorded}
+                  onPlanDateChange={(planDate) => props.onChangeForm({ ...props.form, planDate })}
+                  onMealTypeChange={(mealType) => props.onChangeForm({ ...props.form, mealType })}
+                  onPlanNoteChange={(note) => props.onChangeForm({ ...props.form, note })}
+                />
               </div>
             </>
           )}

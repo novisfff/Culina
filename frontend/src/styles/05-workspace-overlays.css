@@ -2704,7 +2704,8 @@
 }
 
 .recipe-plan-detail-actions .recipe-ui-icon,
-.food-plan-detail-action-icon {
+.recipe-plan-detail-actions button svg,
+.food-plan-detail-footer-recorded-hint svg {
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
@@ -2831,7 +2832,7 @@
   background: var(--plan);
 }
 
-.food-plan-detail-status-icon {
+.food-plan-detail-hero .recipe-plan-detail-summary .badge svg {
   width: 13px;
   height: 13px;
   flex: 0 0 13px;
@@ -3032,7 +3033,7 @@
   line-height: 1.3;
 }
 
-.food-plan-detail-fact-icon {
+.food-plan-detail-fact dt svg {
   width: 14px;
   height: 14px;
   flex: 0 0 14px;
@@ -3087,7 +3088,7 @@
   color: var(--danger);
 }
 
-.food-plan-detail-fact-pill-icon {
+.food-plan-detail-fact-pill svg {
   width: 12px;
   height: 12px;
   flex: 0 0 12px;

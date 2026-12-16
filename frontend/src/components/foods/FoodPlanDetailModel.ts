@@ -24,28 +24,18 @@ export type FoodPlanDetailFactView = FoodPlanDetailFact & {
   muted?: boolean;
 };
 
-function getExpiryDaysFrom(food: Food, today: string): number | null {
-  if (!food.expiry_date) return null;
-  const targetTime = new Date(`${food.expiry_date}T00:00:00`).getTime();
-  const todayTime = new Date(`${today}T00:00:00`).getTime();
-  return Math.round((targetTime - todayTime) / 86_400_000);
-}
-
-function describeExpiryFrom(food: Food, today: string): string {
-  const days = getExpiryDaysFrom(food, today);
-  if (days === null) return '未填写到期日';
-  if (days < 0) return `已过期 ${Math.abs(days)} 天`;
-  if (days === 0) return '今天到期';
-  if (days <= 7) return `${days} 天后到期`;
-  return formatDate(food.expiry_date!);
-}
-
-function getExpiryToneFrom(food: Food, today: string): FoodPlanDetailFactTone | undefined {
-  const days = getExpiryDaysFrom(food, today);
-  if (days === null) return undefined;
-  if (days < 0) return 'danger';
-  if (days <= 7) return 'warning';
-  return undefined;
+function formatExpiryFrom(
+  expiryDate: string | null | undefined,
+  today: string,
+): { value: string; badgeTone?: FoodPlanDetailFactTone } {
+  if (!expiryDate) return { value: '未填写到期日' };
+  const days = Math.round(
+    (new Date(`${expiryDate}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86_400_000,
+  );
+  if (days < 0) return { value: `已过期 ${Math.abs(days)} 天`, badgeTone: 'danger' };
+  if (days === 0) return { value: '今天到期', badgeTone: 'warning' };
+  if (days <= 7) return { value: `${days} 天后到期`, badgeTone: 'warning' };
+  return { value: formatDate(expiryDate) };
 }
 
 function formatPrice(price: number | null | undefined): string {
@@ -57,47 +47,7 @@ export function getFoodPlanDetailFacts(
   food: Food | null,
   today: string = todayKey(),
 ): FoodPlanDetailFact[] {
-  if (!food) return [];
-
-  const normalizedType = normalizeFoodType(food);
-  const category = food.category.trim() || FOOD_TYPE_LABELS[normalizedType];
-
-  if (normalizedType === 'selfMade') {
-    return [
-      { label: '分类', value: category },
-      {
-        label: '适合餐别',
-        value: food.suitable_meal_types.map((mealType) => MEAL_TYPE_LABELS[mealType]).join('、') || '未设置',
-      },
-      { label: '关联菜谱', value: food.recipe_id ? '已关联' : '还没有关联' },
-    ];
-  }
-
-  if (isOutsideFood(food)) {
-    return [
-      { label: '分类', value: category },
-      {
-        label: normalizedType === 'takeout' ? '店铺' : '餐厅',
-        value: food.source_name || food.purchase_source || (normalizedType === 'takeout' ? '未填写店铺' : '未填写餐厅'),
-      },
-      { label: '价格', value: formatPrice(food.price) },
-      { label: '还想再吃吗', value: getRepurchaseLabel(food) },
-    ];
-  }
-
-  if (isReadyLikeFood(food)) {
-    return [
-      { label: '分类', value: category },
-      { label: '库存', value: formatFoodStockQuantity(food) },
-      { label: '存放位置', value: food.storage_location || '未填写存放位置' },
-      { label: '到期日', value: describeExpiryFrom(food, today) },
-    ];
-  }
-
-  return [
-    { label: '类型', value: FOOD_TYPE_LABELS[normalizedType] },
-    { label: '分类', value: category },
-  ];
+  return getFoodPlanDetailFactViews(food, [], today).map(({ label, value }) => ({ label, value }));
 }
 
 export function getFoodPlanDetailFactViews(
@@ -137,14 +87,14 @@ export function getFoodPlanDetailFactViews(
   }
 
   if (isOutsideFood(food)) {
+    const isTakeout = normalizedType === 'takeout';
     const sourceText = food.source_name || food.purchase_source;
-    const repurchaseLabel = getRepurchaseLabel(food);
     return [
       { icon: 'list', label: '分类', value: category },
       {
         icon: 'pin',
-        label: normalizedType === 'takeout' ? '店铺' : '餐厅',
-        value: sourceText || (normalizedType === 'takeout' ? '未填写店铺' : '未填写餐厅'),
+        label: isTakeout ? '店铺' : '餐厅',
+        value: sourceText || (isTakeout ? '未填写店铺' : '未填写餐厅'),
         muted: !sourceText,
       },
       {
@@ -156,17 +106,17 @@ export function getFoodPlanDetailFactViews(
       {
         icon: 'heart',
         label: '还想再吃吗',
-        value: repurchaseLabel,
+        value: getRepurchaseLabel(food),
         muted: food.repurchase == null,
       },
     ];
   }
 
   if (isReadyLikeFood(food)) {
-    const stockText = formatFoodStockQuantity(food);
+    const expiry = formatExpiryFrom(food.expiry_date, today);
     return [
       { icon: 'list', label: '分类', value: category },
-      { icon: 'package', label: '库存', value: stockText },
+      { icon: 'package', label: '库存', value: formatFoodStockQuantity(food) },
       {
         icon: 'pin',
         label: '存放位置',
@@ -176,8 +126,7 @@ export function getFoodPlanDetailFactViews(
       {
         icon: 'calendar',
         label: '到期日',
-        value: describeExpiryFrom(food, today),
-        badgeTone: getExpiryToneFrom(food, today),
+        ...expiry,
         muted: !food.expiry_date,
       },
     ];
