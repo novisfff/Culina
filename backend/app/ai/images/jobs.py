@@ -989,12 +989,12 @@ def _sync_recipe_image_to_food(
     append_to_existing: bool = False,
     previous_recipe_file_paths: set[str] | None = None,
 ) -> None:
-    """Ensure linked self-made foods fall back to the recipe's updated media.
+    """Ensure linked self-made foods reflect the recipe's updated cover media.
 
-    Linked self-made foods no longer create duplicate ``MediaAsset`` rows.
-    Detach only legacy duplicated recipe copies (or legacy AI rows) on the
-    linked food one asset at a time so independent food-only uploads stay
-    intact without leaving stale recipe copies behind.
+    Linked self-made foods inherit their linked recipe's authoritative cover via
+    ``repos.media.populate_food_media_fallback`` instead of storing duplicate
+    ``MediaAsset`` rows. Detach any stale food-bound rows once the recipe has
+    cover media so old uploads or pre-P12 copies can be reclaimed by GC.
     """
     from app.services.recipe_food_sync import detach_legacy_synced_food_media
 

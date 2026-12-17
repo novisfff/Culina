@@ -22,10 +22,14 @@ def detach_legacy_synced_food_media(
     extra_recipe_file_paths: Iterable[str] = (),
     detach_ai_assets: bool = False,
 ) -> int:
-    """Detach only legacy recipe-duplicated MediaAsset rows bound to a synced Food.
+    """Detach stale MediaAsset rows bound to a recipe-synced Food.
 
-    Evaluates each food-bound asset individually so independent food-only uploads
-    remain bound even when mixed with pre-P12 duplicated recipe copies.
+    Linked self-made foods share their authoritative cover with their linked
+    recipe (``Food.recipe_id``) and do not expose independent food-photo editing.
+    Whenever the linked recipe owns active cover media, detach all stale
+    food-bound rows so they never linger or shadow the recipe cover. When the
+    recipe has no cover media, detach only legacy recipe-duplicated copies (or
+    explicitly requested legacy AI rows) while preserving any fallback upload.
     """
     candidate_stmt = select(MediaAsset.id).where(
         MediaAsset.family_id == family_id,
@@ -77,49 +81,52 @@ def detach_legacy_synced_food_media(
     if not current_food_assets:
         return 0
 
-    recipe_file_paths = {path for path in extra_recipe_file_paths if path}
-    recipe_file_paths.update(
-        db.scalars(
-            select(MediaAsset.file_path).where(
-                MediaAsset.family_id == family_id,
-                MediaAsset.entity_type == "recipe",
-                MediaAsset.entity_id == recipe_id,
-            )
+    live_recipe_rows = db.execute(
+        select(MediaAsset.id, MediaAsset.file_path).where(
+            MediaAsset.family_id == family_id,
+            MediaAsset.entity_type == "recipe",
+            MediaAsset.entity_id == recipe_id,
         )
-    )
+    ).all()
+    recipe_has_authoritative_media = bool(live_recipe_rows)
+    live_recipe_file_paths = {path for _, path in live_recipe_rows if path}
+    recipe_file_paths = set(live_recipe_file_paths)
+    recipe_file_paths.update(path for path in extra_recipe_file_paths if path)
 
-    candidate_paths = {
-        asset.file_path
-        for asset in current_food_assets
-        if asset.file_path and asset.file_path not in recipe_file_paths
-    }
     shared_file_paths: set[str] = set()
-    if candidate_paths:
-        # Pre-P12 duplicated recipe->food rows cloned ``file_path`` from the
-        # recipe's MediaAsset row, whereas independent uploads/generations always
-        # receive a unique object key.  Checking path sharing catches copies even
-        # when the original recipe row was already detached during an update.
-        shared_file_paths = set(
-            db.scalars(
-                select(MediaAsset.file_path)
-                .where(
-                    MediaAsset.family_id == family_id,
-                    MediaAsset.file_path.in_(candidate_paths),
+    if not recipe_has_authoritative_media:
+        candidate_paths = {
+            asset.file_path
+            for asset in current_food_assets
+            if asset.file_path and asset.file_path not in recipe_file_paths
+        }
+        if candidate_paths:
+            # Pre-P12 duplicated recipe->food rows cloned ``file_path`` from the
+            # recipe's MediaAsset row, whereas independent uploads/generations always
+            # receive a unique object key.  Checking path sharing catches copies even
+            # when the original recipe row was already detached during an update.
+            shared_file_paths = set(
+                db.scalars(
+                    select(MediaAsset.file_path)
+                    .where(
+                        MediaAsset.family_id == family_id,
+                        MediaAsset.file_path.in_(candidate_paths),
+                    )
+                    .group_by(MediaAsset.file_path)
+                    .having(func.count(MediaAsset.id) > 1)
                 )
-                .group_by(MediaAsset.file_path)
-                .having(func.count(MediaAsset.id) > 1)
             )
-        )
 
     detached_at = utcnow()
     detached_count = 0
     for asset in current_food_assets:
-        is_legacy_recipe_copy = (
-            asset.file_path in recipe_file_paths
+        should_detach = (
+            recipe_has_authoritative_media
+            or asset.file_path in recipe_file_paths
             or asset.file_path in shared_file_paths
             or (detach_ai_assets and asset.source == MediaSource.AI)
         )
-        if not is_legacy_recipe_copy:
+        if not should_detach:
             continue
         asset.entity_type = None
         asset.entity_id = None
@@ -147,6 +154,7 @@ def ensure_food_for_recipe(
     sync_media: bool = False,
     allow_orphan_rebind: bool = True,
     previous_recipe_scene_tags: list[str] | None = None,
+    previous_recipe_file_paths: Iterable[str] = (),
 ) -> tuple[Food, bool]:
     """Return the self-made Food linked to recipe, creating one when missing.
 
@@ -323,14 +331,15 @@ def ensure_food_for_recipe(
     if sync_media:
         # Linked self-made foods inherit their recipe's authoritative media via
         # ``repos.media.get_food_media_map`` rather than duplicating MediaAsset
-        # rows. Detach only pre-existing legacy recipe copies bound to the food,
-        # preserving any independent food-only uploads.
+        # rows. Detach stale food-bound rows whenever the recipe owns cover media
+        # (or when clearing a legacy duplicated recipe copy).
         del recipe_media_ids
         detach_legacy_synced_food_media(
             db,
             family_id=family_id,
             food_id=food.id,
             recipe_id=recipe.id,
+            extra_recipe_file_paths=previous_recipe_file_paths,
             detach_ai_assets=False,
         )
 

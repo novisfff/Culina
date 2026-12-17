@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useMemo,
+  useState,
   type ComponentType,
   type CompositionEventHandler,
   type CSSProperties,
@@ -39,6 +40,8 @@ import {
   type ShoppingCardViewModel,
   type StorageGroupViewModel,
 } from './workspaceModel';
+import type { InventoryViewMode } from './workspaceTypes';
+import { IngredientInventoryListView } from './IngredientInventoryListView';
 import type { ActionNeededCatalogItem } from './useIngredientWorkspaceData';
 import type { InventoryStorageFocus, InventorySortMode } from './ingredientWorkspaceForms';
 import type { CatalogStatusFilter, InventorySourceFilter } from './useIngredientWorkspaceState';
@@ -66,6 +69,7 @@ type IngredientWorkspaceIconComponent = ComponentType<{ name: IngredientWorkspac
 type InventoryStorageOverviewCardComponent = ComponentType<{
   item: InventoryStorageOverviewViewModel;
   active: boolean;
+  mode?: 'default' | 'pending';
   onSelect: () => void;
 }>;
 type InventoryIngredientCardComponent = ComponentType<{
@@ -528,6 +532,8 @@ type UnifiedInventoryPanelContextValue = {
   onInventorySourceFilterChange: (value: InventorySourceFilter) => void;
   inventoryEntryFilter: InventoryEntryFilter;
   onInventoryEntryFilterChange: (value: InventoryEntryFilter) => void;
+  inventoryViewMode?: InventoryViewMode;
+  onInventoryViewModeChange?: (value: InventoryViewMode) => void;
   unifiedInventoryItems: InventoryOverviewItem[];
   unifiedInventoryEntryItems: InventoryOverviewItem[];
   unifiedInventoryGroups: UnifiedInventoryGroup[];
@@ -572,27 +578,37 @@ function UnifiedInventoryFoodCard(props: {
     isPending
       ? '需要补充库存'
       : props.item.days_until_expiry == null
-      ? '未填写到期日'
-      : props.item.days_until_expiry < 0
-        ? `已过期 ${Math.abs(props.item.days_until_expiry)} 天`
-        : props.item.days_until_expiry === 0
-          ? '今天到期'
-          : `${props.item.days_until_expiry} 天后到期`;
-  const expiryTone = props.item.tone === 'danger' ? 'danger' : props.item.tone === 'warning' ? 'warning' : 'neutral';
-  const statusLabel =
-    isPending
-      ? '需要补充库存'
-      : props.item.tone === 'danger'
-      ? '需要处理'
+        ? '未设保质期'
+        : props.item.days_until_expiry < 0
+          ? `已过期 ${Math.abs(props.item.days_until_expiry)} 天`
+          : props.item.days_until_expiry === 0
+            ? '今天到期'
+            : `${props.item.days_until_expiry} 天后到期`;
+  const expiryTone =
+    props.item.tone === 'danger'
+      ? 'danger'
       : props.item.tone === 'warning'
-        ? '临期提醒'
-        : props.item.tone === 'empty'
-          ? '还没有库存'
-          : '库存正常';
-  const purchaseLine = props.item.purchase_source ? `最近购买：${props.item.purchase_source}` : '未填写购买来源';
-  const footerNote = isPending ? '先加入库存，之后就能在这里记录用量或餐食。' : '记录用量时，也可以同时记下这顿饭。';
-  const foodSourceLabel = '成品速食';
+        ? 'warning'
+        : isPending
+          ? 'neutral'
+          : 'success';
+  const slotSubLine = isPending
+    ? `默认${storageLocation}`
+    : props.item.purchase_source
+      ? `${props.item.purchase_source}${props.item.expiry_date ? ` · ${props.item.expiry_date.slice(5)} 到期` : ''}`
+      : props.item.expiry_date
+        ? `成品速食 · ${props.item.expiry_date.slice(5)} 到期`
+        : '成品速食';
+  const slotTone = isPending ? 'empty' : props.item.tone;
   const shouldShowShoppingAction = isPending;
+  const cornerText =
+    props.item.tone === 'warning' || props.item.tone === 'danger' ? expiryLabel : sourceLabel;
+  const cornerTone =
+    props.item.tone === 'danger'
+      ? 'danger'
+      : props.item.tone === 'warning'
+        ? 'warning'
+        : 'food';
   const cardClassName = [
     'ingredient-card ingredient-card-interactive ingredient-visual-card ingredient-visual-card-summary ingredient-visual-card-inventory ingredient-work-card inventory-ingredient-card ingredients-unified-inventory-card ingredients-unified-inventory-card-source-food',
     `tone-${props.item.tone}`,
@@ -635,46 +651,44 @@ function UnifiedInventoryFoodCard(props: {
             <span className="ingredient-visual-entry-hint" aria-hidden="true">
               <span>↗</span>
             </span>
-            {(props.item.tone === 'warning' || props.item.tone === 'danger') && (
-              <span className={`ingredient-visual-corner ingredient-visual-corner-${props.item.tone}`}>
-                {expiryLabel}
-              </span>
-            )}
+            <span className={`ingredient-visual-corner ingredient-visual-corner-${cornerTone}`}>
+              {cornerText}
+            </span>
           </button>
 
           <div className="ingredient-visual-body inventory-ingredient-card-body">
-            <div className="ingredient-visual-title-row inventory-ingredient-card-title-row">
-              <h3>{props.item.title}</h3>
-              <span className="ingredients-unified-inventory-source-badge">{sourceLabel}</span>
-            </div>
-            <p className="ingredient-visual-meta" title={metaLine}>
-              {metaLine}
-            </p>
-            <div className="inventory-ingredient-card-stockline">
-              <div className="inventory-ingredient-card-stockline-head">
-                <span className="inventory-ingredient-card-stockline-label">剩余库存</span>
-                <span
-                  className={`inventory-ingredient-card-expiry-badge tone-${expiryTone}`}
-                  title={props.item.expiry_date ? `到期日 ${props.item.expiry_date}` : '未填写到期日'}
-                >
-                  {expiryLabel}
-                </span>
+            <div className="inventory-ingredient-card-head-block">
+              <div className="ingredient-visual-title-row inventory-ingredient-card-title-row">
+                <h3 title={props.item.title}>
+                  <button
+                    type="button"
+                    className="inventory-ingredient-card-title-btn"
+                    onClick={props.onEditStock}
+                  >
+                    {props.item.title}
+                  </button>
+                </h3>
+                <span className="ingredients-unified-inventory-source-badge">{sourceLabel}</span>
               </div>
-              <strong>{props.item.quantity_label}</strong>
-              <p title={purchaseLine}>{purchaseLine}</p>
-              <div className="inventory-ingredient-card-data-row">
-                <span>库存 {props.item.quantity_label}</span>
-                <span>成品</span>
-                <span>{props.item.tone === 'warning' || props.item.tone === 'danger' ? '有提醒' : '没有提醒'}</span>
-              </div>
+              <p className="ingredient-visual-meta" title={metaLine}>
+                {metaLine}
+              </p>
             </div>
 
-            <div className="ingredient-visual-tag-row inventory-ingredient-card-tag-row">
-              <span className="ingredient-visual-pill inventory-ingredient-card-pill-location">
-                {storageLocation}
-              </span>
-              <span className="ingredient-visual-pill ingredient-work-card-stable-pill ingredient-visual-pill-flex">
-                {foodSourceLabel} · {statusLabel}
+            <div className={`inventory-ingredient-card-stockline is-slot-${slotTone}`}>
+              <div className="inventory-ingredient-card-slot-main">
+                <strong className={`inventory-ingredient-card-slot-value tone-${slotTone}`}>
+                  {isPending ? '暂无库存' : props.item.quantity_label}
+                </strong>
+                <span className="inventory-ingredient-card-slot-sub" title={slotSubLine}>
+                  {slotSubLine}
+                </span>
+              </div>
+              <span
+                className={`inventory-ingredient-card-expiry-badge tone-${expiryTone}`}
+                title={props.item.expiry_date ? `到期日 ${props.item.expiry_date}` : '未填写到期日'}
+              >
+                {expiryLabel}
               </span>
             </div>
           </div>
@@ -715,12 +729,6 @@ function UnifiedInventoryFoodCard(props: {
             </ActionButton>
           ) : null}
         </div>
-
-        <div className="ingredient-work-card-footer inventory-ingredient-card-footer">
-          <span className="ingredient-work-card-footer-note inventory-ingredient-card-footer-note">
-            {footerNote}
-          </span>
-        </div>
       </div>
     </article>
   );
@@ -734,8 +742,35 @@ function isPendingIngredientSummary(summary: IngredientSummaryViewModel) {
   return summary.quantitySummaries.length === 0;
 }
 
+function getMixedCardSortRank(card: MixedInventoryCard) {
+  if (card.type === 'food') {
+    if (card.item.tone === 'danger') return 0;
+    if (card.item.tone === 'warning') return 1;
+    if (!isPendingFoodStockItem(card.item)) return 2;
+    return 3;
+  }
+  if (card.summary.alerts.some((alert) => alert.tone === 'danger')) return 0;
+  if (card.summary.alerts.some((alert) => alert.tone === 'warning')) return 1;
+  if (!isPendingIngredientSummary(card.summary)) return 2;
+  return 3;
+}
+
+function getMixedCardEarliestExpiry(card: MixedInventoryCard): string | null {
+  if (card.type === 'food') {
+    return card.item.expiry_date ?? null;
+  }
+  const dates = card.summary.inventoryItems
+    .map((item) => item.expiry_date)
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => left.localeCompare(right));
+  return dates[0] ?? card.summary.inventoryState?.expiry_date ?? null;
+}
+
 export function IngredientInventoryPanel(props: InventoryPanelProps) {
   const unifiedContext = useUnifiedInventoryPanelContext();
+  const [fallbackViewMode, setFallbackViewMode] = useState<InventoryViewMode>('grid');
+  const viewMode = unifiedContext?.inventoryViewMode ?? fallbackViewMode;
+  const setViewMode = unifiedContext?.onInventoryViewModeChange ?? setFallbackViewMode;
   const unifiedGroups = unifiedContext?.unifiedInventoryGroups ?? [];
   const sourceFilter = unifiedContext?.inventorySourceFilter ?? 'ingredient';
   const entryFilter = unifiedContext?.inventoryEntryFilter ?? 'all';
@@ -762,6 +797,127 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
     stocked: ingredientStockedCount + foodStockedCount,
     pending: ingredientPendingCount + foodPendingCount,
   };
+
+  const quickBadgeCounts = useMemo(() => {
+    const foodItems = (unifiedContext?.unifiedInventoryEntryItems ?? []).filter(
+      (item) => item.source_type === 'food',
+    );
+    const ingredientAlerts = props.focusedInventorySummaries.filter((item) => item.alerts.length > 0).length;
+    const foodAlerts = foodItems.filter((item) => item.tone === 'danger' || item.tone === 'warning').length;
+    const ingredientExpiring = props.focusedInventorySummaries.filter((item) =>
+      item.alerts.some((alert) => alert.kind === 'expiry'),
+    ).length;
+    const foodExpiring = foodItems.filter(
+      (item) => item.days_until_expiry != null && item.days_until_expiry <= 7 && (item.tone === 'warning' || item.tone === 'danger'),
+    ).length;
+    return {
+      food: foodItems.length,
+      alerted: ingredientAlerts + foodAlerts,
+      expiring: ingredientExpiring + foodExpiring,
+    };
+  }, [props.focusedInventorySummaries, unifiedContext?.unifiedInventoryEntryItems]);
+
+  const storageOverviewItems = useMemo<InventoryStorageOverviewViewModel[]>(() => {
+    const allFoodItems = (unifiedContext?.unifiedInventoryEntryItems ?? []).filter(
+      (entry) => entry.source_type === 'food',
+    );
+    if (props.inventoryQuickFilter === 'food' && unifiedContext) {
+      const storages: string[] = ['冷藏', '冷冻', '常温'];
+      for (const entry of allFoodItems) {
+        const location = (entry.storage_location || '').trim();
+        if (location && !storages.includes(location)) {
+          storages.push(location);
+        }
+      }
+      return storages.map((storage): InventoryStorageOverviewViewModel => {
+        const items = allFoodItems.filter(
+          (entry) => (entry.storage_location || '常温').trim() === storage,
+        );
+        const stockedCount = items.filter((entry) => !isPendingFoodStockItem(entry)).length;
+        const pendingCount = items.length - stockedCount;
+        const alertCount = items.filter((entry) => entry.tone === 'danger' || entry.tone === 'warning').length;
+        const hasDanger = items.some((entry) => entry.tone === 'danger');
+        const hasWarning = items.some((entry) => entry.tone === 'warning');
+        return {
+          key: storage,
+          label: storage,
+          ingredientCount: items.length,
+          stockedCount,
+          pendingCount,
+          totalBatches: stockedCount,
+          alertCount,
+          tone:
+            items.length === 0
+              ? 'muted'
+              : hasDanger
+                ? 'danger'
+                : hasWarning
+                  ? 'warning'
+                  : stockedCount > 0
+                    ? 'stable'
+                    : 'muted',
+          statusLabel:
+            items.length === 0
+              ? '这里还没有成品'
+              : alertCount > 0
+                ? `${alertCount} 条提醒需要处理`
+                : stockedCount > 0
+                  ? '库存正常'
+                  : '暂无现货',
+        };
+      });
+    }
+
+    if (sourceFilter === 'ingredient' || allFoodItems.length === 0) {
+      return props.inventoryStorageOverview;
+    }
+
+    // Merge ready-food counts into storage cards when viewing combined inventory.
+    return props.inventoryStorageOverview.map((base) => {
+      const matchingFoods = allFoodItems.filter(
+        (entry) => (entry.storage_location || '常温').trim() === base.key,
+      );
+      if (matchingFoods.length === 0) {
+        return base;
+      }
+      const foodStocked = matchingFoods.filter((entry) => !isPendingFoodStockItem(entry)).length;
+      const foodPending = matchingFoods.length - foodStocked;
+      const foodAlerts = matchingFoods.filter(
+        (entry) => entry.tone === 'danger' || entry.tone === 'warning',
+      ).length;
+      const foodDanger = matchingFoods.some((entry) => entry.tone === 'danger');
+      const foodWarning = matchingFoods.some((entry) => entry.tone === 'warning');
+      const stockedCount = (base.stockedCount ?? base.ingredientCount) + foodStocked;
+      const pendingCount = (base.pendingCount ?? Math.max(0, base.ingredientCount - (base.stockedCount ?? 0))) + foodPending;
+      const totalBatches = base.totalBatches + foodStocked;
+      const alertCount = base.alertCount + foodAlerts;
+      const tone =
+        base.tone === 'danger' || foodDanger
+          ? 'danger'
+          : base.tone === 'warning' || foodWarning
+            ? 'warning'
+            : stockedCount > 0 || totalBatches > 0
+              ? 'stable'
+              : 'muted';
+      const statusLabel =
+        alertCount > 0
+          ? `${alertCount} 条提醒需要处理`
+          : stockedCount > 0 || totalBatches > 0
+            ? '库存正常'
+            : '暂无现货';
+      return {
+        ...base,
+        ingredientCount: base.ingredientCount + matchingFoods.length,
+        stockedCount,
+        pendingCount,
+        totalBatches,
+        alertCount,
+        tone,
+        statusLabel,
+      };
+    });
+  }, [props.inventoryQuickFilter, props.inventoryStorageOverview, sourceFilter, unifiedContext]);
+
   const combinedInventoryGroups = useMemo(() => {
     if (sourceFilter === 'food') {
       return unifiedGroups.map<CombinedInventoryGroup>((group) => ({
@@ -795,6 +951,7 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
     }
     return groups;
   }, [props.inventoryGroups, sourceFilter, unifiedGroups]);
+
   const mixedInventoryCards = useMemo<MixedInventoryCard[]>(() => {
     const cards: MixedInventoryCard[] = [];
     for (const group of combinedInventoryGroups) {
@@ -818,29 +975,172 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
         cards.push({ key: item.id, type: 'food', item });
       }
     }
-    return cards;
-  }, [combinedInventoryGroups, entryFilter, props.inventoryQuickFilter, sourceFilter]);
-  const pendingCardCount = mixedInventoryCards.filter((card) =>
-    card.type === 'food' ? isPendingFoodStockItem(card.item) : isPendingIngredientSummary(card.summary)
-  ).length;
+
+    return cards.sort((left, right) => {
+      if (props.inventorySortMode === 'expiry') {
+        const leftExpiry = getMixedCardEarliestExpiry(left);
+        const rightExpiry = getMixedCardEarliestExpiry(right);
+        if (leftExpiry && rightExpiry && leftExpiry !== rightExpiry) {
+          return leftExpiry.localeCompare(rightExpiry);
+        }
+        if (leftExpiry && !rightExpiry) return -1;
+        if (!leftExpiry && rightExpiry) return 1;
+      }
+      const rankDiff = getMixedCardSortRank(left) - getMixedCardSortRank(right);
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+      return 0;
+    });
+  }, [combinedInventoryGroups, entryFilter, props.inventorySortMode, sourceFilter]);
+
+  const stockedCards = useMemo(
+    () =>
+      mixedInventoryCards.filter((card) =>
+        card.type === 'food' ? !isPendingFoodStockItem(card.item) : !isPendingIngredientSummary(card.summary),
+      ),
+    [mixedInventoryCards],
+  );
+  const pendingCards = useMemo(
+    () =>
+      mixedInventoryCards.filter((card) =>
+        card.type === 'food' ? isPendingFoodStockItem(card.item) : isPendingIngredientSummary(card.summary),
+      ),
+    [mixedInventoryCards],
+  );
+
+  const hasActiveFilters =
+    props.inventoryStorageFocus !== 'all' ||
+    props.inventoryQuickFilter !== 'all' ||
+    props.inventorySortMode === 'expiry' ||
+    hasInventorySearch;
+
+  const visibleFoodCount = mixedInventoryCards.filter((card) => card.type === 'food').length;
   const inventorySummaryText = [
-    `共 ${mixedInventoryCards.length} 项`,
-    entryFilter === 'pending' ? `${pendingCardCount} 项需要补充库存` : null,
-    entryFilter === 'stocked' ? '仅显示有库存' : null,
-    unifiedSummary.foodCount > 0 ? `成品 ${unifiedSummary.foodCount} 项` : null,
+    entryFilter === 'stocked'
+      ? `显示 ${mixedInventoryCards.length} 项在库`
+      : entryFilter === 'pending'
+        ? `显示 ${mixedInventoryCards.length} 项待补充`
+        : `共 ${mixedInventoryCards.length} 项`,
     props.inventoryStorageFocus !== 'all' ? props.inventoryStorageFocus : null,
+    visibleFoodCount > 0 && props.inventoryQuickFilter !== 'food'
+      ? `含成品 ${visibleFoodCount} 项`
+      : unifiedSummary.foodCount > 0 && entryFilter === 'all' && props.inventoryQuickFilter !== 'food'
+        ? `成品 ${unifiedSummary.foodCount} 项`
+        : null,
   ].filter(Boolean).join(' · ');
+
+  const handleClearAllFilters = () => {
+    unifiedContext?.onInventorySourceFilterChange('all');
+    props.onResetFilters();
+  };
+
+  const renderCardsBlock = (cards: MixedInventoryCard[]) => {
+    if (viewMode === 'list') {
+      return (
+        <IngredientInventoryListView
+          entries={cards}
+          onRestockIngredient={props.onOpenInventoryOverlay}
+          onConsumeIngredient={props.onOpenConsumeOverlay}
+          onAddShoppingIngredient={props.onOpenShoppingForSummary}
+          onOpenDetailIngredient={props.onOpenDetailView}
+          onDestroyExpiredIngredient={props.onOpenDestroyExpiredOverlay}
+          onRecordFoodMeal={(foodId, item) => unifiedContext?.onRecordFoodStockMeal(foodId, item)}
+          onEditFoodStock={(foodId, item) => unifiedContext?.onOpenFoodStock(foodId, item)}
+          onAddFoodShopping={(foodId) => unifiedContext?.onAddFoodShopping(foodId)}
+        />
+      );
+    }
+
+    return (
+      <div className="ingredients-inventory-grid ingredients-inventory-mixed-grid ingredients-storage-workbench-density-compact">
+        {cards.map((card) =>
+          card.type === 'food' ? (
+            <UnifiedInventoryFoodCard
+              key={card.key}
+              item={card.item}
+              onRecordMeal={() => unifiedContext?.onRecordFoodStockMeal(card.item.source_id, card.item)}
+              onEditStock={() => unifiedContext?.onOpenFoodStock(card.item.source_id, card.item)}
+              onAddShopping={() => unifiedContext?.onAddFoodShopping(card.item.source_id)}
+            />
+          ) : (
+            <props.InventoryIngredientCard
+              key={card.key}
+              summary={card.summary}
+              onRestock={() => props.onOpenInventoryOverlay(card.summary.ingredient.id)}
+              onConsume={() => props.onOpenConsumeOverlay(card.summary.ingredient.id)}
+              onAddShopping={() => props.onOpenShoppingForSummary(card.summary)}
+              onDetail={() => props.onOpenDetailView(card.summary)}
+              onDestroyExpired={() => props.onOpenDestroyExpiredOverlay(card.summary.ingredient.id)}
+            />
+          ),
+        )}
+      </div>
+    );
+  };
+
+  const showSplitSections = entryFilter === 'all' && stockedCards.length > 0 && pendingCards.length > 0;
 
   return (
     <div className="ingredients-panel-stack ingredients-inventory-stack">
       {props.operationBanner}
+
+      <section className="ingredients-inventory-overview-shell" aria-label="存放位置筛选">
+        <div className="ingredients-inventory-overview-head">
+          <div className="ingredients-inventory-overview-headline">
+            <h3>存放位置</h3>
+            <p className="ingredients-inventory-overview-summary">
+              {props.inventoryStorageFocus === 'all'
+                ? entryFilter === 'pending'
+                  ? '点击位置卡片筛选该处待补充食材'
+                  : '点击位置卡片查看该处现货库存'
+                : `当前仅查看「${props.inventoryStorageFocus}」`}
+            </p>
+          </div>
+          {props.inventoryStorageFocus !== 'all' ? (
+            <button
+              type="button"
+              className="ingredients-inventory-storage-clear"
+              onClick={() => props.onInventoryStorageFocusChange('all')}
+            >
+              显示全部位置
+            </button>
+          ) : null}
+        </div>
+        <div className="ingredients-inventory-overview-strip">
+          {storageOverviewItems.map((item) => (
+            <props.InventoryStorageOverviewCard
+              key={item.key}
+              item={item}
+              mode={entryFilter === 'pending' ? 'pending' : 'default'}
+              active={props.inventoryStorageFocus === item.key}
+              onSelect={() =>
+                props.onInventoryStorageFocusChange((current) =>
+                  current === item.key ? 'all' : item.key,
+                )
+              }
+            />
+          ))}
+        </div>
+      </section>
+
       <div className="ingredients-panel-toolbar ingredients-inventory-toolbar">
-        <div className="ingredients-inventory-toolbar-main">
-          <label className="ingredients-search-field ingredients-inventory-search-field">
-            <span className="ingredients-toolbar-label ingredients-catalog-label-with-icon">
-              <props.IngredientWorkspaceIcon name="inventory" />
-              搜索库存
-            </span>
+        <div className="ingredients-inventory-toolbar-row-primary">
+          {unifiedContext ? (
+            <OptionChipGroup
+              ariaLabel="库存状态筛选"
+              value={unifiedContext.inventoryEntryFilter}
+              options={[
+                { value: 'stocked', label: '有库存', description: String(entryOptionCounts.stocked) },
+                { value: 'pending', label: '待补充库存', description: String(entryOptionCounts.pending) },
+                { value: 'all', label: '全部', description: String(entryOptionCounts.total) },
+              ]}
+              className="ingredients-inventory-entry-chip-group"
+              onChange={unifiedContext.onInventoryEntryFilterChange}
+            />
+          ) : null}
+
+          <div className="ingredients-inventory-search-field">
             <SearchField
               className="ingredients-inventory-search-input-shell"
               ariaLabel="搜索库存"
@@ -857,7 +1157,63 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
               onCompositionStart={props.onInventorySearchCompositionStart}
               onCompositionEnd={props.onInventorySearchCompositionEnd}
             />
-          </label>
+          </div>
+
+          <div className="ingredients-inventory-toolbar-tools">
+            <button
+              className={
+                props.inventorySortMode === 'expiry'
+                  ? 'ingredients-inventory-sort-toggle active'
+                  : 'ingredients-inventory-sort-toggle'
+              }
+              type="button"
+              aria-pressed={props.inventorySortMode === 'expiry'}
+              onClick={() =>
+                props.onInventorySortModeChange((current) => (current === 'expiry' ? 'default' : 'expiry'))
+              }
+            >
+              <props.IngredientWorkspaceIcon name="sort" />
+              <span>{props.inventorySortMode === 'expiry' ? '已按到期日' : '按到期日排序'}</span>
+            </button>
+
+            <div className="ingredients-inventory-view-switch" role="group" aria-label="库存视图模式">
+              <button
+                type="button"
+                className={viewMode === 'grid' ? 'active' : undefined}
+                aria-pressed={viewMode === 'grid'}
+                aria-label="卡片网格视图"
+                title="卡片网格视图"
+                onClick={() => setViewMode('grid')}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect width="7" height="7" x="3" y="3" rx="1.5" />
+                  <rect width="7" height="7" x="14" y="3" rx="1.5" />
+                  <rect width="7" height="7" x="14" y="14" rx="1.5" />
+                  <rect width="7" height="7" x="3" y="14" rx="1.5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={viewMode === 'list' ? 'active' : undefined}
+                aria-pressed={viewMode === 'list'}
+                aria-label="紧凑清单视图"
+                title="紧凑清单视图"
+                onClick={() => setViewMode('list')}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <line x1="8" x2="21" y1="6" y2="6" />
+                  <line x1="8" x2="21" y1="12" y2="12" />
+                  <line x1="8" x2="21" y1="18" y2="18" />
+                  <line x1="3" x2="3.01" y1="6" y2="6" />
+                  <line x1="3" x2="3.01" y1="12" y2="12" />
+                  <line x1="3" x2="3.01" y1="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="ingredients-inventory-toolbar-row-secondary">
           <div className="ingredients-inventory-filter-row">
             <OptionChipGroup
               ariaLabel="库存快捷筛选"
@@ -865,131 +1221,45 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
               options={[
                 { value: 'all', label: '全部' },
                 { value: 'ingredient', label: '食材' },
-                { value: 'food', label: '食物' },
+                {
+                  value: 'food',
+                  label: '食物',
+                  description: quickBadgeCounts.food > 0 ? String(quickBadgeCounts.food) : undefined,
+                },
                 { value: 'seasoning', label: '调料' },
-                { value: 'alerted', label: '提醒' },
-                { value: 'expiring', label: '临期' },
+                {
+                  value: 'alerted',
+                  label: '提醒',
+                  description: quickBadgeCounts.alerted > 0 ? String(quickBadgeCounts.alerted) : undefined,
+                },
+                {
+                  value: 'expiring',
+                  label: '临期',
+                  description: quickBadgeCounts.expiring > 0 ? String(quickBadgeCounts.expiring) : undefined,
+                },
               ]}
               className="ingredients-inventory-quick-chip-group"
               onChange={props.onInventoryQuickFilterChange}
             />
-            <button
-              className={
-                props.inventorySortMode === 'expiry'
-                  ? 'chip ingredients-inventory-filter-chip active ingredients-inventory-filter-chip-icon'
-                  : 'chip ingredients-inventory-filter-chip ingredients-inventory-filter-chip-icon'
-              }
-              type="button"
-              onClick={() =>
-                props.onInventorySortModeChange((current) => (current === 'expiry' ? 'default' : 'expiry'))
-              }
-            >
-              <props.IngredientWorkspaceIcon name="sort" />
-              按到期日排序
-            </button>
-            <button
-              className="chip ingredients-inventory-filter-chip ingredients-inventory-clear-filter"
-              type="button"
-              onClick={() => {
-                unifiedContext?.onInventoryEntryFilterChange('all');
-                unifiedContext?.onInventorySourceFilterChange('all');
-                props.onResetFilters();
-              }}
-            >
-              清空筛选
-            </button>
           </div>
-        </div>
-        <div className="ingredients-panel-toolbar-actions ingredients-inventory-toolbar-actions">
-          <p className="ingredients-toolbar-summary">
-            {inventorySummaryText}
-          </p>
+
+          <div className="ingredients-panel-toolbar-actions ingredients-inventory-toolbar-actions">
+            <p className="ingredients-toolbar-summary">{inventorySummaryText}</p>
+            {hasActiveFilters ? (
+              <button
+                className="ingredients-inventory-clear-filter"
+                type="button"
+                onClick={handleClearAllFilters}
+              >
+                清空筛选
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
 
-      <section className="ingredients-inventory-overview-shell">
-        <div className="ingredients-inventory-overview-head">
-          <div className="ingredients-inventory-overview-headline">
-            <h3>位置总览</h3>
-            <p className="ingredients-inventory-overview-summary">
-              {props.inventoryStorageFocus === 'all'
-                ? '点击位置卡片查看该处库存'
-                : `当前存放位置：${props.inventoryStorageFocus}`}
-            </p>
-          </div>
-          <p className="ingredients-inventory-overview-tip subtle">
-            存放位置和库存状态都会影响筛选。
-          </p>
-          {unifiedContext ? (
-            <OptionChipGroup
-              ariaLabel="库存状态筛选"
-              value={unifiedContext.inventoryEntryFilter}
-              options={[
-                { value: 'all', label: '全部', description: String(entryOptionCounts.total) },
-                { value: 'stocked', label: '有库存', description: String(entryOptionCounts.stocked) },
-                { value: 'pending', label: '待补充库存', description: String(entryOptionCounts.pending) },
-              ]}
-              className="ingredients-inventory-entry-chip-group"
-              onChange={unifiedContext.onInventoryEntryFilterChange}
-            />
-          ) : null}
-        </div>
-        <div className="ingredients-inventory-overview-strip">
-          {(props.inventoryQuickFilter === 'food' && unifiedContext
-            ? (() => {
-                const foodItems = unifiedContext.unifiedInventoryEntryItems.filter(
-                  (entry) => entry.source_type === 'food',
-                );
-                const storages: string[] = ['冷藏', '冷冻', '常温'];
-                for (const entry of foodItems) {
-                  const location = (entry.storage_location || '').trim();
-                  if (location && !storages.includes(location)) {
-                    storages.push(location);
-                  }
-                }
-                return storages.map((storage): InventoryStorageOverviewViewModel => {
-                  const items = foodItems.filter(
-                    (entry) => (entry.storage_location || '常温').trim() === storage,
-                  );
-                  const alertCount = items.filter((entry) => entry.tone === 'danger' || entry.tone === 'warning').length;
-                  const hasDanger = items.some((entry) => entry.tone === 'danger');
-                  const hasWarning = items.some((entry) => entry.tone === 'warning');
-                  return {
-                    key: storage,
-                    label: storage,
-                    ingredientCount: items.length,
-                    totalBatches: items.filter((entry) => !isPendingFoodStockItem(entry)).length,
-                    alertCount,
-                    tone: items.length === 0 ? 'muted' : hasDanger ? 'danger' : hasWarning ? 'warning' : 'stable',
-                    statusLabel:
-                      items.length === 0
-                        ? '这里还没有成品'
-                        : alertCount > 0
-                          ? `${alertCount} 条提醒需要处理`
-                          : items.some((entry) => !isPendingFoodStockItem(entry))
-                            ? '库存正常'
-                            : '建议补充库存',
-                  };
-                });
-              })()
-            : props.inventoryStorageOverview
-          ).map((item) => (
-            <props.InventoryStorageOverviewCard
-              key={item.key}
-              item={item}
-              active={props.inventoryStorageFocus === item.key}
-              onSelect={() =>
-                props.onInventoryStorageFocusChange((current) =>
-                  current === item.key ? 'all' : item.key
-                )
-              }
-            />
-          ))}
-        </div>
-      </section>
-
       {props.inventorySearchError ? (
-        <div className="dashboard-inline-feedback" role="alert">
+        <div className="dashboard-inline-feedback ingredients-inventory-inline-feedback" role="alert">
           <span>库存搜索失败，当前显示本地筛选结果。</span>
           {props.onRetryInventorySearch ? (
             <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryInventorySearch}>
@@ -1000,7 +1270,7 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
       ) : null}
 
       {props.inventoryOverviewError ? (
-        <div className="dashboard-inline-feedback" role="alert">
+        <div className="dashboard-inline-feedback ingredients-inventory-inline-feedback" role="alert">
           <span>成品速食库存读取失败，当前仅显示食材库存。</span>
           {props.onRetryInventoryOverview ? (
             <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryInventoryOverview}>
@@ -1011,7 +1281,7 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
       ) : null}
 
       {(props.inventoryReadError || props.ingredientsReadError) && mixedInventoryCards.length > 0 ? (
-        <div className="dashboard-inline-feedback" role="alert">
+        <div className="dashboard-inline-feedback ingredients-inventory-inline-feedback" role="alert">
           <span>库存数据同步失败，当前展示最近一次已读取的结果。</span>
           {props.onRetryWorkspaceRead ? (
             <ActionButton type="button" tone="secondary" size="compact" onClick={props.onRetryWorkspaceRead}>
@@ -1024,31 +1294,28 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
       <div className="ingredients-storage-groups ingredients-inventory-groups">
         {mixedInventoryCards.length > 0 ? (
           <section className="ingredients-storage-group ingredients-inventory-storage-group ingredients-inventory-mixed-group">
-            <div className="ingredients-inventory-grid ingredients-inventory-mixed-grid ingredients-storage-workbench-density-compact">
-              {mixedInventoryCards.map((card) =>
-                card.type === 'food' ? (
-                    <UnifiedInventoryFoodCard
-                      key={card.key}
-                      item={card.item}
-                      onRecordMeal={() => unifiedContext?.onRecordFoodStockMeal(card.item.source_id, card.item)}
-                      onEditStock={() => unifiedContext?.onOpenFoodStock(card.item.source_id, card.item)}
-                      onAddShopping={() => unifiedContext?.onAddFoodShopping(card.item.source_id)}
-                    />
-                  ) : (
-                    <props.InventoryIngredientCard
-                      key={card.key}
-                      summary={card.summary}
-                      onRestock={() => props.onOpenInventoryOverlay(card.summary.ingredient.id)}
-                      onConsume={() => props.onOpenConsumeOverlay(card.summary.ingredient.id)}
-                      onAddShopping={() => props.onOpenShoppingForSummary(card.summary)}
-                      onDetail={() => props.onOpenDetailView(card.summary)}
-                      onDestroyExpired={() => props.onOpenDestroyExpiredOverlay(card.summary.ingredient.id)}
-                    />
-                  )
-              )}
-            </div>
+            {showSplitSections ? (
+              <div className="ingredients-inventory-split-sections">
+                <div className="ingredients-inventory-section-block">
+                  <div className="ingredients-inventory-section-divider">
+                    <span>当前在库</span>
+                    <span className="ingredients-inventory-section-count">{stockedCards.length} 项</span>
+                  </div>
+                  {renderCardsBlock(stockedCards)}
+                </div>
+                <div className="ingredients-inventory-section-block">
+                  <div className="ingredients-inventory-section-divider">
+                    <span>待补充库存（暂无现货）</span>
+                    <span className="ingredients-inventory-section-count">{pendingCards.length} 项</span>
+                  </div>
+                  {renderCardsBlock(pendingCards)}
+                </div>
+              </div>
+            ) : (
+              renderCardsBlock(mixedInventoryCards)
+            )}
           </section>
-        ) : (props.inventoryReadError || props.ingredientsReadError) ? (
+        ) : props.inventoryReadError || props.ingredientsReadError ? (
           <StateBlock
             status="error"
             title="库存读取失败"
@@ -1065,11 +1332,15 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
                   : sourceFilter === 'ingredient'
                     ? '没有找到匹配的食材库存'
                     : '没有找到匹配的库存'
-                : sourceFilter === 'food'
+                : entryFilter === 'stocked' && entryOptionCounts.pending > 0
+                  ? props.inventoryStorageFocus !== 'all'
+                    ? `${props.inventoryStorageFocus}里还没有现货库存`
+                    : '当前还没有现货库存'
+                  : sourceFilter === 'food'
                     ? '还没有成品速食库存'
-                  : sourceFilter === 'ingredient'
-                    ? '还没有食材库存'
-                    : '还没有库存'
+                    : sourceFilter === 'ingredient'
+                      ? '还没有食材库存'
+                      : '还没有库存'
             }
             description={
               hasInventorySearch
@@ -1079,15 +1350,40 @@ export function IngredientInventoryPanel(props: InventoryPanelProps) {
                     ? '换个关键词试试，或者去食物页补充这份成品速食的库存信息。'
                     : sourceFilter === 'ingredient'
                       ? '换个关键词试试，或者先为常用食材加入库存。'
-                    : '换个关键词试试，或者切换到食材或成品库存继续查看。'
-                   : sourceFilter === 'food'
-                     ? '成品速食的库存、到期和扣减信息会集中显示在这里。'
-                  : sourceFilter === 'ingredient'
-                    ? '先新增常用食材并加入库存，后面就能在这里集中处理提醒。'
-                    : '食材库存和成品速食库存会一起汇总在这里，方便统一查看和处理。'
+                      : '换个关键词试试，或者切换到食材或成品库存继续查看。'
+                : entryFilter === 'stocked' && entryOptionCounts.pending > 0
+                  ? '可以从「待补充库存」里快速补充家里常备食材，或点击右上角「快速加入库存」记录刚买回来的食材。'
+                  : sourceFilter === 'food'
+                    ? '成品速食的库存、到期和扣减信息会集中显示在这里。'
+                    : sourceFilter === 'ingredient'
+                      ? '先新增常用食材并加入库存，后面就能在这里集中处理提醒。'
+                      : '食材库存和成品速食库存会一起汇总在这里，方便统一查看和处理。'
             }
             action={
-              !hasInventorySearch && sourceFilter !== 'food' && props.summariesCount === 0 ? (
+              hasActiveFilters ? (
+                <ActionButton tone="soft" size="compact" type="button" onClick={handleClearAllFilters}>
+                  清空筛选
+                </ActionButton>
+              ) : entryFilter === 'stocked' && entryOptionCounts.pending > 0 && unifiedContext ? (
+                <div className="ingredients-inventory-empty-actions">
+                  <ActionButton
+                    tone="soft"
+                    size="compact"
+                    type="button"
+                    onClick={() => unifiedContext.onInventoryEntryFilterChange('pending')}
+                  >
+                    查看待补充库存（{entryOptionCounts.pending}）
+                  </ActionButton>
+                  <ActionButton
+                    tone="secondary"
+                    size="compact"
+                    type="button"
+                    onClick={() => props.onOpenInventoryOverlay()}
+                  >
+                    快速加入库存
+                  </ActionButton>
+                </div>
+              ) : !hasInventorySearch && sourceFilter !== 'food' && props.summariesCount === 0 ? (
                 <ActionButton tone="secondary" type="button" onClick={props.onOpenCreateView}>
                   新增食材
                 </ActionButton>

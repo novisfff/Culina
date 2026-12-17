@@ -360,4 +360,103 @@ describe('IngredientDetailView', () => {
     const expiryBtns = container.querySelectorAll('.inventory-card-handle-expiry-btn');
     expect(expiryBtns.length).toBe(1);
   });
+
+  it('renders desktop hero spotlight, recipe ingredient usage, and mobile drawer sticky footer without duplicating notes', async () => {
+    const { IngredientWorkspaceMobileDetailPopover } = await import('./IngredientWorkspaceMobileDetailPopover');
+    const summary: IngredientSummaryViewModel = {
+      ingredient: {
+        id: 'ing-orleans',
+        family_id: 'family-1',
+        name: '奥尔良腌料',
+        category: '调料',
+        default_unit: '袋',
+        unit_conversions: [],
+        quantity_tracking_mode: 'not_track_quantity',
+        default_storage: '常温',
+        default_expiry_mode: 'none',
+        default_expiry_days: null,
+        default_low_stock_threshold: null,
+        notes: '家用任意品牌均可',
+        image: null,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-16T00:00:00Z',
+        row_version: 1,
+      },
+      inventoryItems: [],
+      availableInventoryItems: [],
+      inventoryState: null,
+      alerts: [],
+      quantitySummaries: [],
+      hasMultipleUnits: false,
+      primaryStorage: '常温',
+      storageLocations: ['常温'],
+      recipeReferences: [{ id: 'rec-wings', title: '空气炸锅奥尔良烤鸡翅' }],
+      latestPurchaseDate: null,
+      latestUpdatedAt: '2026-12-16T00:00:00Z',
+      confirmationStatus: 'never_confirmed',
+      confirmationLabel: '从未确认',
+      confirmationTone: 'neutral',
+      lastConfirmedAt: null,
+    };
+    const recipes = [
+      {
+        id: 'rec-wings',
+        family_id: 'family-1',
+        title: '空气炸锅奥尔良烤鸡翅',
+        servings: 2,
+        prep_minutes: 25,
+        difficulty: 'easy' as const,
+        ingredient_items: [
+          { id: 'ri-1', ingredient_id: 'ing-orleans', ingredient_name: '奥尔良腌料', quantity: 35, unit: 'g', note: '' },
+        ],
+        steps: [],
+        tips: '',
+        images: [],
+        cook_logs: [],
+        row_version: 1,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ];
+    const baseProps = {
+      activePanelBackLabel: '返回食材库',
+      detailStorageLabel: '常温',
+      detailMetricItems: [],
+      selectedIngredient: summary,
+      recipes,
+      goBackToWorkspace: () => undefined,
+      openInventoryOverlay: () => undefined,
+      openConsumeOverlay: () => undefined,
+      openShoppingOverlay: () => undefined,
+      openEditView: () => undefined,
+      onUpdatePresenceAvailability: vi.fn(async () => undefined),
+      renderIcon: () => null,
+      formatExpiryRuleLabel: () => '默认不设置到期日',
+      formatLowStockRuleLabel: () => '未开启',
+    };
+
+    act(() => {
+      root.render(<IngredientDetailView {...baseProps} />);
+    });
+    expect(container.querySelector('.ingd-spotlight-value.tone-neutral')?.textContent).toBe('未确认');
+    expect(container.querySelector('.ingd-recipe-amount')?.textContent).toBe('用料 35 g');
+    expect(container.textContent).toContain('25 分钟 · 2 人份');
+
+    act(() => {
+      root.render(
+        <IngredientWorkspaceMobileDetailPopover
+          detailViewProps={baseProps}
+          onClose={() => undefined}
+        />,
+      );
+    });
+    const drawer = document.body.querySelector('.ingredient-detail-drawer');
+    expect(drawer).not.toBeNull();
+    // Notes should appear exactly once (inside the snapshot card, not duplicated in drawer header)
+    expect((drawer?.textContent?.match(/家用任意品牌均可/g) ?? []).length).toBe(1);
+    const footerBtns = drawer?.querySelectorAll('.ingd-mobile-footer > button');
+    expect(footerBtns?.length).toBe(2);
+    expect(footerBtns?.[0]?.textContent).toContain('加入采购');
+    expect(footerBtns?.[1]?.textContent).toContain('更新库存');
+  });
 });

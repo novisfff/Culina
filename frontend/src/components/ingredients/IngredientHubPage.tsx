@@ -45,6 +45,7 @@ type InventoryStorageIllustrationComponent = ComponentType<{ storage: string }>;
 type InventoryStorageOverviewCardComponent = ComponentType<{
   item: InventoryStorageOverviewViewModel;
   active: boolean;
+  mode?: 'default' | 'pending';
   onSelect: () => void;
 }>;
 type InventoryIngredientCardComponent = ComponentType<{
@@ -526,6 +527,15 @@ export function IngredientHubPage(props: IngredientHubPageProps) {
           ) : null
         }
         workspaceMetrics={props.workspaceMetrics}
+        onMetricClick={(label) => {
+          if (label === '提醒') {
+            props.openInventoryPanel('alerted');
+          } else if (label === '待买') {
+            props.openWorkspacePanel('shopping');
+          } else if (label === '在库食材') {
+            props.openInventoryPanel('all');
+          }
+        }}
         desktopActions={props.desktopActions}
         panelItems={props.panelItems}
         activePanel={props.activePanel}

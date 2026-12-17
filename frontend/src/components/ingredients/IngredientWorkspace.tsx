@@ -244,6 +244,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
     setInventorySourceFilter,
     inventoryEntryFilter,
     setInventoryEntryFilter,
+    inventoryViewMode,
+    setInventoryViewMode,
     inventoryQuickFilter,
     setInventoryQuickFilter,
     inventoryStorageFocus,
@@ -678,7 +680,9 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
   function handleInventoryQuickFilterChange(nextFilter: InventoryQuickFilter) {
     setInventoryQuickFilter(nextFilter);
     setInventoryStorageFocus('all');
-    handleInventoryEntryFilterChange('all');
+    if (nextFilter === 'alerted' || nextFilter === 'expiring') {
+      handleInventoryEntryFilterChange('all');
+    }
     setInventorySourceFilter(nextFilter === 'food' ? 'food' : 'all');
   }
 
@@ -699,6 +703,8 @@ export function IngredientWorkspace(props: IngredientWorkspaceProps) {
         onInventorySourceFilterChange: setInventorySourceFilter,
         inventoryEntryFilter,
         onInventoryEntryFilterChange: handleInventoryEntryFilterChange,
+        inventoryViewMode,
+        onInventoryViewModeChange: setInventoryViewMode,
         unifiedInventoryItems: filteredUnifiedInventoryItems,
         unifiedInventoryEntryItems: entryFilterBaseUnifiedInventoryItems,
         unifiedInventoryGroups,

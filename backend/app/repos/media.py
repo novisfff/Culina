@@ -88,32 +88,31 @@ def populate_food_media_fallback(
     food_ids: Iterable[str],
     foods: Iterable[Food] | None = None,
 ) -> dict[tuple[str, str], list[MediaAsset]]:
-    """Populate missing ``("food", food_id)`` entries from linked ``Food.recipe_id`` media.
+    """Resolve ``("food", food_id)`` media with linked ``Food.recipe_id`` precedence.
 
-    Direct food-owned ``MediaAsset`` rows always take precedence. Self-made foods synced
-    from a recipe no longer store duplicated ``MediaAsset`` rows, so any food without its
-    own media falls back to its linked recipe's authoritative media in a single batched
-    query without mutating ORM objects.
+    Linked self-made foods share their authoritative cover with their linked recipe
+    (``Food.recipe_id``). Whenever the linked recipe has active cover media, it takes
+    precedence over any stale legacy ``("food", food_id)`` row so recipe cover updates
+    and AI regenerations immediately reflect on all food readers. If the linked recipe
+    has no cover media, any existing direct ``("food", food_id)`` row remains as a
+    fallback.
     """
 
     unique_ids = list(dict.fromkeys(food_id for food_id in food_ids if food_id))
-    missing_food_ids = [
-        food_id for food_id in unique_ids if not media_map.get(("food", food_id))
-    ]
-    if not missing_food_ids:
+    if not unique_ids:
         return media_map
 
     recipe_id_by_food_id: dict[str, str] = {}
     if foods is not None:
-        missing_set = set(missing_food_ids)
+        id_set = set(unique_ids)
         for food in foods:
-            if food.id in missing_set and food.recipe_id:
+            if food.id in id_set and food.recipe_id:
                 recipe_id_by_food_id[food.id] = food.recipe_id
     else:
         rows = db.execute(
             select(Food.id, Food.recipe_id).where(
                 Food.family_id == family_id,
-                Food.id.in_(missing_food_ids),
+                Food.id.in_(unique_ids),
                 Food.recipe_id.is_not(None),
             )
         ).all()
@@ -158,7 +157,7 @@ def get_food_media_map(
     food_ids: Iterable[str],
     foods: Iterable[Food] | None = None,
 ) -> dict[tuple[str, str], list[MediaAsset]]:
-    """Return a media map for foods with centralized ``food -> recipe`` fallback."""
+    """Return a media map for foods with centralized ``recipe -> food`` resolution."""
 
     unique_ids = list(dict.fromkeys(food_id for food_id in food_ids if food_id))
     if not unique_ids:

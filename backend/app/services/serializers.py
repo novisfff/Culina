@@ -566,9 +566,8 @@ def serialize_food(
     *,
     stock_summary: FoodStockSummary | None = None,
 ) -> dict:
-    food_media = media_map.get(("food", food.id))
-    if not food_media and food.recipe_id:
-        food_media = media_map.get(("recipe", food.recipe_id))
+    recipe_media = media_map.get(("recipe", food.recipe_id)) if food.recipe_id else None
+    food_media = recipe_media or media_map.get(("food", food.id))
 
     if stock_summary is not None and stock_summary.has_batches:
         stock_quantity = (
@@ -653,7 +652,16 @@ def serialize_meal_log(
                 "food_name": entry.food.name if entry.food else "",
                 "food_cover": (
                     serialize_media(food_assets[0])
-                    if (food_assets := resolved_food_media.get(("food", entry.food_id), []))
+                    if (
+                        food_assets := (
+                            (
+                                resolved_food_media.get(("recipe", entry.food.recipe_id))
+                                if entry.food and entry.food.recipe_id
+                                else None
+                            )
+                            or resolved_food_media.get(("food", entry.food_id), [])
+                        )
+                    )
                     else None
                 ),
                 "servings": _to_float(entry.servings),
