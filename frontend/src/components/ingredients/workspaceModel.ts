@@ -274,7 +274,7 @@ function getInventoryStatusPriority(summary: IngredientSummaryViewModel) {
   if (summary.alerts.some((item) => item.tone === 'warning')) {
     return 2;
   }
-  if (summary.quantitySummaries.length === 0) {
+  if (summary.quantitySummaries.length > 0) {
     return 1;
   }
   return 0;
@@ -465,32 +465,39 @@ export function buildInventoryStorageOverview(
   const storages = [...STORAGE_ORDER, ...customStorages.sort((left, right) => left.localeCompare(right, 'zh-Hans-CN'))];
   return storages.map((storage) => {
     const items = summaries.filter((summary) => (summary.primaryStorage || '').trim() === storage);
+    const stockedCount = items.filter((item) => item.quantitySummaries.length > 0).length;
+    const pendingCount = items.length - stockedCount;
     const alertCount = items.reduce((sum, item) => sum + item.alerts.length, 0);
     const totalBatches = items.reduce((sum, item) => sum + item.inventoryItems.length, 0);
-    const highestPriority = Math.max(0, ...items.map((item) => buildInventoryCardStatus(item).priority));
+    const hasDangerAlert = items.some((item) => item.alerts.some((alert) => alert.tone === 'danger'));
+    const hasWarningAlert = items.some((item) => item.alerts.some((alert) => alert.tone === 'warning'));
 
     return {
       key: storage,
       label: storage,
       ingredientCount: items.length,
+      stockedCount,
+      pendingCount,
       totalBatches,
       alertCount,
       tone:
         items.length === 0
           ? 'muted'
-          : highestPriority >= 3
+          : hasDangerAlert
             ? 'danger'
-            : highestPriority >= 2
+            : hasWarningAlert
               ? 'warning'
-              : 'stable',
+              : stockedCount > 0 || totalBatches > 0
+                ? 'stable'
+                : 'muted',
       statusLabel:
         items.length === 0
           ? '这里还没有食材'
           : alertCount > 0
             ? `${alertCount} 条提醒需要处理`
-            : totalBatches > 0
+            : stockedCount > 0 || totalBatches > 0
               ? '库存正常'
-              : '建议加入库存',
+              : '暂无现货',
     };
   });
 }

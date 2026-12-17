@@ -83,7 +83,7 @@ describe('useIngredientWorkspaceState quick detail ownership', () => {
     expect(result.current.inventorySearch).toBe('');
   });
 
-  it('defaults inventoryStorageFocus to all and resets to all when entering inventory', () => {
+  it('defaults inventoryStorageFocus to all and inventoryEntryFilter to stocked when entering inventory', () => {
     const { result } = renderHook(() =>
       useIngredientWorkspaceState({
         persistedWorkspaceState: {},
@@ -94,11 +94,21 @@ describe('useIngredientWorkspaceState quick detail ownership', () => {
     );
 
     expect(result.current.inventoryStorageFocus).toBe('all');
+    expect(result.current.inventoryEntryFilter).toBe('stocked');
+    expect(result.current.inventoryViewMode).toBe('grid');
 
-    act(() => result.current.setInventoryStorageFocus('冷冻'));
+    act(() => {
+      result.current.setInventoryStorageFocus('冷冻');
+      result.current.setInventoryEntryFilter('pending');
+      result.current.setInventoryViewMode('list');
+    });
     expect(result.current.inventoryStorageFocus).toBe('冷冻');
+    expect(result.current.inventoryEntryFilter).toBe('pending');
+    expect(result.current.inventoryViewMode).toBe('list');
 
     act(() => result.current.openWorkspacePanel('inventory'));
     expect(result.current.inventoryStorageFocus).toBe('all');
+    expect(result.current.inventoryEntryFilter).toBe('stocked');
+    expect(result.current.inventoryViewMode).toBe('list');
   });
 });

@@ -4803,131 +4803,98 @@
 }
 
 .ingredients-detail-page.card {
-  padding: 8px 0 0;
+  display: grid;
+  gap: var(--space-5);
+  max-width: 1180px;
+  padding: var(--space-2) 0 var(--space-7);
   border-radius: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.ingredient-detail-header {
+.ingredients-detail-page.is-mobile-drawer.card {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: none;
+  padding: var(--space-1) 0 var(--space-2);
+}
+
+.ingredients-detail-page.is-mobile-drawer.card > * {
+  flex: 0 0 auto;
+}
+
+/* 1. Top Utility Bar (Desktop & Tablet) */
+.ingd-topbar {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 2px;
+  gap: var(--space-4);
+  flex-wrap: wrap;
 }
 
 .ingredient-detail-back {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   justify-self: start;
-  min-height: 28px;
-  color: var(--text-secondary, #74665d);
-  font-size: 0.9rem;
-  font-weight: 750;
-  transition: color 150ms ease;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3) 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  color: var(--text-soft);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
 .ingredient-detail-back:hover {
-  color: var(--primary-color, #d26b33);
+  color: var(--accent-strong);
 }
 
-.ingredient-detail-titleblock {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-
-.ingredient-detail-titleblock h2,
-.ingredient-detail-titleblock p {
-  margin: 0;
-}
-
-.ingredient-detail-title-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.ingredient-detail-title-line h2 {
-  font-size: clamp(1.6rem, 3.2vw, 2.4rem);
-  line-height: 1.1;
-  font-weight: 900;
-  letter-spacing: -0.01em;
-  color: var(--text-primary, #2d231b);
-}
-
-.ingredient-detail-category-chip,
-.ingredient-detail-storage-chip {
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 0.76rem;
-  font-weight: 800;
+.ingredient-detail-back-arrow {
+  font-size: 1.05rem;
   line-height: 1;
-}
-
-.ingredient-detail-category-chip {
-  background: rgba(244, 237, 227, 0.95);
-  color: #7b604b;
-  border: 1px solid rgba(147, 96, 63, 0.15);
-}
-
-.ingredient-detail-storage-chip {
-  background: rgba(236, 246, 252, 0.95);
-  color: #2b7eb0;
-  border: 1px solid rgba(43, 126, 176, 0.18);
-}
-
-.ingredient-detail-titleblock .subtle {
-  color: var(--text-muted, #857569);
-  font-size: 0.88rem;
-  font-weight: 700;
-}
-
-.ingredient-detail-header-side {
-  display: grid;
-  gap: 12px;
-  justify-items: end;
 }
 
 .ingredient-detail-primary-actions {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
   justify-content: flex-end;
 }
 
-.ingredients-workspace .ingredient-detail-primary-actions .solid-button,
-.ingredients-workspace .ingredient-detail-primary-actions .ghost-button,
-.ingredients-workspace .ingredient-detail-primary-actions .tertiary-button {
+.ingredients-workspace .ingredient-detail-primary-actions :is(.solid-button, .ghost-button, .tertiary-button, .soft-button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-width: 92px;
-  min-height: 38px;
-  padding: 6px 14px;
-  border-radius: 10px;
-  font-size: 0.86rem;
-  font-weight: 900;
+  gap: 7px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-meta);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ingredients-workspace .ingredient-detail-primary-actions .tertiary-button {
+  padding: 0 var(--space-4);
 }
 
 .ingredient-detail-button-icon {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
 }
 
 .ingredient-detail-button-icon svg,
-.ingredient-detail-row-icon svg,
-.ingredient-detail-alert-icon svg,
-.ingredient-detail-icon-line svg,
-.ingredient-metadata-icon svg {
+.ingd-rule-icon svg,
+.ingd-presence-check svg,
+.ingredient-detail-alert-banner-icon svg {
   width: 100%;
   height: 100%;
   fill: none;
@@ -4937,189 +4904,279 @@
   stroke-linejoin: round;
 }
 
-.ingredient-detail-hero {
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: 20px;
-  align-items: center;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background:
-    linear-gradient(180deg, rgba(255, 254, 252, 0.98) 0%, rgba(252, 247, 241, 0.94) 100%);
-  border: 1px solid rgba(229, 151, 93, 0.2);
-  box-shadow: 0 6px 18px rgba(74, 54, 40, 0.04);
-}
-
-.ingredient-detail-cover-frame {
-  position: relative;
-  height: 130px;
-  min-height: 130px;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1px solid rgba(147, 96, 63, 0.12);
-  box-shadow: 0 2px 8px rgba(74, 54, 40, 0.06);
-}
-
-.ingredient-detail-cover {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.ingredient-detail-cover-tag {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(4px);
-  color: #2b7eb0;
-  font-size: 0.74rem;
-  font-weight: 800;
-  border: 1px solid rgba(43, 126, 176, 0.18);
-}
-
-.ingredient-detail-copy {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-}
-
-.ingredient-detail-note-card {
+/* Archived Banner */
+.ingd-archived-banner {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(254, 248, 240, 0.92);
-  border: 1px solid rgba(229, 151, 93, 0.22);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--line-strong);
+  color: var(--text-soft);
+  font-size: var(--text-meta);
+  line-height: 1.5;
 }
 
-.ingredient-detail-note-icon {
-  font-size: 1rem;
-  line-height: 1;
+/* 2. Unified Identity & Live Stock Hero Card */
+.ingd-hero {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  gap: var(--space-6);
+  align-items: center;
+  padding: var(--space-6) var(--space-7);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-sm);
+}
+
+.ingd-photo {
+  width: 112px;
+  height: 112px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-muted);
   flex: 0 0 auto;
 }
 
-.ingredient-detail-note-text {
-  margin: 0;
-  color: #4f3f33;
-  font-size: 0.84rem;
-  font-weight: 650;
-  line-height: 1.4;
-}
-
-.ingredient-detail-metric-grid {
-  display: grid;
-  gap: 8px;
-  grid-template-columns: repeat(4, minmax(90px, 1fr));
-}
-
-.ingredient-detail-metric {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  grid-template-areas:
-    'icon label'
-    'icon value';
-  gap: 1px 8px;
-  align-items: center;
-  min-height: 62px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(92, 67, 48, 0.1);
-  background: rgba(255, 252, 248, 0.85);
-}
-
-.ingredient-detail-metric-icon {
-  grid-area: icon;
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-}
-
-.ingredient-detail-metric-icon svg {
+.ingd-photo-img {
   width: 100%;
   height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  object-fit: cover;
+  display: block;
 }
 
-.ingredient-detail-metric-label {
-  grid-area: label;
-  color: var(--text-muted, #918277);
-  font-size: 0.74rem;
-  font-weight: 800;
-}
-
-.ingredient-detail-metric-value {
-  grid-area: value;
+.ingd-identity {
   min-width: 0;
-  color: var(--text-primary, #3b3028);
-  font-size: 1.05rem;
-  line-height: 1.1;
-  font-weight: 900;
+  display: grid;
+  gap: var(--space-3);
+  align-content: center;
+}
+
+.ingd-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.ingd-title {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+  letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
 
-.ingredient-detail-metric.tone-green {
-  color: #23833c;
+.ingd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.ingredient-detail-metric.tone-brown {
-  color: #6f5746;
+.ingd-pill.is-compact {
+  min-height: 20px;
+  padding: 0 var(--space-3);
 }
 
-.ingredient-detail-metric.tone-red {
-  color: #d2473c;
+.ingd-pill.tone-neutral {
+  background: var(--surface-muted);
+  color: var(--text-soft);
+  border: 1px solid var(--line-soft);
 }
 
+.ingd-pill.tone-storage-room {
+  background: var(--butter-soft);
+  color: var(--text-soft);
+  border: 1px solid var(--warning-line);
+}
+
+.ingd-pill.tone-storage-fridge {
+  background: var(--info-soft);
+  color: var(--info);
+  border: 1px solid var(--info-line);
+}
+
+.ingd-pill.tone-storage-frozen {
+  background: var(--plan-soft);
+  color: var(--plan);
+  border: 1px solid var(--plan-line);
+}
+
+.ingd-pill.tone-success {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-line);
+}
+
+.ingd-pill.tone-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid var(--warning-line);
+}
+
+.ingd-pill.tone-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-line);
+}
+
+.ingd-note {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.ingd-note.is-muted {
+  color: var(--text-faint);
+}
+
+.ingd-note-empty {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+  transition: color var(--motion-fast) ease;
+}
+
+.ingd-note-empty:hover {
+  color: var(--accent-strong);
+}
+
+.ingd-inline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.ingd-inline-meta strong {
+  color: var(--text-soft);
+  font-weight: 600;
+}
+
+/* Hero Right: Live Stock Spotlight */
+.ingd-stock-spotlight {
+  min-width: 216px;
+  max-width: 268px;
+  padding-left: var(--space-7);
+  border-left: 1px solid var(--line-soft);
+  display: grid;
+  gap: var(--space-2);
+  align-content: center;
+  justify-items: start;
+}
+
+.ingd-spotlight-eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.ingd-spotlight-value {
+  font-size: var(--text-xl);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ingd-spotlight-value.tone-success { color: var(--success); }
+.ingd-spotlight-value.tone-warning { color: var(--warning); }
+.ingd-spotlight-value.tone-danger { color: var(--danger); }
+.ingd-spotlight-value.tone-neutral { color: var(--text-soft); }
+
+.ingd-spotlight-sub {
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+  line-height: 1.45;
+}
+
+/* 3. Active Alert Banner */
 .ingredient-detail-alert-banner {
-  margin-top: var(--space-4);
-  padding: var(--space-5);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: var(--space-5) var(--space-6) var(--space-5) 22px;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-md);
   background: var(--surface-2);
-  box-shadow: none;
+  box-shadow: var(--shadow-sm);
+  flex-wrap: wrap;
+}
+
+.ingredient-detail-alert-banner::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
 }
 
 .ingredient-detail-alert-banner.tone-warning {
   border-color: var(--warning-line);
-  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.ingredient-detail-alert-banner.tone-warning::before {
+  background: var(--warning);
 }
 
 .ingredient-detail-alert-banner.tone-danger {
   border-color: var(--danger-line);
-  box-shadow: inset 3px 0 0 var(--danger);
 }
 
-.ingredient-detail-alert-banner-head {
+.ingredient-detail-alert-banner.tone-danger::before {
+  background: var(--danger);
+}
+
+.ingd-alert-left {
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
+  min-width: 0;
+  flex: 1 1 260px;
 }
 
 .ingredient-detail-alert-banner-icon {
   width: 36px;
   height: 36px;
+  padding: 8px;
   display: grid;
   flex: 0 0 36px;
   place-items: center;
   border-radius: var(--radius-xs);
-}
-
-.ingredient-detail-alert-banner-icon svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .ingredient-detail-alert-banner.tone-warning .ingredient-detail-alert-banner-icon {
@@ -5132,7 +5189,13 @@
   color: var(--danger);
 }
 
-.ingredient-detail-alert-banner-head h3 {
+.ingd-alert-copy {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ingd-alert-copy h3 {
   margin: 0;
   color: var(--text);
   font-size: var(--text-base);
@@ -5140,32 +5203,23 @@
   line-height: 1.4;
 }
 
-.ingredient-detail-alert-banner-head p {
-  margin: var(--space-1) 0 0;
-  color: var(--text-soft);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-}
-
 .ingredient-detail-alert-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-  padding-left: 48px;
+  gap: var(--space-2);
 }
 
 .ingredient-detail-alert-pill {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   min-height: 24px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-pill);
   background: var(--surface-muted);
   color: var(--text-soft);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -5191,314 +5245,967 @@
   color: var(--danger);
 }
 
-.ingredient-detail-grid {
+.ingredient-detail-alert-action {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.ingredient-detail-alert-banner.tone-danger .ingredient-detail-alert-action {
+  border: 1px solid var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ingredient-detail-alert-banner.tone-danger .ingredient-detail-alert-action:hover {
+  border-color: var(--danger);
+}
+
+.ingredient-detail-alert-banner.tone-warning .ingredient-detail-alert-action {
+  border: 1px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.ingredient-detail-alert-banner.tone-warning .ingredient-detail-alert-action:hover {
+  border-color: var(--warning);
+}
+
+/* 4. Asymmetric Balanced Two-Column Grid */
+.ingd-workspace-grid {
   display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 14px;
-}
-
-.ingredient-detail-right-column {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-}
-
-.ingredient-detail-section {
-  padding: 14px 16px;
-  border-radius: 14px;
-  background:
-    linear-gradient(180deg, rgba(255, 253, 250, 0.98) 0%, rgba(255, 255, 255, 0.92) 100%);
-  border: 1px solid rgba(229, 151, 93, 0.16);
-  box-shadow: 0 6px 18px rgba(74, 54, 40, 0.035);
-}
-
-.ingredient-detail-section .section-heading h2 {
-  font-size: 1.02rem;
-  font-weight: 900;
-}
-
-.ingredient-detail-section-wide {
-  grid-column: 1 / -1;
-}
-
-.inventory-card-rich,
-.ingredient-related-row {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(92, 67, 48, 0.08);
-}
-
-.inventory-card-rich-header {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1.42fr) minmax(300px, 0.92fr);
+  gap: var(--space-6);
   align-items: start;
 }
 
-.inventory-card-rich-titles {
+.ingd-col {
+  display: grid;
+  gap: var(--space-6);
   min-width: 0;
 }
 
-.inventory-card-rich-body {
-  margin-top: 6px;
-  color: #4f3f33;
-  font-size: 0.84rem;
+.ingd-card {
+  padding: var(--space-6);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.ingd-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.ingd-card-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.ingd-card-desc {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+  line-height: 1.45;
+}
+
+.ingd-card-sub {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.ingd-card-link {
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.ingd-card-link:hover {
+  color: var(--accent-strong);
+  background: var(--surface-muted);
+}
+
+/* Tactile Presence Switcher (Seasonings) */
+.ingredient-detail-presence-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ingd-presence-tile {
+  display: grid;
+  gap: var(--space-1);
+  min-height: 68px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--line-soft);
+  background: var(--surface-warm);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.ingd-presence-tile:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.ingd-presence-tile:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.ingd-presence-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ingd-presence-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ingd-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  flex: 0 0 auto;
+}
+
+.ingd-status-dot.tone-success { background: var(--success); }
+.ingd-status-dot.tone-warning { background: var(--warning); }
+.ingd-status-dot.tone-danger { background: var(--danger); }
+
+.ingd-presence-tile-hint {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
   line-height: 1.4;
 }
 
-.inventory-card-rich-footer {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed rgba(147, 96, 63, 0.14);
+.ingd-presence-check {
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+  color: transparent;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+
+.ingd-presence-tile.selected-sufficient {
+  border-color: var(--success);
+  background: var(--success-soft);
+}
+
+.ingd-presence-tile.selected-sufficient .ingd-presence-tile-label {
+  color: var(--success);
+}
+
+.ingd-presence-tile.selected-sufficient .ingd-presence-check {
+  background: var(--success);
+  border-color: var(--success);
+  color: var(--surface);
+}
+
+.ingd-presence-tile.selected-low {
+  border-color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.ingd-presence-tile.selected-low .ingd-presence-tile-label {
+  color: var(--warning);
+}
+
+.ingd-presence-tile.selected-low .ingd-presence-check {
+  background: var(--warning);
+  border-color: var(--warning);
+  color: var(--surface);
+}
+
+.ingd-presence-tile.selected-absent {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.ingd-presence-tile.selected-absent .ingd-presence-tile-label {
+  color: var(--danger);
+}
+
+.ingd-presence-tile.selected-absent .ingd-presence-check {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--surface);
+}
+
+/* Mobile variant of Presence Switcher */
+.ingredient-detail-presence-switcher.is-mobile {
+  gap: var(--space-3);
+}
+
+.ingredient-detail-presence-switcher.is-mobile .ingd-presence-tile {
+  min-height: 60px;
+  padding: 10px var(--space-3);
+  place-items: center;
+  text-align: center;
+}
+
+.ingredient-detail-presence-switcher.is-mobile .ingd-presence-tile-top {
+  justify-content: center;
+}
+
+.ingredient-detail-presence-switcher.is-mobile .ingd-presence-tile-label {
+  font-size: var(--text-meta);
+}
+
+/* Tracked Inventory Batch Cards */
+.ingd-batch-list {
+  display: grid;
+  gap: 10px;
+}
+
+.inventory-card-rich {
+  position: relative;
+  padding: 14px var(--space-5);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  border: 1px solid var(--line-soft);
+  display: grid;
+  gap: 10px;
+}
+
+.inventory-card-rich.tone-expiring {
+  background: var(--surface);
+  border-color: var(--warning-line);
+  padding-left: 18px;
+}
+
+.inventory-card-rich.tone-expiring::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--warning);
+}
+
+.inventory-card-rich.tone-expired {
+  background: var(--surface);
+  border-color: var(--danger-line);
+  padding-left: 18px;
+}
+
+.inventory-card-rich.tone-expired::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--danger);
+}
+
+.ingd-batch-top {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ingd-batch-qty-group {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ingd-batch-qty {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ingd-batch-origin {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.ingd-batch-badges {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.ingd-progress-track {
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-strong);
+  overflow: hidden;
+}
+
+.ingd-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+  transition: width var(--motion-normal) ease;
+}
+
+.ingd-progress-fill.tone-warning { background: var(--warning); }
+.ingd-progress-fill.tone-danger { background: var(--danger); }
+
+.ingd-batch-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ingd-batch-meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.inventory-card-rich-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
 }
 
 .inventory-card-quick-consume-btn {
   min-height: var(--control-height-compact);
-  background: var(--accent-soft);
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--accent-line);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
   color: var(--accent-strong);
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
+  font: inherit;
   font-size: var(--text-sm);
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
 .inventory-card-quick-consume-btn:hover {
-  background: rgba(210, 107, 51, 0.16);
-  border-color: rgba(210, 107, 51, 0.36);
+  border-color: var(--accent);
 }
 
-.ingredient-related-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  justify-content: space-between;
+.inventory-card-handle-expiry-btn {
+  min-height: var(--control-height-compact);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-xs);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color var(--motion-fast) ease;
+}
+
+.inventory-card-handle-expiry-btn:hover {
+  border-color: var(--danger);
+}
+
+/* Empty States */
+.ingd-empty-box {
+  padding: var(--space-6) 18px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  border: 1px dashed var(--line-strong);
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  flex-wrap: wrap;
+}
+
+.ingd-empty-box.is-compact {
+  padding: var(--space-5);
+}
+
+.ingd-empty-copy {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ingd-empty-copy strong {
+  font-size: var(--text-base);
+  color: var(--text);
+}
+
+.ingd-empty-copy span {
+  font-size: var(--text-sm);
+  color: var(--text-soft);
+  line-height: 1.5;
+}
+
+.ingd-empty-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Related Recipes Grid */
+.ingd-recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   gap: 10px;
 }
 
-.ingredient-related-row:has(.ingredient-related-thumb) {
-  grid-template-columns: 60px minmax(0, 1fr) auto;
+.ingd-recipe-grid.is-mobile {
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
 }
 
-.ingredient-related-row:has(.ingredient-detail-row-icon) {
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+.ingd-recipe-item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: center;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  border: 1px solid var(--line-soft);
+  min-width: 0;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
 
-.ingredient-related-thumb {
-  width: 60px;
-  height: 42px;
-  border-radius: 6px;
+.ingd-recipe-item:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+}
+
+.ingd-recipe-thumb {
+  width: 64px;
+  height: 48px;
+  border-radius: var(--radius-xs);
   object-fit: cover;
+  background: var(--surface-strong);
+  flex: 0 0 auto;
 }
 
-.ingredient-detail-row-icon {
-  width: 24px;
-  height: 24px;
+.ingd-recipe-body {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ingd-recipe-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ingd-recipe-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.ingd-recipe-amount {
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+/* Right Rail: Structured Rules List */
+.ingd-rule-list {
+  display: grid;
+  margin: -4px 0;
+}
+
+.ingd-rule-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.ingd-rule-row:first-child {
+  padding-top: var(--space-1);
+}
+
+.ingd-rule-row:last-child {
+  border-bottom: 0;
+  padding-bottom: var(--space-1);
+}
+
+.ingd-rule-icon {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-muted);
+  color: var(--text-soft);
   display: grid;
   place-items: center;
-  align-self: center;
 }
 
-.ingredient-detail-row-icon.tone-brown {
-  color: #8a6b55;
+.ingd-rule-icon.tone-accent {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
-.ingredient-detail-row-icon.tone-orange {
-  color: #D26B33;
-}
-
-.ingredient-detail-row-icon.tone-green {
+.ingd-rule-icon.tone-success {
+  background: var(--success-soft);
   color: var(--success);
 }
 
-.ingredient-detail-row-icon.tone-warning {
-  color: var(--warning);
-}
-
-.ingredient-detail-row-icon.tone-danger {
-  color: var(--danger);
-}
-
-.ingredient-related-row h3,
-.inventory-card-rich h3 {
-  margin: 0;
-  font-size: 0.92rem;
-  line-height: 1.25;
-  font-weight: 900;
-}
-
-.ingredient-related-row p,
-.inventory-card-rich p {
-  margin: 3px 0 0;
-  font-size: 0.8rem;
-}
-
-.inventory-card-rich.tone-fresh,
-.inventory-card-rich.tone-available {
-  border-color: rgba(80, 154, 84, 0.18);
-  background: rgba(246, 253, 247, 0.86);
-}
-
-.inventory-card-rich.tone-expiring {
-  border-color: var(--warning-line);
-  background: var(--surface-2);
-  box-shadow: inset 3px 0 0 var(--warning);
-}
-
-.inventory-card-rich.tone-expired {
-  border-color: var(--danger-line);
-  background: var(--surface-2);
-  box-shadow: inset 3px 0 0 var(--danger);
-}
-
-.inventory-card-rich .badge-tone-expiring {
-  border-color: var(--warning-line);
+.ingd-rule-icon.tone-warning {
   background: var(--warning-soft);
   color: var(--warning);
-  font-weight: 700;
 }
 
-.inventory-card-rich .badge-tone-expired {
-  border-color: var(--danger-line);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-weight: 700;
+.ingd-rule-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 
-.ingredient-detail-icon-line {
+.ingd-rule-label {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ingd-rule-detail {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ingd-rule-value {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-soft);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ingd-rule-value.is-muted {
+  color: var(--text-faint);
+  font-weight: 500;
+}
+
+/* Right Rail: Quiet Archive Metadata Card */
+.ingd-meta-card {
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  border: 1px solid var(--line-soft);
+  display: grid;
+  gap: 10px;
+}
+
+.ingd-meta-head {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.ingd-meta-rows {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ingd-meta-row {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.ingd-meta-row span {
+  color: var(--text-faint);
+}
+
+.ingd-meta-row strong {
+  color: var(--text-soft);
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Mobile Drawer Snapshot & Footer */
+.ingd-mobile-snapshot {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-sm);
+}
+
+.ingd-mobile-photo {
+  width: 76px;
+  height: 76px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-muted);
+}
+
+.ingd-mobile-snapshot-right {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ingd-mobile-snapshot-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ingd-mobile-stock-group {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ingd-mobile-stock-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.ingd-mobile-stock-value {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ingd-mobile-stock-value.tone-success { color: var(--success); }
+.ingd-mobile-stock-value.tone-warning { color: var(--warning); }
+.ingd-mobile-stock-value.tone-danger { color: var(--danger); }
+.ingd-mobile-stock-value.tone-neutral { color: var(--text-soft); }
+
+.ingd-mobile-stock-sub {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+  line-height: 1.4;
+}
+
+.ingd-mobile-edit-pill {
+  position: relative;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-soft);
+  background: var(--surface-warm);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
-.ingredient-detail-icon-line span {
+.ingd-mobile-edit-pill::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+
+.ingd-mobile-edit-pill .ingredient-detail-button-icon {
   width: 14px;
   height: 14px;
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  color: #8a7b70;
 }
 
-.ingredient-metadata {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0;
-  width: 100%;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.74);
-  border: 1px solid rgba(92, 67, 48, 0.08);
-}
-
-.ingredient-metadata p {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.ingd-mobile-note {
+  grid-column: 1 / -1;
   margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.ingd-mobile-note.is-empty {
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.ingd-mobile-utility-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.ingd-mobile-utility-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap-min);
+  padding: 0 var(--space-4);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.ingd-mobile-meta-footer {
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-soft);
+  display: grid;
+  gap: var(--space-2);
+}
+
+.ingd-mobile-meta-footer .ingd-meta-row {
+  font-size: var(--text-xs);
+}
+
+.ingd-mobile-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 10px;
+  width: 100%;
+  flex: 1 1 100%;
+}
+
+.ingd-mobile-footer.is-single {
+  grid-template-columns: 1fr;
+}
+
+.ingd-mobile-footer > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
   min-width: 0;
-  padding: 0 16px;
-  border-right: 1px solid rgba(92, 67, 48, 0.12);
-  color: #6f6258;
-  font-size: 0.8rem;
+  min-height: var(--control-height-touch);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-body);
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.ingredient-metadata-icon {
-  width: 16px;
-  height: 16px;
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 auto;
-  color: #78665a;
-}
-
-.ingredient-metadata p:first-child {
-  padding-left: 0;
-}
-
-.ingredient-metadata p:last-child {
-  border-right: 0;
-}
-
+/* Tablet Adaptive Breakpoints (768px - 1023px) */
 @media (max-width: 1023px) {
-  .ingredient-detail-header {
-    align-items: start;
-    flex-direction: column;
+  .ingd-hero {
+    grid-template-columns: 92px minmax(0, 1fr) auto;
+    gap: var(--space-5);
+    padding: var(--space-5);
   }
 
-  .ingredient-detail-header-side {
-    width: 100%;
-    gap: 12px;
-    justify-items: start;
+  .ingd-photo {
+    width: 92px;
+    height: 92px;
   }
 
-  .ingredient-detail-primary-actions {
-    width: 100%;
-    justify-content: flex-start;
+  .ingd-title {
+    font-size: var(--text-xl);
   }
 
-  .ingredients-workspace .ingredient-detail-primary-actions .solid-button,
-  .ingredients-workspace .ingredient-detail-primary-actions .ghost-button,
-  .ingredients-workspace .ingredient-detail-primary-actions .tertiary-button {
-    flex: 1 1 150px;
+  .ingd-stock-spotlight {
+    min-width: 176px;
+    padding-left: var(--space-5);
   }
 
-  .ingredient-detail-hero {
+  .ingd-workspace-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(256px, 0.95fr);
+    gap: var(--space-5);
+  }
+
+  .ingd-card {
+    padding: var(--space-5);
+  }
+
+  .ingd-recipe-grid {
     grid-template-columns: 1fr;
-    gap: 18px;
   }
 
-  .ingredient-detail-cover {
-    height: auto;
-    aspect-ratio: 16 / 9;
-  }
-
-  .ingredient-detail-metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ingd-presence-tile {
+    padding: var(--space-4) 10px;
   }
 }
 
 @media (max-width: 767px) {
-  .ingredient-detail-titleblock h2 {
-    font-size: 2.25rem;
-  }
-
-  .ingredient-detail-hero,
-  .ingredient-detail-section {
-    padding: 16px;
-  }
-
-  .ingredient-detail-metric-grid {
+  .ingd-hero {
     grid-template-columns: 1fr;
   }
 
-  .ingredient-related-row,
-  .ingredient-related-row:has(.ingredient-related-thumb) {
-    grid-template-columns: 1fr;
-  }
-
-  .ingredient-related-thumb {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 9;
-  }
-
-  .ingredient-metadata {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .ingredient-metadata p,
-  .ingredient-metadata p:first-child {
+  .ingd-stock-spotlight {
     min-width: 0;
-    padding: 0;
-    border-right: 0;
+    max-width: none;
+    padding-left: 0;
+    padding-top: var(--space-4);
+    border-left: 0;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .ingd-workspace-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-card {
+    padding: var(--space-5);
+    gap: var(--space-4);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-card-title {
+    font-size: var(--text-base);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingredient-detail-alert-banner {
+    padding: 14px 14px 14px 17px;
+    gap: var(--space-4);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingredient-detail-alert-action {
+    width: 100%;
+    min-height: var(--tap-min);
+    margin-left: 0;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingredient-detail-alert-pill {
+    flex-wrap: wrap;
+    border-radius: var(--radius-xs);
+    padding: var(--space-2) 10px;
+    gap: 2px var(--space-2);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .inventory-card-rich {
+    padding: var(--space-4);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .inventory-card-rich.tone-expiring,
+  .ingredients-detail-page.is-mobile-drawer .inventory-card-rich.tone-expired {
+    padding-left: var(--space-5);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-batch-qty {
+    font-size: var(--text-base);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-batch-meta {
+    font-size: var(--text-xs);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .inventory-card-rich-footer {
+    width: 100%;
+    margin-left: 0;
+    padding-top: var(--space-3);
+    border-top: 1px dashed var(--line-soft);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .inventory-card-rich-footer.is-single {
+    grid-template-columns: 1fr;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-recipe-item {
+    grid-template-columns: 56px minmax(0, 1fr);
+    padding: var(--space-3) 10px;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-recipe-thumb {
+    width: 56px;
+    height: 42px;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-recipe-title {
+    font-size: var(--text-meta);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-rule-row {
+    padding: 10px 0;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-rule-icon {
+    width: 28px;
+    height: 28px;
+    padding: 6px;
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-rule-label {
+    font-size: var(--text-sm);
+  }
+
+  .ingredients-detail-page.is-mobile-drawer .ingd-rule-value {
+    font-size: var(--text-xs);
   }
 }
 
@@ -8124,63 +8831,7 @@
   background: var(--text-faint);
 }
 
-.ingredient-detail-alert-banner-head {
-  align-items: center;
-}
-
-.ingredient-detail-alert-action {
-  margin-left: auto;
-  flex: 0 0 auto;
-}
-
-.ingredient-detail-presence-switcher {
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm);
-  background: var(--surface-muted);
-}
-
-.ingredient-detail-presence-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.ingredient-detail-presence-head strong {
-  color: var(--text);
-  font-size: 0.92rem;
-  font-weight: 800;
-}
-
-.inventory-card-rich-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.inventory-card-handle-expiry-btn {
-  min-height: var(--control-height-compact);
-  padding: 6px 12px;
-  border: 1px solid var(--danger-line);
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.inventory-card-handle-expiry-btn:hover {
-  border-color: var(--danger);
-  background: var(--danger-soft);
-}
+/* Touch-target alignment for inventory & shopping secondary actions */
 
 @media (max-width: 1023px), (pointer: coarse) {
   .inventory-card-handle-expiry-btn,
@@ -8476,4 +9127,1329 @@
   align-items: center;
   gap: var(--space-2);
   flex-shrink: 0;
+}
+
+/* ================= Desktop Ingredients Inventory Redesign ================= */
+
+.ingredients-status-metric-pill.is-interactive {
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+.ingredients-status-metric-pill.is-interactive:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.ingredients-status-metric-pill.is-interactive:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Flat unified workspace interior (no card-inside-card) */
+.ingredients-workspace .ingredients-inventory-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack > .inventory-operation-banner {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack > .inventory-operation-banner::before {
+  background: var(--success);
+}
+
+.ingredients-workspace .ingredients-inventory-stack > .inventory-operation-banner.is-expired::before {
+  background: var(--text-faint);
+}
+
+/* 1. Compact Storage Overview Strip */
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-5);
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-headline {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-headline h3 {
+  margin: 0;
+  font-size: var(--text-meta);
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-summary {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.ingredients-inventory-storage-clear {
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease;
+}
+
+.ingredients-inventory-storage-clear:hover {
+  background: var(--accent-soft);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷藏,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷冻,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-常温 {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: none;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.active,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷藏.active,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷冻.active,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-常温.active {
+  background: var(--surface-warm);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  border-radius: var(--radius-xs);
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-icon.is-fridge {
+  background: var(--info-soft);
+  border-color: var(--info-line);
+  color: var(--info);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-icon.is-frozen {
+  background: var(--plan-soft);
+  border-color: var(--plan-line);
+  color: var(--plan);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-icon.is-room {
+  background: var(--butter-soft);
+  border-color: var(--warning-line);
+  color: var(--accent-strong);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ingredients-inventory-overview-card-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  min-width: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ingredients-inventory-overview-card-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-faint);
+  flex: 0 0 6px;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status.tone-stable {
+  color: var(--success);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status.tone-stable .ingredients-inventory-overview-card-status-dot {
+  background: var(--success);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status.tone-warning {
+  color: var(--warning);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status.tone-warning .ingredients-inventory-overview-card-status-dot {
+  background: var(--warning);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status.tone-danger {
+  color: var(--danger);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-status.tone-danger .ingredients-inventory-overview-card-status-dot {
+  background: var(--danger);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-body {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: var(--space-4);
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-metric strong {
+  font-size: var(--text-base);
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-metric span {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-metric.is-secondary strong {
+  color: var(--text-soft);
+  font-weight: 700;
+}
+
+.ingredients-inventory-overview-card-aside {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-focus,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷藏.active .ingredients-inventory-overview-card-focus,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷冻.active .ingredients-inventory-overview-card-focus,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-常温.active .ingredients-inventory-overview-card-focus {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border: 1px solid var(--accent-line);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ingredients-inventory-overview-card-alert {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ingredients-inventory-overview-card-alert.tone-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger-line);
+}
+
+.ingredients-inventory-overview-card-alert.tone-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid var(--warning-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-action {
+  width: auto;
+  height: auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+  font-size: var(--text-md);
+  line-height: 1;
+}
+
+/* 2. Integrated 2-Row Filter Bar */
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-4);
+  padding: var(--space-4) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.ingredients-inventory-toolbar-row-primary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-entry-chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--line-soft);
+  flex: 0 0 auto;
+  justify-self: start;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-entry-chip-group .ui-option-chip {
+  min-height: 34px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  gap: var(--space-2);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-entry-chip-group .ui-option-chip small {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-entry-chip-group .ui-option-chip:hover {
+  color: var(--text);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-entry-chip-group .ui-option-chip.is-selected {
+  background: var(--surface);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-entry-chip-group .ui-option-chip.is-selected small {
+  color: var(--accent);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-search-field {
+  display: flex;
+  align-items: center;
+  flex: 1 1 260px;
+  width: auto;
+  max-width: none;
+  min-width: 200px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-search-input-shell {
+  width: 100%;
+  min-height: 40px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--surface-warm);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-search-input-shell:focus-within {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.ingredients-inventory-toolbar-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+}
+
+.ingredients-inventory-sort-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease;
+}
+
+.ingredients-inventory-sort-toggle svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ingredients-inventory-sort-toggle:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.ingredients-inventory-sort-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.ingredients-inventory-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--line-soft);
+}
+
+.ingredients-inventory-view-switch button {
+  width: 34px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.ingredients-inventory-view-switch button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.ingredients-inventory-view-switch button:hover {
+  color: var(--text);
+}
+
+.ingredients-inventory-view-switch button.active {
+  background: var(--surface);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.ingredients-inventory-toolbar-row-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-quick-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-quick-chip-group .ui-option-chip {
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  gap: var(--space-2);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-quick-chip-group .ui-option-chip small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-quick-chip-group .ui-option-chip.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-quick-chip-group .ui-option-chip.is-selected small {
+  background: var(--surface);
+  color: var(--accent-strong);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+  max-width: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-toolbar-summary {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-clear-filter {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-clear-filter:hover {
+  background: var(--accent-soft);
+}
+
+.ingredients-inventory-inline-feedback {
+  margin-top: var(--space-4);
+}
+
+/* 3. Content Area, Split Dividers & Lean Cards */
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-groups {
+  padding-top: var(--space-5);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-group {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ingredients-inventory-split-sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.ingredients-inventory-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.ingredients-inventory-section-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-faint);
+}
+
+.ingredients-inventory-section-divider::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--line-soft);
+}
+
+.ingredients-inventory-section-count {
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-5);
+  align-items: stretch;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: none;
+  overflow: hidden;
+  transition:
+    transform var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card.tone-danger {
+  border-color: var(--danger-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card.tone-danger::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 3px;
+  background: var(--danger);
+  z-index: 3;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card.tone-warning {
+  border-color: var(--warning-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card.tone-warning::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 3px;
+  background: var(--warning);
+  z-index: 3;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card.tone-empty {
+  background: var(--surface-3);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card .ingredient-work-card-primary {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 100%;
+  padding: 0;
+  gap: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid > .inventory-ingredient-card .ingredient-work-card-toggle {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-media {
+  --ingredient-visual-media-padding: 0;
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 128px;
+  min-height: 128px;
+  max-height: 128px;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-media .ingredient-visual-canvas,
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-media .ingredient-visual-cover-frame {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  min-height: 100%;
+  aspect-ratio: auto;
+  padding: 0;
+  border-radius: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-media .ingredient-visual-corner {
+  top: var(--space-3);
+  left: var(--space-3);
+  right: auto;
+  bottom: auto;
+  z-index: 2;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-media .ingredient-visual-entry-hint {
+  top: var(--space-3);
+  right: var(--space-3);
+  left: auto;
+  bottom: auto;
+  z-index: 2;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredient-visual-corner-food {
+  background: color-mix(in srgb, var(--text) 76%, transparent);
+  color: var(--surface);
+  border-color: transparent;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) var(--space-3);
+}
+
+.inventory-ingredient-card-head-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-title-row h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 700;
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.inventory-ingredient-card-title-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.inventory-ingredient-card-title-btn:hover {
+  color: var(--accent-strong);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-body .ingredient-visual-meta {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-stockline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line-soft);
+  background: var(--surface-warm);
+  min-height: 50px;
+  overflow: hidden;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-stockline.is-slot-danger {
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-stockline.is-slot-warning {
+  background: var(--warning-soft);
+  border-color: var(--warning-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-stockline.is-slot-empty {
+  background: var(--surface-3);
+  border-style: dashed;
+}
+
+.inventory-ingredient-card-slot-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.inventory-ingredient-card-slot-value {
+  display: block;
+  font-size: var(--text-md);
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inventory-ingredient-card-slot-value.tone-danger,
+.inventory-ingredient-card-slot-value.tone-absent {
+  color: var(--danger);
+}
+
+.inventory-ingredient-card-slot-value.tone-warning,
+.inventory-ingredient-card-slot-value.tone-low {
+  color: var(--warning);
+}
+
+.inventory-ingredient-card-slot-value.tone-sufficient {
+  color: var(--success);
+}
+
+.inventory-ingredient-card-slot-value.tone-empty {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.inventory-ingredient-card-slot-sub {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-expiry-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-expiry-badge.tone-neutral {
+  background: var(--surface);
+  color: var(--text-soft);
+  border: 1px solid var(--line-soft);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-expiry-badge.tone-success {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-expiry-badge.tone-warning {
+  background: var(--surface);
+  color: var(--warning);
+  border: 1px solid var(--warning-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-expiry-badge.tone-danger {
+  background: var(--surface);
+  color: var(--danger);
+  border: 1px solid var(--danger-line);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions {
+  margin: auto 0 0;
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-4) var(--space-4);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions button {
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button::before,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions button::before {
+  content: none;
+  display: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button.soft-button,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .soft-button {
+  border: 1px solid transparent;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button.soft-button:hover,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .soft-button:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button.danger-soft-button,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .danger-soft-button {
+  border: 1px solid var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button.danger-soft-button:hover,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .danger-soft-button:hover {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--surface);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button.warning-soft-button,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .warning-soft-button {
+  border: 1px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .inventory-ingredient-card-actions .ingredient-work-card-action-button.warning-soft-button:hover,
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .warning-soft-button:hover {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: var(--surface);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .secondary-button {
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: none;
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions .secondary-button:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.ingredients-workspace .ingredients-inventory-stack .ingredients-unified-inventory-card-pending .ingredient-work-card-action-button-secondary {
+  box-shadow: none;
+}
+
+.ingredients-inventory-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
+}
+
+/* 4. Desktop Compact List View */
+.ingredients-inventory-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.ingredients-inventory-list-head,
+.ingredients-inventory-list-row {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.5fr) 88px minmax(130px, 1fr) minmax(116px, 0.9fr) 92px minmax(170px, auto);
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-3) var(--space-5);
+}
+
+.ingredients-inventory-list-head {
+  background: var(--surface-warm);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--text-faint);
+}
+
+.ingredients-inventory-list-col-actions {
+  text-align: right;
+}
+
+.ingredients-inventory-list-row {
+  min-height: 60px;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background-color var(--motion-fast) ease;
+}
+
+.ingredients-inventory-list-row:last-child {
+  border-bottom: 0;
+}
+
+.ingredients-inventory-list-row:hover {
+  background: var(--surface-warm);
+}
+
+.ingredients-inventory-list-row.tone-danger {
+  background: color-mix(in srgb, var(--danger-soft) 42%, var(--surface) 58%);
+}
+
+.ingredients-inventory-list-row.tone-warning {
+  background: color-mix(in srgb, var(--warning-soft) 45%, var(--surface) 55%);
+}
+
+.ingredients-inventory-list-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.ingredients-inventory-list-thumb {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+  background: var(--surface-muted);
+  cursor: pointer;
+}
+
+.ingredients-inventory-list-name-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ingredients-inventory-list-name-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ingredients-inventory-list-name-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.ingredients-inventory-list-name-btn:hover {
+  color: var(--accent-strong);
+}
+
+.ingredients-inventory-list-cat {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.ingredients-inventory-list-storage {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ingredients-inventory-list-storage.is-fridge {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.ingredients-inventory-list-storage.is-frozen {
+  background: var(--plan-soft);
+  color: var(--plan);
+}
+
+.ingredients-inventory-list-storage.is-room {
+  background: var(--butter-soft);
+  color: var(--accent-strong);
+}
+
+.ingredients-inventory-list-stock {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ingredients-inventory-list-stock strong {
+  font-size: var(--text-body);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.ingredients-inventory-list-stock strong.is-empty {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--text-faint);
+}
+
+.ingredients-inventory-list-stock small {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ingredients-inventory-list-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* Responsive desktop & tablet widths */
+@media (max-width: 1240px) {
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card,
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷藏,
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-冷冻,
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card.storage-常温 {
+    padding: var(--space-3) var(--space-4);
+    gap: var(--space-3);
+  }
+
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-icon {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+  }
+
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-card-body {
+    gap: var(--space-3);
+  }
+
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-4);
+  }
+
+  .ingredients-inventory-list-head,
+  .ingredients-inventory-list-row {
+    grid-template-columns: minmax(140px, 1.35fr) 64px minmax(92px, 0.9fr) minmax(92px, 0.85fr) auto;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .ingredients-inventory-list-col-confirm {
+    display: none;
+  }
+
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-list-actions button {
+    padding: 0 var(--space-3);
+  }
+}
+
+@media (max-width: 1120px) {
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-mixed-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .ingredients-workspace .ingredients-inventory-stack .ingredients-inventory-overview-strip {
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  }
 }

@@ -8,6 +8,7 @@ import {
 } from './ingredientWorkspaceForms';
 import type { IngredientWorkspacePanel, IngredientWorkspaceView, ShoppingCardFocus } from './workspaceModel';
 import type { InventoryEntryFilter } from './inventoryOverviewModel';
+import type { InventoryViewMode } from './workspaceTypes';
 
 export type CatalogStatusFilter = 'all' | 'actionNeeded' | 'expired' | 'expiring' | 'lowStock' | 'stable';
 export type MobileIngredientFilter = 'all' | 'ingredient' | 'food' | 'seasoning' | 'alerted' | 'expiring';
@@ -29,6 +30,7 @@ export type PersistedIngredientWorkspaceState = {
   catalogCategoryFilter?: 'all' | string;
   inventorySourceFilter?: InventorySourceFilter;
   inventoryEntryFilter?: InventoryEntryFilter;
+  inventoryViewMode?: InventoryViewMode;
   ingredientForm?: IngredientCreateFormState;
 };
 
@@ -66,6 +68,10 @@ function isInventoryEntryFilter(value: unknown): value is InventoryEntryFilter {
   return value === 'all' || value === 'stocked' || value === 'pending';
 }
 
+function isInventoryViewMode(value: unknown): value is InventoryViewMode {
+  return value === 'grid' || value === 'list';
+}
+
 export function readPersistedIngredientWorkspaceState(): PersistedIngredientWorkspaceState {
   const parsed = readJsonStorage<PersistedIngredientWorkspaceState>(INGREDIENT_WORKSPACE_STATE_KEY, {});
   const rawActivePanel = (parsed as { activePanel?: string }).activePanel;
@@ -87,6 +93,9 @@ export function readPersistedIngredientWorkspaceState(): PersistedIngredientWork
       : undefined,
     inventoryEntryFilter: isInventoryEntryFilter(parsed.inventoryEntryFilter)
       ? parsed.inventoryEntryFilter
+      : undefined,
+    inventoryViewMode: isInventoryViewMode(parsed.inventoryViewMode)
+      ? parsed.inventoryViewMode
       : undefined,
     ingredientForm: parsed.ingredientForm ? restoreIngredientForm(parsed.ingredientForm) : undefined,
   };
@@ -113,7 +122,12 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
   const [inventoryEntryFilter, setInventoryEntryFilter] = useState<InventoryEntryFilter>(
     isInventoryEntryFilter(args.persistedWorkspaceState.inventoryEntryFilter)
       ? args.persistedWorkspaceState.inventoryEntryFilter
-      : 'all'
+      : 'stocked'
+  );
+  const [inventoryViewMode, setInventoryViewMode] = useState<InventoryViewMode>(
+    isInventoryViewMode(args.persistedWorkspaceState.inventoryViewMode)
+      ? args.persistedWorkspaceState.inventoryViewMode
+      : 'grid'
   );
   const [inventoryQuickFilter, setInventoryQuickFilter] = useState<InventoryQuickFilter>('all');
   const [inventoryStorageFocus, setInventoryStorageFocus] = useState<InventoryStorageFocus>('all');
@@ -190,6 +204,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
       catalogCategoryFilter,
       inventorySourceFilter,
       inventoryEntryFilter,
+      inventoryViewMode,
       ingredientForm: args.ingredientForm,
     };
     writeJsonStorage(INGREDIENT_WORKSPACE_STATE_KEY, snapshot);
@@ -201,13 +216,14 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
     catalogCategoryFilter,
     inventorySourceFilter,
     inventoryEntryFilter,
+    inventoryViewMode,
     args.ingredientForm,
   ]);
 
   function openWorkspacePanel(panel: IngredientWorkspacePanel) {
     if (panel === 'inventory') {
       setInventoryQuickFilter('all');
-      setInventoryEntryFilter('all');
+      setInventoryEntryFilter('stocked');
       setInventorySourceFilter('all');
       setInventoryStorageFocus('all');
     }
@@ -221,7 +237,7 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
   function openInventoryPanel(filter: InventoryQuickFilter = 'all') {
     setInventorySearch('');
     setInventoryQuickFilter(filter);
-    setInventoryEntryFilter('all');
+    setInventoryEntryFilter(filter === 'alerted' || filter === 'expiring' ? 'all' : 'stocked');
     setInventorySourceFilter('all');
     setInventoryStorageFocus('all');
     setActivePanel('inventory');
@@ -274,6 +290,8 @@ export function useIngredientWorkspaceState(args: UseIngredientWorkspaceStateArg
     setInventorySourceFilter,
     inventoryEntryFilter,
     setInventoryEntryFilter,
+    inventoryViewMode,
+    setInventoryViewMode,
     inventoryQuickFilter,
     setInventoryQuickFilter,
     inventoryStorageFocus,

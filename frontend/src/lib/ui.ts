@@ -184,7 +184,10 @@ export function getFoodCover(food: Food, recipes: Recipe[]): string | undefined 
 }
 
 export function getFoodCoverAsset(food: Food, recipes: Recipe[]) {
-  return food.images[0] ?? recipes.find((item) => item.id === food.recipe_id)?.images[0];
+  const recipeCover = food.recipe_id
+    ? recipes.find((item) => item.id === food.recipe_id)?.images[0]
+    : undefined;
+  return recipeCover ?? food.images[0];
 }
 
 export function getRecipeCover(recipe: Recipe): string | undefined {

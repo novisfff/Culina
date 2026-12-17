@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.enums import ActivityAction
 from app.core.utils import create_id, utcnow
-from app.models.domain import AIImageGenerationJob, Food, Recipe, RecipeIngredient, RecipeStep
+from app.models.domain import AIImageGenerationJob, Food, MediaAsset, Recipe, RecipeIngredient, RecipeStep
 from app.schemas.recipes import CreateRecipeRequest, UpdateRecipeRequest
 from app.services.activity import log_activity
 from app.services.food_plan_writes import enqueue_meal_plan_reindex_for_food
@@ -275,6 +275,9 @@ def _sync_recipe_media_assets(
             entity_type="recipe",
             entity_id=recipe_id,
         )
+        if cover_ids:
+            # Flush cover bindings so ensure_food_for_recipe sees live recipe cover state.
+            db.flush()
         bind_media_assets(
             db,
             family_id=family_id,
@@ -571,6 +574,17 @@ def update_recipe(
         payload=payload,
         clear_existing=True,
     )
+    previous_recipe_file_paths = {
+        path
+        for path in db.scalars(
+            select(MediaAsset.file_path).where(
+                MediaAsset.family_id == family_id,
+                MediaAsset.entity_type == "recipe",
+                MediaAsset.entity_id == recipe.id,
+            )
+        )
+        if path
+    }
     _sync_recipe_media_assets(
         db,
         family_id=family_id,
@@ -587,6 +601,7 @@ def update_recipe(
         recipe_media_ids=payload.media_ids,
         sync_media=True,
         previous_recipe_scene_tags=previous_recipe_scene_tags,
+        previous_recipe_file_paths=previous_recipe_file_paths,
     )
     if payload.pending_image_job_id:
         # Flush detached media assets before late-bind inspection under autoflush=False.

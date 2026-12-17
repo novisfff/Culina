@@ -12,35 +12,6 @@
     overscroll-behavior: none;
   }
 
-  .mobile-ingredient-detail-popover-panel .inventory-card-rich,
-  .mobile-ingredient-detail-popover-panel .ingredient-related-row:has(.ingredient-detail-row-icon) {
-    grid-template-columns: 24px minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: center;
-    min-height: 0;
-    padding: 10px 10px;
-    border-radius: 14px;
-    background: rgba(255, 253, 251, 0.72);
-  }
-
-  .mobile-ingredient-detail-popover-panel .ingredient-related-row:has(.ingredient-detail-row-icon) > div,
-  .mobile-ingredient-detail-popover-panel .inventory-card-rich > div {
-    min-width: 0;
-  }
-
-  .mobile-ingredient-detail-popover-panel .ingredient-related-row h3,
-  .mobile-ingredient-detail-popover-panel .inventory-card-rich h3 {
-    font-size: 0.9rem;
-    line-height: 1.25;
-  }
-
-  .mobile-ingredient-detail-popover-panel .ingredient-related-row p,
-  .mobile-ingredient-detail-popover-panel .inventory-card-rich p {
-    margin-top: 3px;
-    font-size: 0.82rem;
-    line-height: 1.35;
-  }
-
   /* Mobile Tab Bar */
 
   /* Control visibility based on active mobile tab */

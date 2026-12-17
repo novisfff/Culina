@@ -3,6 +3,7 @@ import type { InventoryStorageOverviewViewModel } from './workspaceModel';
 type Props = {
   item: InventoryStorageOverviewViewModel;
   active: boolean;
+  mode?: 'default' | 'pending';
   onSelect: () => void;
 };
 
@@ -22,21 +23,82 @@ function storageAsset(storage: string) {
   return '/assets/asset_storage_fridge_chilled.webp';
 }
 
-export function IngredientStorageOverviewCard({ item, active, onSelect }: Props) {
-  const className = ['ingredients-inventory-overview-card', `tone-${item.tone}`, `storage-${item.key}`, active ? 'active' : ''].filter(Boolean).join(' ');
+function storageVariantClass(storage: string) {
+  if (storage === '冷冻') return 'is-frozen';
+  if (storage === '常温') return 'is-room';
+  return 'is-fridge';
+}
+
+export function IngredientStorageOverviewCard({ item, active, mode = 'default', onSelect }: Props) {
+  const stockedCount = item.stockedCount ?? item.ingredientCount;
+  const pendingCount = item.pendingCount ?? Math.max(0, item.ingredientCount - stockedCount);
+  const compactStatusLabel =
+    item.alertCount > 0
+      ? item.tone === 'danger'
+        ? '需处理'
+        : '有提醒'
+      : item.statusLabel;
+  const className = [
+    'ingredients-inventory-overview-card',
+    `tone-${item.tone}`,
+    `storage-${item.key}`,
+    storageVariantClass(item.key),
+    active ? 'active' : '',
+  ].filter(Boolean).join(' ');
+
   return (
     <button type="button" className={className} onClick={onSelect} aria-pressed={active}>
-      <span className="ingredients-inventory-overview-illustration"><img src={storageAsset(item.key)} alt="" className="ingredients-inventory-storage-illustration" /></span>
-      <div className="ingredients-inventory-overview-card-head">
-        <span className="ingredients-inventory-overview-card-title"><span className="ingredients-inventory-overview-card-icon"><IngredientStorageIcon storage={item.key} /></span>{item.label}{active && <span className="ingredients-inventory-overview-card-focus">当前查看</span>}</span>
-        <span className="ingredients-inventory-overview-card-action" aria-hidden="true">{active ? '✓' : '›'}</span>
+      <span className={`ingredients-inventory-overview-card-icon ${storageVariantClass(item.key)}`} aria-hidden="true">
+        <IngredientStorageIcon storage={item.key} />
+      </span>
+
+      <div className="ingredients-inventory-overview-card-main">
+        <div className="ingredients-inventory-overview-card-head">
+          <span className="ingredients-inventory-overview-card-title">{item.label}</span>
+          <span className={`ingredients-inventory-overview-card-status tone-${item.tone}`} title={item.statusLabel}>
+            <span className="ingredients-inventory-overview-card-status-dot" aria-hidden="true" />
+            {compactStatusLabel}
+          </span>
+        </div>
+
+        <div className="ingredients-inventory-overview-card-body">
+          {mode === 'pending' ? (
+            <>
+              <div className="ingredients-inventory-overview-card-metric">
+                <strong>{pendingCount}</strong>
+                <span>待补充</span>
+              </div>
+              <div className="ingredients-inventory-overview-card-metric is-secondary">
+                <strong>{stockedCount}</strong>
+                <span>已在库</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="ingredients-inventory-overview-card-metric">
+                <strong>{stockedCount}</strong>
+                <span>种在库</span>
+              </div>
+              <div className="ingredients-inventory-overview-card-metric is-secondary">
+                <strong>{item.totalBatches}</strong>
+                <span>批次</span>
+              </div>
+            </>
+          )}
+        </div>
       </div>
-      <div className="ingredients-inventory-overview-card-body">
-        <div className="ingredients-inventory-overview-card-metric"><strong>{item.ingredientCount}</strong><span>种食材</span></div>
-        <div className="ingredients-inventory-overview-card-metric"><strong>{item.totalBatches}</strong><span>库存批次</span></div>
-        <div className="ingredients-inventory-overview-card-metric"><strong>{item.alertCount}</strong><span>条提醒</span></div>
+
+      <div className="ingredients-inventory-overview-card-aside">
+        {active ? (
+          <span className="ingredients-inventory-overview-card-focus">✓ 已选</span>
+        ) : item.alertCount > 0 ? (
+          <span className={`ingredients-inventory-overview-card-alert tone-${item.tone === 'danger' ? 'danger' : 'warning'}`}>
+            {item.alertCount} 提醒
+          </span>
+        ) : (
+          <span className="ingredients-inventory-overview-card-action" aria-hidden="true">›</span>
+        )}
       </div>
-      <p className="ingredients-inventory-overview-card-status"><span aria-hidden="true" />{item.statusLabel}</p>
     </button>
   );
 }

@@ -104,11 +104,14 @@ export type DisposableExpiredInventoryItemViewModel = {
 };
 
 export type InventoryStorageOverviewTone = 'stable' | 'warning' | 'danger' | 'muted';
+export type InventoryViewMode = 'grid' | 'list';
 
 export type InventoryStorageOverviewViewModel = {
   key: string;
   label: string;
   ingredientCount: number;
+  stockedCount?: number;
+  pendingCount?: number;
   totalBatches: number;
   alertCount: number;
   tone: InventoryStorageOverviewTone;
