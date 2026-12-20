@@ -13,6 +13,8 @@ type WorkspaceOverlayShellProps = {
   title: string;
   description?: string;
   eyebrow?: string;
+  /** Optional custom header content replacing the default titleblock while keeping the shared close button. */
+  headerContent?: ReactNode;
   closeLabel?: ReactNode;
   closeAriaLabel?: string;
   footer?: ReactNode;
@@ -159,11 +161,13 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
         </div>
       ) : null}
       <div className="workspace-overlay-head">
-        <div className="workspace-overlay-titleblock">
-          {props.eyebrow && <p className="eyebrow">{props.eyebrow}</p>}
-          <h3 id={titleId}>{props.title}</h3>
-          {props.description && <p className="subtle">{props.description}</p>}
-        </div>
+        {props.headerContent ?? (
+          <div className="workspace-overlay-titleblock">
+            {props.eyebrow && <p className="eyebrow">{props.eyebrow}</p>}
+            <h3 id={titleId}>{props.title}</h3>
+            {props.description && <p className="subtle">{props.description}</p>}
+          </div>
+        )}
         {!props.hideCloseButton ? (
           <ActionButton
             tone="secondary"
