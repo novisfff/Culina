@@ -2,8 +2,6 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   InventoryOperationDetail,
@@ -15,6 +13,24 @@ import { InventoryOperationHistoryDialog } from './InventoryOperationHistoryDial
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+const originalMatchMedia = window.matchMedia;
+
+function setViewportMobile(mobile: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      matches: query.includes('max-width: 767px') ? mobile : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
 
 function makeSummary(
   overrides: Partial<InventoryOperationSummary> = {},
@@ -70,6 +86,7 @@ function renderDialog(
     makeSummary({
       operation_id: 'op-2',
       operation_type: 'reconciliation',
+      applied_at: '2026-07-10T08:01:00.000Z',
       actor_display_name: '小红',
       summary: {
         title: '本次盘点已完成',
@@ -112,10 +129,15 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: originalMatchMedia,
+  });
 });
 
 describe('InventoryOperationHistoryDialog', () => {
-  it('renders newest 20 list and expands detail lines', () => {
+  it('renders newest 20 list grouped by date, structured detail lines, and no redundant close footer on desktop', () => {
     const many = Array.from({ length: 22 }, (_, index) =>
       makeSummary({
         operation_id: `op-${index + 1}`,
@@ -139,24 +161,37 @@ describe('InventoryOperationHistoryDialog', () => {
       },
     });
     expect(container!.textContent).toContain('最近 20 次');
+    expect(container!.textContent).toContain('今天');
     expect(container!.textContent).toContain('操作 1');
     expect(container!.textContent).toContain('操作 20');
     expect(container!.textContent).not.toContain('操作 22');
-    expect(container!.textContent).toContain('新增 · 牛奶');
+    expect(container!.textContent).toContain('牛奶');
+    expect(container!.textContent).toContain('库存批次');
     expect(container!.textContent).toContain('新增 6 盒');
-    expect(container!.textContent).toContain('更新 · 牛奶采购项');
+    expect(container!.textContent).toContain('牛奶采购项');
+    expect(container!.textContent).toContain('采购清单');
+    expect(container!.querySelector('.workspace-overlay-footer')).toBeNull();
   });
 
-  it('shows Member/Owner can_revert from server and requires explicit confirmation', () => {
+  it('auto-selects the newest operation on desktop when none is selected', () => {
     const props = renderDialog({
+      selectedOperationId: null,
+      detail: null,
+    });
+    expect(props.onSelectOperation).toHaveBeenCalledWith('op-1');
+    expect(props.onLoadDetail).toHaveBeenCalledWith('op-1');
+  });
+
+  it('filters operations by revertible and reverted status with filter-empty recovery', () => {
+    renderDialog({
       operations: [
-        makeSummary({ can_revert: true, actor_display_name: '我自己' }),
+        makeSummary({ operation_id: 'op-1', can_revert: true }),
         makeSummary({
-          operation_id: 'op-other',
+          operation_id: 'op-2',
+          status: 'applied',
           can_revert: false,
-          actor_display_name: '其他成员',
           summary: {
-            title: '家人盘点',
+            title: '已过窗口盘点',
             description: '确认 1 项',
             confirmed_count: 1,
             adjusted_count: 0,
@@ -167,19 +202,62 @@ describe('InventoryOperationHistoryDialog', () => {
       ],
       selectedOperationId: 'op-1',
     });
-    expect(container!.textContent).toContain('撤销本次变更');
+
+    const revertedPill = Array.from(container!.querySelectorAll('.inventory-operation-history-filter-pill')).find((btn) =>
+      btn.textContent?.includes('已撤销'),
+    );
+    act(() => {
+      revertedPill!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container!.textContent).toContain('当前筛选下没有记录');
+
+    const resetBtn = Array.from(container!.querySelectorAll('button')).find((btn) =>
+      btn.textContent === '查看全部',
+    );
+    act(() => {
+      resetBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container!.textContent).toContain('已过窗口盘点');
+  });
+
+  it('requires explicit two-step danger confirmation and focuses cancel first', () => {
+    const props = renderDialog({
+      operations: [
+        makeSummary({ can_revert: true, actor_display_name: '我自己' }),
+      ],
+      selectedOperationId: 'op-1',
+    });
+
     const revert = Array.from(container!.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('撤销本次变更'),
     );
+    expect(revert).toBeTruthy();
     act(() => {
       revert!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(props.onRevert).not.toHaveBeenCalled();
-    expect(container!.textContent).toContain('确认撤销本次变更');
     expect(container!.textContent).toContain('恢复这次变更涉及的全部内容');
+    expect(container!.textContent).toContain('共 2 项改动');
 
+    const cancel = Array.from(container!.querySelectorAll('button')).find((button) =>
+      button.textContent === '取消',
+    );
+    expect(document.activeElement).toBe(cancel);
+
+    act(() => {
+      cancel!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(props.onRevert).not.toHaveBeenCalled();
+    expect(container!.textContent).toContain('撤销本次变更');
+
+    const revertAgain = Array.from(container!.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('撤销本次变更'),
+    );
+    act(() => {
+      revertAgain!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     const confirm = Array.from(container!.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('确认撤销本次变更'),
+      button.textContent === '确认撤销',
     );
     act(() => {
       confirm!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -187,7 +265,7 @@ describe('InventoryOperationHistoryDialog', () => {
     expect(props.onRevert).toHaveBeenCalledWith('op-1');
   });
 
-  it('hides revert for ineligible operations and keeps conflict notice open', () => {
+  it('hides revert for ineligible operations and keeps conflict notice open with retry', () => {
     const props = renderDialog({
       operations: [
         makeSummary({
@@ -213,12 +291,20 @@ describe('InventoryOperationHistoryDialog', () => {
     });
     expect(container!.textContent).toContain('已撤销');
     const revertButtons = Array.from(container!.querySelectorAll('button')).filter((button) =>
-      button.textContent === '撤销本次变更' || button.textContent === '确认撤销本次变更',
+      button.textContent?.includes('撤销本次变更') || button.textContent === '确认撤销',
     );
     expect(revertButtons).toHaveLength(0);
     expect(container!.textContent).toContain('暂时无法撤销');
     expect(container!.textContent).toContain('撤销窗口已过');
     expect(props.onClose).not.toHaveBeenCalled();
+
+    const retry = Array.from(container!.querySelectorAll('button')).find((button) =>
+      button.textContent === '重新检查',
+    );
+    act(() => {
+      retry!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(props.onRetry).toHaveBeenCalledTimes(1);
   });
 
   it('loads selected detail and supports immediate result undo path', () => {
@@ -240,56 +326,102 @@ describe('InventoryOperationHistoryDialog', () => {
     expect(props.onLoadDetail).toHaveBeenCalledWith('op-2');
   });
 
-  it('renders loading empty and error states', () => {
+  it('uses mobile list-to-detail drill-down with sticky revert footer and direct detail entry', () => {
+    setViewportMobile(true);
+    const props = renderDialog({
+      selectedOperationId: 'op-1',
+      initialOperationId: null,
+    });
+
+    // Starts on list screen with no footer and visible date groups
+    expect(container!.querySelector('.inventory-operation-history-mobile-list-shell')).not.toBeNull();
+    expect(container!.querySelector('.workspace-overlay-footer')).toBeNull();
+    expect(container!.textContent).toContain('今天');
+    expect(container!.textContent).toContain('昨天');
+
+    // Tap first row to drill into detail screen
+    const firstRow = Array.from(container!.querySelectorAll('.inventory-operation-history-row'))[0];
+    act(() => {
+      firstRow!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(props.onSelectOperation).toHaveBeenCalledWith('op-1');
+    expect(container!.querySelector('.inventory-operation-history-modal')).toHaveClass('is-mobile-detail');
+    expect(container!.querySelector('.inventory-operation-history-back-btn')?.textContent).toContain('变更记录');
+    expect(container!.querySelector('.workspace-overlay-footer')).not.toBeNull();
+
+    // Two-step revert in sticky footer
+    const trigger = container!.querySelector('.inventory-operation-history-mobile-revert-trigger');
+    act(() => {
+      trigger!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const confirm = Array.from(container!.querySelectorAll('.workspace-overlay-footer button')).find((btn) =>
+      btn.textContent === '确认撤销',
+    );
+    act(() => {
+      confirm!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(props.onRevert).toHaveBeenCalledWith('op-1');
+
+    // Navigate back to list
+    const backBtn = container!.querySelector('.inventory-operation-history-back-btn');
+    act(() => {
+      backBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container!.querySelector('.inventory-operation-history-mobile-list-shell')).not.toBeNull();
+
+    // Direct entry with initialOperationId lands on mobile detail screen
+    act(() => root?.unmount());
+    container?.remove();
+    renderDialog({
+      selectedOperationId: 'op-1',
+      initialOperationId: 'op-1',
+    });
+    expect(container!.querySelector('.inventory-operation-history-modal')).toHaveClass('is-mobile-detail');
+  });
+
+  it('renders loading, compact empty, full error, and detail error states cleanly', () => {
     renderDialog({ loading: true, operations: [] });
     expect(container!.textContent).toContain('正在加载变更记录');
+    expect(container!.querySelector('.inventory-operation-history-modal')).toHaveClass('is-compact');
 
     act(() => root?.unmount());
     container?.remove();
     renderDialog({ loading: false, operations: [], selectedOperationId: null, detail: null });
+    const emptyModal = container!.querySelector('.inventory-operation-history-modal');
+    expect(emptyModal).toHaveClass('is-compact', 'is-empty');
+    expect(container!.querySelector('.inventory-operation-history-empty')).not.toBeNull();
     expect(container!.textContent).toContain('还没有库存变更记录');
+    expect(container!.querySelector('.workspace-overlay-footer')).toBeNull();
 
     act(() => root?.unmount());
     container?.remove();
-    renderDialog({
-      errorMessage: '加载操作记录失败',
-      detailError: '详情加载失败',
-    });
-    expect(container!.textContent).toContain('加载操作记录失败');
-    expect(container!.textContent).toContain('详情加载失败');
-  });
-
-  it('uses a compact focused empty state without redundant footer metadata', () => {
-    renderDialog({
+    const fullErrorProps = renderDialog({
       loading: false,
       operations: [],
       selectedOperationId: null,
       detail: null,
+      errorMessage: '加载操作记录失败',
     });
+    expect(container!.textContent).toContain('加载操作记录失败');
+    const retryFull = Array.from(container!.querySelectorAll('button')).find((btn) =>
+      btn.textContent === '重试加载',
+    );
+    act(() => {
+      retryFull!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(fullErrorProps.onRetry).toHaveBeenCalledTimes(1);
 
-    const modal = container!.querySelector('.inventory-operation-history-modal');
-    expect(modal).toHaveClass('is-compact', 'is-empty');
-    expect(container!.querySelector('.inventory-operation-history-empty')).not.toBeNull();
-    expect(container!.textContent).toContain('还没有库存变更记录');
-    expect(container!.querySelector('.workspace-overlay-footer-info')).toBeNull();
-    expect(container!.textContent).not.toContain('仅可查看历史详情');
-
-    const styles = readFileSync(
-      resolve(__dirname, '../../styles/11-inventory-maintenance.css'),
-      'utf8',
-    );
-    expect(styles).toMatch(
-      /\.inventory-operation-history-modal\.workspace-modal\.is-compact \{[^}]*width: min\(680px, calc\(100vw - 48px\)\);/s,
-    );
-    expect(styles).toMatch(
-      /\.inventory-operation-history-empty\.ui-state-block \{[^}]*min-height: 180px;[^}]*text-align: center;/s,
-    );
-    expect(styles).toMatch(
-      /\.inventory-operation-history-modal > \.workspace-overlay-footer \{[^}]*margin-inline: -20px;[^}]*margin-bottom: 0;[^}]*padding: 12px 20px 14px;/s,
-    );
+    act(() => root?.unmount());
+    container?.remove();
+    renderDialog({
+      errorMessage: '后台刷新失败',
+      detailError: '详情加载失败',
+    });
+    expect(container!.textContent).toContain('后台刷新失败');
+    expect(container!.textContent).toContain('详情加载失败');
   });
 
-  it('shows operation progress while reverting a history entry', () => {
+  it('shows operation progress while reverting a history entry and locks close button', () => {
     renderDialog({ busy: true });
 
     const progress = container!.querySelector('.ui-operation-loading-overlay');
@@ -299,11 +431,12 @@ describe('InventoryOperationHistoryDialog', () => {
   });
 
   it('explains whole-cook revert entry for recipe_cook operations within window and expired copy past deadline', () => {
+    const fixedNow = Date.parse('2026-07-11T08:05:00.000Z');
     const inWindowSummary = makeSummary({
       operation_id: 'op-cook-1',
       operation_type: 'recipe_cook',
       status: 'applied',
-      revertible_until: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      revertible_until: new Date(fixedNow + 30 * 60 * 1000).toISOString(),
       can_revert: false,
       summary: {
         title: '做菜扣减库存',
@@ -318,6 +451,7 @@ describe('InventoryOperationHistoryDialog', () => {
       operations: [inWindowSummary],
       selectedOperationId: 'op-cook-1',
       detail: { ...detail, ...inWindowSummary, lines: [] },
+      now: () => fixedNow,
     });
 
     expect(container!.textContent).toContain('请前往菜谱页撤销整条做菜记录');
@@ -328,12 +462,13 @@ describe('InventoryOperationHistoryDialog', () => {
     const expiredSummary = makeSummary({
       ...inWindowSummary,
       operation_id: 'op-cook-expired',
-      revertible_until: new Date(Date.now() - 60 * 1000).toISOString(),
+      revertible_until: new Date(fixedNow - 60 * 1000).toISOString(),
     });
     renderDialog({
       operations: [expiredSummary],
       selectedOperationId: 'op-cook-expired',
       detail: { ...detail, ...expiredSummary, lines: [] },
+      now: () => fixedNow,
     });
     expect(container!.textContent).toContain('该扣减来自菜谱做菜记录，已超过可撤销时间');
     expect(container!.textContent).not.toContain('请前往菜谱页撤销');

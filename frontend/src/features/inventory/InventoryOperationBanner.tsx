@@ -21,7 +21,7 @@ function compactTimeLabel(iso: string) {
   }
 }
 
-function formatCountdown(ms: number) {
+export function formatCountdown(ms: number) {
   if (ms <= 0) return '0:00';
   const totalSeconds = Math.floor(ms / 1000);
   const minutes = Math.floor(totalSeconds / 60);

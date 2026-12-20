@@ -36,6 +36,11 @@ export function useAppInventoryMaintenanceDialogProps(args: Args): AppInventoryM
   const reconciliationState = reconciliation.state;
   const reconciliationActions = reconciliation.actions;
   const history = args.operationHistory;
+  const operationsQueryError = args.inventoryOperationsQuery.error
+    ? args.inventoryOperationsQuery.error instanceof Error && args.inventoryOperationsQuery.error.message.trim()
+      ? args.inventoryOperationsQuery.error.message
+      : '加载库存变更记录失败'
+    : null;
 
   return {
     shoppingIntake: shopping.open
@@ -116,7 +121,7 @@ export function useAppInventoryMaintenanceDialogProps(args: Args): AppInventoryM
           operations: args.inventoryOperations,
           loading: args.inventoryOperationsQuery.isLoading || (args.inventoryOperationsQuery.isFetching && !args.inventoryOperationsQuery.data),
           busy: args.isRevertPending,
-          errorMessage: history.error ?? '加载库存变更记录失败',
+          errorMessage: history.error ?? operationsQueryError,
           selectedOperationId: history.selectedOperationId,
           detail: history.detail,
           detailLoading: history.detailLoading,
