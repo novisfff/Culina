@@ -1,4 +1,4 @@
-import { useMemo, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import type { Ingredient, IngredientUnitConversion } from '../../api/types';
 import { resolveMediaUrl } from '../../lib/assets';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
@@ -48,6 +48,7 @@ type IngredientInventoryOverlayProps = {
 };
 
 export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProps) {
+  const [pickerOpen, setPickerOpen] = useState(false);
   const tracksQuantity = tracksIngredientQuantity(props.selectedInventoryIngredient);
   const inventoryFormId = 'ingredient-inventory-overlay-form';
   const shouldShowIngredientPicker = !props.inventoryForm.ingredientLocked && !props.selectedInventoryIngredient;
@@ -86,7 +87,7 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
       description="把这次买回的内容加入库存。"
       closeLabel="关闭"
       closeAriaLabel="关闭"
-      className="workspace-modal-wide inventory-restock-modal"
+      className="workspace-modal-medium inventory-restock-modal"
       onClose={props.closeOverlay}
       busy={Boolean(props.isCreatingInventory)}
       footerActions={
@@ -145,7 +146,7 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
                         onClick={() => props.syncInventoryIngredient(ingredient, ingredient.name)}
                       >
                         <div className="ingredients-restock-quick-avatar">
-                          <MediaWithPlaceholder src={imageUrl} alt="" />
+                          <MediaWithPlaceholder src={imageUrl} alt="" showLabel={false} />
                         </div>
                         <span>{ingredient.name}</span>
                       </button>
@@ -160,9 +161,10 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
               <span>食材</span>
               <SearchableResourceSelect
                 ariaLabel="选择食材"
-                placeholder="搜索或选择食材"
+                placeholder="点击搜索或选择食材"
                 value={props.inventoryForm.ingredientId}
                 query={props.inventoryForm.ingredientQuery}
+                listOpen={pickerOpen}
                 presentation="popover"
                 loading={ingredientSearch.isSearching}
                 loadingMore={ingredientSearch.isFetchingNextPage}
@@ -173,12 +175,16 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
                   id: ingredient.id,
                   label: ingredient.name,
                   description: `${ingredient.category || '食材'} · 默认 ${ingredient.default_unit || '个'}`,
-                  image: <MediaWithPlaceholder src={resolveMediaUrl(ingredient.image, 'thumb')} alt="" />,
+                  image: <MediaWithPlaceholder src={resolveMediaUrl(ingredient.image, 'thumb')} alt="" showLabel={false} />,
                 }))}
                 emptyText={ingredientSearch.isSearching ? '正在搜索…' : '没有找到匹配的食材'}
+                onSearchFocus={() => setPickerOpen(true)}
+                onSearchClick={() => setPickerOpen(true)}
+                onSearchBlur={() => setPickerOpen(false)}
                 onSearchCompositionStart={ingredientSearch.onCompositionStart}
                 onSearchCompositionEnd={ingredientSearch.onCompositionEnd}
                 onQueryChange={(nextQuery) => {
+                  setPickerOpen(true);
                   const ingredient = ingredientSearch.findIngredientByName(nextQuery);
                   props.syncInventoryIngredient(ingredient, nextQuery);
                 }}
@@ -189,6 +195,7 @@ export function IngredientInventoryOverlay(props: IngredientInventoryOverlayProp
                 }}
                 onChange={(ingredientId) => {
                   const ingredient = ingredientSearch.findIngredientById(ingredientId);
+                  setPickerOpen(false);
                   props.syncInventoryIngredient(ingredient, ingredient?.name ?? '');
                 }}
               />

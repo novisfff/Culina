@@ -118,6 +118,7 @@ export function MealQuickRecordView(props: MealQuickRecordViewProps) {
                 srcSet={buildMediaSrcSet(cover)}
                 sizes={buildMediaSizes('thumb')}
                 alt={cover?.alt?.trim() || props.prefilledFood.name}
+                showLabel={false}
               />
             </span>
             <span className="meal-quick-record-copy">

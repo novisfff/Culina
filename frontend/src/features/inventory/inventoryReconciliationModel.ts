@@ -290,8 +290,9 @@ export function confirmationStatusLabel(status: InventoryConfirmationStatus): st
   return CONFIRMATION_STATUS_LABELS[status];
 }
 
-export function availabilityLevelLabel(level: InventoryAvailabilityLevel): string {
-  return AVAILABILITY_LEVEL_LABELS[level];
+export function availabilityLevelLabel(level: InventoryAvailabilityLevel | null | undefined): string {
+  if (!level) return '尚未记录';
+  return AVAILABILITY_LEVEL_LABELS[level] ?? '尚未记录';
 }
 
 export function isPhysicalBatchExpired(
@@ -381,11 +382,14 @@ export function buildGroupHeadline(group: InventoryReconciliationGroup, referenc
     };
   }
   if (group.kind === 'presence_ingredient') {
-    const levelLabel = availabilityLevelLabel(group.state.availability_level);
+    const rawLevel = group.state.availability_level;
+    const mappedLevel = rawLevel ? AVAILABILITY_LEVEL_LABELS[rawLevel] : undefined;
     const location = group.state.storage_location?.trim() || '';
     return {
       title: group.ingredient_name,
-      detail: [`只记录是否有库存`, `当前${levelLabel}`, location].filter(Boolean).join(' · '),
+      detail: [`只记录是否有库存`, mappedLevel ? `当前${mappedLevel}` : '尚未记录状态', location]
+        .filter(Boolean)
+        .join(' · '),
       confirmationLabel,
       hasExpiredPhysicalBatch: Boolean(
         group.state.expiry_date &&

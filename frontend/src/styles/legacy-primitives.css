@@ -1127,30 +1127,22 @@
 }
 
 .warning-soft-button {
-  border: 1px solid transparent;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
-    var(--text) 100%
-  );
-  color: var(--surface-warm);
-  box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
+  border: 1px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
 }
 
 .warning-soft-button::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--danger) 55%, var(--accent) 45%);
-  flex: 0 0 auto;
+  content: none;
+  display: none;
 }
 
 .warning-soft-button:hover {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--text) 82%, var(--accent-strong) 18%);
-  color: var(--surface);
-  box-shadow: 0 8px 16px color-mix(in srgb, var(--text) 22%, transparent);
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning-soft) 78%, var(--warning) 22%);
+  color: var(--accent-strong);
+  box-shadow: var(--shadow-sm);
   transform: translateY(-1px);
 }
 

@@ -190,4 +190,89 @@ describe('FoodLibraryCard pagination rendering', () => {
     expect(grid?.lastElementChild?.classList.contains('paged-list-status')).toBe(true);
     expect(mediaRenderState.count - mediaRenderCountBeforeLoad).toBe(6);
   });
+
+  it('collapses incomplete food notices into one single status pill and keeps meal types in meta line', () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const incompleteModel = buildFoodLibraryCardViewModel(
+      { ...baseFood, id: 'food-rice', name: '米饭', rating: null, suitable_meal_types: ['lunch', 'dinner'] },
+      [],
+      [],
+    );
+    const actionsRef = {
+      current: {
+        onOpenDetail: vi.fn(),
+        onToggleFavorite: vi.fn(),
+        onPrimaryAction: vi.fn(),
+        onAddShopping: vi.fn(),
+        onAddPlan: vi.fn(),
+      } satisfies FoodLibraryCardActions,
+    };
+
+    act(() => {
+      root?.render(
+        <FoodLibraryCard
+          model={incompleteModel}
+          actionsRef={actionsRef}
+          isUpdatingFavorite={false}
+          isQuickAdding={false}
+        />,
+      );
+    });
+
+    expect(container.querySelector('.food-card-meta')?.textContent).toContain('午餐 / 晚餐');
+    expect(container.querySelectorAll('.food-card-issue-pill')).toHaveLength(1);
+    expect(container.querySelector('.food-card-issue-row')).toBeNull();
+  });
+
+  it('prioritizes danger/warning expiry status over incomplete-profile notices', () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const expiredIncompleteModel = buildFoodLibraryCardViewModel(
+      {
+        ...baseFood,
+        id: 'food-yogurt',
+        name: '酸奶',
+        type: 'readyMade',
+        expiry_date: '2020-01-01',
+        stock_quantity: 2,
+        stock_unit: '盒',
+        rating: null,
+        notes: '',
+        source_name: '',
+      },
+      [],
+      [],
+    );
+    expect(expiredIncompleteModel.status.tone).toBe('danger');
+    expect(expiredIncompleteModel.governanceIssues.length).toBeGreaterThan(0);
+
+    const actionsRef = {
+      current: {
+        onOpenDetail: vi.fn(),
+        onToggleFavorite: vi.fn(),
+        onPrimaryAction: vi.fn(),
+        onAddShopping: vi.fn(),
+        onAddPlan: vi.fn(),
+      } satisfies FoodLibraryCardActions,
+    };
+
+    act(() => {
+      root?.render(
+        <FoodLibraryCard
+          model={expiredIncompleteModel}
+          actionsRef={actionsRef}
+          isUpdatingFavorite={false}
+          isQuickAdding={false}
+        />,
+      );
+    });
+
+    const status = container.querySelector('.food-card-status.tone-danger');
+    expect(status).not.toBeNull();
+    expect(status?.textContent).toContain('已过期');
+    expect(container.querySelector('.food-card-issue-pill')).toBeNull();
+  });
 });

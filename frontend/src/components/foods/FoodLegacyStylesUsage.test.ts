@@ -151,4 +151,28 @@ describe('Food legacy style cleanup', () => {
     expect(mobileStyles).toContain('.mobile-food-scene-grid strong[data-title-density="compact"]');
     expect(mobileStyles).toContain('.mobile-food-scene-grid strong[data-title-density="dense"]');
   });
+
+  it('loads 13-meal-composer styles on Eat, Food, and Ingredient routes and prevents mobile date strip clipping', () => {
+    const eatRouteStyles = readFileSync(resolve(repoRoot, 'src/features/eat/eat-route.css'), 'utf8');
+    const foodRouteStyles = readFileSync(resolve(repoRoot, 'src/components/foods/food-route.css'), 'utf8');
+    const ingredientRouteStyles = readFileSync(resolve(repoRoot, 'src/components/ingredients/ingredient-route.css'), 'utf8');
+    const composerStyles = readFileSync(resolve(repoRoot, 'src/styles/13-meal-composer.css'), 'utf8');
+
+    expect(eatRouteStyles).toContain("@import '../../styles/13-meal-composer.css' layer(domain);");
+    expect(foodRouteStyles).toContain("@import '../../styles/13-meal-composer.css' layer(domain);");
+    expect(ingredientRouteStyles).toContain("@import '../../styles/13-meal-composer.css' layer(domain);");
+    expect(composerStyles).toContain('scroll-padding-inline: var(--space-1);');
+    expect(composerStyles).not.toContain('margin-right: calc(var(--space-5) * -1);');
+  });
+
+  it('keeps mobile overlay footers on the canonical 6-column grid so 3-button drawers align cleanly', () => {
+    const overlayStyles = readFileSync(resolve(repoRoot, 'src/styles/05-workspace-overlays.css'), 'utf8');
+    const mobileFoodStyles = readFileSync(resolve(repoRoot, 'src/styles/food-responsive.css'), 'utf8');
+
+    expect(overlayStyles).toMatch(
+      /\.workspace-overlay-root \.workspace-drawer > \.workspace-overlay-footer \.ui-form-actions-row \{[^}]*grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/,
+    );
+    expect(mobileFoodStyles).toContain('.workspace-overlay-root .food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row');
+    expect(mobileFoodStyles).not.toContain('.food-detail-drawer.workspace-drawer > .workspace-overlay-head > .workspace-overlay-close');
+  });
 });

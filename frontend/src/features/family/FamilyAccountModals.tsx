@@ -172,6 +172,9 @@ export function InviteMemberModal(props: {
               onChange={(event) => props.onChange({ ...props.form, email: event.target.value })}
             />
           </label>
+          <p className="invite-member-password-hint span-two">
+            初始密码至少 8 位且包含字母与数字；成员首次登录后系统会引导设置新密码。
+          </p>
           {props.validationError ? (
             <p id={errorId} className="image-composer-error span-two" role="alert">
               {props.validationError}
@@ -541,7 +544,7 @@ export function FamilyEditModal(props: {
         <form id={familyEditFormId} className="family-edit-form" onSubmit={props.onSubmit} noValidate>
           <section className="family-edit-card">
             <div className="family-edit-preview">
-              <MediaWithPlaceholder src={resolvedImageUrl} alt={props.form.name || '家庭头像'} />
+              <MediaWithPlaceholder src={resolvedImageUrl} alt={props.form.name || '家庭头像'} showLabel={false} />
               <div>
                 <strong>{props.form.name || props.family?.name || '家庭厨房'}</strong>
                 <p>{props.form.location || props.family?.location || '还没有填写位置'}</p>
@@ -574,7 +577,7 @@ export function FamilyEditModal(props: {
                   onChange={(event) => props.onChange({ ...props.form, motto: event.target.value })}
                 />
               </label>
-              <label className="family-edit-wide-field">
+              <label>
                 <span>饮食偏好</span>
                 <textarea
                   className="text-input"
@@ -587,7 +590,7 @@ export function FamilyEditModal(props: {
                   onChange={(event) => props.onChange({ ...props.form, foodPreferences: event.target.value })}
                 />
               </label>
-              <label className="family-edit-wide-field">
+              <label>
                 <span>忌口与规避</span>
                 <textarea
                   className="text-input"

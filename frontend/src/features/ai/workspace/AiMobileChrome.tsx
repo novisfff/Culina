@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { AiConversation, AiConversationVisibility } from '../../../api/types';
-import { EmptyState, WorkspaceOverlayFrame } from '../../../components/ui-kit';
+import { EmptyState, OverlayCloseButton, WorkspaceOverlayFrame } from '../../../components/ui-kit';
 import { AiConversationActions, AiConversationSharingMeta } from './AiConversationActions';
 import {
   AiHistoryFilterPills,
@@ -79,17 +79,14 @@ export function AiMobileChrome(props: {
             <span className="ai-mobile-history-handle" aria-hidden="true" />
             <div className="ai-mobile-history-head">
               <h2 id={historyTitleId} className="ai-mobile-history-title">历史会话</h2>
-              <button
+              <OverlayCloseButton
                 ref={historyCloseButtonRef}
-                className="ai-mobile-icon-button is-outlined"
-                type="button"
+                surface="light"
+                edgeAlign="header"
+                className="ai-mobile-history-close"
                 aria-label="关闭历史记录"
                 onClick={props.onCloseMobileHistory}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
+              />
             </div>
             <div className="ai-history-search">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">

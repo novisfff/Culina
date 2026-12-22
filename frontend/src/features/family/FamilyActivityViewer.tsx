@@ -10,6 +10,7 @@ import {
   DropdownSelect,
   EmptyState,
   FormActions,
+  ScrollFadeStrip,
   StateBlock,
   WorkspaceModal,
   WorkspaceOverlayFrame,
@@ -550,12 +551,12 @@ export function FamilyActivityMobilePage(props: FamilyActivityViewerProps & { on
       </header>
 
       <div className="family-activity-mobile-body">
-        <div className="family-activity-mobile-date-bar">
+        <ScrollFadeStrip className="family-activity-mobile-date-bar">
           <FamilyActivityDatePresetStrip
             value={viewer.filters.datePreset}
             onChange={(datePreset) => updateFilters({ datePreset })}
           />
-        </div>
+        </ScrollFadeStrip>
 
         {viewer.filters.datePreset === 'custom' ? (
           <FamilyActivityCustomDateBar

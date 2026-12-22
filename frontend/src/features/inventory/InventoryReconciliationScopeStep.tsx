@@ -25,6 +25,7 @@ export function InventoryReconciliationScopeStep(props: {
         ariaLabel="盘点范围"
         value={props.scope}
         size="medium"
+        scrollable
         className="inventory-maintenance-chip-group"
         onChange={(value) => {
           if (!props.disabled) props.onChange(value as InventoryReconciliationScope);

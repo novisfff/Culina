@@ -110,6 +110,17 @@
     border-radius: 16px;
   }
 
+  .ingredients-create-workspace .ingredients-create-layout.is-single-column .form-panel-section.ingredients-create-section {
+    padding-inline: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+
+  .ingredients-create-workspace .ingredients-create-layout.is-single-column .ingredients-restock-field-group {
+    padding-inline: 0;
+    border-radius: 0;
+  }
+
   .ingredients-create-basic-section .ingredients-quantity-tracking-card {
     grid-template-columns: 1fr;
     gap: 10px;
@@ -763,29 +774,22 @@
   }
 
   button.mobile-ingredient-card-cta-danger {
-    border-color: transparent;
-    background: transparent;
+    border-color: var(--danger-line);
+    background: var(--danger-soft);
     color: var(--danger);
+    box-shadow: none;
   }
 
   button.mobile-ingredient-card-cta-warning {
-    border-color: transparent;
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--text) 88%, var(--accent-strong) 12%) 0%,
-      var(--text) 100%
-    );
-    color: var(--surface-warm);
-    box-shadow: 0 5px 12px color-mix(in srgb, var(--text) 16%, transparent);
+    border-color: var(--warning-line);
+    background: var(--warning-soft);
+    color: var(--accent-strong);
+    box-shadow: none;
   }
 
   button.mobile-ingredient-card-cta-warning::before {
-    content: '';
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--danger) 55%, var(--accent) 45%);
-    flex: 0 0 auto;
+    content: none;
+    display: none;
   }
 
   .mobile-ingredient-primary svg,
@@ -1199,18 +1203,8 @@
   }
 
   .mobile-ingredient-inventory-quick-filter {
-    display: flex;
-    flex-wrap: nowrap;
     gap: 8px;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
     padding: 1px 1px 4px;
-    scrollbar-width: none;
-  }
-
-  .mobile-ingredient-inventory-quick-filter::-webkit-scrollbar {
-    display: none;
   }
 
   .mobile-ingredient-inventory-quick-filter .ui-option-chip {
@@ -1465,16 +1459,8 @@
   }
 
   .mobile-shopping-filter-pills {
-    display: flex;
-    align-items: center;
     gap: var(--space-2);
-    overflow-x: auto;
     padding-bottom: 2px;
-    scrollbar-width: none;
-  }
-
-  .mobile-shopping-filter-pills::-webkit-scrollbar {
-    display: none;
   }
 
   .mobile-shopping-filter-pill {
@@ -2086,8 +2072,6 @@
   .ingredient-workspace-overlay-root .ingredients-shopping-switch-target {
     min-height: 44px;
   }
-
-
 
 }
 

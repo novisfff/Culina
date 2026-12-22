@@ -36,6 +36,7 @@ type IngredientShoppingOverlayProps = {
 
 export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps) {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const shoppingFormId = 'ingredient-shopping-overlay-form';
   const isBusy = Boolean(props.isCreatingShopping || props.isDeletingShopping);
   const shoppingUnitOptions = buildUnitPresetOptions(props.shoppingForm.unit || '个');
@@ -114,7 +115,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
       description={props.isEditing ? '调整数量、单位或备注后即可保存。' : '可从已有食材或成品速食中选择，也可以直接添加其他采购。'}
       closeLabel="关闭"
       closeAriaLabel="关闭"
-      className="workspace-modal-wide shopping-quick-modal"
+      className="workspace-modal-medium shopping-quick-modal"
       onClose={props.closeOverlay}
       busy={isBusy}
       footerActions={
@@ -192,9 +193,10 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
               <span>名称</span>
               <SearchableResourceSelect
                 ariaLabel="选择采购食材或输入其他采购"
-                placeholder="输入名称，或选择食材、成品；也可添加其他采购"
+                placeholder="输入名称，或点击选择已有食材与成品"
                 value=""
                 query={props.shoppingForm.title}
+                listOpen={pickerOpen}
                 presentation="popover"
                 loading={ingredientSearch.isSearching}
                 loadingMore={ingredientSearch.isFetchingNextPage}
@@ -205,13 +207,13 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
                   id: `ingredient:${ingredient.id}`,
                   label: ingredient.name,
                   description: `${ingredient.category || '食材'} · 默认 ${ingredient.default_unit || '个'}`,
-                  image: <MediaWithPlaceholder src={resolveMediaUrl(ingredient.image, 'thumb')} alt="" />,
+                  image: <MediaWithPlaceholder src={resolveMediaUrl(ingredient.image, 'thumb')} alt="" showLabel={false} />,
                 })).concat(
                   readyFoodOptions.map((food) => ({
                     id: `food:${food.id}`,
                     label: food.name,
                     description: `${food.category || '成品速食'} · ${food.default_storage || food.storage_location || '常温'} · 默认 ${food.default_unit || food.stock_unit || '份'}`,
-                    image: <MediaWithPlaceholder src={resolveMediaUrl(food.images?.[0], 'thumb')} alt="" />,
+                    image: <MediaWithPlaceholder src={resolveMediaUrl(food.images?.[0], 'thumb')} alt="" showLabel={false} />,
                   }))
                 ).concat(
                   props.shoppingForm.title.trim()
@@ -220,15 +222,19 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
                           id: 'free_text:other',
                           label: `其他采购：${props.shoppingForm.title.trim()}`,
                           description: '不关联食材，仅添加其他采购',
-                          image: <MediaWithPlaceholder src={undefined} alt="" />,
+                          image: <MediaWithPlaceholder src={undefined} alt="" showLabel={false} />,
                         },
                       ]
                     : []
                 )}
                 emptyText={ingredientSearch.isSearching ? '正在搜索…' : '没有找到匹配内容，可继续输入，或选择“其他采购”。'}
+                onSearchFocus={() => setPickerOpen(true)}
+                onSearchClick={() => setPickerOpen(true)}
+                onSearchBlur={() => setPickerOpen(false)}
                 onSearchCompositionStart={ingredientSearch.onCompositionStart}
                 onSearchCompositionEnd={ingredientSearch.onCompositionEnd}
                 onQueryChange={(nextTitle) => {
+                  setPickerOpen(true);
                   // Typing never auto-binds by title; binding is always an explicit selection.
                   props.setShoppingForm({
                     ...props.shoppingForm,
@@ -245,6 +251,7 @@ export function IngredientShoppingOverlay(props: IngredientShoppingOverlayProps)
                   }
                 }}
                 onChange={(optionId) => {
+                  setPickerOpen(false);
                   const [kind, rawId = ''] = optionId.split(':');
                   if (kind === 'ingredient') {
                     const ingredient = ingredientSearch.findIngredientById(rawId);

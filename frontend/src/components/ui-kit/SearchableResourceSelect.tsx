@@ -1,7 +1,29 @@
-import { useEffect, useRef, type CompositionEvent, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from 'react';
+import { useEffect, useRef, useState, type CompositionEvent, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { SearchField } from './SearchField';
 import { useFloatingMenuPosition } from './useFloatingMenuPosition';
+
+function useIsCompactViewport(): boolean {
+  const [isCompact, setIsCompact] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(max-width: 767px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsCompact(mediaQuery.matches);
+    sync();
+    mediaQuery.addEventListener?.('change', sync);
+    return () => mediaQuery.removeEventListener?.('change', sync);
+  }, []);
+
+  return isCompact;
+}
 
 export type SearchableResourceOption<T extends string> = {
   id: T;
@@ -28,6 +50,7 @@ export type SearchableResourceSelectProps<T extends string> = {
   showSearch?: boolean;
   showClear?: boolean;
   presentation?: 'inline' | 'popover';
+  mobilePresentation?: 'inline' | 'popover';
   className?: string;
   searchClassName?: string;
   searchInputId?: string;
@@ -40,6 +63,7 @@ export type SearchableResourceSelectProps<T extends string> = {
   leadingIcon?: ReactNode;
   onLoadMore?: () => void;
   onSearchFocus?: () => void;
+  onSearchClick?: () => void;
   onSearchBlur?: () => void;
   onSearchClear?: () => void;
   onSearchCompositionStart?: (event: CompositionEvent<HTMLInputElement>) => void;
@@ -64,6 +88,7 @@ export function SearchableResourceSelect<T extends string>({
   showSearch = true,
   showClear = true,
   presentation = 'inline',
+  mobilePresentation = 'inline',
   className,
   searchClassName,
   searchInputId,
@@ -76,6 +101,7 @@ export function SearchableResourceSelect<T extends string>({
   leadingIcon,
   onLoadMore,
   onSearchFocus,
+  onSearchClick,
   onSearchBlur,
   onSearchClear,
   onSearchCompositionStart,
@@ -85,19 +111,25 @@ export function SearchableResourceSelect<T extends string>({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const dismissedByPointerRef = useRef(false);
+  const pointerInsideRef = useRef(false);
+  const pointerResetTimerRef = useRef<number | null>(null);
   const loadMoreArmedRef = useRef(true);
   const loadMoreRequestLockedRef = useRef(false);
   const previousOptionsLengthRef = useRef(options.length);
   const wasLoadingMoreRef = useRef(loadingMore);
-  const inlineLoadingOnly = presentation === 'inline' && loading && options.length === 0;
-  const isPopoverOpen = presentation === 'popover' && listOpen && !inlineLoadingOnly;
+  const isCompactViewport = useIsCompactViewport();
+  const effectivePresentation = presentation === 'popover' && isCompactViewport && mobilePresentation === 'inline'
+    ? 'inline'
+    : presentation;
+  const inlineLoadingOnly = effectivePresentation === 'inline' && loading && options.length === 0;
+  const isPopoverOpen = effectivePresentation === 'popover' && listOpen && !inlineLoadingOnly;
 
   const { style: popoverStyle, placement: popoverPlacement } = useFloatingMenuPosition({
     open: isPopoverOpen,
     anchorRef: rootRef,
     menuRef: listRef,
     minWidth: 240,
-    maxHeight: 320,
+    maxHeight: 260,
     gap: 6,
     contentKey: `${options.length}:${loading ? 1 : 0}:${hasMore ? 1 : 0}:${loadingMore ? 1 : 0}`,
     onAnchorHidden: onSearchBlur,
@@ -129,15 +161,54 @@ export function SearchableResourceSelect<T extends string>({
   useEffect(() => {
     if (!listOpen || !onSearchBlur) return undefined;
 
+    function clearPointerResetTimer() {
+      if (pointerResetTimerRef.current !== null) {
+        window.clearTimeout(pointerResetTimerRef.current);
+        pointerResetTimerRef.current = null;
+      }
+    }
+
     function handlePointerDown(event: PointerEvent) {
       const target = event.target as Node;
-      if (rootRef.current?.contains(target) || listRef.current?.contains(target)) return;
+      if (rootRef.current?.contains(target) || listRef.current?.contains(target)) {
+        clearPointerResetTimer();
+        pointerInsideRef.current = true;
+        return;
+      }
+      clearPointerResetTimer();
+      pointerInsideRef.current = false;
       dismissedByPointerRef.current = true;
       onSearchBlur?.();
     }
 
+    function handlePointerEnd() {
+      if (!pointerInsideRef.current) return;
+      clearPointerResetTimer();
+      pointerResetTimerRef.current = window.setTimeout(() => {
+        pointerInsideRef.current = false;
+        pointerResetTimerRef.current = null;
+      }, 0);
+    }
+
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onSearchBlur?.();
+    }
+
     document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('pointerup', handlePointerEnd);
+    document.addEventListener('pointercancel', handlePointerEnd);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      clearPointerResetTimer();
+      pointerInsideRef.current = false;
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('pointerup', handlePointerEnd);
+      document.removeEventListener('pointercancel', handlePointerEnd);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [listOpen, onSearchBlur]);
 
   function getOptionClassName(option: SearchableResourceOption<T>) {
@@ -173,6 +244,9 @@ export function SearchableResourceSelect<T extends string>({
     ) {
       return;
     }
+    if (pointerInsideRef.current) {
+      return;
+    }
     if (dismissedByPointerRef.current) {
       dismissedByPointerRef.current = false;
       return;
@@ -185,15 +259,22 @@ export function SearchableResourceSelect<T extends string>({
       ref={listRef}
       className={[
         'ui-searchable-resource-select-list',
-        presentation === 'popover' ? 'is-popover is-portaled' : 'is-inline',
+        effectivePresentation === 'popover' ? 'is-popover is-portaled' : 'is-inline',
         listClassName,
       ].filter(Boolean).join(' ')}
-      data-placement={presentation === 'popover' ? popoverPlacement : undefined}
-      style={presentation === 'popover' ? popoverStyle : undefined}
+      data-placement={effectivePresentation === 'popover' ? popoverPlacement : undefined}
+      style={effectivePresentation === 'popover' ? popoverStyle : undefined}
       role="listbox"
       aria-label={`${ariaLabel}结果`}
+      onMouseDown={(event) => {
+        // Keep input focused when clicking list buttons on WebKit/Firefox
+        // without blocking native scrollbar dragging on the listbox container itself.
+        if (event.target !== event.currentTarget) {
+          event.preventDefault();
+        }
+      }}
       onScroll={handleListScroll}
-      onBlur={presentation === 'popover' && onSearchBlur ? handleSearchBlur : undefined}
+      onBlur={effectivePresentation === 'popover' && onSearchBlur ? handleSearchBlur : undefined}
     >
       {options.length === 0 ? (
         loading ? (
@@ -268,12 +349,13 @@ export function SearchableResourceSelect<T extends string>({
           onCompositionEnd={onSearchCompositionEnd}
           onKeyDown={onSearchKeyDown}
           onFocus={onSearchFocus}
+          onClick={onSearchClick}
         />
       ) : null}
       {listOpen && inlineLoadingOnly ? (
         <p className="ui-searchable-resource-select-loading" role="status">正在加载选项…</p>
       ) : null}
-      {presentation === 'popover' && listNode && typeof document !== 'undefined'
+      {effectivePresentation === 'popover' && listNode && typeof document !== 'undefined'
         ? createPortal(listNode, document.body)
         : listNode}
     </div>

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { isApiError } from '../../api/client';
 import type { FamilyMemory } from '../../api/types';
 import {
@@ -53,6 +53,8 @@ export function FamilyMemoriesModal(props: {
   onClose: () => void;
 }) {
   const titleId = useId();
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [filterScope, setFilterScope] = useState<FamilyMemoryFilterScope>('all');
   const [includeExpired, setIncludeExpired] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>({ kind: 'closed' });
@@ -74,6 +76,23 @@ export function FamilyMemoriesModal(props: {
     [allItems, filterScope],
   );
   const counts = useMemo(() => summarizeFamilyMemoryCounts(allItems), [allItems]);
+  const activeEditMemoryId = editorMode.kind === 'edit' ? editorMode.memory.id : '';
+
+  useEffect(() => {
+    if (!props.open || editorMode.kind === 'closed') return;
+    const formEl = formRef.current;
+    if (formEl && typeof formEl.scrollIntoView === 'function') {
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      formEl.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    }
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [props.open, editorMode.kind, activeEditMemoryId]);
 
   if (!props.open) return null;
 
@@ -181,8 +200,10 @@ export function FamilyMemoriesModal(props: {
       >
         <WorkspaceModal
           title="小灶记住的事"
+          eyebrow="AI 家庭上下文"
           titleId={titleId}
-          size="large"
+          size="medium"
+          className="family-memories-modal"
           description="管理厨具条件、做饭习惯与临时约束；公开家庭会话仅使用「共享给全家」记忆，严防个人隐私外泄。"
           busy={isMutating}
           onClose={props.onClose}
@@ -192,16 +213,29 @@ export function FamilyMemoriesModal(props: {
               : '仅在明确保存后生效，随时可修改或删除'
           }
           footerActions={
-            <ActionButton type="button" tone="secondary" onClick={props.onClose} disabled={isMutating}>
-              关闭
-            </ActionButton>
+            editorMode.kind === 'closed' ? (
+              <ActionButton type="button" tone="primary" onClick={openCreateForm} disabled={isMutating}>
+                新增一条记忆
+              </ActionButton>
+            ) : (
+              <ActionButton type="button" tone="secondary" onClick={closeEditor} disabled={isMutating}>
+                返回列表
+              </ActionButton>
+            )
           }
         >
           <div className="family-memories-shell">
-            <p className="family-memories-boundary-note">
-              <strong>使用边界：</strong>
-              过敏、蚕豆病等长期忌口请前往「家庭设置 → 家庭/成员资料」维护；这里专门记录厨具条件、做饭时长、口味细微补充和带期限的临时约束。
-            </p>
+            <div className="family-memories-boundary-note">
+              <svg className="family-memories-boundary-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M12 16v-4" />
+                <path d="M12 8h.01" />
+              </svg>
+              <p>
+                <strong>使用边界：</strong>
+                过敏、蚕豆病等长期忌口请前往「家庭设置 → 家庭/成员资料」维护；这里专门记录厨具条件、做饭时长、口味细微补充和带期限的临时约束。
+              </p>
+            </div>
 
             <div className="family-memories-toolbar">
               <OptionChipGroup
@@ -212,24 +246,23 @@ export function FamilyMemoriesModal(props: {
                 onChange={setFilterScope}
               />
               <div className="family-memories-toolbar-right">
-                <label className="family-memories-toggle">
-                  <input
-                    type="checkbox"
-                    checked={includeExpired}
-                    onChange={(event) => setIncludeExpired(event.target.checked)}
-                  />
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={includeExpired}
+                  className={includeExpired ? 'family-memories-switch is-checked' : 'family-memories-switch'}
+                  onClick={() => setIncludeExpired((current) => !current)}
+                >
+                  <span className="family-memories-switch-track" aria-hidden="true">
+                    <span className="family-memories-switch-thumb" />
+                  </span>
                   <span>显示已过期</span>
-                </label>
-                {editorMode.kind === 'closed' ? (
-                  <ActionButton type="button" tone="primary" onClick={openCreateForm}>
-                    新增一条记忆
-                  </ActionButton>
-                ) : null}
+                </button>
               </div>
             </div>
 
             {editorMode.kind !== 'closed' ? (
-              <form className="family-memories-form" onSubmit={(event) => void handleSubmit(event)}>
+              <form ref={formRef} className="family-memories-form" onSubmit={(event) => void handleSubmit(event)}>
                 <div className="family-memories-form-head">
                   <h3>{editorMode.kind === 'create' ? '新增一条记忆' : '编辑记忆'}</h3>
                   <ActionButton type="button" tone="tertiary" size="compact" onClick={closeEditor} disabled={isMutating}>
@@ -266,6 +299,7 @@ export function FamilyMemoriesModal(props: {
                 <label className="family-memories-field">
                   <span className="family-memories-field-label">记忆内容</span>
                   <textarea
+                    ref={textareaRef}
                     className="family-memories-textarea"
                     value={form.content}
                     maxLength={500}
@@ -367,55 +401,62 @@ export function FamilyMemoriesModal(props: {
                 {visibleItems.map((memory) => {
                   const expiryLabel = formatMemoryExpiryLabel(memory.expires_at, memory.is_expired);
                   const categoryLabel = FAMILY_MEMORY_CATEGORY_LABELS[memory.category];
+                  const scopeLabel = FAMILY_MEMORY_SCOPE_LABELS[memory.scope] ?? '仅我可见';
+                  const sourceLabel = FAMILY_MEMORY_SOURCE_LABELS[memory.source_type] ?? '手动添加';
                   return (
                     <article
                       key={memory.id}
                       className={memory.is_expired ? 'family-memories-item is-expired' : 'family-memories-item'}
                     >
-                      <div className="family-memories-item-meta">
-                        <StatusBadge tone={memory.scope === 'family' ? 'info' : 'plan'}>
-                          {FAMILY_MEMORY_SCOPE_LABELS[memory.scope]}
-                        </StatusBadge>
-                        {categoryLabel ? (
-                          <StatusBadge tone="neutral">
-                            {categoryLabel}
+                      <div className="family-memories-item-top">
+                        <div className="family-memories-item-meta">
+                          <StatusBadge tone={memory.scope === 'family' ? 'info' : 'plan'}>
+                            {scopeLabel}
                           </StatusBadge>
-                        ) : null}
-                        {memory.is_expired ? (
-                          <StatusBadge tone="warning">已过期</StatusBadge>
+                          {categoryLabel ? (
+                            <StatusBadge tone="neutral">
+                              {categoryLabel}
+                            </StatusBadge>
+                          ) : null}
+                          {memory.is_expired ? (
+                            <StatusBadge tone="warning">已过期</StatusBadge>
+                          ) : null}
+                        </div>
+                        {(memory.can_edit || memory.can_delete) ? (
+                          <div className="family-memories-item-actions">
+                            {memory.can_edit ? (
+                              <ActionButton
+                                type="button"
+                                tone="tertiary"
+                                size="compact"
+                                disabled={isMutating}
+                                onClick={() => openEditForm(memory)}
+                              >
+                                编辑
+                              </ActionButton>
+                            ) : null}
+                            {memory.can_delete ? (
+                              <ActionButton
+                                type="button"
+                                tone="tertiary"
+                                size="compact"
+                                className="family-memories-delete-trigger"
+                                disabled={isMutating}
+                                onClick={() => setPendingDelete(memory)}
+                              >
+                                删除
+                              </ActionButton>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
                       <p className="family-memories-item-content">{memory.content}</p>
                       <div className="family-memories-item-foot">
                         <div className="family-memories-item-submeta">
-                          <span>{FAMILY_MEMORY_SOURCE_LABELS[memory.source_type]}</span>
+                          <span>{sourceLabel}</span>
                           {expiryLabel ? <span>{expiryLabel}</span> : null}
-                          <span>更新于 {formatDateTime(memory.updated_at)}</span>
                         </div>
-                        <div className="family-memories-item-actions">
-                          {memory.can_edit ? (
-                            <ActionButton
-                              type="button"
-                              tone="secondary"
-                              size="compact"
-                              disabled={isMutating}
-                              onClick={() => openEditForm(memory)}
-                            >
-                              编辑
-                            </ActionButton>
-                          ) : null}
-                          {memory.can_delete ? (
-                            <ActionButton
-                              type="button"
-                              tone="danger-soft"
-                              size="compact"
-                              disabled={isMutating}
-                              onClick={() => setPendingDelete(memory)}
-                            >
-                              删除
-                            </ActionButton>
-                          ) : null}
-                        </div>
+                        <span className="family-memories-item-updated">更新于 {formatDateTime(memory.updated_at)}</span>
                       </div>
                     </article>
                   );

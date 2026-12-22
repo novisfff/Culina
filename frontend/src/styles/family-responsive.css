@@ -915,15 +915,10 @@
 
   .family-activity-mobile-date-bar {
     min-height: 38px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .family-activity-mobile-date-bar::-webkit-scrollbar {
-    display: none;
   }
 
   .family-activity-mobile-date-bar .family-activity-viewer-date-presets {
+    flex: 0 0 auto;
     display: flex;
     flex-wrap: nowrap;
     gap: var(--space-2);
@@ -1100,5 +1095,36 @@
     font-size: var(--text-meta);
     font-weight: 700;
     box-shadow: var(--shadow-sm);
+  }
+
+  .workspace-overlay-root .workspace-modal.family-memories-modal > .workspace-overlay-footer,
+  .workspace-overlay-root .workspace-modal.family-memories-modal > .workspace-overlay-footer:has(> .workspace-overlay-footer-info) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+  }
+
+  .workspace-overlay-root .workspace-modal.family-memories-modal > .workspace-overlay-footer > .workspace-overlay-footer-info {
+    width: auto;
+    font-size: var(--text-xs);
+    line-height: 1.35;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .workspace-overlay-root .workspace-modal.family-memories-modal > .workspace-overlay-footer > .workspace-overlay-footer-actions {
+    width: auto;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
+  .workspace-overlay-root .workspace-modal.family-memories-modal > .workspace-overlay-footer > .workspace-overlay-footer-actions > button {
+    width: auto;
+    min-width: 136px;
+    padding-inline: var(--space-5);
   }
 }

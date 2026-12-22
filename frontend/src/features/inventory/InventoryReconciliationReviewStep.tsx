@@ -1078,10 +1078,10 @@ function PresenceGroupActions(props: {
   const storageError = fieldErrorFor(props.fieldErrors, targetKey, 'storageLocation');
 
   return (
-    <div className="inventory-reconciliation-group-actions">
-      <div className="inventory-maintenance-field-head">
+    <div className="inventory-reconciliation-group-actions inventory-reconciliation-presence-actions">
+      <div className="inventory-reconciliation-presence-head">
         <span>家庭库存状态</span>
-        <p className="subtle">这里只记录是否有库存，不区分每次购买。</p>
+        <small>点一下即更新</small>
       </div>
       <OptionChipGroup
         ariaLabel={`${props.group.ingredient_name} 库存状态`}

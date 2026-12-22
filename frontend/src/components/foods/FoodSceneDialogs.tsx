@@ -140,22 +140,29 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
                 {props.sceneCards.length > 0 ? (
                   props.sceneCards.map((scene) => {
                     const imageUrl = resolveMediaUrl(scene.imageAsset, 'thumb') ?? (scene.imageUrl ? props.resolveFoodAssetUrl(scene.imageUrl) : undefined);
+                    const rowDescription = scene.description || (scene.id ? '在「吃什么」页按此场景快捷筛选' : '点击「使用」加入家庭常用场景');
                     return (
-                      <article key={scene.name} className="food-scene-row">
+                      <article key={scene.name} className={scene.id ? 'food-scene-row' : 'food-scene-row is-recommended'}>
                         <div className="food-scene-row-thumb">
                           <MediaWithPlaceholder
                             src={imageUrl}
                             srcSet={buildMediaSrcSet(scene.imageAsset)}
                             sizes={buildMediaSizes('thumb')}
                             alt=""
+                            showLabel={false}
                           />
                         </div>
                         <div className="food-scene-row-copy">
                           <div className="food-scene-row-titleline">
                             <strong>{scene.name}</strong>
-                            <span>{scene.id ? '自定义' : '推荐'}</span>
+                            <span className={scene.id ? 'food-scene-row-badge is-custom' : 'food-scene-row-badge'}>
+                              {scene.id ? '自定义' : '推荐'}
+                            </span>
+                            {scene.count > 0 ? (
+                              <em className="food-scene-row-count">{scene.count} 道食物</em>
+                            ) : null}
                           </div>
-                          {scene.description && <p>{scene.description}</p>}
+                          <p>{rowDescription}</p>
                         </div>
                         <div className="food-scene-row-actions">
                           <button

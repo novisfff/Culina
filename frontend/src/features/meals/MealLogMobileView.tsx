@@ -226,6 +226,8 @@ export function MealLogMobileView(props: Props) {
             value={props.mealFilter}
             options={filterOptions}
             onChange={props.onMealFilterChange}
+            scrollable
+            edgeBleed
             className="mobile-log-filter-row meal-filter"
           />
         </div>

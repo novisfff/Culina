@@ -220,12 +220,12 @@ export function MemberEditModal(props: {
                     onChange={(event) => props.onChange({ ...props.form, phone: event.target.value })}
                   />
                 </label>
-                <label className="member-edit-wide-field">
+                <label>
                   <span>饮食偏好</span>
                   <textarea
                     className="text-input"
                     name="memberFoodPreferences"
-                    rows={2}
+                    rows={3}
                     value={props.form.foodPreferences ?? ''}
                     aria-invalid={Boolean(props.validationError)}
                     aria-describedby={props.validationError ? errorId : undefined}
@@ -233,12 +233,12 @@ export function MemberEditModal(props: {
                     onChange={(event) => props.onChange({ ...props.form, foodPreferences: event.target.value })}
                   />
                 </label>
-                <label className="member-edit-wide-field">
+                <label>
                   <span>忌口与规避</span>
                   <textarea
                     className="text-input"
                     name="memberFoodAvoidances"
-                    rows={2}
+                    rows={3}
                     value={props.form.foodAvoidances ?? ''}
                     aria-invalid={Boolean(props.validationError)}
                     aria-describedby={props.validationError ? errorId : undefined}

@@ -343,6 +343,7 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
         closeAriaLabel="关闭购买记录"
         className={[
           'inventory-shopping-intake-modal',
+          props.step === 'select' ? 'is-select-step' : '',
           props.step === 'result' ? 'is-result' : '',
         ].filter(Boolean).join(' ')}
         onClose={closeIfAllowed}

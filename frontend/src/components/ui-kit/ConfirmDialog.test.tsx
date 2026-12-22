@@ -38,7 +38,9 @@ describe('ConfirmDialog', () => {
   }
 
   function findButton(view: HTMLElement, label: string) {
-    return Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find((button) => button.textContent === label);
+    return Array.from(view.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent === label || button.getAttribute('aria-label') === label,
+    );
   }
 
   it('confirms and cancels with readable labels', () => {

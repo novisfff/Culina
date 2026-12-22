@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { AppNavigationService } from '../../app/useAppNavigationState';
-import { ActionButton, StateBlock } from '../../components/ui-kit';
+import { ActionButton, OverlayCloseButton, StateBlock } from '../../components/ui-kit';
 import { resolveEatTask, type ResolvedEatTask } from './EatWorkspaceViewModel';
 import { buildEatTaskBodies } from './EatTaskBodies';
 type EatTaskBodyArgs = Parameters<typeof buildEatTaskBodies>[0];
@@ -158,19 +158,17 @@ function EatTaskShell(props: TaskShellProps) {
           <h2 id={titleId} ref={props.headingRef} className="eat-task-heading" tabIndex={-1}>
             {props.title}
           </h2>
-          <ActionButton
-            tone="secondary"
-            size="compact"
-            type="button"
+          <OverlayCloseButton
+            surface="light"
+            edgeAlign="header"
             className="workspace-overlay-close eat-task-close"
+            iconClassName="workspace-overlay-close-icon"
             aria-label={props.closeLabel ?? '关闭'}
             disabled={pending}
             onClick={() => {
               if (!pending) props.onClose();
             }}
-          >
-            关闭
-          </ActionButton>
+          />
         </header>
         <div className="eat-task-body">{props.children}</div>
         {props.footerActions ? (

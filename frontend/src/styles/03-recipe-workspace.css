@@ -6603,7 +6603,6 @@
   font-weight: 700;
 }
 
-.recipe-step-lightbox-close,
 .recipe-step-lightbox-nav {
   display: inline-flex;
   align-items: center;
@@ -6619,19 +6618,16 @@
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
 
-.recipe-step-lightbox-close:hover,
 .recipe-step-lightbox-nav:hover {
   background: var(--surface-muted);
   border-color: var(--line-strong);
 }
 
-.recipe-step-lightbox-close:focus-visible,
 .recipe-step-lightbox-nav:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
-.recipe-step-lightbox-close svg,
 .recipe-step-lightbox-nav svg {
   width: 20px;
   height: 20px;
@@ -6990,7 +6986,6 @@
   .recipe-step-duration-chip,
   .recipe-step-gallery-item,
   .recipe-step-gallery-zoom-badge,
-  .recipe-step-lightbox-close,
   .recipe-step-lightbox-nav,
   .recipe-editor-step-tool-btn,
   .recipe-editor-step-image-add-btn,

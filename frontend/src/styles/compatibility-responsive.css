@@ -288,9 +288,6 @@
     --home-sheet-title-size: 24px;
     --home-sheet-description-size: 14px;
     --home-sheet-eyebrow-size: 12px;
-    --home-sheet-close-width: 64px;
-    --home-sheet-close-height: 44px;
-    --home-sheet-close-font-size: 14px;
     align-items: end;
     justify-items: stretch;
     padding: 0;
@@ -487,52 +484,27 @@
     line-height: 1.5;
   }
 
-  .workspace-overlay-root .workspace-modal:not(.ai-recommendation-plan-modal) > .workspace-overlay-head > .workspace-overlay-close {
-    width: auto;
-    min-width: var(--tap-min);
-    max-width: none;
-    height: var(--home-sheet-close-height);
-    min-height: var(--home-sheet-close-height);
-    max-height: var(--home-sheet-close-height);
-    padding: 0 14px;
-    border: 0;
-    border-radius: var(--radius-sm);
+  /* Unified mobile OverlayCloseButton visual cap:
+   * Outer button remains 44x44px (var(--tap-min)); inner circular cap shrinks to 34px warm muted ×. */
+  .ui-overlay-close-btn.is-edge-header {
+    margin: -5px -5px 0 0;
+  }
+
+  .ui-overlay-close-btn.is-light > .ui-overlay-close-cap {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--line-soft);
     background: var(--surface-muted);
     color: var(--text-soft);
-    font-size: var(--home-sheet-close-font-size);
-    font-weight: 700;
-    line-height: 1;
-    aspect-ratio: auto;
-    box-shadow: var(--shadow-sm);
+    box-shadow: none;
   }
 
-  .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-close {
-    width: auto;
-    min-width: var(--tap-min);
-    max-width: none;
-    height: var(--home-sheet-close-height);
-    min-height: var(--home-sheet-close-height);
-    max-height: var(--home-sheet-close-height);
-    padding: 0 14px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--surface-muted);
-    color: var(--text-soft);
-    font-size: var(--home-sheet-close-font-size);
-    font-weight: 700;
-    line-height: 1;
-    aspect-ratio: auto;
-    box-shadow: var(--shadow-sm);
-  }
-
-  .workspace-overlay-root .workspace-modal:not(.ai-recommendation-plan-modal) > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon,
-  .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon {
-    display: none;
-  }
-
-  .workspace-overlay-root .workspace-modal:not(.ai-recommendation-plan-modal) > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label,
-  .workspace-overlay-root .workspace-drawer > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label {
-    display: inline;
+  .ui-overlay-close-btn.is-light:hover:not(:disabled) > .ui-overlay-close-cap,
+  .ui-overlay-close-btn.is-light:active:not(:disabled) > .ui-overlay-close-cap {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+    box-shadow: none;
   }
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-body {

@@ -28,4 +28,13 @@ describe('Family route style ownership', () => {
     expect(familyStyles).toMatch(/\.family-model-usage-entry-icon svg\s*\{[^}]*width:/s);
     expect(familyStyles).toMatch(/\.mobile-family-model-usage-entry\s*\{[^}]*display:\s*grid;/s);
   });
+
+  it('keeps family and member edit modals on canonical modal padding without horizontal overflow overrides', () => {
+    const repoRoot = resolve(__dirname, '../../..');
+    const familySettingsCss = readFileSync(resolve(repoRoot, 'src/styles/02-family-settings.css'), 'utf8');
+
+    expect(familySettingsCss).not.toMatch(/\.(family|member|profile|invite-member)-edit-modal\.workspace-modal\s*\{[^}]*padding:\s*22px/s);
+    expect(familySettingsCss).not.toMatch(/\.invite-member-modal\.workspace-modal,\s*\.password-change-modal\.workspace-modal\s*\{[^}]*padding:\s*22px/s);
+    expect(familySettingsCss).toMatch(/\.profile-edit-preview,\s*\.member-edit-preview,\s*\.family-edit-preview\s*\{[^}]*display:\s*flex;/s);
+  });
 });

@@ -1100,22 +1100,6 @@ button.meal-log-preview-enrich-invite:hover {
     display: none;
   }
 
-  .meal-log-preview-modal .workspace-overlay-close {
-    width: var(--tap-min);
-    min-width: var(--tap-min);
-    max-width: var(--tap-min);
-    padding: 0;
-    border-radius: var(--radius-pill);
-  }
-
-  .meal-log-preview-modal .workspace-overlay-close-icon {
-    display: grid;
-  }
-
-  .meal-log-preview-modal .workspace-overlay-close-label {
-    display: none;
-  }
-
   .meal-log-preview-detail {
     gap: var(--space-4);
   }
@@ -1827,28 +1811,8 @@ button.meal-log-preview-enrich-invite:hover {
 }
 
 .meal-photo-lightbox-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-width: var(--tap-min);
   min-height: var(--tap-min);
-  padding: 0 var(--space-4);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: var(--radius-pill);
-  background: rgba(24, 16, 11, 0.68);
-  backdrop-filter: blur(8px);
-  color: #ffffff;
-  font-size: var(--text-meta);
-  font-weight: 700;
-  cursor: pointer;
-  transition: border-color var(--motion-fast) ease, background var(--motion-fast) ease;
-  box-shadow: none;
-}
-
-.meal-photo-lightbox-close:hover {
-  border-color: rgba(255, 255, 255, 0.64);
-  background: rgba(255, 255, 255, 0.18);
+  margin-right: -4px;
 }
 
 .meal-photo-lightbox-viewport {
@@ -2285,17 +2249,17 @@ button.meal-log-preview-enrich-invite:hover {
   }
 
   .meal-photo-lightbox-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
   }
 
-  .meal-photo-lightbox-close,
   .meal-photo-lightbox-download {
-    min-height: var(--control-height-touch);
-    font-size: var(--text-meta);
-    padding: 0 12px;
-    border-radius: 10px;
+    min-height: var(--tap-min);
+    font-size: var(--text-xs);
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-pill);
   }
 
   .meal-photo-lightbox-viewport {

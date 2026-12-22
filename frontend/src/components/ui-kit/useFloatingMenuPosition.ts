@@ -40,6 +40,7 @@ type ComputeFloatingMenuArgs = {
   maxHeight: number;
   gap: number;
   viewportInset: number;
+  topInset?: number;
   bottomInset?: number;
   align: FloatingMenuAlign;
   preferPlacement: FloatingMenuPlacement;
@@ -68,6 +69,7 @@ export function computeFloatingMenuPosition(args: ComputeFloatingMenuArgs): Floa
     maxHeight,
     gap,
     viewportInset,
+    topInset = 0,
     bottomInset = 0,
     align,
     preferPlacement,
@@ -82,7 +84,7 @@ export function computeFloatingMenuPosition(args: ComputeFloatingMenuArgs): Floa
     };
   }
 
-  const visibleTop = Math.max(0, visualTop) + viewportInset;
+  const visibleTop = Math.max(Math.max(0, visualTop) + viewportInset, Math.max(0, topInset));
   const layoutBottom = viewportHeight - Math.max(0, bottomInset);
   const visualBottom = visualTop + visualHeight;
   const visibleBottom = Math.max(visibleTop + 120, Math.min(layoutBottom, visualBottom) - viewportInset);
@@ -90,21 +92,23 @@ export function computeFloatingMenuPosition(args: ComputeFloatingMenuArgs): Floa
   const visibleRight = Math.min(viewportWidth, visualLeft + visualWidth) - viewportInset;
 
   const usableViewportHeight = Math.max(120, visibleBottom - visibleTop);
+  const viewportHeightCap = Math.max(120, Math.min(viewportHeight, visualHeight) - viewportInset * 2);
   const anchorHidden = anchorRect.bottom < visibleTop - 8 || anchorRect.top > visibleBottom + 8;
 
   const spaceBelow = Math.max(0, visibleBottom - anchorRect.bottom - gap);
   const spaceAbove = Math.max(0, anchorRect.top - visibleTop - gap);
 
-  const effectiveMaxHeight = Math.min(maxHeight, Math.max(120, Math.floor(usableViewportHeight * 0.65)));
+  const effectiveMaxHeight = Math.min(maxHeight, Math.max(120, Math.floor(viewportHeightCap * 0.65)));
   const desiredHeight = menuScrollHeight > 0
     ? Math.min(Math.ceil(menuScrollHeight), effectiveMaxHeight)
     : effectiveMaxHeight;
+  const minComfortableHeight = Math.min(desiredHeight, 180);
 
   let placement: FloatingMenuPlacement;
   if (preferPlacement === 'top') {
-    placement = spaceAbove >= desiredHeight || spaceAbove >= spaceBelow ? 'top' : 'bottom';
+    placement = spaceAbove >= minComfortableHeight || spaceAbove >= spaceBelow ? 'top' : 'bottom';
   } else {
-    placement = spaceBelow >= desiredHeight || spaceBelow >= spaceAbove ? 'bottom' : 'top';
+    placement = spaceBelow >= minComfortableHeight || spaceBelow >= spaceAbove ? 'bottom' : 'top';
   }
 
   const availableWidth = Math.max(160, visibleRight - visibleLeft);
@@ -196,7 +200,23 @@ export function useFloatingMenuPosition({
       const vv = window.visualViewport;
       const rawBottomInset = window.getComputedStyle(anchorEl).getPropertyValue('--floating-menu-bottom-inset').trim();
       const parsedBottomInset = Number.parseFloat(rawBottomInset);
-      const bottomInset = Number.isFinite(parsedBottomInset) && parsedBottomInset > 0 ? parsedBottomInset : 0;
+      const cssBottomInset = Number.isFinite(parsedBottomInset) && parsedBottomInset > 0 ? parsedBottomInset : 0;
+      const overlayPanel = anchorEl.closest<HTMLElement>('.workspace-modal, .workspace-drawer');
+      const overlayHead = overlayPanel?.querySelector<HTMLElement>(':scope > .workspace-overlay-head') ?? null;
+      const overlayFooter = overlayPanel?.querySelector<HTMLElement>(':scope > .workspace-overlay-footer') ?? null;
+      const headBottom = overlayHead && !overlayHead.contains(anchorEl)
+        ? overlayHead.getBoundingClientRect().bottom
+        : 0;
+      const footerTop = overlayFooter && !overlayFooter.contains(anchorEl)
+        ? overlayFooter.getBoundingClientRect().top
+        : 0;
+      const topInset = headBottom > 0 && headBottom < window.innerHeight
+        ? Math.max(0, headBottom + 4)
+        : 0;
+      const modalFooterBottomInset = footerTop > 0 && footerTop < window.innerHeight
+        ? Math.max(0, window.innerHeight - footerTop + 4)
+        : 0;
+      const bottomInset = Math.max(cssBottomInset, modalFooterBottomInset);
       const computed = computeFloatingMenuPosition({
         anchorRect: anchorEl.getBoundingClientRect(),
         menuScrollHeight: menuEl ? menuEl.scrollHeight : 0,
@@ -211,6 +231,7 @@ export function useFloatingMenuPosition({
         maxHeight,
         gap,
         viewportInset,
+        topInset,
         bottomInset,
         align,
         preferPlacement,
@@ -234,6 +255,8 @@ export function useFloatingMenuPosition({
     }
 
     updatePosition();
+    const frameId = window.requestAnimationFrame(updatePosition);
+    const settleTimer = window.setTimeout(updatePosition, 260);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', handleScroll, true);
     const vv = window.visualViewport;
@@ -241,12 +264,15 @@ export function useFloatingMenuPosition({
     vv?.addEventListener('scroll', updatePosition);
 
     let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined' && menuRef.current) {
+    if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => updatePosition());
-      resizeObserver.observe(menuRef.current);
+      if (anchorRef.current) resizeObserver.observe(anchorRef.current);
+      if (menuRef.current) resizeObserver.observe(menuRef.current);
     }
 
     return () => {
+      window.cancelAnimationFrame(frameId);
+      window.clearTimeout(settleTimer);
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', handleScroll, true);
       vv?.removeEventListener('resize', updatePosition);

@@ -51,33 +51,30 @@ export function FoodDesktopSidebar({
         <span className="eyebrow">管理食物，安排下一餐</span>
       </div>
       <div className="food-sidebar-section food-sidebar-quick-section">
-        <div className="food-sidebar-section-head"><strong>常用筛选</strong></div>
-        <div className="food-library-insight" aria-label="食物快捷筛选">
+        <div className="food-sidebar-section-head"><strong>快捷筛选与管理</strong></div>
+        <div className="food-library-insight food-sidebar-kpi-grid" aria-label="食物快捷筛选">
           <button type="button" onClick={onSetLensFavorite} title={repeatFoods.map(({ food }) => food.name).join('、') || '常吃清单'}>
             <span>常吃清单</span>
             <strong>{repeatFoodCount}</strong>
           </button>
           <button type="button" onClick={onSetLensExpiring} title="临期或需要完善信息">
             <span>临期 / 待完善</span>
-            <strong>{managementIssueCount}</strong>
+            <strong className={managementIssueCount > 0 ? 'is-warning' : undefined}>{managementIssueCount}</strong>
           </button>
           <button type="button" onClick={onOpenGovernanceIssue}>
             <span>需要完善</span>
             <strong>{needsInfoCount}</strong>
           </button>
-        </div>
-      </div>
-      <div className="food-sidebar-section food-sidebar-management-section">
-        <div className="food-sidebar-section-head"><strong>管理</strong></div>
-        <div className="food-library-insight" aria-label="食物管理入口">
           <button type="button" onClick={onOpenSceneManager}>
             <span>场景管理</span>
             <strong>{foodScenes.filter((scene) => !scene.hidden).length}</strong>
           </button>
         </div>
         <div className="food-library-next-task">
-          <span>{nextGovernanceFood ? '下一项' : '需要完善'}</span>
-          <strong>{nextGovernanceSummary}</strong>
+          <div className="food-library-next-task-copy">
+            <span>{nextGovernanceFood ? '待完善下一项' : '资料状态'}</span>
+            <strong>{nextGovernanceSummary}</strong>
+          </div>
           <button type="button" disabled={!nextGovernanceFood} onClick={onOpenNextGovernanceFood}>继续完善</button>
         </div>
       </div>
@@ -85,7 +82,7 @@ export function FoodDesktopSidebar({
       <div className="food-sidebar-section food-sidebar-scenes-section">
         <div className="food-sidebar-section-head">
           <strong>按场景探索</strong>
-          <span>按场景浏览食物</span>
+          <span>点击筛选</span>
         </div>
         <div className="food-sidebar-scene-list" aria-label="按场景探索">
           {sceneCards.length > 0 ? sceneCards.map((scene) => {
@@ -93,11 +90,11 @@ export function FoodDesktopSidebar({
             return (
               <button key={scene.name} className={sceneFilter === scene.name ? 'active' : ''} type="button" onClick={() => onToggleScene(scene.name)}>
                 <span className="food-sidebar-scene-thumb">
-                  <MediaWithPlaceholder src={sceneImageUrl} srcSet={buildMediaSrcSet(scene.imageAsset)} sizes={buildMediaSizes('thumb')} alt="" />
+                  <MediaWithPlaceholder src={sceneImageUrl} srcSet={buildMediaSrcSet(scene.imageAsset)} sizes={buildMediaSizes('thumb')} alt="" showLabel={false} />
                 </span>
                 <span className="food-sidebar-scene-copy">
                   <strong>{scene.name}</strong>
-                  <span>{scene.description || (scene.count > 0 ? `${scene.count} 种食物` : '浏览这个场景')}</span>
+                  <span>{scene.count > 0 ? `${scene.count} 种食物` : scene.description || '浏览这个场景'}</span>
                 </span>
               </button>
             );

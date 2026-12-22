@@ -29,7 +29,15 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
   const status = buildCatalogCardStatus(summary);
   const tracksQuantity = tracksIngredientQuantity(summary.ingredient);
   const canConsume = tracksQuantity && summary.availableInventoryItems.length > 0;
-  const canDestroyExpired = countDisposableExpiredInventoryItems(summary, businessDateKey()) > 0;
+  const expiredBatchCount = countDisposableExpiredInventoryItems(summary, businessDateKey());
+  const canDestroyExpired = expiredBatchCount > 0;
+  const cornerBadgeLabel = canDestroyExpired
+    ? `${expiredBatchCount} 批已过期`
+    : summary.alerts.length > 0
+      ? `${summary.alerts.length} 条提醒`
+      : null;
+  const statusKicker = !tracksQuantity ? '库存状态 · 仅记有无' : '可用库存';
+  const compactStockValue = status.stockLine.replace(/^(库存状态|库存)\s+/, '');
   const metaLine = [
     summary.ingredient.category || '未分类',
     summary.primaryStorage || summary.ingredient.default_storage || '常温',
@@ -72,9 +80,9 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
             <span className="ingredient-visual-entry-hint" aria-hidden="true">
               <span>↗</span>
             </span>
-            {summary.alerts.length > 0 && (
+            {cornerBadgeLabel && (
               <span className={`ingredient-visual-corner ingredient-visual-corner-${alertTone}`}>
-                {summary.alerts.length} 条提醒
+                {cornerBadgeLabel}
               </span>
             )}
           </button>
@@ -101,11 +109,9 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
               {metaLine}
             </p>
             <div className={`ingredient-catalog-status tone-${status.tone}`}>
-              <div className="ingredient-catalog-status-head">
-                <span>{status.label}</span>
-              </div>
-              <p>{status.stockLine}</p>
-              <strong>{status.hint}</strong>
+              <span className="ingredient-catalog-status-kicker">{statusKicker}</span>
+              <strong className="ingredient-catalog-status-value">{compactStockValue}</strong>
+              <p className="ingredient-catalog-status-hint">{status.hint}</p>
             </div>
           </div>
         </div>
@@ -124,13 +130,13 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
           ) : canDestroyExpired ? (
             <>
               <ActionButton
-                tone="warning-soft"
+                tone="danger-soft"
                 size="compact"
                 type="button"
                 className="ingredient-work-card-action-button ingredient-work-card-action-button-primary"
                 onClick={props.onHandleAlert}
               >
-                查看提醒
+                处理过期
               </ActionButton>
               <ActionButton
                 tone="secondary"
@@ -206,15 +212,6 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
               </ActionButton>
             </>
           )}
-        </div>
-
-        <div className="ingredient-work-card-footer">
-          <span className="ingredient-work-card-footer-note">
-            <span className="ingredient-work-card-footer-icon" aria-hidden="true">
-              i
-            </span>
-            {!tracksQuantity ? '只记录是否有库存，做菜时不按数量扣减' : canConsume ? '可用库存不含过期记录' : '当前没有可用库存'}
-          </span>
         </div>
       </div>
 

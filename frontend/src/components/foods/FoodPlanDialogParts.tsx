@@ -78,15 +78,18 @@ export function FoodPlanFoodPicker(props: {
   onLoadMore: () => void;
   onChange: (foodId: string) => void;
 }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+
   return (
     <div className="recipe-plan-picker">
       <label htmlFor={props.searchInputId}>选择食物</label>
       <SearchableResourceSelect
         searchInputId={props.searchInputId}
         ariaLabel="选择食物"
-        placeholder="搜索食物、来源、场景或备注"
+        placeholder="点击搜索或选择食物、来源或场景"
         value={props.value}
         query={props.query}
+        listOpen={pickerOpen}
         presentation="popover"
         loading={props.loading}
         loadingMore={props.loadingMore}
@@ -96,11 +99,20 @@ export function FoodPlanFoodPicker(props: {
         loadingMoreText="正在加载更多食物…"
         options={props.options}
         emptyText={props.emptyText}
+        onSearchFocus={() => setPickerOpen(true)}
+        onSearchClick={() => setPickerOpen(true)}
+        onSearchBlur={() => setPickerOpen(false)}
         onSearchCompositionStart={props.onCompositionStart}
         onSearchCompositionEnd={props.onCompositionEnd}
-        onQueryChange={props.onQueryChange}
+        onQueryChange={(nextQuery) => {
+          setPickerOpen(true);
+          props.onQueryChange(nextQuery);
+        }}
         onLoadMore={props.onLoadMore}
-        onChange={props.onChange}
+        onChange={(foodId) => {
+          setPickerOpen(false);
+          props.onChange(foodId);
+        }}
       />
     </div>
   );

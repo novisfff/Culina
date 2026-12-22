@@ -33,10 +33,10 @@ export function MealDateStrip(props: MealDateStripProps) {
       const strip = dateStripRef.current;
       const selected = selectedDateRef.current;
       if (!strip || !selected || strip.scrollWidth <= strip.clientWidth) return;
-      strip.scrollLeft = Math.max(
-        0,
-        selected.offsetLeft + selected.offsetWidth - strip.clientWidth,
-      );
+      const paddingRight = Number.parseFloat(window.getComputedStyle(strip).paddingRight) || 0;
+      const maxScrollLeft = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      const targetLeft = selected.offsetLeft + selected.offsetWidth + paddingRight - strip.clientWidth;
+      strip.scrollLeft = Math.min(maxScrollLeft, Math.max(0, targetLeft));
     };
     const frameId = window.requestAnimationFrame(scrollSelectedDate);
     const settleTimer = window.setTimeout(scrollSelectedDate, 180);

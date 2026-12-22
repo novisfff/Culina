@@ -38,6 +38,7 @@ export function ShoppingWorkRow(props: ShoppingWorkRowProps) {
               src={imageUrl}
               alt={card.title}
               category={linkedSummary?.ingredient.category ?? card.linkedFood?.category}
+              showLabel={false}
             />
           </div>
         </div>

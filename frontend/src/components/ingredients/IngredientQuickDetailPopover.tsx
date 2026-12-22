@@ -4,7 +4,7 @@ import { buildCatalogCardStatus, buildCatalogExpandedNote, buildInventorySummary
 import { resolveMediaUrl } from '../../lib/assets';
 import { formatDate } from '../../lib/ui';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { WorkspaceOverlayFrame } from '../ui-kit';
+import { OverlayCloseButton, WorkspaceOverlayFrame } from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 
 type IngredientQuickDetailPopoverProps = {
@@ -91,14 +91,13 @@ export function IngredientQuickDetailPopover(props: IngredientQuickDetailPopover
               </span>
             </div>
           </div>
-          <button
-            type="button"
+          <OverlayCloseButton
+            surface="light"
+            edgeAlign="header"
             className="ingredient-quick-detail-close-btn"
-            onClick={props.onClose}
             aria-label="关闭浮窗"
-          >
-            ✕
-          </button>
+            onClick={props.onClose}
+          />
         </div>
 
         <div className={`ingredient-quick-detail-status-banner tone-${status.tone}`}>
