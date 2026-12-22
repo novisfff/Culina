@@ -5,7 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { ActionButton } from './ActionButton';
+import { OverlayCloseButton } from './OverlayCloseButton';
 
 type WorkspaceOverlayShellProps = {
   kind: 'drawer' | 'modal';
@@ -169,23 +169,15 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
           </div>
         )}
         {!props.hideCloseButton ? (
-          <ActionButton
-            tone="secondary"
-            size="compact"
-            type="button"
+          <OverlayCloseButton
+            surface="light"
+            edgeAlign="header"
             className="workspace-overlay-close"
+            iconClassName="workspace-overlay-close-icon"
             aria-label={props.closeAriaLabel ?? (typeof props.closeLabel === 'string' ? props.closeLabel : '关闭弹窗')}
             disabled={busy}
             onClick={handleCloseClick}
-          >
-            <span className="workspace-overlay-close-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false">
-                <path d="M6.5 6.5 17.5 17.5" />
-                <path d="M17.5 6.5 6.5 17.5" />
-              </svg>
-            </span>
-            <span className="workspace-overlay-close-label">{props.closeLabel ?? '关闭'}</span>
-          </ActionButton>
+          />
         ) : null}
       </div>
       <div className="workspace-overlay-body">{props.children}</div>

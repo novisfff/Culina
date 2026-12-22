@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import type { AiComposerAttachment } from './useAiAttachmentState';
 import { MediaWithPlaceholder } from '../../../components/MediaPlaceholder';
-import { WorkspaceOverlayFrame } from '../../../components/ui-kit';
+import { OverlayCloseButton, WorkspaceOverlayFrame } from '../../../components/ui-kit';
 
 type Props = {
   attachments: AiComposerAttachment[];
@@ -150,14 +150,14 @@ export function AiComposerAttachments({ attachments, disabled = false, onRemove,
             />
             <div className="ai-image-lightbox-caption">
               <span id={captionId}>{previewItem.alt}</span>
-              <button
+              <OverlayCloseButton
                 ref={closeButtonRef}
-                type="button"
+                surface="dark"
+                edgeAlign="inline"
                 className="ai-image-lightbox-close"
+                aria-label="关闭大图预览"
                 onClick={() => setPreviewItem(null)}
-              >
-                关闭
-              </button>
+              />
             </div>
           </div>
         </WorkspaceOverlayFrame>

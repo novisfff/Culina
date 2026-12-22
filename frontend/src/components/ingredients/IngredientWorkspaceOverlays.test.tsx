@@ -1130,4 +1130,49 @@ describe('useIngredientActionState Food shopping quantities', () => {
     expect(container.querySelector('.ingredient-overlay-inline-error[role="alert"]')?.textContent).toContain('数量必须大于 0');
     expect(container.querySelector('#ingredient-inventory-overlay-form')?.getAttribute('aria-busy')).toBe('true');
   });
+
+  it('keeps restock and shopping pickers closed on mount and uses medium modal width', async () => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={qc}>
+          <IngredientWorkspaceOverlays
+            {...baseOverlayProps({
+              overlayMode: 'inventory',
+              ingredients: [chickenIngredient],
+            })}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    expect(container.querySelector('.inventory-restock-modal.workspace-modal-medium')).not.toBeNull();
+    expect(container.querySelector('.inventory-restock-modal.workspace-modal-wide')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+
+    const restockSearch = container.querySelector<HTMLInputElement>('[role="searchbox"]');
+    act(() => restockSearch?.click());
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+
+    await act(async () => {
+      root!.render(
+        <QueryClientProvider client={qc}>
+          <IngredientWorkspaceOverlays
+            {...baseOverlayProps({
+              overlayMode: 'shopping',
+              ingredients: [chickenIngredient],
+            })}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    expect(container.querySelector('.shopping-quick-modal.workspace-modal-medium')).not.toBeNull();
+    expect(container.querySelector('.shopping-quick-modal.workspace-modal-wide')).toBeNull();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+  });
 });

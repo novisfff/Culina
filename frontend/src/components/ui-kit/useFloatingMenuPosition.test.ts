@@ -110,4 +110,25 @@ describe('computeFloatingMenuPosition', () => {
     expect(jsdomFallback.anchorHidden).toBe(false);
     expect(jsdomFallback.style.position).toBe('fixed');
   });
+
+  it('keeps modal popovers below the trigger and above the footer instead of flipping over the modal header', () => {
+    const result = computeFloatingMenuPosition({
+      ...baseViewport,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      visualWidth: 1440,
+      visualHeight: 900,
+      maxHeight: 260,
+      topInset: 284,
+      bottomInset: 279,
+      anchorRect: { top: 348, bottom: 396, left: 400, right: 1040, width: 640, height: 48 },
+      menuScrollHeight: 320,
+    });
+
+    expect(result.anchorHidden).toBe(false);
+    expect(result.placement).toBe('bottom');
+    expect(result.style.top).toBe(402);
+    expect(Number(result.style.maxHeight)).toBeGreaterThanOrEqual(180);
+    expect(Number(result.style.top) + Number(result.style.maxHeight)).toBeLessThanOrEqual(621);
+  });
 });

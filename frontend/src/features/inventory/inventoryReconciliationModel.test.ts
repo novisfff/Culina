@@ -990,4 +990,17 @@ describe('inventoryReconciliationModel draft replay', () => {
     );
     expect(reconfirmed.pendingReconfirmationTargetKeys).toBeUndefined();
   });
+
+  it('falls back cleanly instead of rendering undefined when presence availability_level is unmapped', () => {
+    const unknownPresence = makePresenceGroup({
+      ingredient_id: 'ing-salt',
+      ingredient_name: '食盐',
+      state: makeState({
+        availability_level: 'unknown_legacy_value' as never,
+      }),
+    });
+    const headline = buildGroupHeadline(unknownPresence, REFERENCE_DATE);
+    expect(headline.detail).not.toContain('undefined');
+    expect(headline.detail).toContain('尚未记录状态');
+  });
 });

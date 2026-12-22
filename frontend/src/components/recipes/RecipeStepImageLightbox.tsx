@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { RecipeStepImage } from '../../api/types/recipe';
 import { resolveMediaUrl } from '../../lib/assets';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
-import { WorkspaceOverlayFrame } from '../ui-kit';
+import { OverlayCloseButton, WorkspaceOverlayFrame } from '../ui-kit';
 
 export function RecipeStepImageLightbox(props: {
   images: readonly RecipeStepImage[];
@@ -74,23 +74,14 @@ export function RecipeStepImageLightbox(props: {
               </span>
             ) : null}
           </div>
-          <button
+          <OverlayCloseButton
             ref={closeButtonRef}
-            type="button"
+            surface="light"
+            edgeAlign="header"
             className="recipe-step-lightbox-close"
-            onClick={props.onClose}
             aria-label="关闭参考图预览"
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-              <path
-                d="M5 5l10 10M15 5L5 15"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-              />
-            </svg>
-          </button>
+            onClick={props.onClose}
+          />
         </div>
 
         <div className="recipe-step-lightbox-stage">

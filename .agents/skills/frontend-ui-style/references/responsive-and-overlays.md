@@ -59,6 +59,7 @@
 - panel 圆角桌面/平板固定 28px，手机 bottom sheet 顶部圆角固定 24px。
 - header、body、footer 分层；桌面内边距 24px，手机 16px。
 - header 标题使用 20px/700/1.35，手机 18px；描述使用 15px/1.5。
+- 弹层关闭按钮全端统一复用 `ui-kit` 的 `OverlayCloseButton`（`WorkspaceModal` / `WorkspaceDrawer` 已内置）：外层按钮固定 `44px × 44px`（`--tap-min`）透明触控热区，内层可见圆形底桌面/深色灯箱固定 `36px × 36px`、手机固定 `34px × 34px`（`--surface-muted` + `1px solid --line-soft`），内部 `16px × 16px` 圆形 `×` 图标，不展示可见「关闭」文字块并始终提供 `aria-label`。
 - body 是长内容唯一滚动区；header 和 footer 不随正文滚走。
 - footer 操作高度桌面 44px、手机 48px，gap 10px；手机默认单列或主按钮全宽。
 - backdrop 固定使用 `--overlay-backdrop (rgba(55, 40, 30, 0.28))`；不得用纯黑高透明背景或额外发光。
@@ -97,7 +98,7 @@ padding-bottom: env(safe-area-inset-bottom, 0px);
 
 ### 控件规格
 
-- 默认图标视觉尺寸 18px；关闭、返回和强调图标 20px，独立图标按钮外层命中区域固定 44px。
+- 默认图标视觉尺寸 18px；返回和强调图标 20px，弹层圆形关闭按钮使用 `OverlayCloseButton`（外层命中区域固定 44px、可见圆 36px/34px、内部 `×` 图标 16px），其余独立图标按钮外层命中区域同样固定 44px。
 - 输入圆角 14px，左右内边距 12px；textarea 最小高度 96px。
 - 日期、餐次、chip 等高频选择在手机高度固定 44px；多个选择项可换行，不缩成密集小字。
 - 使用真实 `button`、`input`、`select`、`textarea`；不用 div 模拟交互。
@@ -108,7 +109,7 @@ padding-bottom: env(safe-area-inset-bottom, 0px);
 - 手机底部区域统一加 `env(safe-area-inset-bottom, 0px)`；顶部沉浸式页面同时检查顶部安全区。
 - 软键盘打开后，焦点字段、错误信息和提交按钮仍可进入视口；composer 不遮挡最后一条消息。
 - modal 和 sheet 只让 body 滚动，禁止页面背景与弹层同时滚动。
-- 横向滚动仅用于代码、表格或明确的可滚动选择器，不能承载页面主操作。
+- 横向滚动仅用于代码、表格或明确的可滚动选择器，不能承载页面主操作；手机端固定 ≤ 5 个短项的筛选/快捷胶囊优先一屏完整露出或自然换行，动态多选项横向条统一使用 `ui-kit` 的 `ScrollFadeStrip`（或 `<OptionChipGroup scrollable />`）提供动态透明 `mask-image` 边缘渐隐，避免边缘半字硬切。
 - loading、图片和异步内容预留稳定尺寸，避免 CLS 和滚动跳动。
 
 ## 无障碍

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { todayKey } from '../../lib/date';
+import { OverlayCloseButton } from './OverlayCloseButton';
 import {
   buildCalendarMonth,
   dateKeyFromParts,
@@ -272,9 +273,13 @@ export function DatePickerField({
           <div className="ui-date-picker-sheet-head">
             <span className="ui-date-picker-drag-handle" aria-hidden="true" />
             <h3 id={titleId}>选择日期</h3>
-            <button type="button" className="ui-date-picker-close" aria-label="关闭日期选择器" onClick={() => closePicker()}>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 6.5 11 11m0-11-11 11" /></svg>
-            </button>
+            <OverlayCloseButton
+              surface="light"
+              edgeAlign="header"
+              className="ui-date-picker-close"
+              aria-label="关闭日期选择器"
+              onClick={() => closePicker()}
+            />
           </div>
         ) : <h3 id={titleId} className="ui-date-picker-dialog-title">选择日期</h3>}
         <div className="ui-date-picker-body">

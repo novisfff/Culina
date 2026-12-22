@@ -195,6 +195,59 @@ describe('FamilyMemoriesModal', () => {
     expect(badges.every((badge) => (badge.textContent ?? '').trim().length > 0)).toBe(true);
     expect(badges).toHaveLength(1);
   });
+
+  it('uses medium modal width, custom switch control, and falls back when scope is unmapped', async () => {
+    vi.mocked(api.getFamilyMemories).mockResolvedValue({
+      items: [
+        {
+          ...SHARED_MEMORY,
+          id: 'family_memory-unknown-scope',
+          scope: 'legacy_personal' as FamilyMemory['scope'],
+          content: '少放香菜',
+        },
+      ],
+      total: 1,
+    });
+
+    renderWithQueryClient(<FamilyMemoriesModal open familyId="family-1" onClose={() => undefined} />);
+    expect(await screen.findByText('少放香菜')).toBeInTheDocument();
+
+    const modal = document.querySelector('.family-memories-modal');
+    expect(modal?.classList.contains('workspace-modal-medium')).toBe(true);
+
+    const expiredSwitch = screen.getByRole('switch', { name: '显示已过期' });
+    expect(expiredSwitch).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(expiredSwitch);
+    expect(expiredSwitch).toHaveAttribute('aria-checked', 'true');
+
+    const badges = Array.from(document.querySelectorAll('.family-memories-item-meta > *'));
+    expect(badges.every((badge) => (badge.textContent ?? '').trim().length > 0)).toBe(true);
+  });
+
+  it('scrolls the form into view and focuses the textarea when opening create from the sticky footer', async () => {
+    vi.mocked(api.getFamilyMemories).mockResolvedValue({
+      items: [SHARED_MEMORY],
+      total: 1,
+    });
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      renderWithQueryClient(<FamilyMemoriesModal open familyId="family-1" onClose={() => undefined} />);
+      expect(await screen.findByText(SHARED_MEMORY.content)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '新增一条记忆' }));
+
+      const textarea = await screen.findByPlaceholderText(/家里没有烤箱只有空气炸锅/);
+      await waitFor(() => {
+        expect(scrollIntoViewMock).toHaveBeenCalled();
+        expect(document.activeElement).toBe(textarea);
+      });
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });
 
 describe('AiFamilyMemoryDraftView', () => {

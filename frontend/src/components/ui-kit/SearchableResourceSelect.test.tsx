@@ -331,4 +331,115 @@ describe('SearchableResourceSelect', () => {
 
     expect(onLoadMore).toHaveBeenCalledTimes(2);
   });
+
+  it('switches popover selects to inline presentation on compact mobile viewports', () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    try {
+      const view = renderSelect(
+        <SearchableResourceSelect
+          ariaLabel="选择食材"
+          placeholder="搜索已有食材"
+          value=""
+          query=""
+          presentation="popover"
+          listOpen
+          onQueryChange={vi.fn()}
+          onChange={vi.fn()}
+          options={[{ id: 'ingredient-1', label: '番茄' }]}
+        />,
+      );
+
+      const list = view.querySelector('.ui-searchable-resource-select-list');
+      expect(list).not.toBeNull();
+      expect(list?.classList.contains('is-inline')).toBe(true);
+      expect(list?.classList.contains('is-portaled')).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it('dismisses an open list on Escape without bubbling and forwards search input clicks', () => {
+    const onSearchBlur = vi.fn();
+    const onSearchClick = vi.fn();
+    const outerKeyDown = vi.fn();
+    document.addEventListener('keydown', outerKeyDown);
+    try {
+      const view = renderSelect(
+        <SearchableResourceSelect
+          ariaLabel="选择食材"
+          placeholder="搜索已有食材"
+          value=""
+          query=""
+          listOpen
+          onQueryChange={vi.fn()}
+          onChange={vi.fn()}
+          onSearchBlur={onSearchBlur}
+          onSearchClick={onSearchClick}
+          options={[{ id: 'ingredient-1', label: '番茄' }]}
+        />,
+      );
+
+      const input = view.querySelector<HTMLInputElement>('[role="searchbox"]');
+      act(() => input?.click());
+      expect(onSearchClick).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+      expect(onSearchBlur).toHaveBeenCalledTimes(1);
+      expect(outerKeyDown).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener('keydown', outerKeyDown);
+    }
+  });
+
+  it('keeps the list open across pointerdown + blur(relatedTarget: null) so WebKit option clicks and scrollbar drags succeed', () => {
+    const onSearchBlur = vi.fn();
+    const onChange = vi.fn();
+    const view = renderSelect(
+      <SearchableResourceSelect
+        ariaLabel="选择食材"
+        placeholder="搜索已有食材"
+        value=""
+        query=""
+        listOpen
+        onQueryChange={vi.fn()}
+        onChange={onChange}
+        onSearchBlur={onSearchBlur}
+        options={[{ id: 'ingredient-1', label: '番茄' }]}
+      />,
+    );
+
+    const search = view.querySelector<HTMLInputElement>('[role="searchbox"]');
+    const option = view.querySelector<HTMLButtonElement>('[role="option"]');
+    expect(search).not.toBeNull();
+    expect(option).not.toBeNull();
+
+    act(() => {
+      search?.focus();
+      option?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      search?.dispatchEvent(new FocusEvent('blur', { bubbles: true, relatedTarget: null }));
+    });
+    expect(onSearchBlur).not.toHaveBeenCalled();
+
+    act(() => {
+      option?.click();
+      document.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    });
+    expect(onChange).toHaveBeenCalledWith('ingredient-1');
+  });
 });

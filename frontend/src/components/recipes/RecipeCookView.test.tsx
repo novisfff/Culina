@@ -310,12 +310,13 @@ describe('RecipeCookView redesigned cooking workbench', () => {
     expect(pills[2]?.textContent).toContain('步骤 1/2');
     expect(pills[3]?.textContent).toContain('缺1');
 
-    // Open Ingredients sheet (standard WorkspaceModal with unified 关闭 button + servings stepper)
+    // Open Ingredients sheet (standard WorkspaceModal with unified OverlayCloseButton + servings stepper)
     await userEvent.click(pills[1]!);
     let dialog = view.getByRole('dialog');
     expect(within(dialog).getByText('用料清单 (0/3)')).toBeInTheDocument();
     const closeBtn = within(dialog).getByRole('button', { name: '关闭弹窗' });
-    expect(closeBtn.textContent).toContain('关闭');
+    expect(closeBtn).toHaveClass('ui-overlay-close-btn');
+    expect(closeBtn.querySelector('.ui-overlay-close-cap svg')).not.toBeNull();
     await userEvent.click(within(dialog).getByRole('button', { name: '增加份量' }));
     expect(onUpdateServings).toHaveBeenCalledWith(3);
     await userEvent.click(closeBtn);

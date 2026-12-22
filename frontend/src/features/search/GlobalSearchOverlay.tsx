@@ -8,7 +8,7 @@ import type { SearchEntityType, SearchResultItem } from '../../api/types/search'
 import { messageFromApiError } from '../../app/appErrorModel';
 import { DashboardIcon } from '../../app/shellIcons';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
-import { StateBlock } from '../../components/ui-kit';
+import { OverlayCloseButton, StateBlock } from '../../components/ui-kit';
 import { useOverlayFocusLifecycle } from '../../components/ui-kit/useOverlayFocusLifecycle';
 import { useDebouncedSearchValue, useSearchCompositionState } from '../../hooks/useDebouncedValue';
 import { resolveAssetUrl } from '../../lib/assets';
@@ -339,19 +339,13 @@ function GlobalSearchDialog(props: {
                 </button>
               )}
             </div>
-            <button
+            <OverlayCloseButton
+              surface="light"
+              edgeAlign="inline"
               className="global-search-close"
-              type="button"
               aria-label="关闭全局搜索"
               onClick={props.onClose}
-            >
-              <span className="global-search-close-icon" aria-hidden="true">
-                <DashboardIcon name="x" />
-              </span>
-              <span className="global-search-close-label" aria-hidden="true">
-                取消
-              </span>
-            </button>
+            />
           </div>
 
           <div className="global-search-scope-bar" role="tablist" aria-label="搜索范围">

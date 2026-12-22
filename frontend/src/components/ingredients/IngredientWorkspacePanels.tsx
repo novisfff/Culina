@@ -1455,7 +1455,7 @@ export function IngredientShoppingPanel(props: ShoppingPanelProps) {
             <SearchField
               className="ingredients-shopping-search-input-shell"
               ariaLabel="搜索采购清单"
-              placeholder="搜索名称、原因、分类或对应食材"
+              placeholder="搜索名称、原因或分类"
               value={props.shoppingSearch}
               leadingIcon={<props.IngredientWorkspaceIcon name="search" />}
               leadingIconClassName="ingredients-shopping-search-input-icon"

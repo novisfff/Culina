@@ -1698,6 +1698,54 @@
     min-height: 96px;
   }
 
+  .food-editor-modal .food-type-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .food-editor-modal .food-type-card {
+    grid-template-columns: 20px minmax(0, 1fr);
+    min-height: var(--tap-min);
+    padding: 0 var(--space-3);
+    gap: var(--space-2);
+    border-radius: var(--radius-sm);
+    box-shadow: none;
+  }
+
+  .food-editor-modal .food-type-card-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .food-editor-modal .food-type-card-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .food-editor-modal .food-type-card-copy strong {
+    font-size: var(--text-meta);
+  }
+
+  .food-editor-modal .food-type-card-copy small {
+    display: none;
+  }
+
+  .food-editor-modal .image-composer-intro-card {
+    padding: var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .food-editor-modal .image-composer-intro-card-tips {
+    display: none;
+  }
+
+  .food-editor-modal .image-composer-primary-dropzone {
+    min-height: 92px;
+    padding: var(--space-3);
+  }
+
   .food-editor-modal > .workspace-overlay-footer > .workspace-overlay-footer-info {
     display: none;
   }
@@ -1710,6 +1758,22 @@
     grid-column: 1 / -1;
   }
 
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row {
+    gap: var(--space-3);
+  }
 
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-primary {
+    min-height: var(--control-height-touch);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-body);
+    font-weight: 700;
+  }
 
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ghost-button {
+    min-height: var(--tap-min);
+    padding-inline: var(--space-3);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-meta);
+    font-weight: 600;
+  }
 }

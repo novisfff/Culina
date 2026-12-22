@@ -27,6 +27,7 @@ export type FoodLibraryCardViewModel = {
   normalizedType: ReturnType<typeof normalizeFoodType>;
   defaultMealType: MealType;
   status: ReturnType<typeof getFoodStatus>;
+  governanceIssues: string[];
   compactLabels: string[];
   primaryActionLabel: string;
   shoppingEligible: boolean;
@@ -57,10 +58,10 @@ export function buildFoodLibraryCardViewModel(
     normalizedType,
     defaultMealType: getDefaultMealType(food),
     status: getFoodStatus(food, usage, describeExpiry(food), recipes),
+    governanceIssues: governanceIssueLabels,
     compactLabels: (governanceIssueLabels.length > 0
       ? governanceIssueLabels
-      : [...getFoodSceneTags(food), food.rating != null ? `${food.rating} 分` : null]
-          .filter((item): item is string => Boolean(item))).slice(0, 2),
+      : getFoodSceneTags(food)).slice(0, 1),
     primaryActionLabel: normalizedType === 'selfMade' && food.recipe_id
       ? '开始做'
       : getPrimaryFoodActionLabel(food),
@@ -119,27 +120,48 @@ export const FoodLibraryCard = memo(function FoodLibraryCard({
               </button>
             </h3>
           </div>
-          {isArchived ? <Badge>已归档</Badge> : food.price != null ? <strong className="food-price">¥{food.price}</strong> : null}
-        </div>
-        <p className="food-card-meta">
-          {[food.source_name || food.purchase_source, food.category, model.usageCount > 0 ? `吃过 ${model.usageCount} 次` : '还没有用餐记录'].filter(Boolean).join(' · ')}
-        </p>
-        <div className="food-card-status-row">
-          <span className={`food-card-status tone-${model.status.tone}`}>
-            <strong>{model.status.label}</strong>
-            <small>{model.status.detail}</small>
-          </span>
-          {food.suitable_meal_types.length > 0 && (
-            <span className="food-card-meal-summary">
-              {food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]).join(' / ')}
-            </span>
+          {isArchived ? (
+            <Badge>已归档</Badge>
+          ) : (
+            <div className="food-card-title-aside">
+              {food.price != null ? <strong className="food-price">¥{food.price}</strong> : null}
+              {food.rating != null ? (
+                <span className="food-card-rating" aria-label={`评分 ${food.rating} 分`}>
+                  ★ {food.rating}
+                </span>
+              ) : null}
+            </div>
           )}
         </div>
-        {model.compactLabels.length > 0 && (
-          <div className="food-card-issue-row" aria-label="需要补充的信息">
-            {model.compactLabels.map((label) => <span key={label}>{label}</span>)}
-          </div>
-        )}
+        <p className="food-card-meta">
+          {[
+            food.source_name || food.purchase_source,
+            food.category,
+            food.suitable_meal_types.length > 0
+              ? food.suitable_meal_types.map((meal) => MEAL_TYPE_LABELS[meal]).join(' / ')
+              : null,
+            model.usageCount > 0 ? `吃过 ${model.usageCount} 次` : null,
+          ].filter(Boolean).join(' · ')}
+        </p>
+        <div className="food-card-status-row">
+          {model.governanceIssues.length > 0
+            && model.status.tone !== 'danger'
+            && model.status.tone !== 'warning' ? (
+            <span className="food-card-issue-pill" aria-label="需要补充的信息">
+              {model.governanceIssues.slice(0, 2).join(' · ')}
+            </span>
+          ) : (
+            <>
+              <span className={`food-card-status tone-${model.status.tone}`}>
+                <strong>{model.status.label}</strong>
+                {model.status.detail ? <small>{model.status.detail}</small> : null}
+              </span>
+              {model.compactLabels.map((label) => (
+                <span key={label} className="food-card-scene-pill">{label}</span>
+              ))}
+            </>
+          )}
+        </div>
         <div className={`food-card-actions${!isArchived && model.shoppingEligible ? ' has-shopping-action' : ''}`}>
           {isArchived ? (
             <ActionButton

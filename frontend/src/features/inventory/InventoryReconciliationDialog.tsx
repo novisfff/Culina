@@ -333,6 +333,7 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
         closeAriaLabel="关闭快速盘点"
         className={[
           'inventory-reconciliation-modal',
+          props.step === 'review' ? 'is-review-step' : '',
           props.step === 'result' ? 'is-result' : '',
         ].filter(Boolean).join(' ')}
         onClose={closeIfAllowed}

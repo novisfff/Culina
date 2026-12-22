@@ -71,7 +71,6 @@
 .global-search-input-icon,
 .global-search-clear,
 .global-search-clear-circle,
-.global-search-close,
 .global-search-result-icon,
 .global-search-result-chevron {
   display: inline-grid;
@@ -153,7 +152,6 @@
 }
 
 .global-search-clear:focus-visible,
-.global-search-close:focus-visible,
 .global-search-scope-tab:focus-visible,
 .global-search-recent-clear:focus-visible,
 .global-search-recent-chip:focus-visible,
@@ -166,40 +164,7 @@
 
 .global-search-close {
   flex-shrink: 0;
-  width: var(--tap-min);
-  min-width: var(--tap-min);
-  height: var(--tap-min);
-  min-height: var(--tap-min);
-  padding: 0;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--text-soft);
-  cursor: pointer;
-  transition:
-    border-color var(--motion-fast) ease,
-    color var(--motion-fast) ease,
-    background-color var(--motion-fast) ease;
-}
-
-.global-search-close:hover {
-  border-color: var(--accent-line);
-  background: var(--surface-warm);
-  color: var(--accent-strong);
-}
-
-.global-search-close-icon {
-  display: inline-grid;
-  place-items: center;
-}
-
-.global-search-close-icon svg {
-  width: 20px;
-  height: 20px;
-}
-
-.global-search-close-label {
-  display: none;
+  margin-right: -4px;
 }
 
 /* Single lightweight borderless scope tab bar */
@@ -845,29 +810,7 @@
   }
 
   .global-search-close {
-    width: auto;
-    min-width: var(--tap-min);
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--text-soft);
-    font-size: var(--text-body);
-    font-weight: 600;
-  }
-
-  .global-search-close:hover {
-    border-color: transparent;
-    background: var(--surface-muted);
-    color: var(--text);
-  }
-
-  .global-search-close-icon {
-    display: none;
-  }
-
-  .global-search-close-label {
-    display: inline;
+    margin-right: -5px;
   }
 
   /* Equal-width 5 scope tabs fit 375px cleanly with full 44px touch targets */

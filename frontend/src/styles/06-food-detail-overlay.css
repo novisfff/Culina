@@ -953,17 +953,6 @@
     justify-self: stretch;
   }
 
-  .food-detail-drawer .workspace-overlay-close {
-    background: var(--surface-muted);
-    border: 0;
-    border-radius: var(--radius-sm);
-    padding: 6px 12px;
-    min-height: var(--tap-min);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    color: var(--text-soft);
-  }
-
   .food-detail-drawer > .workspace-overlay-body {
     flex: 1 1 auto;
     min-height: 0;

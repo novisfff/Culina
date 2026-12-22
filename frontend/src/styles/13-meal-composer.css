@@ -7,9 +7,12 @@
   z-index: var(--z-overlay);
 }
 
-.meal-composer-modal.workspace-modal,
-.meal-quick-record-modal.workspace-modal {
+.meal-composer-modal.workspace-modal {
   width: min(var(--modal-width-md), calc(100vw - 48px));
+}
+
+.meal-quick-record-modal.workspace-modal {
+  width: min(480px, calc(100vw - 48px));
 }
 
 .meal-composer-form,
@@ -153,6 +156,15 @@
 .meal-quick-record-date-option strong {
   font-size: 14px;
   font-weight: 700;
+}
+
+.meal-quick-record-modal .meal-quick-record-date-option {
+  padding: 6px 2px;
+}
+
+.meal-quick-record-modal .meal-quick-record-date-option strong {
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .meal-composer-segment,
@@ -681,15 +693,19 @@
   }
 
   .meal-composer-date-strip {
-    grid-auto-columns: 56px;
+    grid-auto-columns: calc((100% - var(--space-2) * 4) / 5);
     grid-template-columns: none;
     grid-auto-flow: column;
-    margin-right: calc(var(--space-5) * -1);
+    padding: var(--space-1);
+    scroll-padding-inline: var(--space-1);
+    scroll-snap-type: x proximity;
     overflow-x: auto;
     overflow-y: hidden;
-    border-right: 0;
-    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
     scrollbar-width: none;
+  }
+
+  .meal-composer-date-option {
+    scroll-snap-align: start;
   }
 
   .meal-composer-date-strip::-webkit-scrollbar {

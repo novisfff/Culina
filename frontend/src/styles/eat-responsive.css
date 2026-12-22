@@ -66,6 +66,33 @@
   .workspace-overlay-root.eat-cook-confirm-root .workspace-modal.eat-cook-confirm-modal .ui-form-actions-spacer {
     display: none;
   }
+
+  .workspace-overlay-root .eat-task-panel.workspace-modal > .eat-task-header {
+    flex: 0 0 auto;
+    padding: var(--space-5) var(--space-5) var(--space-3);
+  }
+
+  .workspace-overlay-root .eat-task-panel.workspace-modal > .eat-task-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 var(--space-5) var(--space-5);
+  }
+
+  .workspace-overlay-root .eat-task-panel.workspace-modal > .eat-task-body:last-child {
+    padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .workspace-overlay-root .eat-task-panel.workspace-modal > .eat-task-action-bar {
+    flex: 0 0 auto;
+    position: static;
+    padding: var(--space-3) var(--space-5) calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line-soft);
+    background: var(--surface);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

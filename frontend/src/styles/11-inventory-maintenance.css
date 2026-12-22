@@ -1254,16 +1254,8 @@
 }
 
 .inventory-reconciliation-scope .inventory-maintenance-chip-group {
-  display: flex;
   gap: 6px;
-  min-width: 0;
   padding-bottom: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.inventory-reconciliation-scope .inventory-maintenance-chip-group::-webkit-scrollbar {
-  display: none;
 }
 
 .inventory-reconciliation-scope .inventory-maintenance-chip-group .ui-option-chip {
@@ -1641,27 +1633,63 @@
 }
 
 /* Presence 4-state option chips */
+.inventory-reconciliation-presence-actions {
+  gap: var(--space-2);
+}
+
+.inventory-reconciliation-presence-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.inventory-reconciliation-presence-head > span {
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.inventory-reconciliation-presence-head > small {
+  color: var(--text-faint);
+  font-size: var(--text-xs);
+}
+
 .inventory-reconciliation-group-card .inventory-maintenance-chip-group {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  padding-bottom: 0;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-warm);
   overflow: visible;
 }
 
 .inventory-reconciliation-group-card .inventory-maintenance-chip-group .ui-option-chip {
   min-width: 0;
-  min-height: 38px;
+  min-height: 36px;
   padding: 0 8px;
   border-radius: var(--radius-xs);
-  border-color: var(--line-soft);
-  background: var(--surface-warm);
+  border-color: transparent;
+  background: transparent;
   font-size: var(--text-sm);
   box-shadow: none;
 }
 
+@media (max-width: 1023px), (pointer: coarse) {
+  .inventory-reconciliation-group-card .inventory-maintenance-chip-group .ui-option-chip {
+    min-height: var(--tap-min);
+  }
+}
+
+.inventory-reconciliation-group-card .inventory-maintenance-chip-group .ui-option-chip:hover {
+  border-color: var(--line-soft);
+  background: var(--surface);
+}
+
 .inventory-reconciliation-group-card .inventory-maintenance-chip-group .ui-option-chip.is-selected {
-  border-color: var(--accent);
+  border-color: var(--accent-line);
   background: var(--accent-soft);
   color: var(--accent-strong);
 }

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Food, FoodPlanItem, MealLog, MediaAsset, Member, RecordMealResponse, RevertMealRecordResponse, UpdateMealLogPayload } from '../../api/types/meal';
-import { Avatar, StarRatingInput } from '../../components/ui-kit';
+import { Avatar, OverlayCloseButton, StarRatingInput } from '../../components/ui-kit';
 import { useOverlayFocusLifecycle } from '../../components/ui-kit/useOverlayFocusLifecycle';
 import { MediaPlaceholder, MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { buildMediaSizes, buildMediaSrcSet, resolveAssetUrl, resolveMediaUrl } from '../../lib/assets';
@@ -256,10 +256,14 @@ export function MealPhotoLightbox(props: {
           <a className="meal-photo-lightbox-download" href={photoUrl} download={downloadName} target="_blank" rel="noreferrer">
             下载原图
           </a>
-          <button ref={closeButtonRef} className="meal-photo-lightbox-close" type="button" onClick={props.onClose}>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
-            <span>关闭</span>
-          </button>
+          <OverlayCloseButton
+            ref={closeButtonRef}
+            surface="dark"
+            edgeAlign="inline"
+            className="meal-photo-lightbox-close"
+            aria-label="关闭大图"
+            onClick={props.onClose}
+          />
         </div>
       </div>
 

@@ -45,4 +45,14 @@ describe('IngredientShoppingPanel style usage', () => {
       expect(foodStyleSource).not.toContain(className);
     }
   });
+
+  it('hides clipped placeholder labels on compact shopping row thumbnails and keeps search placeholder concise', () => {
+    const panelSource = readFileSync(panelSourcePath, 'utf8');
+    const workRowSource = readFileSync(resolve(__dirname, 'ShoppingWorkRow.tsx'), 'utf8');
+    const historyRowSource = readFileSync(resolve(__dirname, 'ShoppingHistoryRow.tsx'), 'utf8');
+
+    expect(workRowSource).toContain('showLabel={false}');
+    expect(historyRowSource).toContain('showLabel={false}');
+    expect(panelSource).toContain('placeholder="搜索名称、原因或分类"');
+  });
 });

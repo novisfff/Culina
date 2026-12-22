@@ -91,29 +91,6 @@
     color: var(--text-soft);
   }
 
-  .workspace-overlay-root .inventory-operation-history-modal.workspace-modal > .workspace-overlay-head > .workspace-overlay-close {
-    width: var(--tap-min);
-    min-width: var(--tap-min);
-    max-width: var(--tap-min);
-    height: var(--tap-min);
-    min-height: var(--tap-min);
-    max-height: var(--tap-min);
-    padding: 0;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--radius-pill);
-    background: var(--surface-muted);
-    color: var(--text-soft);
-    box-shadow: none;
-  }
-
-  .workspace-overlay-root .inventory-operation-history-modal.workspace-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-icon {
-    display: grid;
-  }
-
-  .workspace-overlay-root .inventory-operation-history-modal.workspace-modal > .workspace-overlay-head > .workspace-overlay-close .workspace-overlay-close-label {
-    display: none;
-  }
-
   .workspace-overlay-root .inventory-operation-history-modal > .workspace-overlay-body {
     display: flex;
     flex: 1 1 auto;
@@ -176,5 +153,101 @@
     border-top: 1px solid var(--line-soft);
     background: var(--surface);
     backdrop-filter: none;
+  }
+
+  /* Compact single-row mobile Step 1 footer for Reconciliation & Shopping Intake (header 关闭 already dismisses) */
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer,
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer:has(> .workspace-overlay-footer-info),
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer:has(> .workspace-overlay-footer-info) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-3) var(--space-5) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer > .workspace-overlay-footer-info,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer > .workspace-overlay-footer-info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+    row-gap: 2px;
+    width: auto;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step .inventory-maintenance-footer-summary {
+    display: grid;
+    gap: 1px;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step .inventory-maintenance-footer-summary span,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer > .workspace-overlay-footer-info > span {
+    font-size: var(--text-xs);
+    color: var(--text-faint);
+    line-height: 1.25;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step .inventory-maintenance-footer-summary strong,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer > .workspace-overlay-footer-info > strong {
+    font-size: var(--text-body);
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer > .workspace-overlay-footer-info > p {
+    flex: 1 0 100%;
+    margin: 0;
+    font-size: var(--text-xs);
+    color: var(--text-faint);
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer > .workspace-overlay-footer-actions,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer > .workspace-overlay-footer-actions {
+    width: auto;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer .ui-form-actions-row,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer .ui-form-actions-row {
+    display: flex;
+    width: auto;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-secondary,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-secondary {
+    display: none;
+  }
+
+  .workspace-overlay-root .workspace-modal.inventory-reconciliation-modal.is-review-step > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary,
+  .workspace-overlay-root .workspace-modal.inventory-shopping-intake-modal.is-select-step > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary {
+    min-width: 148px;
+    width: auto;
+    min-height: var(--control-height-touch);
+    padding-inline: var(--space-5);
+  }
+
+  .workspace-overlay-root .inventory-reconciliation-group-card .inventory-maintenance-chip-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .workspace-overlay-root .inventory-reconciliation-group-card .inventory-maintenance-chip-group .ui-option-chip {
+    min-height: var(--tap-min);
+    border-color: var(--line-soft);
+    background: var(--surface-warm);
   }
 }

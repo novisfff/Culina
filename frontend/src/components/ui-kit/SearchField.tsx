@@ -24,6 +24,7 @@ export type SearchFieldProps = {
   onCompositionEnd?: (event: CompositionEvent<HTMLInputElement>) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   onFocus?: () => void;
+  onClick?: () => void;
 };
 
 function SearchLoadingIndicator(props: { active: boolean; className?: string }) {
@@ -62,6 +63,7 @@ export function SearchField({
   onCompositionEnd,
   onKeyDown,
   onFocus,
+  onClick,
 }: SearchFieldProps) {
   return (
     <div className={['ui-search-field', className, disabled ? 'is-disabled' : ''].filter(Boolean).join(' ')}>
@@ -85,6 +87,7 @@ export function SearchField({
         onCompositionEnd={onCompositionEnd}
         onKeyDown={onKeyDown}
         onFocus={onFocus}
+        onClick={onClick}
       />
       <SearchLoadingIndicator active={loading} className="ui-search-field-loading" />
       {value && showClear ? (

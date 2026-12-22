@@ -161,6 +161,7 @@ export function FoodPlanDialog(props: FoodPlanDialogProps) {
                       srcSet={buildMediaSrcSet(coverAsset)}
                       sizes={buildMediaSizes('thumb')}
                       alt=""
+                      showLabel={false}
                     />
                   ),
                 };

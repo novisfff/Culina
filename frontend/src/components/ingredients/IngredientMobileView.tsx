@@ -7,6 +7,7 @@ import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import {
   ActionButton,
   OptionChipGroup,
+  ScrollFadeStrip,
   SearchField,
   StateBlock,
   WorkspaceDrawer,
@@ -656,7 +657,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       {group.kind === 'low_stock' ? (
                         <>
                           <button
-                            className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning compact"
+                            className={`mobile-ingredient-card-cta ${status.tone === 'danger' ? 'mobile-ingredient-card-cta-danger' : 'mobile-ingredient-card-cta-warning'} compact`}
                             type="button"
                             onClick={() => {
                               if (isFood && group.foodId) {
@@ -684,7 +685,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       ) : (
                         <>
                           <button
-                            className="mobile-ingredient-card-cta mobile-ingredient-card-cta-warning compact"
+                            className={`mobile-ingredient-card-cta ${status.tone === 'danger' ? 'mobile-ingredient-card-cta-danger' : 'mobile-ingredient-card-cta-warning'} compact`}
                             type="button"
                             onClick={() => {
                               if (isFood) {
@@ -813,6 +814,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
             value={props.mobileIngredientFilter}
             options={MOBILE_INVENTORY_QUICK_FILTER_OPTIONS}
             size="large"
+            scrollable
             className="mobile-ingredient-chip-group mobile-ingredient-inventory-quick-filter"
             onChange={handleMobileQuickFilterChange}
           />
@@ -1172,7 +1174,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                   value={effectiveShoppingSearch}
                   onChange={updateShoppingSearch}
                 />
-                <div className="mobile-shopping-filter-pills" role="group" aria-label="待买快捷筛选">
+                <ScrollFadeStrip scrollerClassName="mobile-shopping-filter-pills" role="group" aria-label="待买快捷筛选">
                   <button
                     type="button"
                     aria-pressed={effectiveMobileShoppingFilter === 'all'}
@@ -1215,7 +1217,7 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
                       <span className="mobile-shopping-filter-num">{seasoningShoppingCount}</span>
                     </button>
                   ) : null}
-                </div>
+                </ScrollFadeStrip>
               </div>
 
               {filteredMobileShoppingGroups.length > 0 ? (

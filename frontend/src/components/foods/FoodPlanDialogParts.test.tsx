@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Food } from '../../api/types';
-import { FoodPlanDateMealNoteFields, FoodPlanSelectedHero } from './FoodPlanDialogParts';
+import { FoodPlanDateMealNoteFields, FoodPlanFoodPicker, FoodPlanSelectedHero } from './FoodPlanDialogParts';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -147,5 +147,37 @@ describe('FoodPlanDialogParts', () => {
     expect(source).not.toContain('recipe-plan-cover-empty');
     expect(styles).not.toContain('.food-plan-modal .recipe-plan-cover-empty');
     expect(styles).toContain('.recipe-plan-cover-empty');
+  });
+
+  it('keeps the food plan resource picker closed until focused or clicked and closes on selection', () => {
+    const onChange = vi.fn();
+    const view = render(
+      <FoodPlanFoodPicker
+        searchInputId="food-plan-search"
+        value=""
+        query=""
+        loading={false}
+        loadingMore={false}
+        hasMore={false}
+        options={[{ id: 'food-1', label: '番茄炒蛋', description: '家常菜', image: null }]}
+        emptyText="没有找到匹配的食物"
+        onCompositionStart={vi.fn()}
+        onCompositionEnd={vi.fn()}
+        onQueryChange={vi.fn()}
+        onLoadMore={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+
+    const searchInput = view.querySelector<HTMLInputElement>('#food-plan-search');
+    act(() => searchInput?.click());
+    const option = document.querySelector<HTMLButtonElement>('[role="option"]');
+    expect(option?.textContent).toContain('番茄炒蛋');
+
+    act(() => option?.click());
+    expect(onChange).toHaveBeenCalledWith('food-1');
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
   });
 });

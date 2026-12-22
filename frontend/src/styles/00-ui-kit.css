@@ -254,8 +254,7 @@
   text-align: center;
 }
 
-.ui-date-picker-month-head button,
-.ui-date-picker-close {
+.ui-date-picker-month-head button {
   display: grid;
   width: var(--tap-min);
   height: var(--tap-min);
@@ -269,8 +268,7 @@
   line-height: 1;
 }
 
-.ui-date-picker-month-head button:hover,
-.ui-date-picker-close:hover {
+.ui-date-picker-month-head button:hover {
   border-color: var(--line-soft);
   background: var(--surface-muted);
   color: var(--accent-strong);
@@ -454,15 +452,7 @@
 
 .ui-date-picker-close {
   grid-column: 3;
-}
-
-.ui-date-picker-close svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
+  justify-self: end;
 }
 
 .ui-date-picker-sheet .ui-date-picker-body {
@@ -1550,7 +1540,10 @@
   line-height: 1.5;
 }
 
-.workspace-overlay-close {
+/* Canonical OverlayCloseButton primitive:
+ * Outer button = 44x44px transparent hit target (var(--tap-min))
+ * Inner .ui-overlay-close-cap = 36x36px (desktop/dark) / 34x34px (mobile) visual circle + 16px × */
+.ui-overlay-close-btn {
   display: inline-grid;
   place-items: center;
   flex: 0 0 auto;
@@ -1561,50 +1554,167 @@
   min-height: var(--tap-min);
   max-height: var(--tap-min);
   padding: 0;
+  border: 0;
   border-radius: var(--radius-pill);
-  font-size: 1.05rem;
-  overflow: hidden;
-  white-space: nowrap;
-  aspect-ratio: 1;
-  line-height: 1;
-  background: var(--surface);
-  border: 1px solid var(--line-soft);
+  background: transparent;
   color: var(--text-soft);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
+  overflow: visible;
+  line-height: 1;
   cursor: pointer;
-  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.workspace-overlay-close:hover {
-  background: var(--bg);
+.ui-overlay-close-btn.is-edge-header {
+  margin: -4px -4px 0 0;
+}
+
+.ui-overlay-close-btn:focus-visible {
+  outline: none;
+}
+
+.ui-overlay-close-btn:focus-visible > .ui-overlay-close-cap {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.ui-overlay-close-btn:disabled {
+  cursor: not-allowed;
+}
+
+.ui-overlay-close-btn:disabled > .ui-overlay-close-cap {
+  opacity: 0.42;
+  box-shadow: none;
+}
+
+.ui-overlay-close-cap {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: var(--shadow-sm);
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
+}
+
+.ui-overlay-close-cap svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ui-overlay-close-btn.is-light:hover:not(:disabled) > .ui-overlay-close-cap {
+  background: var(--surface-warm);
   border-color: var(--line-strong);
   color: var(--accent-strong);
   box-shadow: var(--shadow-md);
 }
 
-.workspace-overlay-close:active {
-  transform: translateY(1px);
+.ui-overlay-close-btn.is-light:active:not(:disabled) > .ui-overlay-close-cap {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+  box-shadow: none;
+  transform: scale(0.93);
 }
 
-.workspace-overlay-close-icon {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  color: currentColor;
+.ui-overlay-close-btn.is-dark > .ui-overlay-close-cap {
+  border: 1px solid color-mix(in srgb, var(--surface) 24%, transparent);
+  background: color-mix(in srgb, var(--surface) 14%, transparent);
+  color: var(--surface);
+  backdrop-filter: blur(10px);
+  box-shadow: none;
 }
 
-.workspace-overlay-close-icon svg {
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.1;
-  stroke-linecap: round;
+.ui-overlay-close-btn.is-dark > .ui-overlay-close-cap svg {
+  stroke-width: 2;
 }
 
-.workspace-overlay-close-label {
+.ui-overlay-close-btn.is-dark:hover:not(:disabled) > .ui-overlay-close-cap {
+  border-color: color-mix(in srgb, var(--surface) 40%, transparent);
+  background: color-mix(in srgb, var(--surface) 24%, transparent);
+  color: var(--surface);
+}
+
+.ui-overlay-close-btn.is-dark:active:not(:disabled) > .ui-overlay-close-cap {
+  background: color-mix(in srgb, var(--surface) 32%, transparent);
+  transform: scale(0.93);
+}
+
+.ui-overlay-close-btn.is-dark:focus-visible > .ui-overlay-close-cap {
+  outline: 2px solid color-mix(in srgb, var(--surface) 65%, transparent);
+  outline-offset: 2px;
+  border-color: color-mix(in srgb, var(--surface) 50%, transparent);
+  color: var(--surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-overlay-close-cap {
+    transition: none;
+  }
+}
+
+/* Canonical ScrollFadeStrip primitive:
+ * Transparent mask-image adapts to any surface background with zero color seams. */
+.ui-scroll-fade-shell {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ui-scroll-fade-shell.is-edge-bleed {
+  margin-inline: calc(-1 * var(--ui-scroll-fade-bleed, var(--space-5)));
+  max-width: none;
+}
+
+.ui-scroll-fade-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
+}
+
+.ui-scroll-fade-shell.is-edge-bleed > .ui-scroll-fade-strip {
+  padding-inline: var(--ui-scroll-fade-bleed, var(--space-5));
+}
+
+.ui-scroll-fade-strip::-webkit-scrollbar {
   display: none;
+}
+
+.ui-scroll-fade-strip[data-fade-left="false"][data-fade-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, var(--text) 0, var(--text) calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(to right, var(--text) 0, var(--text) calc(100% - 32px), transparent 100%);
+}
+
+.ui-scroll-fade-strip[data-fade-left="true"][data-fade-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, var(--text) 26px, var(--text) calc(100% - 32px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, var(--text) 26px, var(--text) calc(100% - 32px), transparent 100%);
+}
+
+.ui-scroll-fade-strip[data-fade-left="true"][data-fade-right="false"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, var(--text) 26px, var(--text) 100%);
+  mask-image: linear-gradient(to right, transparent 0, var(--text) 26px, var(--text) 100%);
 }
 
 .workspace-modal > .workspace-overlay-body,
@@ -2267,6 +2377,8 @@
 
 .ui-searchable-resource-select-list.is-inline {
   position: relative;
+  max-height: min(240px, 38dvh);
+  box-shadow: var(--shadow-sm);
 }
 
 .ui-searchable-resource-select-list button {
