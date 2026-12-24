@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Ingredient, InventoryItem, InventoryOverviewItem } from '../../api/types';
 import { IngredientInventoryCard } from './IngredientInventoryCard';
 import { IngredientStorageOverviewCard } from './IngredientStorageOverviewCard';
@@ -16,8 +16,14 @@ import type { InventoryStorageFocus, InventorySortMode } from './ingredientWorks
 import { buildIngredientSummaries } from './workspaceModel';
 import type { InventoryViewMode } from './workspaceTypes';
 
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-17T09:00:00Z'));
+});
+
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 function makeIngredient(overrides: Partial<Ingredient> & { id: string; name: string }): Ingredient {
