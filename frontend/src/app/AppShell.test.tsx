@@ -524,7 +524,11 @@ describe('AppShell mobile keyboard layout', () => {
     expect(view.textContent).not.toContain('电脑和 iPad 端需要横屏查看');
     expect(screen.queryByRole('region', { name: '请横屏使用 Culina' })).not.toBeInTheDocument();
     expect(view.textContent).toContain('竖屏查看效果更好');
-    expect(screen.getByRole('region', { name: '请竖屏使用 Culina' })).toBeInTheDocument();
+    expect(view.textContent).toContain('手机端暂不支持横屏');
+    expect(view.textContent).toContain('旋转回竖屏将保留当前进度');
+    const lockRegion = screen.getByRole('region', { name: '请竖屏使用 Culina' });
+    expect(lockRegion).toBeInTheDocument();
+    expect(lockRegion.querySelector('.app-orientation-rotate-icon')).not.toBeNull();
   });
 
   it('does not keep a keyboard bottom inset when the viewport changes without text focus', () => {

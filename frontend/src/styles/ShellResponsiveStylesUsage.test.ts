@@ -23,4 +23,15 @@ describe('desktop shell responsive styles', () => {
       /\.sidebar-shell:has\(\.sidebar-notification-center \.app-notification-popover\)\s*\{[\s\S]*?overflow:\s*visible;/
     );
   });
+
+  it('covers phone landscape with a full-screen portrait lock without unmounting underlying state', () => {
+    const shellStyles = readFileSync(resolve(__dirname, 'shell.css'), 'utf8');
+
+    expect(shellStyles).toMatch(
+      /@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-width:\s*991px\)\s*and\s*\(max-height:\s*540px\)\s*and\s*\(hover:\s*none\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.app-orientation-lock-portrait\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?inset:\s*0;[\s\S]*?z-index:\s*calc\(var\(--z-mobile-notification\)\s*\+\s*200\);/
+    );
+    expect(shellStyles).toMatch(
+      /\.app-shell\s*>\s*\.app-frame,\s*\.app-shell\s*>\s*\.mobile-bottom-nav\s*\{[\s\S]*?visibility:\s*hidden;/
+    );
+  });
 });

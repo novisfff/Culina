@@ -2314,8 +2314,7 @@
 .recipe-cook-step-rail-slot {
   display: flex;
   align-items: center;
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 0 auto;
 }
 
 .recipe-cook-step-rail-slot:last-child {
@@ -2374,7 +2373,10 @@
 }
 
 .recipe-cook-step-node.current .recipe-cook-step-node-label {
-  display: inline;
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .recipe-cook-step-node.done {
@@ -2397,7 +2399,7 @@
 }
 
 .recipe-cook-step-rail-connector {
-  flex: 1 1 12px;
+  flex: 1 0 10px;
   min-width: 10px;
   height: 2px;
   margin: 0 6px;
