@@ -550,4 +550,28 @@ describe('RecipeCookView redesigned cooking workbench', () => {
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: /步骤参考图/ })).not.toBeInTheDocument();
   });
+
+  it('wires horizontal scroll-fade and active-step scrollIntoView onto the desktop/tablet step rail', () => {
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    try {
+      const props = makeProps({ isPhoneViewport: false });
+      const view = render(<RecipeCookView {...props} />);
+      const rail = view.container.querySelector<HTMLElement>('.recipe-cook-step-rail');
+      expect(rail).not.toBeNull();
+      expect(rail).toHaveClass('ui-scroll-fade-strip');
+      expect(rail).toHaveAttribute('data-fade-left', 'false');
+      expect(rail).toHaveAttribute('data-fade-right', 'false');
+      expect(scrollIntoView).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(Element.prototype, 'scrollIntoView', {
+        configurable: true,
+        value: originalScrollIntoView,
+      });
+    }
+  });
 });

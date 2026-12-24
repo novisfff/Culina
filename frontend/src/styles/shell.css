@@ -314,37 +314,73 @@
   align-content: start;
 }
 
+@keyframes app-orientation-gentle-tilt {
+  0%,
+  100% {
+    transform: rotate(-14deg);
+  }
+  45%,
+  65% {
+    transform: rotate(0deg);
+  }
+}
+
 .app-orientation-lock {
   display: none;
 }
 
 .app-orientation-card {
-  width: min(100%, 520px);
+  width: min(100%, 468px);
   display: grid;
-  justify-items: center;
-  gap: 18px;
-  padding: 28px;
-  border: 1px solid rgba(147, 96, 63, 0.14);
-  border-radius: 28px;
-  background: rgba(255, 253, 250, 0.94);
-  box-shadow: 0 18px 44px rgba(74, 54, 40, 0.12);
-  text-align: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-6) var(--space-7);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lg);
+  text-align: left;
 }
 
-.app-orientation-logo {
+.app-orientation-visual {
+  position: relative;
   width: 64px;
   height: 64px;
   display: grid;
   place-items: center;
-  overflow: hidden;
-  border-radius: 18px;
-  background: var(--accent);
-  color: #fff;
-  box-shadow: 0 12px 28px rgba(210, 107, 51, 0.2);
+  flex-shrink: 0;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
-.app-orientation-logo img,
-.app-orientation-logo svg {
+.app-orientation-rotate-icon {
+  width: 34px;
+  height: 34px;
+  transform-origin: center;
+  animation: app-orientation-gentle-tilt 2.8s ease-in-out infinite;
+}
+
+.app-orientation-brand-dot {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 2px solid var(--surface);
+  border-radius: var(--radius-xs);
+  background: var(--accent);
+  color: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.app-orientation-brand-dot img,
+.app-orientation-brand-dot svg {
   width: 100%;
   height: 100%;
   display: block;
@@ -352,7 +388,8 @@
 
 .app-orientation-copy {
   display: grid;
-  gap: 8px;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .app-orientation-copy p,
@@ -363,44 +400,81 @@
 
 .app-orientation-copy p {
   color: var(--accent-strong);
-  font-size: 0.86rem;
-  font-weight: 900;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.3;
 }
 
 .app-orientation-copy strong {
   color: var(--text);
-  font-size: 1.38rem;
-  font-weight: 900;
-  line-height: 1.22;
+  font-size: var(--text-lg);
+  font-weight: 800;
+  line-height: 1.25;
 }
 
-.app-orientation-copy span {
+.app-orientation-copy > span {
   color: var(--text-soft);
-  font-size: 0.95rem;
+  font-size: var(--text-sm);
   line-height: 1.5;
 }
 
-@media (orientation: landscape) and (max-width: 991px) and (max-height: 767px) and (hover: none) and (pointer: coarse) {
-  /* Keep landscape phone usable (e.g., kitchen counter stand); show compact non-blocking guidance only. */
+.app-orientation-copy .app-orientation-reassure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: fit-content;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--text-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.app-orientation-reassure-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-orientation-rotate-icon {
+    animation: none;
+  }
+}
+
+@media (orientation: landscape) and (max-width: 991px) and (max-height: 540px) and (hover: none) and (pointer: coarse) {
+  /* Phones do not support landscape yet; cover the entire viewport cleanly while keeping underlying DOM state intact. */
   .app-orientation-lock-portrait {
-    display: flex;
-    justify-content: center;
-    padding: 8px 12px 0;
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-mobile-notification) + 200);
+    display: grid;
+    place-items: center;
+    padding:
+      max(var(--space-5), env(safe-area-inset-top, 0px))
+      max(var(--space-7), env(safe-area-inset-right, 0px))
+      max(var(--space-5), env(safe-area-inset-bottom, 0px))
+      max(var(--space-7), env(safe-area-inset-left, 0px));
+    background:
+      radial-gradient(circle at 14% 20%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 36%),
+      radial-gradient(circle at 86% 80%, color-mix(in srgb, var(--info) 9%, transparent), transparent 38%),
+      var(--bg);
+    overscroll-behavior: contain;
+    touch-action: none;
   }
 
-  .app-orientation-card {
-    grid-template-columns: auto minmax(0, 1fr);
-    justify-items: start;
-    gap: 10px;
-    max-width: 640px;
-    padding: 10px 14px;
-    text-align: left;
+  .app-shell > .app-frame,
+  .app-shell > .mobile-bottom-nav {
+    visibility: hidden;
   }
 
-  .app-orientation-logo {
-    width: 36px;
-    height: 36px;
-    border-radius: var(--radius-sm);
+  body:has(.app-orientation-lock-portrait) {
+    overflow: hidden;
   }
 }
 

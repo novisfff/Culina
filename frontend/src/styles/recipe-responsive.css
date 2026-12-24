@@ -127,6 +127,10 @@
     justify-content: center;
   }
 
+  .recipe-workspace-cook-mode .recipe-cook-step-node.current .recipe-cook-step-node-label {
+    max-width: 168px;
+  }
+
   .recipe-workspace-cook-mode .recipe-cook-exit-btn,
   .recipe-workspace-cook-mode .recipe-cook-status-chip,
   .recipe-workspace-cook-mode .recipe-cook-voice-split-pill,

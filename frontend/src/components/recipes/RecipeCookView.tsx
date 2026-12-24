@@ -25,7 +25,7 @@ import {
 } from '../../features/cooking-voice/useCookingVoiceControl';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { DashboardIcon } from '../../app/shellIcons';
-import { ActionButton, ConfirmDialog, WorkspaceModal, WorkspaceOverlayFrame } from '../ui-kit';
+import { ActionButton, ConfirmDialog, WorkspaceModal, WorkspaceOverlayFrame, useHorizontalScrollFade } from '../ui-kit';
 import { CookingAssistantPanel } from './CookingAssistantPanel';
 import { RecipeStepActionIllustration, resolveCookStepActionMeta } from './RecipeStepActionIllustration';
 import { RecipeStepImageGallery } from './RecipeStepImageGallery';
@@ -178,6 +178,7 @@ export function RecipeCookView({
 }: RecipeCookViewProps) {
   const cookPageRef = useRef<HTMLElement | null>(null);
   const stageScrollRef = useRef<HTMLDivElement | null>(null);
+  const stepRailRef = useRef<HTMLDivElement | null>(null);
   const shortageAnchorRef = useRef<HTMLDivElement | null>(null);
   const shortageTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [activeSidebarTab, setActiveSidebarTab] = useState<'ingredients' | 'steps'>('ingredients');
@@ -195,6 +196,10 @@ export function RecipeCookView({
 
   const wakeLock = useScreenWakeLock(true);
   const sharedPlayback = useVoicePlayback({ available: ttsAvailable });
+  const stepRailFade = useHorizontalScrollFade(
+    stepRailRef,
+    isPhoneViewport ? 'phone' : `${cookSteps.length}:${cookSession.currentStepIndex}`,
+  );
   const assistantBridgeRef = useRef<CookingVoiceAssistantBridge | null>(null);
   const disableVoiceRef = useRef<() => void>(() => undefined);
   const xiaozaoAvatarSrc = resolveAssetUrl('/assets/ai-tab-chef-bot-active.webp') ?? '/assets/ai-tab-chef-bot-active.webp';
@@ -370,13 +375,27 @@ export function RecipeCookView({
     };
   }, [isPhoneViewport]);
 
-  // Close mobile utility sheet and reset step stage scroll on step navigation
+  // Close mobile utility sheet, reset step stage scroll, and keep active step pill visible on navigation
   useEffect(() => {
     setMobileSheet(null);
     if (stageScrollRef.current) {
       stageScrollRef.current.scrollTop = 0;
     }
-  }, [cookSession.currentStepIndex]);
+    if (!isPhoneViewport && stepRailRef.current) {
+      const activeNode = stepRailRef.current.querySelector<HTMLElement>('.recipe-cook-step-node.current');
+      if (activeNode && typeof activeNode.scrollIntoView === 'function') {
+        const reducedMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        activeNode.scrollIntoView({
+          behavior: reducedMotion ? 'auto' : 'smooth',
+          inline: 'nearest',
+          block: 'nearest',
+        });
+      }
+    }
+  }, [cookSession.currentStepIndex, isPhoneViewport]);
 
   // Close shortage popover on outside click / Escape
   useEffect(() => {
@@ -1539,7 +1558,13 @@ export function RecipeCookView({
       <div className="recipe-cook-layout">
         <section className="recipe-cook-step-stage">
           {!isPhoneViewport ? (
-            <div className="recipe-cook-step-rail" aria-label="步骤进度">
+            <div
+              ref={stepRailRef}
+              className="recipe-cook-step-rail ui-scroll-fade-strip"
+              aria-label="步骤进度"
+              data-fade-left={String(stepRailFade.fadeLeft)}
+              data-fade-right={String(stepRailFade.fadeRight)}
+            >
               {cookSteps.map((step, index) => {
                 const isCurrent = index === cookSession.currentStepIndex;
                 const isDone = cookSession.completedStepIds.includes(step.id);

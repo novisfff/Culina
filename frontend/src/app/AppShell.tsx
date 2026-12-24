@@ -151,13 +151,35 @@ function OrientationLockScreen() {
       aria-label="请竖屏使用 Culina"
     >
       <div className="app-orientation-card" role="status">
-        <span className="app-orientation-logo" aria-hidden="true">
-          <ShellIcon name="logo" />
-        </span>
+        <div className="app-orientation-visual" aria-hidden="true">
+          <svg
+            className="app-orientation-rotate-icon"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            focusable="false"
+          >
+            <rect x="11" y="5" width="14" height="24" rx="3" />
+            <line x1="16.5" y1="25.5" x2="19.5" y2="25.5" />
+            <path d="M5.5 14.5A12.5 12.5 0 0 1 11 7.2" strokeDasharray="2.5 2.5" />
+            <path d="M30.5 21.5A12.5 12.5 0 0 1 25 28.8" />
+            <polyline points="28.2 28.6 24.8 29 25.3 25.5" />
+          </svg>
+          <span className="app-orientation-brand-dot">
+            <ShellIcon name="logo" />
+          </span>
+        </div>
         <div className="app-orientation-copy">
           <p>请竖屏使用 Culina</p>
           <strong>竖屏查看效果更好</strong>
-          <span>将设备转为竖屏后，就能继续记录和查看。</span>
+          <span>手机端暂不支持横屏，转为竖屏后即可继续使用。</span>
+          <span className="app-orientation-reassure">
+            <span className="app-orientation-reassure-dot" aria-hidden="true" />
+            旋转回竖屏将保留当前进度，无需重新操作
+          </span>
         </div>
       </div>
     </section>
