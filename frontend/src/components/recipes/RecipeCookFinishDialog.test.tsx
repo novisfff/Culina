@@ -50,6 +50,35 @@ function findButton(view: HTMLElement, text: string) {
 }
 
 function renderDialog(options: {
+  cookPreview?: {
+    recipe_id: string;
+    preview_items: Array<{
+      ingredient_id: string;
+      ingredient_name: string;
+      requested_quantity: number;
+      unit: string;
+      quantity_tracking_mode?: 'track_quantity' | 'not_track_quantity';
+      deduction_note?: string | null;
+      batches: Array<{
+        inventory_item_id: string;
+        quantity: number;
+        unit: string;
+        purchase_date: string;
+        expiry_date?: string | null;
+        storage_location: string;
+      }>;
+    }>;
+    shortages: Array<{
+      recipe_ingredient_id?: string | null;
+      ingredient_id?: string | null;
+      ingredient_name: string;
+      required_quantity: number;
+      available_quantity: number;
+      missing_quantity: number;
+      unit: string;
+      shortage_type?: 'quantity' | 'presence';
+    }>;
+  };
   isCooking?: boolean;
   isRevertingCook?: boolean;
   revertError?: string | null;
@@ -84,7 +113,7 @@ function renderDialog(options: {
     root?.render(
       <RecipeCookFinishDialog
         recipeTitle="番茄炒蛋"
-        cookPreview={{ recipe_id: 'r1', preview_items: [], shortages: [] }}
+        cookPreview={options.cookPreview ?? { recipe_id: 'r1', preview_items: [], shortages: [] }}
         cookPreviewError={null}
         isCookPreviewLoading={false}
         session={{ ...buildSession(), ...options.session }}
@@ -279,5 +308,160 @@ describe('RecipeCookFinishDialog', () => {
     });
 
     expect(onUpdateSession).toHaveBeenCalledWith({ rating: '0.5' });
+  });
+
+  it('excludes not_track_quantity items from deduction counts and hides scaled placeholder quantities', () => {
+    const { view } = renderDialog({
+      cookPreview: {
+        recipe_id: 'r1',
+        preview_items: [
+          {
+            ingredient_id: 'ing-tofu',
+            ingredient_name: '老豆腐',
+            requested_quantity: 1,
+            unit: '盒',
+            quantity_tracking_mode: 'track_quantity',
+            deduction_note: null,
+            batches: [
+              {
+                inventory_item_id: 'inv-tofu-1',
+                quantity: 1,
+                unit: '盒',
+                purchase_date: '2026-07-06',
+                expiry_date: '2026-07-10',
+                storage_location: '冷藏',
+              },
+            ],
+          },
+          {
+            ingredient_id: 'ing-light-soy',
+            ingredient_name: '生抽',
+            requested_quantity: 0.67,
+            unit: '瓶',
+            quantity_tracking_mode: 'not_track_quantity',
+            deduction_note: '仅确认有库存，未扣减数量',
+            batches: [],
+          },
+          {
+            ingredient_id: 'ing-dark-soy',
+            ingredient_name: '老抽',
+            requested_quantity: 0.67,
+            unit: '瓶',
+            quantity_tracking_mode: 'not_track_quantity',
+            deduction_note: '仅确认有库存，未扣减数量',
+            batches: [],
+          },
+        ],
+        shortages: [],
+      },
+    });
+
+    expect(view.textContent).toContain('扣减 1 项');
+    expect(view.textContent).toContain('库存充足');
+    expect(view.querySelectorAll('.recipe-cook-preview-row')).toHaveLength(1);
+    expect(view.textContent).toContain('老豆腐');
+    expect(view.textContent).toContain('-1 盒');
+    expect(view.textContent).toContain('常备调料 · 不扣减库存');
+    expect(view.textContent).toContain('2 项在库');
+    expect(view.textContent).toContain('生抽');
+    expect(view.textContent).toContain('老抽');
+    expect(view.textContent).not.toContain('0.67 瓶');
+
+    act(() => root?.unmount());
+    container?.remove();
+    const presenceOnlyView = renderDialog({
+      cookPreview: {
+        recipe_id: 'r1',
+        preview_items: [
+          {
+            ingredient_id: 'ing-pepper',
+            ingredient_name: '白胡椒粉',
+            requested_quantity: 0.67,
+            unit: '瓶',
+            quantity_tracking_mode: 'not_track_quantity',
+            deduction_note: '仅确认有库存，未扣减数量',
+            batches: [],
+          },
+        ],
+        shortages: [],
+      },
+    }).view;
+
+    expect(presenceOnlyView.textContent).toContain('本次不扣减');
+    expect(presenceOnlyView.textContent).toContain('本次无需扣减数量');
+    expect(presenceOnlyView.textContent).toContain('1 项在库');
+    expect(presenceOnlyView.textContent).not.toContain('扣减 1 项');
+    expect(presenceOnlyView.textContent).not.toContain('0.67 瓶');
+  });
+
+  it('groups shortages into one calm warning card with per-item badges and shared rule copy', () => {
+    const { view } = renderDialog({
+      cookPreview: {
+        recipe_id: 'r1',
+        preview_items: [
+          {
+            ingredient_id: 'ing-egg',
+            ingredient_name: '鸡蛋',
+            requested_quantity: 2,
+            unit: '个',
+            quantity_tracking_mode: 'track_quantity',
+            deduction_note: null,
+            batches: [
+              {
+                inventory_item_id: 'inv-egg-1',
+                quantity: 2,
+                unit: '个',
+                purchase_date: '2026-07-05',
+                expiry_date: '2026-07-12',
+                storage_location: '冷藏',
+              },
+            ],
+          },
+        ],
+        shortages: [
+          {
+            ingredient_id: 'ing-tofu',
+            ingredient_name: '老豆腐',
+            required_quantity: 400,
+            available_quantity: 66.67,
+            missing_quantity: 333.33,
+            unit: 'g',
+            shortage_type: 'quantity',
+          },
+          {
+            ingredient_id: 'ing-woodear',
+            ingredient_name: '木耳',
+            required_quantity: 6.67,
+            available_quantity: 0,
+            missing_quantity: 6.67,
+            unit: 'g',
+            shortage_type: 'quantity',
+          },
+          {
+            ingredient_id: 'ing-peppercorn',
+            ingredient_name: '花椒',
+            required_quantity: 1,
+            available_quantity: 0,
+            missing_quantity: 1,
+            unit: '瓶',
+            shortage_type: 'presence',
+          },
+        ],
+      },
+    });
+
+    expect(view.querySelector('.recipe-cook-finish-groups.has-shortages')).not.toBeNull();
+    expect(view.querySelectorAll('.alert-card')).toHaveLength(0);
+    expect(view.querySelectorAll('.recipe-cook-finish-group-shortages')).toHaveLength(1);
+    expect(view.querySelectorAll('.recipe-cook-shortage-row')).toHaveLength(3);
+    expect(view.textContent).toContain('3 项不足');
+    expect(view.textContent).toContain('缺少食材提醒');
+    expect(view.textContent?.match(/不影响完成烹饪/g)).toHaveLength(1);
+    expect(view.textContent).toContain('现有 66.67 g，先扣现有库存');
+    expect(view.textContent).toContain('缺 333.33 g');
+    expect(view.textContent).toContain('暂无可用库存，本次跳过不扣');
+    expect(view.textContent).toContain('缺 6.67 g');
+    expect(view.textContent).toContain('家里暂无可用库存，本次跳过不扣');
+    expect(view.textContent).toContain('需补充');
   });
 });

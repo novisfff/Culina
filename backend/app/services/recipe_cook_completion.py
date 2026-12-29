@@ -998,6 +998,12 @@ def record_completion_activity(
     command: RecipeCookCompletionCommand,
     consumed_items: list[dict[str, Any]],
 ) -> None:
+    deducted_count = sum(1 for item in consumed_items if item.get("affected_item_ids"))
+    summary = (
+        f"完成菜谱 {recipe.title}，扣减 {deducted_count} 项食材"
+        if deducted_count > 0
+        else f"完成菜谱 {recipe.title}"
+    )
     log_activity(
         db,
         family_id=command.family_id,
@@ -1005,7 +1011,7 @@ def record_completion_activity(
         action=ActivityAction.UPDATE,
         entity_type="Recipe",
         entity_id=recipe.id,
-        summary=f"完成菜谱 {recipe.title}，扣减 {len(consumed_items)} 项食材",
+        summary=summary,
         highlight=(
             ActivityHighlight(
                 kind=ActivityHighlightKind.MEAL,
