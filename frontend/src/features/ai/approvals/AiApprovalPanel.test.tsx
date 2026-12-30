@@ -4042,6 +4042,60 @@ describe('ApprovalPanel', () => {
     rendered.unmount();
   });
 
+  it('excludes not_track_quantity items from recipe_cook deduction count and hides scaled quantities', async () => {
+    const approval = recipeCookApproval({
+      previewItems: [
+        {
+          ingredient_id: 'ingredient-tomato',
+          ingredient_name: '番茄',
+          requested_quantity: 2,
+          unit: '个',
+          quantity_tracking_mode: 'track_quantity',
+          batches: [
+            {
+              inventory_item_id: 'inventory-tomato-1',
+              quantity: 2,
+              unit: '个',
+              purchase_date: '2026-06-08',
+              expiry_date: '2026-06-15',
+              storage_location: '冷藏',
+            },
+          ],
+        },
+        {
+          ingredient_id: 'ingredient-soy',
+          ingredient_name: '生抽',
+          requested_quantity: 0.67,
+          unit: '瓶',
+          quantity_tracking_mode: 'not_track_quantity',
+          deduction_note: '仅确认有库存，未扣减数量',
+          batches: [],
+        },
+      ],
+      shortages: [
+        {
+          ingredient_id: 'ingredient-pepper',
+          ingredient_name: '白胡椒粉',
+          required_quantity: 0.67,
+          available_quantity: 0,
+          missing_quantity: 0.67,
+          unit: '瓶',
+          shortage_type: 'presence',
+        },
+      ],
+    });
+
+    const rendered = await renderWithQuery(
+      <ApprovalPanel approval={approval} onDecision={() => undefined} />,
+    );
+    expect(rendered.container.textContent).toContain('1 种食材');
+    expect(rendered.container.textContent).toContain('1 种（不扣减）');
+    expect(rendered.container.textContent).toContain('以下常备食材已确认在库，本次不会扣减数量：生抽');
+    expect(rendered.container.textContent).toContain('家里暂无可用库存 · 仅记有无（不会扣减）');
+    expect(rendered.container.textContent).not.toContain('0.67 瓶');
+    rendered.unmount();
+  });
+
   it('resolves meal log participant names lazily and renders photo thumbnails from conversation context or mediaApi without exposing raw IDs', async () => {
     vi.spyOn(api, 'getMembers').mockResolvedValue([
       {

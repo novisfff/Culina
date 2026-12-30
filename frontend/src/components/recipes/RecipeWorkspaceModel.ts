@@ -621,11 +621,17 @@ export function formatCookShortageDetail(item: CookShortageDisplayInput) {
   return `还缺少 ${formatCookQuantity(item.missing_quantity)} ${item.unit}，本次会先扣减现有库存，缺少部分仅保留提醒。`;
 }
 
+export function isPresenceOnlyCookPreviewItem(
+  item: Pick<CookRecipePreviewItem, 'quantity_tracking_mode'>,
+) {
+  return item.quantity_tracking_mode === 'not_track_quantity';
+}
+
 export function formatCookPreviewRequestLabel(item: Pick<CookRecipePreviewItem, 'requested_quantity' | 'unit' | 'quantity_tracking_mode'>) {
-  const requestedLabel = `${formatCookQuantity(item.requested_quantity)} ${item.unit}`;
-  return item.quantity_tracking_mode === 'not_track_quantity'
-    ? `${requestedLabel} · 只判断是否有库存`
-    : requestedLabel;
+  if (isPresenceOnlyCookPreviewItem(item)) {
+    return '仅记有无 · 不扣减';
+  }
+  return `${formatCookQuantity(item.requested_quantity)} ${item.unit}`;
 }
 
 export function getCookPreviewActionLabel(preview: Array<{ batches: readonly unknown[] }> | null | undefined) {

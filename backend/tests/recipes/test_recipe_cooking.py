@@ -1269,9 +1269,53 @@ class RecipeRecipeCookingTestCase(RecipeApiTestCase):
                     select(IngredientInventoryState).where(IngredientInventoryState.id == "inventory-state-salt-presence")
                 )
                 tomato_item = db.scalar(select(InventoryItem).where(InventoryItem.id == "inventory-tomato-for-salt"))
-                assert salt_state is not None and tomato_item is not None
+                activity = db.scalar(
+                    select(ActivityLog)
+                    .where(
+                        ActivityLog.family_id == self.family.id,
+                        ActivityLog.entity_type == "Recipe",
+                        ActivityLog.entity_id == recipe["id"],
+                        ActivityLog.summary.like("完成菜谱 %"),
+                    )
+                    .order_by(ActivityLog.created_at.desc())
+                )
+                assert salt_state is not None and tomato_item is not None and activity is not None
                 self.assertEqual(salt_state.availability_level, InventoryAvailabilityLevel.PRESENT_UNKNOWN)
                 self.assertEqual(tomato_item.consumed_quantity, Decimal("2.00"))
+                self.assertIn("扣减 1 项食材", activity.summary)
+                self.assertNotIn("扣减 2 项食材", activity.summary)
+
+            presence_only_recipe = self.create_recipe(
+                title="清淡拌盐菜",
+                auto_create_food=False,
+                ingredient_items=[
+                    {
+                        "ingredient_id": self.salt.id,
+                        "ingredient_name": "盐",
+                        "quantity": 1,
+                        "unit": "瓶",
+                        "note": "适量",
+                    }
+                ],
+            )
+            presence_only_response = self.client.post(
+                f"/api/recipes/{presence_only_recipe['id']}/cook",
+                json={"servings": 2, "completion_request_id": "req-rest-presence-only-cook"},
+            )
+            self.assertEqual(presence_only_response.status_code, 200, presence_only_response.text)
+            with self.SessionLocal() as db:
+                presence_activity = db.scalar(
+                    select(ActivityLog)
+                    .where(
+                        ActivityLog.family_id == self.family.id,
+                        ActivityLog.entity_type == "Recipe",
+                        ActivityLog.entity_id == presence_only_recipe["id"],
+                        ActivityLog.summary.like("完成菜谱 %"),
+                    )
+                    .order_by(ActivityLog.created_at.desc())
+                )
+                assert presence_activity is not None
+                self.assertEqual(presence_activity.summary, "完成菜谱 清淡拌盐菜")
 
         def test_not_tracked_ingredient_without_presence_is_presence_shortage(self) -> None:
             recipe = self.create_recipe(

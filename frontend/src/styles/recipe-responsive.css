@@ -1430,4 +1430,117 @@
     padding-inline: 10px;
     font-size: 0.86rem;
   }
+
+  /* Cook Finish Modal mobile bottom-sheet layout (beats compatibility-responsive.css inside @layer responsive) */
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-head {
+    gap: var(--space-3);
+    padding: 32px var(--space-5) var(--space-4);
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--surface);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .workspace-overlay-titleblock {
+    gap: 2px;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .workspace-overlay-titleblock h3 {
+    font-size: var(--text-md);
+    font-weight: 800;
+    line-height: 1.25;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .workspace-overlay-titleblock .subtle {
+    margin-top: 2px;
+    font-size: var(--text-sm);
+    line-height: 1.4;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-body {
+    padding: var(--space-4) var(--space-5) var(--space-5);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-form,
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-pane,
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-groups {
+    gap: var(--space-4);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-step {
+    min-height: 38px;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-meta-grid {
+    grid-template-columns: 62px minmax(0, 1fr) 86px;
+    gap: var(--space-2);
+    align-items: start;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-meta-grid .text-input,
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-meta-grid .ui-dropdown-select-trigger {
+    width: 100%;
+    min-width: 0;
+    height: var(--control-height);
+    min-height: var(--control-height);
+    padding-inline: var(--space-3);
+    font-size: var(--text-meta);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-meta-grid input[type="date"].text-input {
+    padding-inline: var(--space-2);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-summary-grid {
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal .recipe-cook-finish-summary-cell strong {
+    font-size: var(--text-sm);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer {
+    border-top: 1px solid var(--line-soft);
+    background: var(--surface);
+    padding: var(--space-4) var(--space-5) max(var(--space-4), env(safe-area-inset-bottom, 0px));
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-actions,
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer .recipe-cook-finish-actions {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer .recipe-cook-finish-actions .ui-form-actions-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    width: 100%;
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer .recipe-cook-finish-actions .ui-form-actions-row > button {
+    grid-column: auto;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--control-height);
+    margin: 0;
+    padding-inline: var(--space-4);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-meta);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer .recipe-cook-finish-actions .ui-form-actions-row > button.tertiary-button {
+    border: 1px solid var(--line-soft);
+    background: var(--surface);
+    color: var(--text-soft);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer .recipe-cook-finish-actions .ui-form-actions-row > button.ui-form-actions-primary {
+    grid-column: 1 / -1;
+    min-height: var(--control-height-touch);
+    font-size: var(--text-body);
+  }
+
+  .recipe-workspace-overlay-root .recipe-cook-finish-modal.workspace-modal > .workspace-overlay-footer .recipe-cook-finish-actions .ui-form-actions-row > button:nth-of-type(1):nth-last-of-type(2) {
+    grid-column: 1 / -1;
+  }
 }

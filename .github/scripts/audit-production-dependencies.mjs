@@ -37,10 +37,26 @@ export function classifyAudit(name, result) {
   return 'unavailable';
 }
 
+export const BACKEND_IGNORED_VULNERABILITIES = [
+  // Temporary waiver: Pillow==13.0.0 is flagged by GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940,
+  // medium, PIL.ImageMath INT32_MIN / -1 or % -1 SIGFPE on crafted mode-I TIFF).
+  // Upstream has no patched Pillow release yet (fix_versions: []) and backend/app
+  // does not use PIL.ImageMath. Remove once a patched Pillow release ships.
+  'GHSA-rr9w-vmjp-9cg9',
+];
+
 export async function auditProductionDependencies({ run = execute, delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+  const backendAuditArgs = [
+    '-m',
+    'pip_audit',
+    '-r',
+    'backend/requirements.txt',
+    '--format=json',
+    ...BACKEND_IGNORED_VULNERABILITIES.flatMap((id) => ['--ignore-vuln', id]),
+  ];
   const commands = [
     ['frontend', 'npm', ['audit', '--prefix', 'frontend', '--omit=dev', '--audit-level=high', '--json']],
-    ['backend', 'backend/.venv/bin/python', ['-m', 'pip_audit', '-r', 'backend/requirements.txt', '--format=json']],
+    ['backend', 'backend/.venv/bin/python', backendAuditArgs],
   ];
   return Promise.all(commands.map(async ([name, command, args]) => {
     const attempts = [];
