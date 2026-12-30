@@ -207,14 +207,16 @@ describe('FoodDetailDrawer', () => {
     });
 
     expect(view.querySelector('.food-card-status.tone-danger')).not.toBeNull();
-    const factItems = Array.from(view.querySelectorAll<HTMLElement>('.food-fact-item'));
-    const expiryFact = factItems.find((item) => item.textContent?.includes('到期日期'));
-    expect(expiryFact?.querySelector('.food-fact-icon-wrapper.tone-danger')).not.toBeNull();
-    const emptyFact = factItems.find((item) => item.textContent?.includes('备注'));
-    expect(emptyFact?.querySelector('.food-fact-icon-wrapper.tone-warning')).not.toBeNull();
-    // Ready-made detail section should not duplicate 库存/品牌 already in 关键信息
-    const stockFactCount = factItems.filter((item) => item.querySelector('.food-fact-label')?.textContent === '库存').length;
+    const matrixCells = Array.from(view.querySelectorAll<HTMLElement>('.food-detail-matrix-cell'));
+    const expiryFact = matrixCells.find((item) => item.textContent?.includes('到期日期'));
+    expect(expiryFact?.classList.contains('tone-danger')).toBe(true);
+    const emptyFact = matrixCells.find((item) => item.textContent?.includes('备注'));
+    expect(emptyFact?.classList.contains('tone-warning')).toBe(true);
+    // Ready-made detail section should not duplicate 库存
+    const stockFactCount = matrixCells.filter((item) => item.querySelector('.food-detail-matrix-label')?.textContent === '库存').length;
     expect(stockFactCount).toBe(1);
+    // Ready-made foods without recipe collapse to 2 tabs (概览 / 记录)
+    expect(view.querySelectorAll('[role="tab"]')).toHaveLength(2);
   });
 
   it('keeps the drawer open and locks detail actions while quick adding', () => {
@@ -232,13 +234,13 @@ describe('FoodDetailDrawer', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('keeps the sticky header compact and renders long escaped notes in a collapsible body card', () => {
+  it('keeps the sticky header compact, hides unset repurchase noise, and renders long escaped notes in a collapsible card', () => {
     const longFood: Food = {
       ...buildFood(),
       id: 'food-tofu',
       name: '家常豆腐',
       routine_note: '',
-      scene_tags: ['家常下饭'],
+      scene_tags: ['家常下饭', '快手菜'],
       notes: [
         '1. 煎豆腐不粘不碎秘诀：空锅大火烤至冒烟且中间发白，多加食用油转锅润透烧冒烟再转中火；逐块下锅防崩油烫伤。',
         '2. 调味核心：1勺郫县豆瓣酱一定要剁碎成细末并用最小火炒透出红油；2/3平勺白糖不可省。',
@@ -276,7 +278,7 @@ describe('FoodDetailDrawer', () => {
           usage={{ count: 0, last: null }}
           getDefaultMealType={() => 'dinner'}
           getPrimaryFoodActionLabel={() => '记一餐'}
-          getRepurchaseLabel={() => '适合复吃'}
+          getRepurchaseLabel={() => '还没有选择'}
           getSecondaryFoodActionLabel={() => '编辑食物'}
           getSceneTags={(food) => food.scene_tags ?? []}
           onClose={vi.fn()}
@@ -291,9 +293,10 @@ describe('FoodDetailDrawer', () => {
       );
     });
 
-    const headerSubtle = view.querySelector<HTMLElement>('.workspace-overlay-titleblock .subtle');
-    expect(headerSubtle?.textContent).toBe('家常下饭 · 适合晚餐');
+    const headerSubtle = view.querySelector<HTMLElement>('.food-detail-subtitle');
+    expect(headerSubtle?.textContent).toBe('适合晚餐');
     expect(headerSubtle?.textContent).not.toContain('煎豆腐不粘不碎秘诀');
+    expect(view.querySelector('.food-detail-eyebrow-row')?.textContent).not.toContain('还没有选择');
 
     const notesSection = view.querySelector<HTMLElement>('.food-detail-notes-section');
     expect(notesSection).not.toBeNull();
@@ -311,5 +314,123 @@ describe('FoodDetailDrawer', () => {
     act(() => toggle?.click());
     expect(notesBody?.classList.contains('is-collapsed')).toBe(false);
     expect(toggle?.textContent).toContain('收起备注');
+  });
+
+  it('switches tabs via tablist and decision strip CTA, orders missing ingredients first, and supports photo lightbox preview', () => {
+    const onClose = vi.fn();
+    const view = attachRoot();
+    const linkedRecipe: Recipe = {
+      ...buildRecipe(),
+      title: '酱炒韭菜鸡蛋',
+      ingredient_items: [
+        { id: 'ri-oil', ingredient_id: 'ing-oil', ingredient_name: '食用油', quantity: 1, unit: '瓶', note: '' },
+        { id: 'ri-chive', ingredient_id: 'ing-chive', ingredient_name: '韭菜', quantity: 300, unit: 'g', note: '' },
+      ],
+      steps: [{ id: 's1', title: '大火快炒', text: '韭菜大火快炒 1 分钟', summary: '韭菜大火快炒 1 分钟', key_points: [] }],
+    };
+
+    act(() => {
+      root?.render(
+        <FoodDetailDrawer
+          food={{ ...buildFood(), name: '酱炒韭菜鸡蛋' }}
+          audienceText="最近记录里最多 2 位成员一起吃"
+          cover="/media/chive-egg.jpg"
+          coverAsset={null}
+          detailMealOptions={[{ value: 'lunch' as MealType, label: '午餐' }, { value: 'dinner' as MealType, label: '晚餐' }]}
+          expiry={null}
+          factRows={[]}
+          history={[]}
+          inventoryConfirmation={null}
+          isOutsideFood={false}
+          isReadyLikeFood={false}
+          normalizedType="selfMade"
+          recipe={linkedRecipe}
+          relation={{
+            linkedRecipeCard: {
+              recipe: linkedRecipe,
+              availability: 'missing',
+              availabilityKnown: true,
+              availabilityLabel: '缺少 1 种食材',
+              availabilityDetail: '缺少 韭菜 300 g',
+              availabilityScore: 0.5,
+              shortages: [
+                {
+                  ingredientId: 'ing-chive',
+                  ingredientName: '韭菜',
+                  requiredQuantity: 300,
+                  availableQuantity: 0,
+                  missingQuantity: 300,
+                  unit: 'g',
+                  shortageType: 'quantity',
+                },
+              ],
+              ingredientAvailability: [
+                { item: linkedRecipe.ingredient_items[0], ingredient: null, ready: true, requiredQuantity: 1, availableQuantity: 1, missingQuantity: 0, unit: '瓶' },
+                { item: linkedRecipe.ingredient_items[1], ingredient: null, ready: false, requiredQuantity: 300, availableQuantity: 0, missingQuantity: 300, unit: 'g', shortageType: 'quantity' },
+              ],
+              ingredientPreview: ['食用油', '韭菜'],
+              hiddenIngredientCount: 0,
+              linkedFood: null,
+              mealUsageCount: 1,
+              lastUsedAt: null,
+              searchText: '酱炒韭菜鸡蛋',
+              updatedAt: '2026-12-28T00:00:00Z',
+            },
+            lastMealLog: null,
+            relationFacts: [],
+            shortagePreview: ['韭菜 300 g'],
+            summary: '酱炒韭菜鸡蛋 · 缺 1 项',
+            detail: '缺少 韭菜 300 g',
+          }}
+          status={{ label: '已记录', detail: '1 次', tone: 'neutral' }}
+          usage={{ count: 1, last: '2026-12-28' }}
+          getDefaultMealType={() => 'dinner'}
+          getPrimaryFoodActionLabel={() => '记录这顿'}
+          getRepurchaseLabel={() => '还没有选择'}
+          getSecondaryFoodActionLabel={() => '编辑食物'}
+          getSceneTags={() => ['家常小炒', '下饭菜']}
+          onClose={onClose}
+          onOpenPlanDialog={vi.fn()}
+          onStartCook={vi.fn()}
+          onEditRecipe={vi.fn()}
+          onQuickAdd={vi.fn()}
+          onEdit={vi.fn()}
+          resolveAssetUrl={(url) => url}
+          overlayRootClassName="food-workspace-overlay-root"
+        />,
+      );
+    });
+
+    const tabs = Array.from(view.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual(['概览', '菜谱缺 1', '记录1']);
+    expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+
+    // Click decision strip CTA -> jumps directly to 菜谱 tab
+    const jumpBtn = view.querySelector<HTMLButtonElement>('.food-detail-decision-link');
+    expect(jumpBtn?.textContent).toContain('看清单');
+    act(() => jumpBtn?.click());
+    expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
+
+    // Missing ingredients are ordered before ready ingredients
+    const ingRows = Array.from(view.querySelectorAll<HTMLElement>('.food-detail-ing-row'));
+    expect(ingRows.map((row) => row.querySelector('.food-detail-ing-name')?.textContent)).toEqual(['韭菜', '食用油']);
+    expect(ingRows[0]?.classList.contains('is-missing')).toBe(true);
+    expect(ingRows[1]?.classList.contains('is-ready')).toBe(true);
+
+    // Click Records tab -> shows quick record and history panel
+    act(() => tabs[2]?.click());
+    expect(tabs[2]?.getAttribute('aria-selected')).toBe('true');
+    const recordsPanel = view.querySelector<HTMLElement>('[id$="-panel-records"]');
+    expect(recordsPanel?.hidden).toBe(false);
+
+    // Click thumbnail -> opens photo lightbox portal and closes without dismissing drawer
+    const thumbBtn = view.querySelector<HTMLButtonElement>('.food-detail-thumb-btn');
+    expect(thumbBtn).not.toBeNull();
+    act(() => thumbBtn?.click());
+    const lightboxClose = document.body.querySelector<HTMLButtonElement>('.food-detail-lightbox-root .ui-overlay-close-btn');
+    expect(lightboxClose).not.toBeNull();
+    act(() => lightboxClose?.click());
+    expect(document.body.querySelector('.food-detail-lightbox-root')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
