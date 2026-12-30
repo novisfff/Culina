@@ -1,8 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { auditProductionDependencies, classifyAudit } from './audit-production-dependencies.mjs';
+import {
+  auditProductionDependencies,
+  BACKEND_IGNORED_VULNERABILITIES,
+  classifyAudit,
+} from './audit-production-dependencies.mjs';
 
 const clean = { code: 0, stdout: '{"dependencies":[]}', stderr: '' };
+
+test('backend audit passes explicit temporary --ignore-vuln waivers to pip_audit', async () => {
+  const captured = [];
+  await auditProductionDependencies({
+    run: async (command, args) => {
+      captured.push({ command, args });
+      return command === 'npm'
+        ? { code: 0, stdout: '{"metadata":{"vulnerabilities":{"high":0,"critical":0}}}' }
+        : clean;
+    },
+  });
+  const backendCall = captured.find((item) => item.command === 'backend/.venv/bin/python');
+  assert.ok(backendCall);
+  assert.deepEqual(backendCall.args, [
+    '-m',
+    'pip_audit',
+    '-r',
+    'backend/requirements.txt',
+    '--format=json',
+    ...BACKEND_IGNORED_VULNERABILITIES.flatMap((id) => ['--ignore-vuln', id]),
+  ]);
+  assert.ok(BACKEND_IGNORED_VULNERABILITIES.includes('GHSA-rr9w-vmjp-9cg9'));
+});
 
 test('frontend vulnerabilities do not prevent the backend audit', async () => {
   const calls = [];
