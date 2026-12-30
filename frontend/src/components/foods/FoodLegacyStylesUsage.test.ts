@@ -62,12 +62,13 @@ describe('Food legacy style cleanup', () => {
     expect(foodStyles).toMatch(/\.food-card-actions \.food-card-primary-action \{[^}]*height: 36px;[^}]*min-height: 36px;[^}]*padding-block: 0;/);
   });
 
-  it('keeps the desktop food detail information dense and the quick record block compact', () => {
+  it('keeps the desktop food detail information dense, tabbed, and the quick record block compact', () => {
     const detailSource = readFileSync(resolve(repoRoot, 'src/components/foods/FoodDetailDrawer.tsx'), 'utf8');
     const foodDetailStyles = readFileSync(resolve(repoRoot, 'src/styles/06-food-detail-overlay.css'), 'utf8');
 
     expect(detailSource).toContain('food-detail-quick-section');
-    expect(foodDetailStyles).toMatch(/\.food-detail-drawer \.food-fact-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+    expect(detailSource).toContain('food-detail-tabs');
+    expect(foodDetailStyles).toMatch(/\.food-detail-metric-matrix \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
     expect(foodDetailStyles).toMatch(/\.food-detail-quick-section \{[^}]*padding: 12px 14px;[^}]*gap: 8px;/);
   });
 

@@ -1758,6 +1758,52 @@
     grid-column: 1 / -1;
   }
 
+  .workspace-overlay-root.food-detail-lightbox-root {
+    align-items: center;
+    justify-items: center;
+    padding: var(--space-5);
+  }
+
+  .workspace-overlay-root .food-detail-drawer.workspace-drawer {
+    height: min(86dvh, var(--app-visual-viewport-height));
+    background: var(--bg);
+  }
+
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-head {
+    padding: 34px var(--space-5) var(--space-3);
+    margin: 0;
+    gap: var(--space-3);
+    border-bottom: 0;
+    background: var(--surface-2);
+  }
+
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-body {
+    padding: 0 0 18px;
+    gap: var(--space-4);
+    background: var(--bg);
+  }
+
+  .workspace-overlay-root .food-detail-drawer .food-detail-tabs-wrap {
+    padding: 0 var(--space-5);
+  }
+
+  .workspace-overlay-root .food-detail-drawer .food-detail-tabpanel {
+    padding: 2px var(--space-5) 0;
+    gap: var(--space-4);
+  }
+
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-body > .ui-inline-banner,
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-body > .food-detail-archive-error {
+    margin-inline: var(--space-5);
+  }
+
+  .workspace-overlay-root .food-detail-drawer > .workspace-overlay-footer {
+    margin: 0;
+    padding: var(--space-4) var(--space-5) max(14px, env(safe-area-inset-bottom, 0px));
+    background: var(--surface-2);
+    border-top: 1px solid var(--line-soft);
+  }
+
   .workspace-overlay-root .food-detail-drawer > .workspace-overlay-footer .food-detail-actions .ui-form-actions-row {
     gap: var(--space-3);
   }

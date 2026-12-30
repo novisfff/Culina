@@ -1113,7 +1113,7 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
 
     const confirmation = view.querySelector('.food-detail-inventory-confirmation');
     expect(confirmation?.textContent).toContain('未确认');
-    expect(confirmation?.closest('.food-detail-status-row')).not.toBeNull();
+    expect(confirmation?.closest('.food-detail-decision-strip')).not.toBeNull();
   });
 
   it('opens desktop food details from the card title trigger without nested interactive roles', () => {
