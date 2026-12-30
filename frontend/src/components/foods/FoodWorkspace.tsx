@@ -594,7 +594,7 @@ export function FoodWorkspace(props: FoodWorkspaceProps) {
         showNotice({ tone: 'warning', title: '暂时无法打开菜谱', message: '没有找到这道家常菜需要的食材，请刷新后再试。' });
         return;
       }
-      recipeShopping.openShoppingDialog(card, () => undefined, 'all');
+      recipeShopping.openShoppingDialog(card, () => undefined, card.availabilityKnown === false ? 'all' : 'shortages');
       return;
     }
     openFoodShoppingDialog(food);

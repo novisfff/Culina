@@ -1362,38 +1362,78 @@
   }
 
   .recipe-workspace-overlay-root .recipe-shopping-modal.workspace-modal > .workspace-overlay-body {
-    padding: 10px 16px 12px;
+    padding: var(--space-4) var(--space-5) var(--space-5);
   }
 
-  .recipe-workspace-overlay-root .recipe-shopping-dialog {
-    gap: 8px;
+  .recipe-workspace-overlay-root .recipe-shopping-dialog,
+  .recipe-workspace-overlay-root .recipe-shopping-layout,
+  .recipe-workspace-overlay-root .recipe-shopping-main-col,
+  .recipe-workspace-overlay-root .recipe-shopping-side-col {
+    gap: var(--space-4);
   }
 
-  .recipe-workspace-overlay-root :is(
-    .recipe-shopping-draft-section,
-    .recipe-shopping-candidate-section,
-    .recipe-shopping-custom-section
-  ) {
-    gap: 8px;
-    padding: 10px;
-    border-radius: 14px;
-    background: var(--surface-warm);
-    box-shadow: none;
-  }
-
-  .recipe-workspace-overlay-root .recipe-shopping-section-head .badge {
+  .recipe-workspace-overlay-root .recipe-shopping-card-head .badge {
     min-width: 0;
-    min-height: 28px;
-    padding: 3px 9px;
-    font-size: 0.76rem;
+    min-height: 26px;
+    padding: 2px var(--space-3);
+    font-size: var(--text-xs);
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-quick-hint {
+    display: none;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-check-btn {
+    width: 32px;
+    height: var(--tap-min);
+    margin: -6px 0 -6px -4px;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-item-row {
+    grid-template-columns: 30px 36px minmax(0, 1fr) auto;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-status-chip.is-desktop-inline {
+    display: none;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-status-chip.is-mobile-only {
+    display: inline-flex;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-item-editor {
+    grid-column: 2 / -1;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-step-pair {
+    display: inline-flex;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-presence-input-wrap {
+    width: 100%;
+    height: 38px;
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-custom-controls {
+    grid-template-columns: minmax(0, 1fr) 76px;
+    gap: var(--space-3);
+  }
+
+  .recipe-workspace-overlay-root .recipe-shopping-add-button {
+    width: 100%;
+    min-width: 0;
   }
 
   .recipe-workspace-overlay-root .recipe-shopping-modal.workspace-modal > .workspace-overlay-footer {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 10px;
+    gap: var(--space-3);
     margin: 0;
-    padding: 10px 16px max(10px, env(safe-area-inset-bottom, 0px));
+    padding: var(--space-3) var(--space-5) max(var(--space-3), env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--line-soft);
     background: var(--surface);
   }
@@ -1403,8 +1443,8 @@
   }
 
   .recipe-workspace-overlay-root .recipe-shopping-footer-summary {
-    gap: 6px;
-    font-size: 0.78rem;
+    gap: var(--space-2);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
 
@@ -1420,15 +1460,15 @@
 
   .recipe-workspace-overlay-root .recipe-shopping-actions .ui-form-actions-row {
     grid-template-columns: minmax(76px, 0.72fr) minmax(116px, 1.28fr);
-    gap: 8px;
+    gap: var(--space-3);
   }
 
   .recipe-workspace-overlay-root .recipe-shopping-actions .ui-form-actions-row > button {
     grid-column: auto;
     min-width: 0;
     min-height: var(--control-height-touch);
-    padding-inline: 10px;
-    font-size: 0.86rem;
+    padding-inline: var(--space-3);
+    font-size: var(--text-meta);
   }
 
   /* Cook Finish Modal mobile bottom-sheet layout (beats compatibility-responsive.css inside @layer responsive) */
