@@ -162,4 +162,40 @@ describe('recipe shopping submission', () => {
     expect(result.current.isSubmittingShopping).toBe(false);
     expect(result.current.shoppingDrafts.map((draft) => draft.title)).toEqual(['番茄']);
   });
+
+  it('creates presence-only drafts without fake quantities when adding not_track_quantity recipe or custom ingredients', () => {
+    const card = buildCard();
+    const { result } = renderHook(() => useRecipeShoppingState({
+      ingredients: [
+        {
+          id: 'ingredient-0',
+          family_id: 'family-1',
+          name: '黄豆酱',
+          category: '调料',
+          default_unit: '瓶',
+          unit_conversions: [],
+          quantity_tracking_mode: 'not_track_quantity',
+          default_storage: '常温',
+          default_expiry_mode: 'none',
+          notes: '',
+          image: null,
+          created_at: '2026-11-09T00:00:00Z',
+          updated_at: '2026-11-09T00:00:00Z',
+        },
+      ],
+      createShoppingItem: vi.fn(),
+      showRecipeNotice: vi.fn(),
+    }));
+
+    act(() => result.current.openShoppingDialog(card, vi.fn(), 'shortages'));
+    act(() => result.current.addRecipeIngredientToShoppingDraft(card.recipe.ingredient_items[0]));
+
+    expect(result.current.shoppingDrafts).toHaveLength(1);
+    expect(result.current.shoppingDrafts[0]).toMatchObject({
+      ingredientId: 'ingredient-0',
+      quantityMode: 'not_track_quantity',
+      quantity: '',
+      unit: '',
+    });
+  });
 });

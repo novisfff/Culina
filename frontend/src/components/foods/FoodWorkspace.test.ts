@@ -1262,8 +1262,8 @@ describe('FoodWorkspace shopping-origin restock cutover', () => {
 
     expect(trigger).not.toBeNull();
     expect(view.querySelector('.recipe-shopping-modal')).not.toBeNull();
-    expect(view.querySelector('.recipe-shopping-draft-row')?.textContent).toContain('番茄');
-    expect(view.querySelector<HTMLInputElement>('.recipe-shopping-draft-row input[value="2"]')).not.toBeNull();
+    expect(view.querySelector('.recipe-shopping-item-row.is-checked')?.textContent).toContain('番茄');
+    expect(view.querySelector<HTMLInputElement>('.recipe-shopping-item-row.is-checked input[value="2"]')).not.toBeNull();
     expect(createShoppingItem).not.toHaveBeenCalled();
   });
 

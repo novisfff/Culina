@@ -1201,7 +1201,7 @@ export function buildShoppingDraftsFromShortages(card: Pick<RecipeCardViewModel,
       quantity: usesPresenceQuantity ? '' : formatShoppingQuantity(Math.max(item.missingQuantity, 1)),
       unit: usesPresenceQuantity ? '' : item.unit,
       quantityMode: usesPresenceQuantity ? 'not_track_quantity' : 'track_quantity',
-      displayLabel: usesPresenceQuantity ? '需要补充' : null,
+      displayLabel: usesPresenceQuantity ? '' : null,
       reason: `来自菜谱：${card.recipe.title}`,
       source: 'shortage',
       requirement: recipeIngredient ? getRecipeShoppingRequirement(recipeIngredient) : 'required',
@@ -1210,13 +1210,20 @@ export function buildShoppingDraftsFromShortages(card: Pick<RecipeCardViewModel,
   });
 }
 
-export function buildShoppingDraftFromRecipeIngredient(recipeTitle: string, item: RecipeIngredient): RecipeShoppingDraftItem {
+export function buildShoppingDraftFromRecipeIngredient(
+  recipeTitle: string,
+  item: RecipeIngredient,
+  ingredient?: Pick<Ingredient, 'quantity_tracking_mode'> | null,
+): RecipeShoppingDraftItem {
+  const usesPresenceQuantity = Boolean(ingredient && !tracksIngredientQuantity(ingredient));
   return {
     id: `existing-${item.id}`,
     ingredientId: item.ingredient_id ?? null,
     title: item.ingredient_name,
-    quantity: formatShoppingQuantity(Math.max(item.quantity, 1)),
-    unit: item.unit || '个',
+    quantity: usesPresenceQuantity ? '' : formatShoppingQuantity(Math.max(item.quantity, 1)),
+    unit: usesPresenceQuantity ? '' : item.unit || '个',
+    quantityMode: usesPresenceQuantity ? 'not_track_quantity' : 'track_quantity',
+    displayLabel: usesPresenceQuantity ? '' : null,
     reason: `来自菜谱：${recipeTitle}`,
     source: 'existing',
     requirement: getRecipeShoppingRequirement(item),
@@ -1224,17 +1231,25 @@ export function buildShoppingDraftFromRecipeIngredient(recipeTitle: string, item
   };
 }
 
-export function buildCustomShoppingDraft(recipeTitle: string, item: RecipeShoppingCustomForm): RecipeShoppingDraftItem | null {
+export function buildCustomShoppingDraft(
+  recipeTitle: string,
+  item: RecipeShoppingCustomForm,
+  ingredient?: Pick<Ingredient, 'quantity_tracking_mode'> | null,
+): RecipeShoppingDraftItem | null {
   const ingredientId = item.ingredientId?.trim() || null;
   const title = item.title.trim();
+  const usesPresenceQuantity = Boolean(ingredient && !tracksIngredientQuantity(ingredient));
   const quantity = Number(item.quantity);
-  if (!ingredientId || !title || !Number.isFinite(quantity) || quantity <= 0) return null;
+  if (!ingredientId || !title) return null;
+  if (!usesPresenceQuantity && (!Number.isFinite(quantity) || quantity <= 0)) return null;
   return {
     id: `custom-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     ingredientId,
     title,
-    quantity: formatShoppingQuantity(quantity),
-    unit: item.unit.trim() || '个',
+    quantity: usesPresenceQuantity ? '' : formatShoppingQuantity(quantity),
+    unit: usesPresenceQuantity ? '' : item.unit.trim() || '个',
+    quantityMode: usesPresenceQuantity ? 'not_track_quantity' : 'track_quantity',
+    displayLabel: usesPresenceQuantity ? '' : null,
     reason: `来自菜谱：${recipeTitle}`,
     source: 'custom',
     requirement: 'required',
@@ -1246,13 +1261,14 @@ export function buildShoppingPayloadsFromDrafts(drafts: RecipeShoppingDraftItem[
     .flatMap((item) => {
       const usesPresenceQuantity = item.quantityMode === 'not_track_quantity';
       const ingredientId = item.ingredientId?.trim();
+      const normalizedDisplayLabel = item.displayLabel?.trim() || null;
       const payload = {
         title: item.title.trim(),
         quantity: usesPresenceQuantity ? null : Number(item.quantity),
         unit: usesPresenceQuantity ? null : item.unit.trim() || '个',
         ingredient_id: ingredientId ?? '',
         quantity_mode: item.quantityMode ?? 'track_quantity',
-        display_label: item.displayLabel ?? null,
+        display_label: usesPresenceQuantity ? normalizedDisplayLabel ?? '需要补充' : normalizedDisplayLabel,
         reason: item.reason.trim(),
       };
       if (

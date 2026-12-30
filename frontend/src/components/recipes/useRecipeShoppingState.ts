@@ -41,6 +41,11 @@ export function useRecipeShoppingState(args: UseRecipeShoppingStateArgs) {
   const [shoppingSubmitError, setShoppingSubmitError] = useState<string | null>(null);
   const submittingRef = useRef(false);
 
+  function findIngredientById(ingredientId: string | null | undefined) {
+    if (!ingredientId) return null;
+    return args.ingredients.find((ingredient) => ingredient.id === ingredientId) ?? null;
+  }
+
   function openShoppingDialog(
     card: RecipeCardViewModel,
     closeCookDialog: () => void,
@@ -54,7 +59,13 @@ export function useRecipeShoppingState(args: UseRecipeShoppingStateArgs) {
       mode === 'all'
         ? card.recipe.ingredient_items
             .filter((item) => Boolean(item.ingredient_id))
-            .map((item) => buildShoppingDraftFromRecipeIngredient(card.recipe.title, item))
+            .map((item) =>
+              buildShoppingDraftFromRecipeIngredient(
+                card.recipe.title,
+                item,
+                findIngredientById(item.ingredient_id),
+              ),
+            )
         : buildShoppingDraftsFromShortages(card),
     );
     setShoppingCustomForm({ ingredientId: null, title: '', quantity: '1', unit: '个' });
@@ -104,7 +115,11 @@ export function useRecipeShoppingState(args: UseRecipeShoppingStateArgs) {
       args.showRecipeNotice({ tone: 'warning', title: '先添加食材', message: '这份食材还没有加入食材库，请先添加或选择食材，再加入采购清单。' });
       return;
     }
-    const draft = buildShoppingDraftFromRecipeIngredient(shoppingDialogCard.recipe.title, item);
+    const draft = buildShoppingDraftFromRecipeIngredient(
+      shoppingDialogCard.recipe.title,
+      item,
+      findIngredientById(item.ingredient_id),
+    );
     setShoppingDrafts((current) => {
       if (current.some((entry) => entry.recipeIngredientId === item.id)) return current;
       return [...current, draft];
@@ -113,7 +128,8 @@ export function useRecipeShoppingState(args: UseRecipeShoppingStateArgs) {
 
   function addCustomShoppingDraft() {
     if (!shoppingDialogCard || submittingRef.current) return;
-    const draft = buildCustomShoppingDraft(shoppingDialogCard.recipe.title, shoppingCustomForm);
+    const matchedIngredient = findIngredientById(shoppingCustomForm.ingredientId);
+    const draft = buildCustomShoppingDraft(shoppingDialogCard.recipe.title, shoppingCustomForm, matchedIngredient);
     if (!draft) {
       args.showRecipeNotice({ tone: 'warning', title: '还差一点', message: '请先从食材库选择食材，并填写大于 0 的数量。' });
       return;
