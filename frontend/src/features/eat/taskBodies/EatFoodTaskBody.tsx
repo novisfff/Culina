@@ -28,6 +28,7 @@ import {
   validateFoodDefaultUnitAgainstConversions,
   type FoodFormState,
 } from '../../../components/foods/FoodWorkspaceModel';
+import { resolveErrorMessage } from '../../../components/recipes/RecipeWorkspaceModel';
 import {
   ActionButton,
   ConfirmDialog,
@@ -37,8 +38,8 @@ import {
 } from '../../../components/ui-kit';
 import { useImageComposer } from '../../../hooks/useImageComposer';
 import { getMediaIds, getPendingImageJobId } from '../../../lib/aiImages';
-import { resolveAssetUrl } from '../../../lib/assets';
 import { RouteBackedOverlayScope } from '../../../lib/historyBackStack';
+import { resolveEatAssetUrl as resolveUrl } from '../EatWorkspaceViewModel';
 import { getFoodCover, getFoodCoverAsset, splitTags, todayKey } from '../../../lib/ui';
 import { SmartEntityDeletionDialog } from '../../deletion/SmartEntityDeletionDialog';
 import {
@@ -48,17 +49,6 @@ import {
 } from '../../deletion/useSmartEntityDeletion';
 
 const EAT_FOOD_EDITOR_FORM_ID = 'eat-food-editor-form';
-
-function resolveUrl(url: string) {
-  return resolveAssetUrl(url) ?? url;
-}
-
-function resolveErrorMessage(reason: unknown, fallback: string) {
-  if (reason instanceof Error && reason.message.trim()) {
-    return reason.message;
-  }
-  return fallback;
-}
 
 export function EatFoodTaskBody(props: {
   food: Food;

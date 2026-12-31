@@ -326,7 +326,50 @@ describe('FoodDetailDrawer', () => {
         { id: 'ri-oil', ingredient_id: 'ing-oil', ingredient_name: '食用油', quantity: 1, unit: '瓶', note: '' },
         { id: 'ri-chive', ingredient_id: 'ing-chive', ingredient_name: '韭菜', quantity: 300, unit: 'g', note: '' },
       ],
-      steps: [{ id: 's1', title: '大火快炒', text: '韭菜大火快炒 1 分钟', summary: '韭菜大火快炒 1 分钟', key_points: [] }],
+      steps: [
+        {
+          id: 's1',
+          title: '大火快炒',
+          text: '韭菜大火快炒 1 分钟',
+          summary: '韭菜大火快炒 1 分钟',
+          estimated_minutes: 3,
+          tip: '锅要烧热再下韭菜',
+          key_points: [],
+        },
+      ],
+    };
+    const chiveIngredient = {
+      id: 'ing-chive',
+      family_id: 'family-1',
+      name: '韭菜',
+      category: '蔬菜',
+      default_unit: 'g',
+      unit_conversions: [],
+      quantity_tracking_mode: 'track_quantity' as const,
+      default_storage: '冷藏',
+      default_expiry_mode: 'none' as const,
+      notes: '',
+      image: {
+        id: 'media-chive',
+        name: 'chive-thumb.jpg',
+        alt: '韭菜',
+        url: '/media/chive-thumb.jpg',
+        source: 'upload' as const,
+        created_at: '2026-12-28T00:00:00Z',
+        is_cover: true,
+        variants: {},
+      },
+      row_version: 1,
+      created_at: '2026-12-28T00:00:00Z',
+      updated_at: '2026-12-28T00:00:00Z',
+    };
+    const oilIngredient = {
+      ...chiveIngredient,
+      id: 'ing-oil',
+      name: '食用油',
+      category: '调料',
+      default_unit: '瓶',
+      image: null,
     };
 
     act(() => {
@@ -365,8 +408,8 @@ describe('FoodDetailDrawer', () => {
                 },
               ],
               ingredientAvailability: [
-                { item: linkedRecipe.ingredient_items[0], ingredient: null, ready: true, requiredQuantity: 1, availableQuantity: 1, missingQuantity: 0, unit: '瓶' },
-                { item: linkedRecipe.ingredient_items[1], ingredient: null, ready: false, requiredQuantity: 300, availableQuantity: 0, missingQuantity: 300, unit: 'g', shortageType: 'quantity' },
+                { item: linkedRecipe.ingredient_items[0], ingredient: oilIngredient, ready: true, requiredQuantity: 1, availableQuantity: 1, missingQuantity: 0, unit: '瓶' },
+                { item: linkedRecipe.ingredient_items[1], ingredient: chiveIngredient, ready: false, requiredQuantity: 300, availableQuantity: 0, missingQuantity: 300, unit: 'g', shortageType: 'quantity' },
               ],
               ingredientPreview: ['食用油', '韭菜'],
               hiddenIngredientCount: 0,
@@ -411,11 +454,36 @@ describe('FoodDetailDrawer', () => {
     act(() => jumpBtn?.click());
     expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
 
-    // Missing ingredients are ordered before ready ingredients
+    // Readiness progress & photo-backed ingredient tiles ordered missing-first
+    expect(view.querySelector('.food-detail-recipe-progress')?.textContent).toContain('已备齐 1 / 2');
     const ingRows = Array.from(view.querySelectorAll<HTMLElement>('.food-detail-ing-row'));
     expect(ingRows.map((row) => row.querySelector('.food-detail-ing-name')?.textContent)).toEqual(['韭菜', '食用油']);
     expect(ingRows[0]?.classList.contains('is-missing')).toBe(true);
+    expect(ingRows[0]?.querySelector<HTMLImageElement>('.food-detail-ing-media img')?.getAttribute('src')).toBe('/media/chive-thumb.jpg');
     expect(ingRows[1]?.classList.contains('is-ready')).toBe(true);
+    expect(ingRows[1]?.querySelector('.food-detail-ing-media .media-placeholder')).not.toBeNull();
+
+    // Filter pills isolate missing / ready items cleanly
+    const filterButtons = Array.from(view.querySelectorAll<HTMLButtonElement>('.food-detail-ing-filter-pill'));
+    expect(filterButtons.map((btn) => btn.textContent?.trim())).toEqual(['全部 2', '缺料 1', '已备齐 1']);
+    act(() => filterButtons[1]?.click());
+    expect(view.querySelectorAll('.food-detail-ing-row')).toHaveLength(1);
+    expect(view.querySelector('.food-detail-ing-name')?.textContent).toBe('韭菜');
+    act(() => filterButtons[0]?.click());
+    expect(view.querySelectorAll('.food-detail-ing-row')).toHaveLength(2);
+
+    // Ready group collapse toggle hides ready tiles while keeping missing tiles visible
+    const collapseBtn = view.querySelector<HTMLButtonElement>('.food-detail-ing-group-toggle');
+    expect(collapseBtn?.textContent).toContain('收起');
+    act(() => collapseBtn?.click());
+    expect(view.querySelectorAll('.food-detail-ing-row')).toHaveLength(1);
+    expect(collapseBtn?.textContent).toContain('展开');
+
+    // Upgraded steps render title, estimated duration, and cooking tip
+    const stepsEl = view.querySelector('.food-detail-recipe-steps-timeline');
+    expect(stepsEl?.textContent).toContain('大火快炒');
+    expect(stepsEl?.textContent).toContain('3 分钟');
+    expect(stepsEl?.textContent).toContain('锅要烧热再下韭菜');
 
     // Click Records tab -> shows quick record and history panel
     act(() => tabs[2]?.click());

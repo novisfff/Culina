@@ -3,7 +3,10 @@ import type { Member } from '../../api/types/food';
 import { ActionButton, Badge, StatusBadge, WorkspaceSubpageShell } from '../ui-kit';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { formatDate, formatDateTime, MEAL_TYPE_LABELS } from '../../lib/ui';
-import { isApiError } from '../../api/request';
+import {
+  extractCookApiErrorMessage,
+  useCookLogRevertState,
+} from './useCookLogRevertState';
 import { RecipeCover, RecipeUiIcon } from './RecipeWorkspaceCards';
 import { RecipeStepImageGallery } from './RecipeStepImageGallery';
 import { RecipeStepRichContent } from './RecipeStepRichContent';
@@ -57,32 +60,6 @@ type RecipeDetailViewProps = {
   onRevertCookLog?: (cookLogId: string) => Promise<unknown> | void;
 };
 
-const PERMANENT_REVERT_BLOCK_CODES = new Set([
-  'recipe_cook_revert_expired',
-  'recipe_cook_not_revertible',
-  'recipe_cook_revert_forbidden',
-  'recipe_cook_log_not_found',
-  'recipe_cook_inventory_changed',
-  'recipe_cook_target_changed',
-]);
-
-function extractDetailApiErrorCode(reason: unknown): string | null {
-  if (!isApiError(reason) || !reason.payload || typeof reason.payload !== 'object') {
-    return null;
-  }
-  const payload = reason.payload as { detail?: unknown; code?: unknown };
-  if (typeof payload.code === 'string' && payload.code.trim()) {
-    return payload.code.trim();
-  }
-  if (payload.detail && typeof payload.detail === 'object') {
-    const detail = payload.detail as { code?: unknown };
-    if (typeof detail.code === 'string' && detail.code.trim()) {
-      return detail.code.trim();
-    }
-  }
-  return null;
-}
-
 export function RecipeDetailView({
   selectedCard,
   selectedReadyCount,
@@ -108,11 +85,6 @@ export function RecipeDetailView({
   onRestore,
   onRevertCookLog,
 }: RecipeDetailViewProps) {
-  const [revertError, setRevertError] = useState<string | null>(null);
-  const [revertNotice, setRevertNotice] = useState<string | null>(null);
-  const [revertingCookLogId, setRevertingCookLogId] = useState<string | null>(null);
-  const [blockedCookLogIds, setBlockedCookLogIds] = useState<Record<string, boolean>>({});
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchivePending, setIsArchivePending] = useState(false);
 
@@ -121,57 +93,31 @@ export function RecipeDetailView({
   const isAvailabilityReady = isAvailabilityKnown && selectedCard.availability === 'ready';
   const isArchiveBusy = Boolean(isArchivingRecipe || isArchivePending);
   const allCookLogs = selectedCard.recipe.cook_logs ?? [];
-  const hasAnyServerRevertible = allCookLogs.some((log) => Boolean(log.can_revert && log.revertible_until));
+
+  const {
+    revertError,
+    revertNotice,
+    revertingCookLogId,
+    isCookLogRevertible,
+    handleRevertCookLog,
+  } = useCookLogRevertState({
+    resetKey: selectedCard.recipe.id,
+    cookLogs: allCookLogs,
+    onRevertCookLog,
+    isExternalReverting: isRevertingCookLog,
+    fallbackErrorMessage: '撤销失败，请刷新后重试',
+  });
 
   useEffect(() => {
-    setRevertError(null);
-    setRevertNotice(null);
     setArchiveError(null);
     setIsArchivePending(false);
   }, [selectedCard.recipe.id]);
-
-  useEffect(() => {
-    if (!hasAnyServerRevertible) return;
-    const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
-    return () => window.clearInterval(timer);
-  }, [hasAnyServerRevertible]);
-
-  function isCookLogRevertible(log: RecipeCardViewModel['recipe']['cook_logs'][number] | null | undefined): boolean {
-    if (!log || !onRevertCookLog) return false;
-    if (log.status === 'reverted' || !log.can_revert || blockedCookLogIds[log.id]) return false;
-    const deadlineMs = log.revertible_until ? Date.parse(log.revertible_until) : Number.NaN;
-    return !Number.isNaN(deadlineMs) && deadlineMs >= nowMs;
-  }
 
   const canRevertRecentCook = isCookLogRevertible(selectedRecentCookLog);
   const otherRevertibleCookLogs = allCookLogs.filter(
     (log) => log.id !== selectedRecentCookLog?.id && isCookLogRevertible(log),
   );
 
-  async function handleRevertCookLog(cookLogId: string) {
-    if (!onRevertCookLog || isRevertingCookLog || revertingCookLogId) return;
-    setRevertError(null);
-    setRevertNotice(null);
-    setRevertingCookLogId(cookLogId);
-    try {
-      await onRevertCookLog(cookLogId);
-      setRevertNotice('已撤销本次做菜，库存扣减、餐食记录与关联计划已还原。');
-    } catch (reason) {
-      const errorCode = extractDetailApiErrorCode(reason);
-      if (errorCode && PERMANENT_REVERT_BLOCK_CODES.has(errorCode)) {
-        setBlockedCookLogIds((current) => ({ ...current, [cookLogId]: true }));
-      }
-      const message =
-        isApiError(reason) && reason.detail
-          ? reason.detail
-          : reason instanceof Error && reason.message
-            ? reason.message
-            : '撤销失败，请刷新后重试';
-      setRevertError(message);
-    } finally {
-      setRevertingCookLogId(null);
-    }
-  }
   async function handleRestoreRecipe() {
     if (!onRestore || isArchiveBusy) return;
     setArchiveError(null);
@@ -179,13 +125,7 @@ export function RecipeDetailView({
     try {
       await onRestore();
     } catch (reason) {
-      const message =
-        isApiError(reason) && reason.detail
-          ? reason.detail
-          : reason instanceof Error && reason.message
-            ? reason.message
-            : '恢复菜谱失败，请刷新后重试';
-      setArchiveError(message);
+      setArchiveError(extractCookApiErrorMessage(reason, '恢复菜谱失败，请刷新后重试'));
     } finally {
       setIsArchivePending(false);
     }

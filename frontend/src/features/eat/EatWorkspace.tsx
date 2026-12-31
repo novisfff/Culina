@@ -1,18 +1,15 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { AppNavigationService } from '../../app/useAppNavigationState';
 import { ActionButton, OverlayCloseButton, StateBlock } from '../../components/ui-kit';
-import { resolveEatTask, type ResolvedEatTask } from './EatWorkspaceViewModel';
+import {
+  DESKTOP_SIDE_PANEL_QUERY,
+  getIsDesktopSidePanel,
+  resolveEatTask,
+  type ResolvedEatTask,
+} from './EatWorkspaceViewModel';
 import { buildEatTaskBodies } from './EatTaskBodies';
 type EatTaskBodyArgs = Parameters<typeof buildEatTaskBodies>[0];
 type EatTaskResolutionArgs = Parameters<typeof resolveEatTask>[0];
-
-const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
-
-function getIsDesktopSidePanel() {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(DESKTOP_SIDE_PANEL_QUERY).matches
-    : false;
-}
 
 export type EatWorkspaceProps = {
   navigation: AppNavigationService;

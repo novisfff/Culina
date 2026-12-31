@@ -232,7 +232,6 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   const [activeStepId, setActiveStepId] = useState<CookFinishStepId>('confirm');
   const [completedStepIds, setCompletedStepIds] = useState<CookFinishStepId[]>([]);
   const [skippedStepIds, setSkippedStepIds] = useState<CookFinishStepId[]>([]);
-  const [servingsTouched, setServingsTouched] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const successRevertibleUntil = props.success?.revertibleUntil ?? null;
@@ -294,14 +293,12 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
   }
 
   function goToFeedbackStep() {
-    setServingsTouched(true);
     if (servingsError) return;
     markCompleted('confirm');
     setActiveStepId('feedback');
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    setServingsTouched(true);
     if (servingsError) {
       event.preventDefault();
       setActiveStepId('confirm');
@@ -393,9 +390,7 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
                 aria-describedby={showServingsError ? 'recipe-cook-servings-error' : undefined}
                 value={props.session.servings}
                 disabled={isCooking}
-                onBlur={() => setServingsTouched(true)}
                 onChange={(event) => {
-                  setServingsTouched(true);
                   props.onUpdateSession({ servings: event.target.value });
                 }}
               />
@@ -687,7 +682,6 @@ export function RecipeCookFinishDialog(props: RecipeCookFinishDialogProps) {
                   disabled={isCooking}
                   onClick={() => {
                     if (step.id === 'feedback' && servingsError) {
-                      setServingsTouched(true);
                       return;
                     }
                     setActiveStepId(step.id);

@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isApiError } from '../../api/request';
+import {
+  extractCookRevertErrorCode,
+  PERMANENT_COOK_REVERT_BLOCK_CODES,
+} from './useCookLogRevertState';
 import type { FoodPlanItem } from '../../api/types/food';
 import type {
   CookRecipePreviewRequest,
@@ -98,32 +102,6 @@ function resolvePlanItemRowVersion(
 ): number | null {
   if ('planItemRowVersion' in session && isValidPlanItemRowVersion(session.planItemRowVersion)) {
     return session.planItemRowVersion;
-  }
-  return null;
-}
-
-const PERMANENT_REVERT_BLOCK_CODES = new Set([
-  'recipe_cook_revert_expired',
-  'recipe_cook_not_revertible',
-  'recipe_cook_revert_forbidden',
-  'recipe_cook_log_not_found',
-  'recipe_cook_inventory_changed',
-  'recipe_cook_target_changed',
-]);
-
-function extractCookApiErrorCode(reason: unknown): string | null {
-  if (!isApiError(reason) || !reason.payload || typeof reason.payload !== 'object') {
-    return null;
-  }
-  const payload = reason.payload as { detail?: unknown; code?: unknown };
-  if (typeof payload.code === 'string' && payload.code.trim()) {
-    return payload.code.trim();
-  }
-  if (payload.detail && typeof payload.detail === 'object') {
-    const detail = payload.detail as { code?: unknown };
-    if (typeof detail.code === 'string' && detail.code.trim()) {
-      return detail.code.trim();
-    }
   }
   return null;
 }
@@ -1337,7 +1315,7 @@ export function useRecipeCookState(args: {
         message,
       });
     } catch (reason) {
-      const errorCode = extractCookApiErrorCode(reason);
+      const errorCode = extractCookRevertErrorCode(reason);
       if (isApiError(reason) && reason.status === 409 && errorCode === 'recipe_cook_reverted') {
         // The prior completion request was already committed and then reverted elsewhere;
         // rotate completionRequestId while keeping the user's form inputs so they can
@@ -1443,8 +1421,8 @@ export function useRecipeCookState(args: {
       });
       dismissCookCompletion({ reverted: true });
     } catch (reason) {
-      const errorCode = extractCookApiErrorCode(reason);
-      if (errorCode && PERMANENT_REVERT_BLOCK_CODES.has(errorCode)) {
+      const errorCode = extractCookRevertErrorCode(reason);
+      if (errorCode && PERMANENT_COOK_REVERT_BLOCK_CODES.has(errorCode)) {
         setCookCompletionResult((current) =>
           current && current.cookLogId === targetCookLogId
             ? { ...current, canRevert: false }

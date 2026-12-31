@@ -1774,7 +1774,7 @@
     margin: 0;
     gap: var(--space-3);
     border-bottom: 0;
-    background: var(--surface-2);
+    background: var(--surface);
   }
 
   .workspace-overlay-root .food-detail-drawer > .workspace-overlay-body {
