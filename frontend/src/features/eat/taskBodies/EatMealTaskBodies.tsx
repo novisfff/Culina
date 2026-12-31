@@ -12,6 +12,7 @@ import type {
   RecordMealResponse,
 } from '../../../api/types/meal';
 import { getDefaultMealType, normalizeFoodType } from '../../../components/foods/FoodWorkspaceHelpers';
+import { resolveErrorMessage } from '../../../components/recipes/RecipeWorkspaceModel';
 import {
   ActionButton,
   StateBlock,
@@ -37,13 +38,6 @@ import { useMealCandidateData } from '../../meals/useMealCandidateData';
 import { useMealComposerActions } from '../../meals/useMealComposerActions';
 import { useMealComposerData } from '../../meals/useMealComposerData';
 import { useMealComposerState } from '../../meals/useMealComposerState';
-
-function resolveErrorMessage(reason: unknown, fallback: string) {
-  if (reason instanceof Error && reason.message.trim()) {
-    return reason.message;
-  }
-  return fallback;
-}
 
 /**
  * History free multi-Food recording via production MealComposer + shared hooks.

@@ -14,6 +14,7 @@ import { RecipeEditorView } from '../../../components/recipes/RecipeEditorView';
 import {
   buildRecipeImagePayload,
   buildRecipePayload,
+  resolveErrorMessage,
 } from '../../../components/recipes/RecipeWorkspaceModel';
 import { useRecipeDraftGeneration } from '../../../components/recipes/useRecipeDraftGeneration';
 import { useRecipeEditorState } from '../../../components/recipes/useRecipeEditorState';
@@ -21,8 +22,12 @@ import { buildRecipeCards } from '../../../components/recipes/workspaceModel';
 import { ActionButton, ConfirmDialog, StateBlock, WorkspaceModal, WorkspaceOverlayFrame } from '../../../components/ui-kit';
 import { useImageComposer } from '../../../hooks/useImageComposer';
 import { getPendingImageJobId } from '../../../lib/aiImages';
-import { resolveAssetUrl } from '../../../lib/assets';
 import { useTaskBackGuard } from '../../../lib/historyBackStack';
+import {
+  DESKTOP_SIDE_PANEL_QUERY,
+  getIsDesktopSidePanel,
+  resolveEatAssetUrl as resolveUrl,
+} from '../EatWorkspaceViewModel';
 import { getImagePreview, splitTags } from '../../../lib/ui';
 import { SmartEntityDeletionDialog } from '../../deletion/SmartEntityDeletionDialog';
 import {
@@ -30,25 +35,6 @@ import {
   type SmartDeletionOutcome,
   type SmartDeletionTarget,
 } from '../../deletion/useSmartEntityDeletion';
-
-const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
-
-function getIsDesktopSidePanel() {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    ? window.matchMedia(DESKTOP_SIDE_PANEL_QUERY).matches
-    : false;
-}
-
-function resolveUrl(url: string) {
-  return resolveAssetUrl(url) ?? url;
-}
-
-function resolveErrorMessage(reason: unknown, fallback: string) {
-  if (reason instanceof Error && reason.message.trim()) {
-    return reason.message;
-  }
-  return fallback;
-}
 
 function buildEditSnapshot(editor: ReturnType<typeof useRecipeEditorState>) {
   return JSON.stringify({

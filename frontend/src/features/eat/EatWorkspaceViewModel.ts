@@ -9,6 +9,7 @@ import type {
 } from '../../api/types/meal';
 import type { CookLaunchContext, EatTask } from '../../app/appNavigationModel';
 import { getWeekRange } from '../../lib/date';
+import { resolveAssetUrl } from '../../lib/assets';
 import { relatedSelfMadeFoods } from './eatCookLaunchModel';
 export {
   relatedSelfMadeFoods,
@@ -16,6 +17,18 @@ export {
   isCompletableCookLaunch,
   buildPlanCookLaunchContext,
 } from './eatCookLaunchModel';
+
+export const DESKTOP_SIDE_PANEL_QUERY = '(min-width: 1024px)';
+
+export function getIsDesktopSidePanel() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia(DESKTOP_SIDE_PANEL_QUERY).matches
+    : false;
+}
+
+export function resolveEatAssetUrl(url: string) {
+  return resolveAssetUrl(url) ?? url;
+}
 
 export type QuerySettleStatus = 'idle' | 'pending' | 'success' | 'error';
 

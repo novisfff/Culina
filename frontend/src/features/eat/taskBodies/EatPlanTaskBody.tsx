@@ -13,10 +13,11 @@ import type {
 } from '../../../api/types/meal';
 import { usePauseCollaborativeRefresh } from '../../../app/collaborativeRefreshState';
 import { FoodPlanDetailModal, type FoodPlanDetailFormState } from '../../../components/foods/FoodPlanDetailModal';
+import { resolveErrorMessage } from '../../../components/recipes/RecipeWorkspaceModel';
 import { ActionButton } from '../../../components/ui-kit';
-import { resolveAssetUrl } from '../../../lib/assets';
 import { isFoodPlanRecorded } from '../../../lib/foodPlan';
 import { RouteBackedOverlayScope, useTaskBackGuard } from '../../../lib/historyBackStack';
+import { resolveEatAssetUrl as resolveUrl } from '../EatWorkspaceViewModel';
 import { MealCandidateSelector } from '../../meals/MealCandidateSelector';
 import {
   canSubmitWithCandidateResolution,
@@ -26,17 +27,6 @@ import {
 } from '../../meals/MealComposerModel';
 import { MealEnrichmentModal } from '../../meals/MealEnrichmentModal';
 import { useMealCandidateData } from '../../meals/useMealCandidateData';
-
-function resolveUrl(url: string) {
-  return resolveAssetUrl(url) ?? url;
-}
-
-function resolveErrorMessage(reason: unknown, fallback: string) {
-  if (reason instanceof Error && reason.message.trim()) {
-    return reason.message;
-  }
-  return fallback;
-}
 
 export function EatPlanTaskBody(props: {
   item: FoodPlanItem;

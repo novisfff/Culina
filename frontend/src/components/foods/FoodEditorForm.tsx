@@ -16,7 +16,12 @@ import {
   FOOD_CREATE_TYPE_OPTIONS,
   MEAL_OPTIONS,
 } from './FoodWorkspaceOptions';
-import type { FoodFormState } from './FoodWorkspaceModel';
+import {
+  isOutsideType,
+  isReadyLikeType,
+  normalizeFormFoodType,
+  type FoodFormState,
+} from './FoodWorkspaceModel';
 import { FoodUiIcon } from './FoodWorkspacePrimitives';
 import type { ImageGenerationUiState } from '../../hooks/useImageComposer';
 import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
@@ -70,20 +75,6 @@ type Props = {
   resolveAssetUrl: (url: string) => string;
   setNewSceneTagName: (value: string) => void;
 };
-
-function normalizeFormFoodType(foodType: FoodType): Exclude<FoodType, 'packaged'> {
-  return foodType === 'packaged' ? 'readyMade' : foodType;
-}
-
-function isOutsideType(foodType: FoodType) {
-  const normalizedType = normalizeFormFoodType(foodType);
-  return normalizedType === 'takeout' || normalizedType === 'diningOut';
-}
-
-function isReadyLikeType(foodType: FoodType) {
-  const normalizedType = normalizeFormFoodType(foodType);
-  return normalizedType === 'readyMade' || normalizedType === 'instant';
-}
 
 function storageLocationForType(foodType: FoodType, currentValue: string) {
   return isReadyLikeType(foodType) ? currentValue || '常温' : '';
