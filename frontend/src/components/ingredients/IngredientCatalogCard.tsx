@@ -23,6 +23,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
   const { summary, expanded } = props;
   const isArchived = Boolean(summary.ingredient.archived_at);
   const cardRef = useRef<HTMLElement | null>(null);
+  const moreTriggerRef = useRef<HTMLSpanElement | null>(null);
   const hasCustomImage = Boolean(summary.ingredient.image?.url);
   const imageUrl = resolveMediaUrl(summary.ingredient.image, 'card');
   const alertTone = getIngredientAlertTone(summary);
@@ -92,17 +93,19 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
               {isArchived ? (
                 <Badge>已归档</Badge>
               ) : (
-                <ActionButton
-                  tone="tertiary"
-                  size="compact"
-                  type="button"
-                  className="ingredient-work-card-more-icon"
-                  onClick={props.onToggle}
-                  aria-expanded={expanded}
-                  aria-label={`${expanded ? '关闭' : '查看'} ${summary.ingredient.name} 快捷操作`}
-                >
-                  <span aria-hidden="true">•••</span>
-                </ActionButton>
+                <span ref={moreTriggerRef} className="ingredient-work-card-more-anchor">
+                  <ActionButton
+                    tone="tertiary"
+                    size="compact"
+                    type="button"
+                    className="ingredient-work-card-more-icon"
+                    onClick={props.onToggle}
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? '关闭' : '查看'} ${summary.ingredient.name} 快捷操作`}
+                  >
+                    <span aria-hidden="true">•••</span>
+                  </ActionButton>
+                </span>
               )}
             </div>
             <p className="ingredient-visual-meta" title={metaLine}>
@@ -218,7 +221,7 @@ export function IngredientCatalogCard(props: IngredientCatalogCardProps) {
       {expanded && (
         <IngredientQuickDetailPopover
           summary={summary}
-          anchorElement={cardRef.current}
+          anchorElement={moreTriggerRef.current ?? cardRef.current}
           onClose={props.onToggle}
           onRestock={props.onRestock}
           onConsume={props.onConsume}
