@@ -6,7 +6,7 @@ import { useOverlayFocusLifecycle } from '../../components/ui-kit/useOverlayFocu
 import { MediaPlaceholder, MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import { buildMediaSizes, buildMediaSrcSet, resolveAssetUrl, resolveMediaUrl } from '../../lib/assets';
 import { formatDate, MEAL_TYPE_LABELS } from '../../lib/ui';
-import { buildMealTitle, type MealSource } from './MealLogEnrichmentModel';
+import { buildMealTitle, formatMealRatingValue, MAX_MEAL_PHOTOS, parseMealRatingValue, type MealSource } from './MealLogEnrichmentModel';
 import { formatMealTime } from './MealLogWorkspaceModel';
 import { useMealEnrichmentState } from './useMealEnrichmentState';
 import { MealFoodCombobox } from './MealFoodCombobox';
@@ -14,24 +14,28 @@ import type { MealComposerFood, MealComposerFoodType } from './MealComposerModel
 export { buildMealTitle, getMealRatingSummary, isMealLogEnriched, resolveMealSource, type MealSource } from './MealLogEnrichmentModel';
 
 type MealEnrichmentIconName =
+  | 'alert'
   | 'calendar'
   | 'check'
   | 'close'
-  | 'image';
+  | 'image'
+  | 'undo';
 
 function MealEnrichmentIcon({ name }: { name: MealEnrichmentIconName }) {
   const paths: Record<MealEnrichmentIconName, JSX.Element> = {
+    alert: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 8v5" />
+        <path d="M12 16.2h.01" />
+      </>
+    ),
     calendar: (
       <>
         <path d="M7 4v3" />
         <path d="M17 4v3" />
         <path d="M5.5 8.5h13" />
         <rect x="5" y="6" width="14" height="15" rx="3" />
-        <path d="M8.5 12h.1" />
-        <path d="M12 12h.1" />
-        <path d="M15.5 12h.1" />
-        <path d="M8.5 16h.1" />
-        <path d="M12 16h.1" />
       </>
     ),
     check: <path d="M6 12.5l3.2 3.2L18 7.8" />,
@@ -46,6 +50,12 @@ function MealEnrichmentIcon({ name }: { name: MealEnrichmentIconName }) {
         <rect x="4.5" y="5" width="15" height="14" rx="3" />
         <circle cx="9" cy="9.5" r="1.6" />
         <path d="M6.5 16l4-4 3 3 1.7-1.7L18 16" />
+      </>
+    ),
+    undo: (
+      <>
+        <path d="M9 14L4 9l5-5" />
+        <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
       </>
     ),
   };
@@ -495,89 +505,153 @@ export function MealEnrichmentForm(props: {
   }
 
   const title = buildMealTitle(props.meal);
+  const ratedValues = props.meal.food_entries
+    .map((entry) => parseMealRatingValue(enrichmentState.entryRatings[entry.id] ?? ''))
+    .filter((value): value is number => value !== null);
+  const liveAverageLabel = ratedValues.length > 0
+    ? formatMealRatingValue(ratedValues.reduce((sum, value) => sum + value, 0) / ratedValues.length)
+    : null;
+  const visibleMembers = props.members.filter(
+    (member) =>
+      member.status === 'active'
+      || props.meal.participant_user_ids.includes(member.id)
+      || enrichmentState.participants.includes(member.id),
+  );
+  const removedParticipantIds = props.meal.participant_user_ids.filter(
+    (participantId) => !props.members.some((member) => member.id === participantId),
+  );
 
   return (
     <form id={props.formId} className="meal-enrichment-form" onSubmit={submit}>
       <div className="meal-enrichment-summary">
         <span className="meal-enrichment-meal-pill">
-          <span><MealEnrichmentIcon name="check" /></span>
-          {MEAL_TYPE_LABELS[props.meal.meal_type]}
+          <MealEnrichmentIcon name="check" />
+          <span>{MEAL_TYPE_LABELS[props.meal.meal_type]}</span>
         </span>
-        <strong>{title}</strong>
-        <span className="meal-enrichment-summary-divider" />
-        <small><MealEnrichmentIcon name="calendar" />{formatDate(props.meal.date)} {formatMealTime(props.meal)}</small>
+        <strong className="meal-enrichment-summary-title">{title}</strong>
+        <small className="meal-enrichment-summary-time">
+          <MealEnrichmentIcon name="calendar" />
+          <span>{formatDate(props.meal.date)} {formatMealTime(props.meal)}</span>
+        </small>
+        <span className="meal-enrichment-summary-divider" aria-hidden="true" />
+        <span className={liveAverageLabel ? 'meal-enrichment-avg-pill' : 'meal-enrichment-avg-pill is-empty'}>
+          {liveAverageLabel ? `★ 均分 ${liveAverageLabel}` : `共 ${props.meal.food_entries.length} 项`}
+        </span>
       </div>
       {enrichmentState.staleMessage ? (
-        <p className="meal-enrichment-stale-message" role="alert">{enrichmentState.staleMessage}</p>
+        <p className="meal-enrichment-stale-message" role="alert">
+          <MealEnrichmentIcon name="alert" />
+          <span>{enrichmentState.staleMessage}</span>
+        </p>
       ) : null}
       {enrichmentState.saveError ? (
-        <p className="meal-enrichment-save-error" role="alert">{enrichmentState.saveError}</p>
+        <p className="meal-enrichment-save-error" role="alert">
+          <MealEnrichmentIcon name="alert" />
+          <span>{enrichmentState.saveError}</span>
+        </p>
       ) : null}
 
       <div className="meal-enrichment-layout">
         <div className="meal-enrichment-main">
           <section className="meal-enrichment-step meal-enrichment-foods-step">
-            <div className="meal-enrichment-step-title">
-              <span>1</span>
-              <strong>这顿吃了什么</strong>
-              <small>每项食物的评分会同步给家人</small>
+            <div className="meal-enrichment-section-head">
+              <div className="meal-enrichment-section-title">
+                <h3>这顿吃了什么</h3>
+                <span className="meal-enrichment-count-pill">{props.meal.food_entries.length} 项</span>
+              </div>
+              <small>评分同步给家人</small>
             </div>
             <div className="meal-dish-rating-list" aria-label="食物评分">
-              {props.meal.food_entries.map((entry) => (
-                <div key={entry.id} className="meal-dish-rating-row">
-                  <div className="meal-dish-rating-identity">
-                    <MealDishThumbnail food={foodsById.get(entry.food_id)} name={entry.food_name || '未命名食物'} />
-                    <div className="meal-dish-rating-copy">
-                      <strong>{entry.food_name || '未命名食物'}</strong>
-                      <small>{entry.servings} 份 · 已记录{entry.note ? ` · ${entry.note}` : ''}</small>
-                      {recentOperations[entry.id] && props.onRevertRecord ? (
-                        <button
-                          type="button"
-                          className="meal-enrichment-entry-undo"
-                          disabled={recordingKey === `revert:${entry.id}`}
-                          onClick={() => void revertEntry(entry.id, recentOperations[entry.id])}
-                        >
-                          {recordingKey === `revert:${entry.id}` ? '正在撤回…' : '撤回刚添加的食物'}
-                        </button>
-                      ) : null}
+              {props.meal.food_entries.map((entry) => {
+                const entryName = entry.food_name || '未命名食物';
+                const undoOpId = recentOperations[entry.id];
+                return (
+                  <div key={entry.id} className="meal-dish-rating-row">
+                    <MealDishThumbnail food={foodsById.get(entry.food_id)} name={entryName} />
+                    <div className="meal-dish-rating-main">
+                      <div className="meal-dish-rating-head">
+                        <div className="meal-dish-rating-name-wrap">
+                          <strong>{entryName}</strong>
+                          {entry.note ? <span className="meal-dish-rating-note">{entry.note}</span> : null}
+                        </div>
+                        <small className="meal-dish-rating-servings">{entry.servings} 份 · 已记录</small>
+                      </div>
+                      <div className="meal-dish-rating-controls">
+                        <StarRatingInput
+                          value={enrichmentState.entryRatings[entry.id] ?? ''}
+                          ariaLabel={`为${entryName}评分`}
+                          onChange={(value) => enrichmentState.updateEntryRating(entry.id, value)}
+                        />
+                        {undoOpId && props.onRevertRecord ? (
+                          <button
+                            type="button"
+                            className="meal-enrichment-entry-undo"
+                            disabled={recordingKey === `revert:${entry.id}`}
+                            onClick={() => void revertEntry(entry.id, undoOpId)}
+                          >
+                            <MealEnrichmentIcon name="undo" />
+                            <span>{recordingKey === `revert:${entry.id}` ? '正在撤回…' : '撤回刚添加的食物'}</span>
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
-                  <StarRatingInput value={enrichmentState.entryRatings[entry.id] ?? ''} onChange={(value) => enrichmentState.updateEntryRating(entry.id, value)} />
-                </div>
-              ))}
-              {pendingPlanItems.map((item) => (
-                <div key={item.id} className="meal-dish-rating-row is-pending-plan">
-                  <div className="meal-dish-rating-identity">
-                    <MealDishThumbnail food={foodsById.get(item.food_id)} name={item.food_name || '未命名食物'} />
-                    <div className="meal-dish-rating-copy">
-                      <strong>{item.food_name || '未命名食物'}</strong>
-                    <small>计划中的食物 · 尚未记录</small>
+                );
+              })}
+              {pendingPlanItems.map((item) => {
+                const itemName = item.food_name || '未命名食物';
+                return (
+                  <div key={item.id} className="meal-dish-rating-row is-pending-plan">
+                    <div className="meal-dish-rating-identity">
+                      <MealDishThumbnail food={foodsById.get(item.food_id)} name={itemName} />
+                      <div className="meal-dish-rating-copy">
+                        <strong>{itemName}</strong>
+                        <small className="meal-enrichment-plan-meta">
+                          <span className="meal-enrichment-plan-dot" aria-hidden="true" />
+                          <span>计划中的食物 · 尚未记录</span>
+                        </small>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className="meal-enrichment-record-plan"
+                      aria-label={`记录已吃：${item.food_name || '这个食物'}`}
+                      disabled={Boolean(recordingKey || !props.onRecordPlanItem)}
+                      onClick={() => props.onRecordPlanItem && void applyRecordAction(`plan:${item.id}`, () => props.onRecordPlanItem!(item), item.id)}
+                    >
+                      {recordingKey === `plan:${item.id}` ? '记录中…' : '＋ 记为已吃'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="meal-enrichment-record-plan"
-                    aria-label={`记录已吃：${item.food_name || '这个食物'}`}
-                    disabled={Boolean(recordingKey || !props.onRecordPlanItem)}
-                    onClick={() => props.onRecordPlanItem && void applyRecordAction(`plan:${item.id}`, () => props.onRecordPlanItem!(item), item.id)}
-                  >
-                    {recordingKey === `plan:${item.id}` ? '…' : '＋'}
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
             {props.onAddExistingFood || props.onCreateFood ? (
               <div className="meal-enrichment-food-adder">
                 {showFoodAdder ? (
-                  <MealFoodCombobox
-                    query={foodQuery}
-                    results={availableFoods}
-                    selectedFoods={selectedFoods}
-                    disabled={Boolean(recordingKey)}
-                    onQueryChange={setFoodQuery}
-                    onSelectExisting={(food) => props.onAddExistingFood && void applyRecordAction(`food:${food.id}`, () => props.onAddExistingFood!(food))}
-                    onCreateNew={(input) => props.onCreateFood && void applyRecordAction(`new:${input.name}`, () => props.onCreateFood!(input))}
-                  />
+                  <div className="meal-enrichment-food-adder-box">
+                    <div className="meal-enrichment-food-adder-row">
+                      <MealFoodCombobox
+                        query={foodQuery}
+                        results={availableFoods}
+                        selectedFoods={selectedFoods}
+                        disabled={Boolean(recordingKey)}
+                        onQueryChange={setFoodQuery}
+                        onSelectExisting={(food) => props.onAddExistingFood && void applyRecordAction(`food:${food.id}`, () => props.onAddExistingFood!(food))}
+                        onCreateNew={(input) => props.onCreateFood && void applyRecordAction(`new:${input.name}`, () => props.onCreateFood!(input))}
+                      />
+                      <button
+                        type="button"
+                        className="meal-enrichment-adder-cancel"
+                        disabled={Boolean(recordingKey)}
+                        onClick={() => {
+                          setShowFoodAdder(false);
+                          setFoodQuery('');
+                        }}
+                      >
+                        收起
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   <button type="button" className="meal-enrichment-add-food" onClick={() => setShowFoodAdder(true)}>
                     ＋ 添加其他实际吃的食物
@@ -585,57 +659,120 @@ export function MealEnrichmentForm(props: {
                 )}
               </div>
             ) : null}
-            {foodActionError ? <p className="meal-enrichment-food-action-error" role="alert">{foodActionError}</p> : null}
+            {foodActionError ? (
+              <p className="meal-enrichment-food-action-error" role="alert">
+                <MealEnrichmentIcon name="alert" />
+                <span>{foodActionError}</span>
+              </p>
+            ) : null}
+          </section>
+        </div>
+
+        <aside className="meal-enrichment-companion">
+          <section className="meal-enrichment-companion-section meal-enrichment-photo-side">
+            <div className="meal-enrichment-section-head">
+              <div className="meal-enrichment-section-title">
+                <h3>餐食照片</h3>
+              </div>
+              <small>{enrichmentState.photos.length} / {MAX_MEAL_PHOTOS} 张</small>
+            </div>
+            <div className="meal-log-photo-grid meal-enrichment-photo-grid">
+              {enrichmentState.photos.map((photo) => (
+                <div className="meal-enrichment-photo-thumb" key={photo.id}>
+                  <button className="meal-photo-open-button" type="button" onClick={() => enrichmentState.setActivePhoto(photo)} aria-label="查看大图">
+                    <MediaWithPlaceholder
+                      src={resolveMediaUrl(photo, 'card')}
+                      srcSet={buildMediaSrcSet(photo)}
+                      sizes={buildMediaSizes('card')}
+                      alt={photo.alt || title}
+                    />
+                  </button>
+                  <button
+                    className="meal-photo-remove-button"
+                    type="button"
+                    disabled={enrichmentState.isBusy}
+                    onClick={() => enrichmentState.removePhoto(photo.id)}
+                    aria-label="移除照片"
+                  >
+                    <span className="meal-photo-remove-dot" aria-hidden="true">
+                      <MealEnrichmentIcon name="close" />
+                    </span>
+                  </button>
+                </div>
+              ))}
+              <label className={enrichmentState.hasPhotoCapacity ? 'meal-enrichment-photo-add' : 'meal-enrichment-photo-add disabled'}>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={!enrichmentState.hasPhotoCapacity || enrichmentState.isBusy}
+                  onChange={(event) => {
+                    void enrichmentState.uploadPhotos(event.target.files);
+                    event.currentTarget.value = '';
+                  }}
+                />
+                <span className="meal-photo-add-icon"><MealEnrichmentIcon name="image" /></span>
+                <strong>
+                  {enrichmentState.photoState.isGenerating
+                    ? '上传中…'
+                    : enrichmentState.hasPhotoCapacity
+                      ? '添加照片'
+                      : `已满 ${MAX_MEAL_PHOTOS} 张`}
+                </strong>
+              </label>
+            </div>
+            {enrichmentState.photoState.errorMessage && (
+              <p className="meal-enrichment-photo-error" role="alert">{enrichmentState.photoState.errorMessage}</p>
+            )}
           </section>
 
-          <section className="meal-enrichment-step">
-            <div className="meal-enrichment-step-title">
-              <span>2</span>
-              <strong>参与家人</strong>
+          <section className="meal-enrichment-companion-section meal-enrichment-members-section">
+            <div className="meal-enrichment-section-head">
+              <div className="meal-enrichment-section-title">
+                <h3>参与家人</h3>
+              </div>
+              <small>已选 {enrichmentState.participants.length} 人</small>
             </div>
             <div className="meal-enrichment-member-pills">
-              {props.members
-                .filter(
-                  (member) =>
-                    member.status === 'active'
-                    || props.meal.participant_user_ids.includes(member.id)
-                    || enrichmentState.participants.includes(member.id),
-                )
-                .map((member) => {
-                  const selected = enrichmentState.participants.includes(member.id);
-                  return (
-                    <button key={member.id} type="button" aria-pressed={selected} className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
-                      <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
-                      <span className="meal-enrichment-member-name">{member.display_name}</span>
-                      <i>{selected && <MealEnrichmentIcon name="check" />}</i>
-                    </button>
-                  );
-                })}
-              {props.meal.participant_user_ids
-                .filter((participantId) => !props.members.some((member) => member.id === participantId))
-                .map((removedId) => {
-                  const selected = enrichmentState.participants.includes(removedId);
-                  return (
-                    <button
-                      key={removedId}
-                      type="button"
-                      aria-pressed={selected}
-                      className={selected ? 'active' : ''}
-                      onClick={() => enrichmentState.toggleParticipant(removedId, !selected)}
-                    >
-                      <Avatar label="已移出成员" seed={removedId} />
-                      <span className="meal-enrichment-member-name">已移出成员</span>
-                      <i>{selected && <MealEnrichmentIcon name="check" />}</i>
-                    </button>
-                  );
-                })}
+              {visibleMembers.map((member) => {
+                const selected = enrichmentState.participants.includes(member.id);
+                return (
+                  <button key={member.id} type="button" aria-pressed={selected} className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
+                    <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
+                    <span className="meal-enrichment-member-name">{member.display_name}</span>
+                    {selected ? (
+                      <i aria-hidden="true"><MealEnrichmentIcon name="check" /></i>
+                    ) : null}
+                  </button>
+                );
+              })}
+              {removedParticipantIds.map((removedId) => {
+                const selected = enrichmentState.participants.includes(removedId);
+                return (
+                  <button
+                    key={removedId}
+                    type="button"
+                    aria-pressed={selected}
+                    className={selected ? 'active' : ''}
+                    onClick={() => enrichmentState.toggleParticipant(removedId, !selected)}
+                  >
+                    <Avatar label="已移出成员" seed={removedId} />
+                    <span className="meal-enrichment-member-name">已移出成员</span>
+                    {selected ? (
+                      <i aria-hidden="true"><MealEnrichmentIcon name="check" /></i>
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
           </section>
 
-          <section className="meal-enrichment-step">
-            <div className="meal-enrichment-step-title">
-              <span>3</span>
-              <strong>备注</strong>
+          <section className="meal-enrichment-companion-section meal-enrichment-notes-section">
+            <div className="meal-enrichment-section-head">
+              <div className="meal-enrichment-section-title">
+                <h3>备注</h3>
+              </div>
+              <small>{enrichmentState.notes.length} / 300</small>
             </div>
             <div className="meal-enrichment-notes">
               <textarea
@@ -647,59 +784,8 @@ export function MealEnrichmentForm(props: {
                 placeholder="口味、分量、家人反馈、下次想怎么调整…"
                 onChange={(event) => enrichmentState.setNotes(event.target.value)}
               />
-              <small aria-hidden="true">{enrichmentState.notes.length}/300</small>
             </div>
           </section>
-
-        </div>
-
-        <aside className="meal-enrichment-photo-side">
-          <div className="meal-enrichment-step-title">
-            <span>4</span>
-            <strong>餐食照片</strong>
-          </div>
-          <p>可上传本次餐食照片，方便之后回看</p>
-          <div className="meal-log-photo-grid meal-enrichment-photo-grid">
-            {enrichmentState.photos.map((photo) => (
-              <div className="meal-enrichment-photo-thumb" key={photo.id}>
-                <button className="meal-photo-open-button" type="button" onClick={() => enrichmentState.setActivePhoto(photo)} aria-label="查看大图">
-                  <MediaWithPlaceholder
-                    src={resolveMediaUrl(photo, 'card')}
-                    srcSet={buildMediaSrcSet(photo)}
-                    sizes={buildMediaSizes('card')}
-                    alt={photo.alt || title}
-                  />
-                </button>
-                <button
-                  className="meal-photo-remove-button"
-                  type="button"
-                  disabled={enrichmentState.isBusy}
-                  onClick={() => enrichmentState.removePhoto(photo.id)}
-                  aria-label="移除照片"
-                >
-                  <MealEnrichmentIcon name="close" />
-                </button>
-              </div>
-            ))}
-            <label className={enrichmentState.hasPhotoCapacity ? 'meal-enrichment-photo-add' : 'meal-enrichment-photo-add disabled'}>
-              <input
-                type="file"
-                accept="image/*"
-                multiple
-                disabled={!enrichmentState.hasPhotoCapacity || enrichmentState.isBusy}
-                onChange={(event) => {
-                  void enrichmentState.uploadPhotos(event.target.files);
-                  event.currentTarget.value = '';
-                }}
-              />
-              <span className="meal-photo-add-icon"><MealEnrichmentIcon name="image" /></span>
-              <strong>添加照片</strong>
-              <small>{enrichmentState.photoState.isGenerating ? '上传中…' : enrichmentState.hasPhotoCapacity ? '最多 6 张' : '已满 6 张'}</small>
-            </label>
-          </div>
-          {enrichmentState.photoState.errorMessage && (
-            <p className="meal-enrichment-photo-error" role="alert">{enrichmentState.photoState.errorMessage}</p>
-          )}
         </aside>
       </div>
 
