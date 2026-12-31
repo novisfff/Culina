@@ -11,8 +11,7 @@ import {
   FormActions,
   ImageComposer,
   OptionChipGroup,
-  TouchRangeField,
-  TouchStepperField,
+  ScrollFadeStrip,
   WorkspaceModal,
   WorkspaceOverlayFrame,
   WorkspaceSubpageShell,
@@ -31,7 +30,8 @@ import {
 } from './ingredientWorkspaceForms';
 import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
 
-const EXPIRY_DAY_MARKS = [1, 3, 7, 14, 30];
+const EXPIRY_DAY_QUICK_PRESETS = [3, 7, 14, 30] as const;
+const QUICK_UNIT_PRIORITY = ['个', 'g', '盒', '袋', '瓶', '根', '份'] as const;
 const INVENTORY_STATUS_OPTIONS: Array<{ value: InventoryStatus; label: string }> = [
   { value: 'fresh', label: '新鲜' },
   { value: 'opened', label: '已开封' },
@@ -191,6 +191,8 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
   const hasCustomRestockRules =
     props.ingredientForm.defaultExpiryMode !== 'none' || props.ingredientLowStockEnabled;
   const [restockRulesOpen, setRestockRulesOpen] = useState(hasCustomRestockRules);
+  const [unitsExpanded, setUnitsExpanded] = useState(false);
+  const [mobileCategoryExpanded, setMobileCategoryExpanded] = useState(false);
 
   useEffect(() => {
     if (hasCustomRestockRules) {
@@ -210,6 +212,33 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
         ? `低于 ${formatNumericString(props.ingredientLowStockValue)} ${props.ingredientForm.defaultUnit || '个'} 提醒`
         : '不设低库存提醒',
   ].join(' · ');
+
+  const quickUnits = (() => {
+    const preferred = QUICK_UNIT_PRIORITY.filter((unit) => props.ingredientUnitOptions.includes(unit));
+    const base = preferred.length > 0 ? [...preferred] : props.ingredientUnitOptions.slice(0, 7);
+    const current = props.ingredientForm.defaultUnit;
+    if (current && !props.ingredientUsesCustomUnit && props.ingredientUnitOptions.includes(current) && !base.includes(current)) {
+      return [current, ...base.slice(0, Math.max(0, base.length - 1))];
+    }
+    return base;
+  })();
+  const visibleUnits = unitsExpanded ? props.ingredientUnitOptions : quickUnits;
+  const hiddenUnitCount = Math.max(0, props.ingredientUnitOptions.length - quickUnits.length);
+  const totalCategoryCount = props.ingredientVisibleCategoryPresets.length + 1;
+  const unitDisplay = props.ingredientForm.defaultUnit || '个';
+  const lowStockQuickValues = props.ingredientLowStockQuickValues.slice(0, 4);
+
+  const adjustExpiryDays = (delta: number) => {
+    const current = props.ingredientDefaultExpiryRangeValue || 3;
+    const next = Math.max(1, Math.min(365, current + delta));
+    props.setIngredientForm({ ...props.ingredientForm, defaultExpiryDays: String(next) });
+  };
+
+  const adjustLowStockValue = (delta: number) => {
+    const step = props.ingredientLowStockStep || 1;
+    const next = Math.max(step, Number((props.ingredientLowStockValue + delta * step).toFixed(2)));
+    props.setIngredientForm({ ...props.ingredientForm, defaultLowStockThreshold: formatNumericString(next) });
+  };
 
   const editorContent = (
     <WorkspaceSubpageShell className="ingredients-workspace-subpage ingredients-create-workspace">
@@ -235,51 +264,59 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
         className={showSideRail ? 'ingredients-create-layout' : 'ingredients-create-layout is-single-column'}
         onSubmit={props.onSubmit}
       >
-        <div className="ingredients-create-main">
-          <section className="form-panel-section ingredients-create-section ingredients-create-basic-section">
-            <div className="section-mini-title">基础信息</div>
-            <div className="ingredients-create-form-stack">
-              <div className="ingredients-create-form-left-col">
+        <div className="ingredients-create-editor-grid">
+          <div className="ingredients-create-main">
+            <section className="form-panel-section ingredients-create-section ingredients-create-basic-section">
+              <div className="ingredients-create-form-stack">
                 <label className="ingredients-create-name-field">
-                  <span>食材名称</span>
+                  <div className="ingredients-editor-field-head">
+                    <span className="ingredients-editor-field-label">
+                      <span>食材名称</span>
+                      <span className="ingredients-editor-req-dot" aria-hidden="true" />
+                    </span>
+                    {props.isEditingIngredient && props.ingredientForm.category ? (
+                      <small className="ingredients-editor-field-hint">
+                        {props.ingredientForm.category}
+                        {props.ingredientForm.defaultStorage ? ` · ${props.ingredientForm.defaultStorage}` : ''}
+                      </small>
+                    ) : null}
+                  </div>
                   <input
                     className="text-input"
-                    placeholder="请输入食材名称"
+                    placeholder="例如：鸡蛋、有机西红柿、生抽"
                     value={props.ingredientForm.name}
                     onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, name: event.target.value })}
                   />
                 </label>
-                <div className="ingredients-quantity-tracking-card">
-                  <div className="ingredients-restock-field-head">
-                    <div>
-                      <span>库存数量</span>
-                      <p className="subtle">调料等常备品可以只记录是否有库存，不必填写数量。</p>
-                    </div>
-                  </div>
-                  <OptionChipGroup
-                    ariaLabel="库存数量记录方式"
-                    size="large"
-                    className="ingredients-quantity-tracking-options"
-                    options={[
-                      { value: 'track_quantity', label: '记录数量' },
-                      { value: 'not_track_quantity', label: '仅记有无' },
-                    ]}
-                    value={props.ingredientForm.quantityTrackingMode}
-                    onChange={(value) =>
-                      props.setIngredientForm({
-                        ...props.ingredientForm,
-                        quantityTrackingMode: value,
-                        defaultLowStockThreshold:
-                          value === 'not_track_quantity' ? '' : props.ingredientForm.defaultLowStockThreshold,
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              <div className="ingredients-create-form-right-col">
+
                 <div className="ingredients-category-field">
-                  <span>分类</span>
-                  <div className="ingredients-category-presets" aria-label="常见食材分类">
+                  <div className="ingredients-editor-field-head">
+                    <span className="ingredients-editor-field-label">分类</span>
+                    <small className="ingredients-editor-field-hint ingredients-category-desktop-hint">
+                      选择后自动匹配建议存放位置
+                    </small>
+                    <button
+                      type="button"
+                      className="ingredients-editor-inline-action ingredients-category-mobile-toggle"
+                      aria-expanded={mobileCategoryExpanded}
+                      onClick={() => setMobileCategoryExpanded((current) => !current)}
+                    >
+                      {mobileCategoryExpanded ? '收起为横滑' : `展开全部 (${totalCategoryCount})`}
+                    </button>
+                  </div>
+                  <ScrollFadeStrip
+                    className={
+                      mobileCategoryExpanded
+                        ? 'ingredients-category-strip-shell is-expanded'
+                        : 'ingredients-category-strip-shell'
+                    }
+                    scrollerClassName={
+                      mobileCategoryExpanded
+                        ? 'ingredients-category-presets is-mobile-expanded'
+                        : 'ingredients-category-presets'
+                    }
+                    aria-label="常见食材分类"
+                  >
                     {props.ingredientVisibleCategoryPresets.map((item) => (
                       <button
                         key={item.label}
@@ -313,47 +350,115 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       </span>
                       <span>自定义</span>
                     </button>
-                    {props.showIngredientCategoryCustomInput ? (
-                      <input
-                        className="ingredients-category-custom-input"
-                        placeholder="自定义分类"
-                        value={props.ingredientCategoryIsVisiblePreset ? '' : props.ingredientForm.category}
-                        onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, category: event.target.value })}
-                      />
-                    ) : null}
+                  </ScrollFadeStrip>
+                  {props.showIngredientCategoryCustomInput ? (
+                    <input
+                      className="text-input ingredients-category-custom-input"
+                      placeholder="输入自定义分类名称"
+                      value={props.ingredientCategoryIsVisiblePreset ? '' : props.ingredientForm.category}
+                      onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, category: event.target.value })}
+                    />
+                  ) : null}
+                </div>
+
+                <div className="ingredients-create-split-row">
+                  <div className="ingredients-quantity-tracking-card">
+                    <div className="ingredients-editor-field-head">
+                      <span className="ingredients-editor-field-label">库存数量</span>
+                      <small className="ingredients-editor-field-hint">调料可仅记有无</small>
+                    </div>
+                    <OptionChipGroup
+                      ariaLabel="库存数量记录方式"
+                      size="large"
+                      className="ingredients-quantity-tracking-options"
+                      options={[
+                        { value: 'track_quantity', label: '记录数量' },
+                        { value: 'not_track_quantity', label: '仅记有无' },
+                      ]}
+                      value={props.ingredientForm.quantityTrackingMode}
+                      onChange={(value) =>
+                        props.setIngredientForm({
+                          ...props.ingredientForm,
+                          quantityTrackingMode: value,
+                          defaultLowStockThreshold:
+                            value === 'not_track_quantity' ? '' : props.ingredientForm.defaultLowStockThreshold,
+                        })
+                      }
+                    />
+                  </div>
+
+                  <div className="ingredients-restock-field-group ingredients-storage-field-group">
+                    <div className="ingredients-editor-field-head">
+                      <span className="ingredients-editor-field-label">默认存放位置</span>
+                      <small className="ingredients-editor-field-hint">入库时预填</small>
+                    </div>
+                    <OptionChipGroup
+                      ariaLabel="默认存放位置"
+                      value={props.ingredientUsesCustomStorage ? '__custom__' : props.ingredientForm.defaultStorage}
+                      options={[
+                        ...INVENTORY_STORAGE_PRESETS.map((storage) => ({ value: storage, label: storage })),
+                        { value: '__custom__', label: '自定义' },
+                      ]}
+                      className="ingredients-storage-chip-group"
+                      onChange={(defaultStorage) =>
+                        props.setIngredientForm({
+                          ...props.ingredientForm,
+                          defaultStorage: defaultStorage === '__custom__' ? '' : defaultStorage,
+                        })
+                      }
+                    />
+                    {props.ingredientUsesCustomStorage && (
+                      <label className="ingredients-storage-custom-field">
+                        <span>自定义位置</span>
+                        <input
+                          className="text-input"
+                          placeholder="例如 阴凉柜"
+                          value={props.ingredientForm.defaultStorage}
+                          onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, defaultStorage: event.target.value })}
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
-              </div>
-              <div className="form-grid compact-grid">
-                <div className="ingredients-restock-field-group">
-                  <div className="ingredients-restock-field-head">
-                    <div>
-                      <span>常用单位</span>
-                      <p className="subtle">常见单位直接点选，特殊单位再补充输入。</p>
-                    </div>
+
+                <div className="ingredients-restock-field-group ingredients-unit-field-group">
+                  <div className="ingredients-editor-field-head">
+                    <span className="ingredients-editor-field-label">常用单位</span>
                     <button
-                      className="ghost-button ingredients-modal-advanced-toggle ingredients-unit-conversion-inline-toggle"
+                      className="ingredients-editor-inline-action ingredients-unit-conversion-inline-toggle"
                       type="button"
                       onClick={() => props.setIngredientUnitAdvancedOpen(!props.ingredientUnitAdvancedOpen)}
                     >
                       {props.ingredientUnitAdvancedOpen ? '收起换算' : '更多单位与换算'}
                     </button>
                   </div>
-                  <OptionChipGroup
-                    ariaLabel="默认单位"
-                    value={props.ingredientUsesCustomUnit ? '__custom__' : props.ingredientForm.defaultUnit}
-                    options={[
-                      ...props.ingredientUnitOptions.map((unit) => ({ value: unit, label: unit })),
-                      { value: '__custom__', label: '自定义' },
-                    ]}
-                    className="ingredients-unit-option-group"
-                    onChange={(defaultUnit) =>
-                      props.setIngredientForm({
-                        ...props.ingredientForm,
-                        defaultUnit: defaultUnit === '__custom__' ? '' : defaultUnit,
-                      })
-                    }
-                  />
+                  <div className="ingredients-unit-selector-row">
+                    <OptionChipGroup
+                      ariaLabel="默认单位"
+                      value={props.ingredientUsesCustomUnit ? '__custom__' : props.ingredientForm.defaultUnit}
+                      options={[
+                        ...visibleUnits.map((unit) => ({ value: unit, label: unit })),
+                        { value: '__custom__', label: '自定义' },
+                      ]}
+                      className="ingredients-unit-option-group"
+                      onChange={(defaultUnit) =>
+                        props.setIngredientForm({
+                          ...props.ingredientForm,
+                          defaultUnit: defaultUnit === '__custom__' ? '' : defaultUnit,
+                        })
+                      }
+                    />
+                    {hiddenUnitCount > 0 ? (
+                      <button
+                        type="button"
+                        className="ingredients-unit-more-toggle"
+                        aria-expanded={unitsExpanded}
+                        onClick={() => setUnitsExpanded((current) => !current)}
+                      >
+                        {unitsExpanded ? '收起' : `更多 +${hiddenUnitCount}`}
+                      </button>
+                    ) : null}
+                  </div>
                   {props.ingredientUsesCustomUnit && (
                     <label className="ingredients-inline-custom-field">
                       <span>自定义单位</span>
@@ -367,8 +472,8 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       />
                     </label>
                   )}
-                  <section className="ingredients-unit-conversion-panel">
-                    {props.ingredientUnitAdvancedOpen && (
+                  {props.ingredientUnitAdvancedOpen && (
+                    <section className="ingredients-unit-conversion-panel">
                       <div className="ingredients-unit-conversion-list">
                         {props.ingredientForm.unitConversions.length > 0 ? (
                           props.ingredientForm.unitConversions.map((entry) => (
@@ -453,177 +558,217 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                           添加其他单位
                         </ActionButton>
                       </div>
-                    )}
-                  </section>
-                </div>
-                <div className="ingredients-restock-field-group ingredients-storage-field-group">
-                  <div className="ingredients-restock-field-head">
-                    <div>
-                      <span>默认存放位置</span>
-                      <p className="subtle">加入库存时会预填这里的建议位置。</p>
-                    </div>
-                  </div>
-                  <OptionChipGroup
-                    ariaLabel="默认存放位置"
-                    value={props.ingredientUsesCustomStorage ? '__custom__' : props.ingredientForm.defaultStorage}
-                    options={[
-                      ...INVENTORY_STORAGE_PRESETS.map((storage) => ({ value: storage, label: storage })),
-                      { value: '__custom__', label: '自定义' },
-                    ]}
-                    className="ingredients-storage-chip-group"
-                    onChange={(defaultStorage) =>
-                      props.setIngredientForm({
-                        ...props.ingredientForm,
-                        defaultStorage: defaultStorage === '__custom__' ? '' : defaultStorage,
-                      })
-                    }
-                  />
-                  {props.ingredientUsesCustomStorage && (
-                    <label className="ingredients-storage-custom-field">
-                      <span>自定义位置</span>
-                      <input
-                        className="text-input"
-                        placeholder="例如 阴凉柜"
-                        value={props.ingredientForm.defaultStorage}
-                        onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, defaultStorage: event.target.value })}
-                      />
-                    </label>
+                    </section>
                   )}
                 </div>
               </div>
-            </div>
-          </section>
+            </section>
 
-          <section className="form-panel-section ingredients-create-section ingredients-create-rules-section">
-            <div className="ingredients-create-rules-header">
-              <div className="ingredients-create-rules-header-copy">
-                <div className="section-mini-title">补货默认值</div>
-                <p className="subtle">{restockRuleSummary}</p>
-              </div>
+            <section className="ingredients-create-rules-section">
               <button
                 type="button"
-                className="ghost-button ingredients-create-rules-toggle"
+                className="ingredients-create-rules-header"
                 aria-expanded={restockRulesOpen}
                 onClick={() => setRestockRulesOpen((current) => !current)}
               >
-                {restockRulesOpen ? '收起设置' : '展开设置'}
+                <div className="ingredients-create-rules-header-copy">
+                  <strong>补货默认值</strong>
+                  <span>{restockRuleSummary}</span>
+                </div>
+                <span className="ingredients-create-rules-toggle">
+                  {restockRulesOpen ? '收起设置' : '展开设置'}
+                </span>
               </button>
-            </div>
-            {restockRulesOpen ? (
-              <div className="form-grid compact-grid">
-              <div className="ingredients-restock-field-group ingredients-create-expiry-rule-card">
-                <div className="ingredients-restock-field-head">
-                  <span>默认保质期规则</span>
-                  <p className="subtle">把常用规则保存下来，加入库存时不用重复填写。</p>
-                </div>
-                <OptionChipGroup
-                  ariaLabel="默认保质期规则"
-                  className="ingredients-rule-option-group"
-                  options={[
-                    { value: 'none', label: '不设到期' },
-                    { value: 'days', label: '买后天数' },
-                    { value: 'manual_date', label: '包装到期' },
-                  ]}
-                  value={props.ingredientForm.defaultExpiryMode}
-                  onChange={(value) =>
-                    props.setIngredientForm({
-                      ...props.ingredientForm,
-                      defaultExpiryMode: value,
-                      defaultExpiryDays: value === 'days' ? String(props.ingredientDefaultExpiryRangeValue || 3) : '',
-                    })
-                  }
-                />
-              </div>
-              <div className="ingredients-restock-field-group ingredients-create-lowstock-card">
-                <div className="ingredients-restock-field-head">
-                  <span>默认低库存提醒</span>
-                  <p className="subtle">
-                    {props.ingredientForm.quantityTrackingMode === 'not_track_quantity'
-                      ? '只记录是否有库存的食材不会触发数量提醒。'
-                      : '库存总量低于设定值时，会提醒你补货。'}
-                  </p>
-                </div>
-                {props.ingredientForm.quantityTrackingMode === 'not_track_quantity' ? (
-                  <div className="ingredients-create-rule-note ingredients-create-lowstock-note">
-                    <span>提醒状态</span>
-                    <p>当前只判断家里是否有这类食材，不因为数量不足触发补货提醒。</p>
+              {restockRulesOpen ? (
+                <div className="ingredients-create-rules-body">
+                  <div className="ingredients-rule-row">
+                    <div className="ingredients-rule-row-top">
+                      <div className="ingredients-rule-row-copy">
+                        <strong>默认保质期规则</strong>
+                        <span>
+                          {props.ingredientForm.defaultExpiryMode === 'days'
+                            ? `入库时自动预填买后 ${props.ingredientDefaultExpiryRangeValue || 3} 天到期`
+                            : props.ingredientForm.defaultExpiryMode === 'manual_date'
+                              ? '入库时直接填写包装上的到期日'
+                              : '入库时默认不设到期，不触发临期提醒'}
+                        </span>
+                      </div>
+                      <OptionChipGroup
+                        ariaLabel="默认保质期规则"
+                        className="ingredients-rule-option-group is-three"
+                        options={[
+                          { value: 'none', label: '不设到期' },
+                          { value: 'days', label: '买后天数' },
+                          { value: 'manual_date', label: '包装到期' },
+                        ]}
+                        value={props.ingredientForm.defaultExpiryMode}
+                        onChange={(value) =>
+                          props.setIngredientForm({
+                            ...props.ingredientForm,
+                            defaultExpiryMode: value,
+                            defaultExpiryDays: value === 'days' ? String(props.ingredientDefaultExpiryRangeValue || 3) : '',
+                          })
+                        }
+                      />
+                    </div>
+                    {props.ingredientForm.defaultExpiryMode === 'days' ? (
+                      <div className="ingredients-rule-detail-bar">
+                        <div className="ingredients-rule-quick-chips" role="group" aria-label="常见保质天数">
+                          {EXPIRY_DAY_QUICK_PRESETS.map((days) => (
+                            <button
+                              key={days}
+                              type="button"
+                              className={
+                                props.ingredientDefaultExpiryRangeValue === days
+                                  ? 'ingredients-rule-quick-chip is-active'
+                                  : 'ingredients-rule-quick-chip'
+                              }
+                              onClick={() =>
+                                props.setIngredientForm({ ...props.ingredientForm, defaultExpiryDays: String(days) })
+                              }
+                            >
+                              {days} 天
+                            </button>
+                          ))}
+                        </div>
+                        <div className="ingredients-rule-stepper">
+                          <button
+                            type="button"
+                            className="ingredients-rule-stepper-btn"
+                            aria-label="减少保质天数"
+                            disabled={props.ingredientDefaultExpiryRangeValue <= 1}
+                            onClick={() => adjustExpiryDays(-1)}
+                          >
+                            −
+                          </button>
+                          <input
+                            className="ingredients-rule-stepper-input"
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={365}
+                            step={1}
+                            aria-label="买后几天到期"
+                            value={props.ingredientForm.defaultExpiryDays || String(props.ingredientDefaultExpiryRangeValue)}
+                            onChange={(event) =>
+                              props.setIngredientForm({ ...props.ingredientForm, defaultExpiryDays: event.target.value })
+                            }
+                          />
+                          <span className="ingredients-rule-stepper-unit">天</span>
+                          <button
+                            type="button"
+                            className="ingredients-rule-stepper-btn"
+                            aria-label="增加保质天数"
+                            disabled={props.ingredientDefaultExpiryRangeValue >= 365}
+                            onClick={() => adjustExpiryDays(1)}
+                          >
+                            ＋
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
-                ) : (
-                  <OptionChipGroup
-                    ariaLabel="默认低库存提醒"
-                    className="ingredients-rule-option-group"
-                    options={[
-                      { value: 'off', label: '不提醒' },
-                      { value: 'on', label: '设置提醒' },
-                    ]}
-                    value={props.ingredientLowStockEnabled ? 'on' : 'off'}
-                    onChange={(value) =>
-                      props.setIngredientForm({
-                        ...props.ingredientForm,
-                        defaultLowStockThreshold: value === 'on' ? formatNumericString(props.ingredientLowStockValue) : '',
-                      })
-                    }
-                  />
-                )}
-                {props.ingredientForm.quantityTrackingMode !== 'not_track_quantity' && props.ingredientLowStockEnabled ? (
-                  <TouchStepperField
-                    label="低库存提醒值"
-                    value={props.ingredientLowStockValue}
-                    min={props.ingredientLowStockStep}
-                    step={props.ingredientLowStockStep}
-                    quickValues={props.ingredientLowStockQuickValues}
-                    allowCustomInput
-                    customInputLabel="自定义提醒值"
-                    inputMin={props.ingredientLowStockStep}
-                    inputStep={props.ingredientLowStockStep}
-                    formatValue={(value) => `${formatNumericString(value)} ${props.ingredientForm.defaultUnit || '个'}`}
-                    helper="库存汇总少于这个值时，食材库和提醒区会提示你补货。"
-                    onChange={(value) =>
-                      props.setIngredientForm({
-                        ...props.ingredientForm,
-                        defaultLowStockThreshold: formatNumericString(value),
-                      })
-                    }
-                  />
-                ) : props.ingredientForm.quantityTrackingMode !== 'not_track_quantity' ? (
-                  <div className="ingredients-create-rule-note ingredients-create-lowstock-note">
-                    <span>提醒状态</span>
-                    <p>当前未开启低库存提醒；需要时选择“设置提醒”即可。</p>
-                  </div>
-                ) : null}
-              </div>
-              {props.ingredientForm.defaultExpiryMode === 'days' ? (
-                <TouchRangeField
-                  label="买后几天到期"
-                  value={props.ingredientDefaultExpiryRangeValue}
-                  min={1}
-                  max={30}
-                  step={1}
-                  marks={EXPIRY_DAY_MARKS}
-                  helper="加入库存时会预填这个天数。"
-                  formatValue={(value) => `${value} 天`}
-                  onChange={(value) => props.setIngredientForm({ ...props.ingredientForm, defaultExpiryDays: String(value) })}
-                />
-              ) : (
-                <div className="ingredients-create-rule-note ingredients-create-expiry-note">
-                  <span>到期日填写方式</span>
-                  <p>
-                    {props.ingredientForm.defaultExpiryMode === 'manual_date'
-                      ? '加入库存时会直接填写包装上的到期日。'
-                      : '加入库存时默认不填写到期日，也不会自动提醒临期。'}
-                  </p>
-                </div>
-              )}
-              <div className="ingredients-create-rule-note ingredients-create-default-note">
-                <span>加入库存时自动带出</span>
-                <p>这些默认值会在以后加入新库存时预填，你仍然可以按这次买回来的实际情况修改。</p>
-              </div>
-              </div>
-            ) : null}
-          </section>
 
-          <div className="ingredients-create-secondary">
-            <div className="ingredients-create-media-section">
+                  <div className="ingredients-rule-row">
+                    <div className="ingredients-rule-row-top">
+                      <div className="ingredients-rule-row-copy">
+                        <strong>默认低库存提醒</strong>
+                        <span>
+                          {props.ingredientForm.quantityTrackingMode === 'not_track_quantity'
+                            ? '当前为「仅记有无」，不按具体数量触发补货提醒'
+                            : props.ingredientLowStockEnabled
+                              ? `库存总量低于 ${formatNumericString(props.ingredientLowStockValue)} ${unitDisplay} 时提醒补货`
+                              : '库存总量低于阈值时，食材库和提醒区会提示补货'}
+                        </span>
+                      </div>
+                      {props.ingredientForm.quantityTrackingMode === 'not_track_quantity' ? (
+                        <span className="ingredients-rule-disabled-pill">仅记有无不可用</span>
+                      ) : (
+                        <OptionChipGroup
+                          ariaLabel="默认低库存提醒"
+                          className="ingredients-rule-option-group is-two"
+                          options={[
+                            { value: 'off', label: '不提醒' },
+                            { value: 'on', label: '设置提醒' },
+                          ]}
+                          value={props.ingredientLowStockEnabled ? 'on' : 'off'}
+                          onChange={(value) =>
+                            props.setIngredientForm({
+                              ...props.ingredientForm,
+                              defaultLowStockThreshold: value === 'on' ? formatNumericString(props.ingredientLowStockValue) : '',
+                            })
+                          }
+                        />
+                      )}
+                    </div>
+                    {props.ingredientForm.quantityTrackingMode !== 'not_track_quantity' && props.ingredientLowStockEnabled ? (
+                      <div className="ingredients-rule-detail-bar">
+                        <div className="ingredients-rule-quick-chips" role="group" aria-label="快捷低库存提醒值">
+                          {lowStockQuickValues.map((value) => (
+                            <button
+                              key={value}
+                              type="button"
+                              className={
+                                props.ingredientLowStockValue === value
+                                  ? 'ingredients-rule-quick-chip is-active'
+                                  : 'ingredients-rule-quick-chip'
+                              }
+                              onClick={() =>
+                                props.setIngredientForm({
+                                  ...props.ingredientForm,
+                                  defaultLowStockThreshold: formatNumericString(value),
+                                })
+                              }
+                            >
+                              {formatNumericString(value)} {unitDisplay}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="ingredients-rule-stepper">
+                          <button
+                            type="button"
+                            className="ingredients-rule-stepper-btn"
+                            aria-label="减少低库存提醒值"
+                            disabled={props.ingredientLowStockValue <= props.ingredientLowStockStep}
+                            onClick={() => adjustLowStockValue(-1)}
+                          >
+                            −
+                          </button>
+                          <input
+                            className="ingredients-rule-stepper-input"
+                            type="number"
+                            inputMode="decimal"
+                            min={props.ingredientLowStockStep}
+                            step={props.ingredientLowStockStep}
+                            aria-label="低库存提醒值"
+                            value={props.ingredientForm.defaultLowStockThreshold}
+                            onChange={(event) =>
+                              props.setIngredientForm({
+                                ...props.ingredientForm,
+                                defaultLowStockThreshold: event.target.value,
+                              })
+                            }
+                          />
+                          <span className="ingredients-rule-stepper-unit">{unitDisplay}</span>
+                          <button
+                            type="button"
+                            className="ingredients-rule-stepper-btn"
+                            aria-label="增加低库存提醒值"
+                            onClick={() => adjustLowStockValue(1)}
+                          >
+                            ＋
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          </div>
+
+          <aside className="ingredients-create-companion">
+            <div className="ingredients-create-companion-section ingredients-create-media-section">
               <ImageComposer
                 title="食材图片"
                 value={props.ingredientForm.images}
@@ -637,34 +782,35 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
               />
             </div>
 
-            <section className="form-panel-section ingredients-create-section ingredients-create-notes-section">
-              <div className="section-mini-title">备注</div>
-              <div className="form-grid">
-                <label className="span-two">
-                  <span>补充说明</span>
-                  <textarea
-                    className="text-input"
-                    placeholder="请输入补充说明（可选）"
-                    rows={4}
-                    value={props.ingredientForm.notes}
-                    onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, notes: event.target.value })}
-                  />
-                </label>
+            <section className="ingredients-create-companion-section ingredients-create-notes-section">
+              <div className="ingredients-editor-field-head">
+                <span className="ingredients-editor-field-label">备注</span>
+                <small className="ingredients-editor-field-hint">选填</small>
               </div>
+              <textarea
+                className="text-input"
+                aria-label="补充说明"
+                placeholder="请输入补充说明（可选）"
+                rows={4}
+                value={props.ingredientForm.notes}
+                onChange={(event) => props.setIngredientForm({ ...props.ingredientForm, notes: event.target.value })}
+              />
             </section>
-          </div>
+          </aside>
 
           {props.isEditingIngredient && props.onTriggerDelete ? (
-            <EntityDeletionDangerZone
-              title="删除食材"
-              description="若无历史库存或菜谱引用将彻底删除；有历史记录时可改为归档隐藏，随时在「我的家庭 → 已归档条目」中恢复。"
-              actionLabel="删除食材"
-              disabled={Boolean(
-                props.isCreatingIngredient || props.isUpdatingIngredient || props.isDeletingIngredient,
-              )}
-              isLoading={Boolean(props.isDeletingIngredient)}
-              onTrigger={props.onTriggerDelete}
-            />
+            <div className="ingredients-create-danger-wrap">
+              <EntityDeletionDangerZone
+                title="删除食材"
+                description="若无历史库存或菜谱引用将彻底删除；有历史记录时可改为归档隐藏，随时在「我的家庭 → 已归档条目」中恢复。"
+                actionLabel="删除食材"
+                disabled={Boolean(
+                  props.isCreatingIngredient || props.isUpdatingIngredient || props.isDeletingIngredient,
+                )}
+                isLoading={Boolean(props.isDeletingIngredient)}
+                onTrigger={props.onTriggerDelete}
+              />
+            </div>
           ) : null}
         </div>
 

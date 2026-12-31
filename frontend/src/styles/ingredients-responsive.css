@@ -40,22 +40,19 @@
   }
 
   .ingredients-create-layout,
+  .ingredients-create-editor-grid,
   .ingredients-create-main,
-  .ingredients-create-secondary,
   .ingredients-create-form-stack,
-  .ingredients-create-form-left-col,
-  .ingredients-create-form-right-col,
-  .ingredients-create-basic-section .form-grid.compact-grid,
-  .ingredients-create-rules-section .form-grid.compact-grid {
+  .ingredients-create-split-row {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     min-width: 0;
     max-width: 100%;
   }
 
   .ingredients-create-layout {
-    padding-bottom: 24px;
+    padding-bottom: 12px;
     overflow-x: hidden;
   }
 
@@ -63,9 +60,11 @@
   .ingredients-create-action-rail {
     min-width: 0;
     max-width: 100%;
-    padding: 16px 14px;
-    overflow: hidden;
-    border-radius: 18px;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
   }
 
   .ingredients-create-workspace .text-input {
@@ -73,26 +72,65 @@
     width: 100%;
     min-width: 0;
     max-width: 100%;
+    min-height: var(--control-height-touch);
+    height: var(--control-height-touch);
+    font-size: var(--text-base);
   }
 
-  .ingredients-create-basic-section .ingredients-create-name-field,
-  .ingredients-create-basic-section .ingredients-category-field,
-  .ingredients-create-rules-section .ingredients-restock-field-group,
-  .ingredients-create-rules-section .ingredients-create-rule-note,
-  .ingredients-create-rules-section .touch-field {
-    min-height: 0;
+  .ingredients-create-notes-section textarea.text-input {
+    height: auto;
+    min-height: 96px;
+    font-size: var(--text-body);
   }
 
+  .ingredients-editor-inline-action {
+    min-height: var(--tap-min);
+    margin: -10px -8px -10px 0;
+    padding: 0 8px;
+  }
+
+  .ingredients-category-desktop-hint {
+    display: none;
+  }
+
+  .ingredients-category-mobile-toggle {
+    display: inline-flex;
+  }
+
+  /* Mobile horizontal ScrollFadeStrip for categories (5 core fields fit on Screen 1!) */
   .ingredients-create-workspace .ingredients-category-presets {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--space-3);
+    overflow-x: auto;
+    padding: 2px 0;
+    scrollbar-width: none;
+  }
+
+  .ingredients-create-workspace .ingredients-category-presets::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ingredients-create-workspace .ingredients-category-presets.is-mobile-expanded {
+    display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
+    overflow: visible;
+    gap: var(--space-3);
   }
 
   .ingredients-create-workspace .ingredients-category-chip {
+    flex: 0 0 auto;
     min-height: var(--tap-min);
-    padding: 7px 6px;
-    gap: 5px;
-    font-size: 0.82rem;
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-pill);
+    gap: 6px;
+    font-size: var(--text-meta);
+  }
+
+  .ingredients-create-workspace .ingredients-category-presets.is-mobile-expanded .ingredients-category-chip {
+    border-radius: var(--radius-sm);
+    justify-content: center;
+    padding: 0 var(--space-2);
   }
 
   .ingredients-category-chip-icon {
@@ -105,138 +143,130 @@
     height: 15px;
   }
 
-  .ingredients-create-workspace .ingredients-restock-field-group {
-    padding: 14px;
-    border-radius: 16px;
-  }
-
-  .ingredients-create-workspace .ingredients-create-layout.is-single-column .form-panel-section.ingredients-create-section {
-    padding-inline: 0;
-    border-radius: 0;
-    overflow: visible;
-  }
-
-  .ingredients-create-workspace .ingredients-create-layout.is-single-column .ingredients-restock-field-group {
-    padding-inline: 0;
-    border-radius: 0;
-  }
-
-  .ingredients-create-basic-section .ingredients-quantity-tracking-card {
-    grid-template-columns: 1fr;
-    gap: 10px;
-    padding: 12px;
-  }
-
-  .ingredients-create-basic-section .ingredients-quantity-tracking-card .ingredients-quantity-tracking-options {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    justify-self: stretch;
-  }
-
   .ingredients-create-basic-section .ingredients-quantity-tracking-card .ingredients-quantity-tracking-options .ui-option-chip {
     min-width: 0;
-    white-space: normal;
+    min-height: 40px;
+    font-size: var(--text-body);
   }
 
-  .ingredients-create-basic-section .ingredients-restock-field-head {
+  .ingredients-create-basic-section .ingredients-unit-option-group .ui-option-chip,
+  .ingredients-unit-more-toggle {
+    min-width: 48px;
+    min-height: var(--tap-min);
+    height: var(--tap-min);
+    justify-content: center;
+    padding: 0 var(--space-4);
+    font-size: var(--text-meta);
+  }
+
+  .ingredients-create-basic-section .ingredients-storage-field-group .ingredients-storage-chip-group {
     display: grid;
-    gap: 8px;
-  }
-
-  .ingredients-create-basic-section .ingredients-restock-field-head .subtle {
-    max-width: none;
-    line-height: 1.45;
-  }
-
-  .ingredients-create-basic-section .ingredients-unit-conversion-inline-toggle {
-    justify-self: start;
-    white-space: normal;
-  }
-
-  .ingredients-create-basic-section .ingredients-unit-option-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
     width: 100%;
     min-width: 0;
     max-width: 100%;
-    overflow: visible;
-    padding-bottom: 0;
   }
 
-  .ingredients-create-basic-section .ingredients-unit-option-group .ui-option-chip {
-    min-width: 52px;
-    min-height: 44px;
-    justify-content: center;
-    padding: 0 12px;
-    font-size: 0.875rem;
-  }
-
-  .ingredients-create-basic-section .ingredients-storage-chip-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
+  .ingredients-create-basic-section .ingredients-storage-field-group .ingredients-storage-chip-group .ui-option-chip {
     min-width: 0;
-    max-width: 100%;
-    overflow: visible;
-  }
-
-  .ingredients-create-basic-section .ingredients-storage-chip-group .ui-option-chip {
-    width: auto;
-    min-width: 58px;
-    flex: 0 0 auto;
-    justify-content: center;
-    padding: 0 14px;
-    font-size: 0.9rem;
-    min-height: 44px;
+    min-height: var(--tap-min);
+    padding: 0 var(--space-2);
+    font-size: var(--text-meta);
     white-space: nowrap;
   }
 
-  .ingredients-create-basic-section .ingredients-storage-custom-field,
-  .ingredients-create-basic-section .ingredients-inline-custom-field {
-    box-sizing: border-box;
+  /* Restock rules mobile stack (zero flex-basis vertical gap!) */
+  .ingredients-rule-row-top {
     display: grid;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
   }
 
-  .ingredients-create-basic-section .ingredients-storage-custom-field .text-input,
-  .ingredients-create-basic-section .ingredients-inline-custom-field .text-input {
-    box-sizing: border-box;
-    display: block;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
+  .ingredients-rule-row-copy {
+    flex: none;
   }
 
   .ingredients-create-rules-section .ingredients-rule-option-group {
     display: grid;
-    grid-template-columns: 1fr;
-    gap: 8px;
-    overflow: visible;
+    grid-auto-flow: unset;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
     min-width: 0;
-    max-width: 100%;
+  }
+
+  .ingredients-create-rules-section .ingredients-rule-option-group.is-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .ingredients-create-rules-section .ingredients-rule-option-group .ui-option-chip {
     width: 100%;
     min-width: 0;
-    justify-content: center;
-    padding: 0 12px;
-    white-space: normal;
-    color: #6f5f55;
+    min-height: 40px;
+    height: auto;
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
+    white-space: nowrap;
   }
 
-  .ingredients-create-rules-section .ingredients-rule-option-group .ui-option-chip.is-selected {
-    color: var(--accent-strong);
+  .ingredients-rule-detail-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px var(--space-4);
+  }
+
+  .ingredients-rule-quick-chips {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .ingredients-rule-quick-chip {
+    width: 100%;
+    min-width: 0;
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-sm);
+  }
+
+  .ingredients-rule-stepper {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  /* Unbox right companion panel seamlessly on mobile */
+  .ingredients-create-companion {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .ingredients-create-companion-section:first-child {
+    padding-top: 14px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  /* Mobile bottom-sheet chrome for ingredient-editor-modal */
+  .workspace-overlay-root .ingredient-editor-modal.workspace-modal > .workspace-overlay-head {
+    padding: 26px var(--space-5) var(--space-4);
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--surface);
+  }
+
+  .workspace-overlay-root .ingredient-editor-modal.workspace-modal > .workspace-overlay-body {
+    padding: 12px var(--space-5) var(--space-5);
+    background: var(--surface-2);
+  }
+
+  .workspace-overlay-root .ingredient-editor-modal.workspace-modal > .workspace-overlay-footer {
+    padding: var(--space-4) var(--space-5) max(var(--space-4), env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line-soft);
+    background: var(--surface);
+  }
+
+  .workspace-overlay-root .ingredient-editor-modal.workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-info {
+    display: none;
   }
 
   .ingredients-create-side {
