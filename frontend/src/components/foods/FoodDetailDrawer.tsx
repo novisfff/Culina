@@ -47,6 +47,7 @@ type MealOption = {
 };
 
 type FoodDetailTabKey = 'overview' | 'recipe' | 'records';
+type RecipeIngredientFilterKey = 'all' | 'missing' | 'ready';
 
 type FoodMatrixCell = {
   key: string;
@@ -178,6 +179,8 @@ export function FoodDetailDrawer(props: Props) {
   const titleId = useId();
   const tabsBaseId = useId();
   const [activeTab, setActiveTab] = useState<FoodDetailTabKey>('overview');
+  const [ingredientFilter, setIngredientFilter] = useState<RecipeIngredientFilterKey>('all');
+  const [readyIngredientsCollapsed, setReadyIngredientsCollapsed] = useState(false);
   const [photoPreviewOpen, setPhotoPreviewOpen] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [isArchivePending, setIsArchivePending] = useState(false);
@@ -193,6 +196,8 @@ export function FoodDetailDrawer(props: Props) {
 
   useEffect(() => {
     setActiveTab('overview');
+    setIngredientFilter('all');
+    setReadyIngredientsCollapsed(false);
     setPhotoPreviewOpen(false);
     setArchiveError(null);
     setIsArchivePending(false);
@@ -371,6 +376,13 @@ export function FoodDetailDrawer(props: Props) {
   const readyIngredients = isLinkedAvailabilityKnown
     ? linkedIngredients.filter((item) => item.ready)
     : [];
+  const hasIngredientSplit = isLinkedAvailabilityKnown && missingIngredients.length > 0 && readyIngredients.length > 0;
+  const activeIngredientFilter: RecipeIngredientFilterKey = hasIngredientSplit ? ingredientFilter : 'all';
+  const showMissingGroup = activeIngredientFilter === 'all' || activeIngredientFilter === 'missing';
+  const showReadyGroup = activeIngredientFilter === 'all' || activeIngredientFilter === 'ready';
+  const readyProgressPercent = linkedIngredients.length > 0
+    ? Math.round((readyIngredients.length / linkedIngredients.length) * 100)
+    : 100;
   const totalMissingCount = missingIngredients.length > 0
     ? missingIngredients.length
     : props.relation.shortagePreview.length;
@@ -1001,117 +1013,284 @@ export function FoodDetailDrawer(props: Props) {
               className="food-detail-tabpanel"
               hidden={activeTab !== 'recipe'}
             >
-              <div className="food-detail-recipe-bar">
-                <div className="food-detail-recipe-bar-copy">
-                  {props.recipe.title.trim() && props.recipe.title.trim() !== props.food.name.trim() ? (
-                    <strong>{props.recipe.title}</strong>
-                  ) : null}
-                  <div className="food-detail-recipe-meta-list">
-                    {recipeMetaParts.map((part) => (
-                      <span key={part} className="food-detail-recipe-meta-part">
-                        {part}
-                      </span>
-                    ))}
+              <section className="food-detail-recipe-summary">
+                <div className="food-detail-recipe-bar">
+                  <div className="food-detail-recipe-bar-copy">
+                    {props.recipe.title.trim() && props.recipe.title.trim() !== props.food.name.trim() ? (
+                      <strong>{props.recipe.title}</strong>
+                    ) : null}
+                    <div className="food-detail-recipe-meta-list">
+                      {recipeMetaParts.map((part) => (
+                        <span key={part} className="food-detail-recipe-meta-part">
+                          {part}
+                        </span>
+                      ))}
+                    </div>
                   </div>
+                  {!isArchived ? (
+                    <ActionButton
+                      tone="secondary"
+                      size="compact"
+                      type="button"
+                      onClick={() => props.onEditRecipe(props.food)}
+                      disabled={isBusy}
+                    >
+                      编辑菜谱
+                    </ActionButton>
+                  ) : null}
                 </div>
-                {!isArchived ? (
-                  <ActionButton
-                    tone="secondary"
-                    size="compact"
-                    type="button"
-                    onClick={() => props.onEditRecipe(props.food)}
-                    disabled={isBusy}
-                  >
-                    编辑菜谱
-                  </ActionButton>
+
+                {linkedIngredients.length > 0 && isLinkedAvailabilityKnown ? (
+                  <div className="food-detail-recipe-progress">
+                    <div className="food-detail-recipe-progress-head">
+                      <strong className={missingIngredients.length > 0 ? 'is-missing' : 'is-ready'}>
+                        {missingIngredients.length > 0
+                          ? `还缺 ${missingIngredients.length} 种食材需补齐`
+                          : '所有食材均已备齐，可直接开始做'}
+                      </strong>
+                      <span>
+                        已备齐 {readyIngredients.length} / {linkedIngredients.length}
+                      </span>
+                    </div>
+                    <div className="food-detail-recipe-progress-track" aria-hidden="true">
+                      <div
+                        className={`food-detail-recipe-progress-fill${missingIngredients.length > 0 ? ' is-partial' : ''}`}
+                        style={{ width: `${readyProgressPercent}%` }}
+                      />
+                    </div>
+                  </div>
                 ) : null}
-              </div>
+              </section>
 
               <section className="food-detail-section">
                 <div className="food-detail-section-head">
                   <h4>所需食材</h4>
-                  <span>
-                    {linkedIngredients.length > 0 && isLinkedAvailabilityKnown
-                      ? missingIngredients.length > 0
-                        ? `缺料优先 · 共 ${linkedIngredients.length} 项`
-                        : `全部已备齐 · 共 ${linkedIngredients.length} 项`
-                      : `共 ${props.recipe.ingredient_items.length} 项`}
-                  </span>
+                  {hasIngredientSplit ? (
+                    <div className="food-detail-ing-filter-strip" role="group" aria-label="按库存筛选食材">
+                      <button
+                        type="button"
+                        className={`food-detail-ing-filter-pill${activeIngredientFilter === 'all' ? ' is-active' : ''}`}
+                        aria-pressed={activeIngredientFilter === 'all'}
+                        onClick={() => setIngredientFilter('all')}
+                      >
+                        全部 {linkedIngredients.length}
+                      </button>
+                      <button
+                        type="button"
+                        className={`food-detail-ing-filter-pill is-missing${activeIngredientFilter === 'missing' ? ' is-active' : ''}`}
+                        aria-pressed={activeIngredientFilter === 'missing'}
+                        onClick={() => setIngredientFilter('missing')}
+                      >
+                        缺料 {missingIngredients.length}
+                      </button>
+                      <button
+                        type="button"
+                        className={`food-detail-ing-filter-pill is-ready${activeIngredientFilter === 'ready' ? ' is-active' : ''}`}
+                        aria-pressed={activeIngredientFilter === 'ready'}
+                        onClick={() => setIngredientFilter('ready')}
+                      >
+                        已备齐 {readyIngredients.length}
+                      </button>
+                    </div>
+                  ) : (
+                    <span>
+                      {linkedIngredients.length > 0 && isLinkedAvailabilityKnown
+                        ? missingIngredients.length > 0
+                          ? `需补齐 · 共 ${linkedIngredients.length} 项`
+                          : `全部已备齐 · 共 ${linkedIngredients.length} 项`
+                        : `共 ${props.recipe.ingredient_items.length} 项`}
+                    </span>
+                  )}
                 </div>
 
                 {linkedIngredients.length > 0 && isLinkedAvailabilityKnown ? (
                   <div className="food-detail-ing-groups">
-                    {missingIngredients.length > 0 ? (
+                    {showMissingGroup && missingIngredients.length > 0 ? (
                       <div className="food-detail-ing-group">
                         <div className="food-detail-ing-group-label is-missing">
                           <span>需补买（库存不足）</span>
                           <span>{missingIngredients.length} 项</span>
                         </div>
                         <div className="food-detail-ing-list">
-                          {missingIngredients.map((item) => (
-                            <div key={item.item.id} className="food-detail-ing-row is-missing">
-                              <div className="food-detail-ing-name-wrap">
-                                <span className="food-detail-ing-dot" aria-hidden="true" />
-                                <span className="food-detail-ing-name">{item.item.ingredient_name}</span>
-                              </div>
-                              <span className="food-detail-ing-qty">
-                                {item.shortageType === 'presence'
-                                  ? '需补充'
-                                  : `缺少 ${item.missingQuantity} ${item.unit}`}
-                              </span>
-                            </div>
-                          ))}
+                          {missingIngredients.map((item) => {
+                            const imageAsset = item.ingredient?.image ?? null;
+                            const thumbSrc = resolveMediaUrl(imageAsset, 'thumb')
+                              ?? (imageAsset?.url ? props.resolveAssetUrl(imageAsset.url) : undefined);
+                            const fallbackSrc = resolveMediaUrl(imageAsset, 'original') ?? thumbSrc;
+                            const shortageText = item.shortageType === 'presence'
+                              ? '需补充'
+                              : `缺 ${item.missingQuantity} ${item.unit}`;
+                            const reqQty = `${item.item.quantity} ${item.item.unit}`.trim();
+                            const reqWithNote = [reqQty, item.item.note?.trim() || ''].filter(Boolean).join(' · ');
+                            return (
+                              <article
+                                key={item.item.id}
+                                className="food-detail-ing-row is-missing"
+                                title={reqWithNote ? `${item.item.ingredient_name}（${reqWithNote}）` : item.item.ingredient_name}
+                              >
+                                <div className="food-detail-ing-media-wrap">
+                                  <div className="food-detail-ing-media">
+                                    <MediaWithPlaceholder
+                                      src={thumbSrc}
+                                      srcSet={buildMediaSrcSet(imageAsset)}
+                                      sizes="44px"
+                                      fallbackSrc={fallbackSrc}
+                                      category={item.ingredient?.category}
+                                      showLabel={false}
+                                      alt={item.item.ingredient_name}
+                                    />
+                                  </div>
+                                  <span className="food-detail-ing-status-dot" aria-hidden="true" />
+                                </div>
+                                <div className="food-detail-ing-info">
+                                  <span className="food-detail-ing-name">{item.item.ingredient_name}</span>
+                                  <div className="food-detail-ing-sub food-detail-ing-mobile-status">
+                                    <span className="food-detail-ing-shortage">{shortageText}</span>
+                                  </div>
+                                  <div className="food-detail-ing-sub food-detail-ing-desktop-req">
+                                    <span className="food-detail-ing-qty-muted">{reqWithNote}</span>
+                                  </div>
+                                </div>
+                                <span className="food-detail-ing-badge-desktop is-missing">{shortageText}</span>
+                              </article>
+                            );
+                          })}
                         </div>
                       </div>
                     ) : null}
 
-                    {readyIngredients.length > 0 ? (
+                    {showReadyGroup && readyIngredients.length > 0 ? (
                       <div className="food-detail-ing-group">
-                        <div className="food-detail-ing-group-label">
+                        <div className="food-detail-ing-group-label is-ready">
                           <span>家里已备齐</span>
-                          <span>{readyIngredients.length} 项</span>
+                          {hasIngredientSplit && activeIngredientFilter === 'all' ? (
+                            <button
+                              type="button"
+                              className="food-detail-ing-group-toggle"
+                              aria-expanded={!readyIngredientsCollapsed}
+                              onClick={() => setReadyIngredientsCollapsed((current) => !current)}
+                            >
+                              {readyIngredients.length} 项 · {readyIngredientsCollapsed ? '展开 ▾' : '收起 ▴'}
+                            </button>
+                          ) : (
+                            <span>{readyIngredients.length} 项</span>
+                          )}
                         </div>
-                        <div className="food-detail-ing-list">
-                          {readyIngredients.map((item) => (
-                            <div key={item.item.id} className="food-detail-ing-row is-ready">
-                              <div className="food-detail-ing-name-wrap">
-                                <span className="food-detail-ing-dot" aria-hidden="true" />
-                                <span className="food-detail-ing-name">{item.item.ingredient_name}</span>
-                              </div>
-                              <span className="food-detail-ing-qty">已备齐</span>
-                            </div>
-                          ))}
-                        </div>
+                        {!(hasIngredientSplit && activeIngredientFilter === 'all' && readyIngredientsCollapsed) ? (
+                          <div className="food-detail-ing-list">
+                            {readyIngredients.map((item) => {
+                              const imageAsset = item.ingredient?.image ?? null;
+                              const thumbSrc = resolveMediaUrl(imageAsset, 'thumb')
+                                ?? (imageAsset?.url ? props.resolveAssetUrl(imageAsset.url) : undefined);
+                              const fallbackSrc = resolveMediaUrl(imageAsset, 'original') ?? thumbSrc;
+                              const reqQty = `${item.item.quantity} ${item.item.unit}`.trim();
+                              const reqWithNote = [reqQty, item.item.note?.trim() || ''].filter(Boolean).join(' · ');
+                              return (
+                                <article
+                                  key={item.item.id}
+                                  className="food-detail-ing-row is-ready"
+                                  title={reqWithNote ? `${item.item.ingredient_name}（${reqWithNote}）` : item.item.ingredient_name}
+                                >
+                                  <div className="food-detail-ing-media-wrap">
+                                    <div className="food-detail-ing-media">
+                                      <MediaWithPlaceholder
+                                        src={thumbSrc}
+                                        srcSet={buildMediaSrcSet(imageAsset)}
+                                        sizes="44px"
+                                        fallbackSrc={fallbackSrc}
+                                        category={item.ingredient?.category}
+                                        showLabel={false}
+                                        alt={item.item.ingredient_name}
+                                      />
+                                    </div>
+                                    <span className="food-detail-ing-status-dot" aria-hidden="true" />
+                                  </div>
+                                  <div className="food-detail-ing-info">
+                                    <span className="food-detail-ing-name">{item.item.ingredient_name}</span>
+                                    <div className="food-detail-ing-sub food-detail-ing-mobile-status">
+                                      <span className="food-detail-ing-ready-label">已备齐</span>
+                                      {reqQty ? <span className="food-detail-ing-qty-muted">· {reqQty}</span> : null}
+                                    </div>
+                                    <div className="food-detail-ing-sub food-detail-ing-desktop-req">
+                                      <span className="food-detail-ing-qty-muted">{reqWithNote}</span>
+                                    </div>
+                                  </div>
+                                  <span className="food-detail-ing-badge-desktop is-ready">已备齐</span>
+                                </article>
+                              );
+                            })}
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
                 ) : linkedIngredients.length > 0 ? (
                   <div className="food-detail-ing-list">
-                    {linkedIngredients.map((item) => (
-                      <div key={item.item.id} className="food-detail-ing-row">
-                        <div className="food-detail-ing-name-wrap">
-                          <span className="food-detail-ing-dot" aria-hidden="true" />
-                          <span className="food-detail-ing-name">{item.item.ingredient_name}</span>
-                        </div>
-                        <span className="food-detail-ing-qty">
-                          {item.item.quantity} {item.item.unit}
-                        </span>
-                      </div>
-                    ))}
+                    {linkedIngredients.map((item) => {
+                      const imageAsset = item.ingredient?.image ?? null;
+                      const thumbSrc = resolveMediaUrl(imageAsset, 'thumb')
+                        ?? (imageAsset?.url ? props.resolveAssetUrl(imageAsset.url) : undefined);
+                      const fallbackSrc = resolveMediaUrl(imageAsset, 'original') ?? thumbSrc;
+                      const reqQty = `${item.item.quantity} ${item.item.unit}`.trim();
+                      const reqWithNote = [reqQty, item.item.note?.trim() || ''].filter(Boolean).join(' · ');
+                      return (
+                        <article key={item.item.id} className="food-detail-ing-row">
+                          <div className="food-detail-ing-media-wrap">
+                            <div className="food-detail-ing-media">
+                              <MediaWithPlaceholder
+                                src={thumbSrc}
+                                srcSet={buildMediaSrcSet(imageAsset)}
+                                sizes="44px"
+                                fallbackSrc={fallbackSrc}
+                                category={item.ingredient?.category}
+                                showLabel={false}
+                                alt={item.item.ingredient_name}
+                              />
+                            </div>
+                          </div>
+                          <div className="food-detail-ing-info">
+                            <span className="food-detail-ing-name">{item.item.ingredient_name}</span>
+                            <div className="food-detail-ing-sub food-detail-ing-mobile-status">
+                              <span className="food-detail-ing-qty-muted">{reqQty}</span>
+                            </div>
+                            <div className="food-detail-ing-sub food-detail-ing-desktop-req">
+                              <span className="food-detail-ing-qty-muted">{reqWithNote}</span>
+                            </div>
+                          </div>
+                          <span className="food-detail-ing-badge-desktop">{reqQty}</span>
+                        </article>
+                      );
+                    })}
                   </div>
                 ) : props.recipe.ingredient_items.length > 0 ? (
                   <div className="food-detail-ing-list">
-                    {props.recipe.ingredient_items.map((item) => (
-                      <div key={item.id} className="food-detail-ing-row">
-                        <div className="food-detail-ing-name-wrap">
-                          <span className="food-detail-ing-dot" aria-hidden="true" />
-                          <span className="food-detail-ing-name">{item.ingredient_name}</span>
-                        </div>
-                        <span className="food-detail-ing-qty">
-                          {item.quantity} {item.unit}
-                        </span>
-                      </div>
-                    ))}
+                    {props.recipe.ingredient_items.map((item) => {
+                      const reqQty = `${item.quantity} ${item.unit}`.trim();
+                      const reqWithNote = [reqQty, item.note?.trim() || ''].filter(Boolean).join(' · ');
+                      return (
+                        <article key={item.id} className="food-detail-ing-row">
+                          <div className="food-detail-ing-media-wrap">
+                            <div className="food-detail-ing-media">
+                              <MediaWithPlaceholder
+                                src={undefined}
+                                showLabel={false}
+                                alt={item.ingredient_name}
+                              />
+                            </div>
+                          </div>
+                          <div className="food-detail-ing-info">
+                            <span className="food-detail-ing-name">{item.ingredient_name}</span>
+                            <div className="food-detail-ing-sub food-detail-ing-mobile-status">
+                              <span className="food-detail-ing-qty-muted">{reqQty}</span>
+                            </div>
+                            <div className="food-detail-ing-sub food-detail-ing-desktop-req">
+                              <span className="food-detail-ing-qty-muted">{reqWithNote}</span>
+                            </div>
+                          </div>
+                          <span className="food-detail-ing-badge-desktop">{reqQty}</span>
+                        </article>
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="food-detail-empty">这份菜谱还没有登记具体食材，点击上方「编辑菜谱」补充。</p>
@@ -1125,14 +1304,30 @@ export function FoodDetailDrawer(props: Props) {
                     <span>共 {props.recipe.steps.length} 步</span>
                   </div>
                   <div className="food-detail-recipe-steps-timeline">
-                    {props.recipe.steps.map((step, index) => (
-                      <div key={step.id || `${props.recipe?.id}-step-${index}`} className="food-detail-recipe-timeline-item">
-                        <div className="food-detail-recipe-timeline-badge">{index + 1}</div>
-                        <div className="food-detail-recipe-timeline-content">
-                          <p className="food-detail-recipe-timeline-text">{step.summary || step.text}</p>
+                    {props.recipe.steps.map((step, index) => {
+                      const rawTitle = step.title?.trim() || '';
+                      const bodyText = (step.summary || step.text || '').trim();
+                      const showStepTitle = Boolean(rawTitle && rawTitle !== bodyText);
+                      const hasDuration = Boolean(step.estimated_minutes && step.estimated_minutes > 0);
+                      const stepTip = step.tip?.trim() || '';
+                      return (
+                        <div key={step.id || `${props.recipe?.id}-step-${index}`} className="food-detail-recipe-timeline-item">
+                          <div className="food-detail-recipe-timeline-badge">{index + 1}</div>
+                          <div className="food-detail-recipe-timeline-content">
+                            {showStepTitle || hasDuration ? (
+                              <div className="food-detail-recipe-step-head">
+                                {showStepTitle ? <strong>{rawTitle}</strong> : <span />}
+                                {hasDuration ? (
+                                  <span className="food-detail-recipe-step-time">{step.estimated_minutes} 分钟</span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                            <p className="food-detail-recipe-timeline-text">{bodyText}</p>
+                            {stepTip ? <p className="food-detail-recipe-step-tip">{stepTip}</p> : null}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               ) : null}
