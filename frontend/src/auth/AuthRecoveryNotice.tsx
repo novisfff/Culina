@@ -1,15 +1,19 @@
-import { useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState } from 'react';
 import { FormActions, WorkspaceModal, WorkspaceOverlayFrame } from '../components/ui-kit';
 
 export function AuthRecoveryNotice(props: { error: string; busy: boolean; onRetry: () => void }) {
   const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    setDismissed(false);
+  }, [props.error]);
+
   if (dismissed) return null;
 
   const close = () => { if (!props.busy) setDismissed(true); };
 
-  return createPortal(
-    <WorkspaceOverlayFrame busy={props.busy} onClose={close}>
+  return (
+    <WorkspaceOverlayFrame portal busy={props.busy} onClose={close}>
       <WorkspaceModal
         size="small"
         title="登录状态暂未更新"
@@ -30,7 +34,6 @@ export function AuthRecoveryNotice(props: { error: string; busy: boolean; onRetr
       >
         {null}
       </WorkspaceModal>
-    </WorkspaceOverlayFrame>,
-    document.body,
+    </WorkspaceOverlayFrame>
   );
 }

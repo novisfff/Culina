@@ -7,6 +7,7 @@ import {
   Badge,
   ComboboxField,
   DatePickerField,
+  DropdownSelect,
   FormActions,
   ImageComposer,
   OptionChipGroup,
@@ -31,6 +32,12 @@ import {
 import { EntityDeletionDangerZone } from '../../features/deletion/EntityDeletionDangerZone';
 
 const EXPIRY_DAY_MARKS = [1, 3, 7, 14, 30];
+const INVENTORY_STATUS_OPTIONS: Array<{ value: InventoryStatus; label: string }> = [
+  { value: 'fresh', label: '新鲜' },
+  { value: 'opened', label: '已开封' },
+  { value: 'frozen', label: '冷冻' },
+  { value: 'expiring', label: '临期' },
+];
 
 export function IngredientCategoryIcon(props: { name: string }) {
   switch (props.name) {
@@ -752,7 +759,9 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
 
   const trackingTransitionDialog = draft ? (
     <WorkspaceOverlayFrame
+      portal
       rootClassName="ingredient-workspace-overlay-root ingredients-tracking-transition-root"
+      busy={transitionBusy}
       closeOnBackdrop={!transitionBusy}
       onClose={() => {
         if (!transitionBusy) props.onCancelTrackingTransition?.();
@@ -766,7 +775,9 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
             ? '切换后只记录家里是否有这项食材。历史库存会保留，但不再计入当前库存。'
             : '切换后按每次补充记录具体数量。请确认家里目前没有库存，或填写实际库存。'
         }
-        closeLabel="取消"
+        closeLabel="关闭"
+        closeAriaLabel="关闭库存模式切换弹窗"
+        busy={transitionBusy}
         className="ingredients-tracking-transition-modal"
         onClose={() => {
           if (!transitionBusy) props.onCancelTrackingTransition?.();
@@ -822,25 +833,22 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       }
                     />
                   </label>
-                  <label>
+                  <div className="ingredients-editor-date-field">
                     <span>库存状态</span>
-                    <select
-                      className="text-input"
+                    <DropdownSelect
+                      ariaLabel="库存状态"
+                      placeholder="选择库存状态"
                       value={presence.inventory_status}
                       disabled={transitionBusy}
-                      onChange={(event) =>
+                      options={INVENTORY_STATUS_OPTIONS}
+                      onChange={(inventoryStatus) =>
                         props.onUpdatePresenceResolution?.({
-                          inventory_status: event.target.value as InventoryStatus,
+                          inventory_status: inventoryStatus as InventoryStatus,
                           mark_inventory_confirmed: true,
                         })
                       }
-                    >
-                      <option value="fresh">新鲜</option>
-                      <option value="opened">已开封</option>
-                      <option value="frozen">冷冻</option>
-                      <option value="expiring">临期</option>
-                    </select>
-                  </label>
+                    />
+                  </div>
                   <div className="ingredients-editor-date-field">
                     <span>采购日</span>
                     <DatePickerField
@@ -929,24 +937,21 @@ export function IngredientEditorView(props: IngredientEditorViewProps) {
                       onChange={(event) => props.onUpdateExactResolution?.({ unit: event.target.value })}
                     />
                   </label>
-                  <label>
+                  <div className="ingredients-editor-date-field">
                     <span>库存状态</span>
-                    <select
-                      className="text-input"
+                    <DropdownSelect
+                      ariaLabel="库存状态"
+                      placeholder="选择库存状态"
                       value={exact.inventory_status || 'fresh'}
                       disabled={transitionBusy}
-                      onChange={(event) =>
+                      options={INVENTORY_STATUS_OPTIONS}
+                      onChange={(inventoryStatus) =>
                         props.onUpdateExactResolution?.({
-                          inventory_status: event.target.value as InventoryStatus,
+                          inventory_status: inventoryStatus as InventoryStatus,
                         })
                       }
-                    >
-                      <option value="fresh">新鲜</option>
-                      <option value="opened">已开封</option>
-                      <option value="frozen">冷冻</option>
-                      <option value="expiring">临期</option>
-                    </select>
-                  </label>
+                    />
+                  </div>
                   <div className="ingredients-editor-date-field">
                     <span>采购日</span>
                     <DatePickerField

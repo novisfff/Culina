@@ -40,18 +40,18 @@ function renderDialog() {
 
 describe('AiDeleteConversationDialog', () => {
   it('uses shared confirmation chrome without legacy delete body classes', () => {
-    const { onCancel, onConfirm, view } = renderDialog();
+    const { onCancel, onConfirm } = renderDialog();
 
-    expect(view.querySelector('.workspace-overlay-root.ai-delete-confirm-root')).not.toBeNull();
-    expect(view.querySelector('.workspace-modal.ai-delete-confirm-modal')).not.toBeNull();
-    expect(view.querySelector('.ui-form-actions.ai-delete-confirm-actions')).not.toBeNull();
-    expect(view.querySelector('.ai-delete-confirm-body')).toBeNull();
-    expect(view.querySelector('.ai-delete-confirm-icon')).toBeNull();
+    expect(document.body.querySelector('.workspace-overlay-root.ai-delete-confirm-root')).not.toBeNull();
+    expect(document.body.querySelector('.workspace-modal.ai-delete-confirm-modal')).not.toBeNull();
+    expect(document.body.querySelector('.ui-form-actions.ai-delete-confirm-actions')).not.toBeNull();
+    expect(document.body.querySelector('.ai-delete-confirm-body')).toBeNull();
+    expect(document.body.querySelector('.ai-delete-confirm-icon')).toBeNull();
 
-    act(() => view.querySelector<HTMLButtonElement>('.ai-delete-confirm-actions .solid-button')?.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('.ai-delete-confirm-actions .solid-button')?.click());
     expect(onConfirm).toHaveBeenCalledTimes(1);
 
-    act(() => view.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());
+    act(() => document.body.querySelector<HTMLButtonElement>('.workspace-overlay-close')?.click());
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

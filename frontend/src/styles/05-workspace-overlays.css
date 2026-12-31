@@ -1617,7 +1617,7 @@
 }
 
 .food-scene-delete-confirm-modal.workspace-modal {
-  width: min(420px, calc(100vw - 40px));
+  width: min(var(--modal-width-sm), calc(100vw - 40px));
 }
 
 .food-scene-form {
@@ -1769,14 +1769,7 @@
   border-radius: 12px;
 }
 
-@media (max-width: 720px) {
-  .food-scene-manager-modal.workspace-modal,
-  .food-scene-form-modal.workspace-modal {
-    width: calc(100vw - 24px);
-    max-height: calc(100vh - 24px);
-    padding: 16px;
-  }
-
+@media (max-width: 767px) {
   .food-scene-cover-editor {
     grid-template-columns: 1fr;
   }
@@ -2815,14 +2808,14 @@
   }
 
   .recipe-shopping-row-qu .ui-quantity-unit-control-group {
-    height: 38px;
-    min-height: 38px;
+    height: var(--tap-min);
+    min-height: var(--tap-min);
   }
 
   .recipe-shopping-row-qu .ui-quantity-unit-number input,
   .recipe-shopping-row-qu .ui-quantity-unit-select .ui-dropdown-select-trigger {
-    height: 36px;
-    min-height: 36px;
+    height: calc(var(--tap-min) - 2px);
+    min-height: calc(var(--tap-min) - 2px);
   }
 
   .recipe-shopping-step-pair {
@@ -2831,7 +2824,12 @@
 
   .recipe-shopping-presence-input-wrap {
     width: 100%;
-    height: 38px;
+    height: var(--tap-min);
+  }
+
+  .recipe-shopping-quick-pill,
+  .recipe-shopping-extra-remove {
+    min-height: var(--tap-min);
   }
 
   .recipe-shopping-footer-summary {
@@ -3874,6 +3872,15 @@
   .workspace-overlay-root .workspace-modal.food-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary,
   .workspace-overlay-root .workspace-modal.ingredient-editor-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary,
   .workspace-overlay-root .workspace-modal.recipe-cook-finish-modal > .workspace-overlay-footer .ui-form-actions-row > .ui-form-actions-primary {
+    grid-column: 1 / -1;
+  }
+
+  .workspace-overlay-root .workspace-modal.ingredient-editor-modal > .workspace-overlay-footer .ui-form-actions[data-primary-placement="after-extra"] .ui-form-actions-row > button:not(.ui-form-actions-primary):nth-of-type(1):nth-last-of-type(3),
+  .workspace-overlay-root .workspace-modal.ingredient-editor-modal > .workspace-overlay-footer .ui-form-actions[data-primary-placement="after-extra"] .ui-form-actions-row > button:not(.ui-form-actions-primary):nth-of-type(2):nth-last-of-type(2) {
+    grid-column: span 3;
+  }
+
+  .workspace-overlay-root .workspace-modal.ingredient-editor-modal > .workspace-overlay-footer .ui-form-actions[data-primary-placement="after-extra"] .ui-form-actions-row > button:not(.ui-form-actions-primary):nth-of-type(1):nth-last-of-type(2) {
     grid-column: 1 / -1;
   }
 

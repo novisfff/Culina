@@ -89,7 +89,7 @@
   }
 
   .ingredients-create-workspace .ingredients-category-chip {
-    min-height: 38px;
+    min-height: var(--tap-min);
     padding: 7px 6px;
     gap: 5px;
     font-size: 0.82rem;
@@ -2050,7 +2050,7 @@
     border-bottom: 1px solid var(--line-soft);
   }
 
-  .workspace-overlay-root .ingredient-detail-drawer .workspace-overlay-eyebrow {
+  .workspace-overlay-root .ingredient-detail-drawer .workspace-overlay-titleblock .eyebrow {
     text-transform: none;
   }
 

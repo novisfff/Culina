@@ -1212,9 +1212,9 @@ button.meal-log-preview-enrich-invite:hover {
 
 .meal-log-enrich-modal.workspace-modal {
   width: min(var(--modal-width-lg), calc(100vw - 32px));
-  padding: 24px 28px;
+  padding: var(--space-7);
   border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 24px 70px rgba(37, 25, 18, 0.24);
 }
@@ -1450,6 +1450,14 @@ button.meal-log-preview-enrich-invite:hover {
   font-size: var(--text-xs);
   font-weight: 700;
   cursor: pointer;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .meal-enrichment-entry-undo {
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+  }
 }
 
 .meal-enrichment-food-adder {

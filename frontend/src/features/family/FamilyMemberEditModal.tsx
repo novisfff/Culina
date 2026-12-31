@@ -173,6 +173,7 @@ export function MemberEditModal(props: {
             />
           }
         >
+        <div className="member-edit-modal-stack">
           <form id={memberEditFormId} className="member-edit-form" onSubmit={props.onSubmit} noValidate>
             <section className="member-edit-card">
               <div className="member-edit-preview">
@@ -253,9 +254,10 @@ export function MemberEditModal(props: {
                 ) : null}
               </div>
             </section>
+          </form>
 
-            {showLifecycleControls ? (
-              <section className="member-lifecycle-card" aria-labelledby="member-lifecycle-heading">
+          {showLifecycleControls ? (
+            <section className="member-lifecycle-card" aria-labelledby="member-lifecycle-heading">
                 <div className="member-lifecycle-head">
                   <div>
                     <h4 id="member-lifecycle-heading">账号状态与安全</h4>
@@ -362,7 +364,7 @@ export function MemberEditModal(props: {
                   ) : null}
                   {props.onRemoveMember ? (
                     <ActionButton
-                      tone="secondary"
+                      tone="danger-soft"
                       type="button"
                       className="family-lifecycle-danger-button"
                       disabled={isBusy}
@@ -380,13 +382,14 @@ export function MemberEditModal(props: {
                 ) : null}
               </section>
             ) : null}
-          </form>
+        </div>
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
 
       {confirmDialogConfig ? (
         <ConfirmDialog
           open
+          portal
           title={confirmDialogConfig.title}
           description={confirmDialogConfig.description}
           confirmLabel={confirmDialogConfig.confirmLabel}

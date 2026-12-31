@@ -103,10 +103,12 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
   }
 
   function closeSceneFormIfAllowed() {
-    if (!isUpdatingScene) {
+    if (!isSceneFormBusy) {
       props.onCloseSceneForm();
     }
   }
+
+  const isSceneFormBusy = isUpdatingScene || props.sceneImageState.isGenerating;
 
   return (
     <>
@@ -238,6 +240,7 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
 
       <ConfirmDialog
         open={Boolean(pendingDeleteScene)}
+        portal
         title={pendingDeleteScene ? `删除「${pendingDeleteScene.name}」？` : '删除场景？'}
         description="删除后，这个场景会从列表中移除。"
         confirmLabel="删除场景"
@@ -259,15 +262,15 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
       {props.sceneFormMode && (
         <WorkspaceOverlayFrame
           rootClassName="food-workspace-overlay-root"
-          busy={isUpdatingScene}
+          busy={isSceneFormBusy}
           onClose={closeSceneFormIfAllowed}
-          closeOnBackdrop={!isUpdatingScene}
+          closeOnBackdrop={!isSceneFormBusy}
         >
           <WorkspaceModal
             title={props.sceneFormMode === 'edit' ? '编辑场景' : '新增场景'}
             description="填写名称和说明后，可生成一张统一风格的食物场景封面。"
             eyebrow="食物场景"
-            busy={isUpdatingScene}
+            busy={isSceneFormBusy}
             onClose={closeSceneFormIfAllowed}
             className="food-scene-form-modal"
             footerActions={
@@ -276,7 +279,7 @@ export function FoodSceneDialogs(props: FoodSceneDialogsProps) {
                 primaryLabel={props.sceneFormMode === 'create' ? '新增场景' : '保存场景'}
                 primaryType="submit"
                 primaryForm={sceneFormId}
-                primaryDisabled={!props.sceneDraft.name.trim()}
+                primaryDisabled={!props.sceneDraft.name.trim() || props.sceneImageState.isGenerating}
                 isSubmitting={isUpdatingScene}
                 secondaryLabel="取消"
                 onSecondary={closeSceneFormIfAllowed}

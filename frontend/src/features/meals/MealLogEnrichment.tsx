@@ -604,7 +604,7 @@ export function MealEnrichmentForm(props: {
                 .map((member) => {
                   const selected = enrichmentState.participants.includes(member.id);
                   return (
-                    <button key={member.id} type="button" className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
+                    <button key={member.id} type="button" aria-pressed={selected} className={selected ? 'active' : ''} onClick={() => enrichmentState.toggleParticipant(member.id, !selected)}>
                       <Avatar label={member.display_name} seed={member.avatar_seed} imageUrl={member.avatar_image?.url} />
                       <span className="meal-enrichment-member-name">{member.display_name}</span>
                       <i>{selected && <MealEnrichmentIcon name="check" />}</i>
@@ -619,6 +619,7 @@ export function MealEnrichmentForm(props: {
                     <button
                       key={removedId}
                       type="button"
+                      aria-pressed={selected}
                       className={selected ? 'active' : ''}
                       onClick={() => enrichmentState.toggleParticipant(removedId, !selected)}
                     >

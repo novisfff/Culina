@@ -122,11 +122,17 @@ export function IngredientWorkspaceMobileDetailPopover({
     </div>
   );
 
+  const closeIfAllowed = () => {
+    if (!isArchiveBusy) onClose();
+  };
+
   return (
     <WorkspaceOverlayFrame
       rootClassName="ingredient-workspace-overlay-root mobile-ingredient-detail-popover-root"
       backdropClassName="mobile-ingredient-detail-popover-backdrop"
-      onClose={onClose}
+      busy={isArchiveBusy}
+      closeOnBackdrop={!isArchiveBusy}
+      onClose={closeIfAllowed}
     >
       <WorkspaceDrawer
         eyebrow={eyebrow}
@@ -134,8 +140,9 @@ export function IngredientWorkspaceMobileDetailPopover({
         closeLabel="关闭"
         closeAriaLabel="关闭食材详情"
         className="mobile-ingredient-detail-popover-panel ingredient-detail-drawer"
+        busy={isArchiveBusy}
         footer={footer}
-        onClose={onClose}
+        onClose={closeIfAllowed}
       >
         <IngredientDetailView
           {...detailViewProps}

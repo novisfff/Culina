@@ -7,7 +7,7 @@ import type {
   AiResultCard,
 } from '../../api/types';
 import { resolveAssetUrl } from '../../lib/assets';
-import { ActionButton, ConfirmDialog } from '../ui-kit';
+import { ActionButton, ConfirmDialog, ScrollFadeStrip } from '../ui-kit';
 import { DashboardIcon } from '../../app/shellIcons';
 import { AiVoiceInputButton } from '../../features/ai/workspace/AiVoiceInputButton';
 import { useAiThreadAutoScroll } from '../../features/ai/workspace/useAiThreadAutoScroll';
@@ -432,6 +432,13 @@ export function CookingAssistantPanel({
 
   return (
     <>
+      {!isPanelHidden ? (
+        <div
+          className="recipe-cook-ai-backdrop"
+          aria-hidden="true"
+          onClick={assistantState.closePanel}
+        />
+      ) : null}
       <section ref={assistantState.floatingRef} className={assistantClassName} aria-label="小灶">
       {hideTrigger ? null : dockMode === 'docked' ? (
         <div className="recipe-cook-ai-dock-wrap">
@@ -767,7 +774,11 @@ export function CookingAssistantPanel({
             </div>
           ) : null}
 
-          <div className="recipe-cook-ai-quick-row" aria-label="快捷提问">
+          <ScrollFadeStrip
+            className="recipe-cook-ai-quick-shell"
+            scrollerClassName="recipe-cook-ai-quick-row"
+            aria-label="快捷提问"
+          >
             {quickPrompts.map((prompt) => (
               <button
                 key={prompt}
@@ -786,7 +797,7 @@ export function CookingAssistantPanel({
                 {prompt}
               </button>
             ))}
-          </div>
+          </ScrollFadeStrip>
 
           <form className="recipe-cook-ai-composer" onSubmit={submitMessage}>
             <input

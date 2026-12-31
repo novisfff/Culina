@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../../api/client';
 import { isApiError } from '../../../api/request';
@@ -1090,6 +1090,10 @@ function ExchangeCard({
 export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntries = [] }: AiRunDebugDrawerProps) {
   const familyScope = useFamilyIdScope(familyId?.trim() || undefined);
   const [activeTab, setActiveTab] = useState<DebugTab>('timeline');
+
+  useEffect(() => {
+    setActiveTab('timeline');
+  }, [runId, open]);
   const enabled = Boolean(open && runId);
   const traceQuery = useQuery({
     queryKey: scopeFamilyQueryKey(familyScope, queryKeys.aiRunTraceTree(runId)),
@@ -1166,7 +1170,7 @@ export function AiRunDebugDrawer({ runId, familyId, open, onClose, reasoningEntr
   if (!open || !runId) return null;
 
   return (
-    <WorkspaceOverlayFrame rootClassName="ai-debug-drawer-root" onClose={onClose}>
+    <WorkspaceOverlayFrame portal rootClassName="ai-debug-drawer-root" onClose={onClose}>
       <WorkspaceDrawer
         title="处理详情"
         eyebrow="AI 处理记录"

@@ -579,7 +579,6 @@
   font-size: var(--text-md);
 }
 
-.ui-date-range-picker-head > button,
 .ui-date-range-picker-month-head > button {
   display: inline-grid;
   place-items: center;
@@ -591,6 +590,13 @@
   background: transparent;
   color: var(--text-soft);
   font-size: var(--text-lg);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.ui-date-range-picker-month-head > button:hover {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 .ui-date-range-picker-selection {
@@ -609,6 +615,13 @@
   border-radius: var(--radius-sm);
   background: var(--surface);
   text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.ui-date-range-picker-selection > button:hover:not(.is-active) {
+  border-color: var(--line-strong);
+  background: var(--surface-warm);
 }
 
 .ui-date-range-picker-selection > button.is-active {
@@ -648,8 +661,21 @@
   min-width: 0;
   min-height: 38px;
   border: 0;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.ui-date-range-picker-grid button:hover:not(:disabled):not(.is-range-edge) {
+  background: var(--surface-muted);
+}
+
+.ui-date-range-picker-grid button:disabled {
+  color: var(--text-faint);
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .ui-date-range-picker-grid button.is-adjacent {
@@ -691,6 +717,14 @@
   background: var(--surface);
   color: var(--text-soft);
   font-weight: 700;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.ui-date-range-picker-actions button:hover:not(:disabled):not(:last-child) {
+  border-color: var(--line-strong);
+  background: var(--surface-warm);
+  color: var(--text);
 }
 
 .ui-date-range-picker-actions button:last-child {
@@ -699,8 +733,14 @@
   color: white;
 }
 
+.ui-date-range-picker-actions button:last-child:hover:not(:disabled) {
+  border-color: var(--accent-strong);
+  background: var(--accent-strong);
+}
+
 .ui-date-range-picker-actions button:disabled {
   opacity: 0.45;
+  cursor: not-allowed;
 }
 
 
@@ -1169,8 +1209,8 @@
 }
 
 .image-composer-error {
-  color: #b55855;
-  font-size: 0.82rem;
+  color: var(--danger);
+  font-size: var(--text-sm);
   line-height: 1.4;
   margin-top: -2px;
 }
@@ -1497,6 +1537,13 @@
   margin: 0 0 14px;
   padding: 0 0 12px;
   border-bottom: 1px solid rgba(92, 67, 48, 0.06);
+}
+
+.workspace-modal.is-body-empty > .workspace-overlay-head,
+.workspace-drawer.is-body-empty > .workspace-overlay-head {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .workspace-modal > .workspace-overlay-head > .workspace-overlay-titleblock,
@@ -2609,12 +2656,19 @@
     bottom: 0;
     left: 0;
     width: 100%;
+    max-height: min(86dvh, var(--app-visual-viewport-height));
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
     border-radius: 24px 24px 0 0;
   }
 
   .ui-date-range-picker-grid button {
     min-height: var(--tap-min);
+  }
+
+  .ui-date-range-picker-actions button {
+    min-height: var(--control-height-touch);
   }
 
 .ui-dropdown-select-menu {

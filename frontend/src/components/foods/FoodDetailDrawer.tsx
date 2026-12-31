@@ -1232,6 +1232,7 @@ export function FoodDetailDrawer({
       {photoPreviewOpen && coverUrl ? (
         <WorkspaceOverlayFrame
           portal
+          labelledBy="food-detail-lightbox-title"
           rootClassName="food-detail-lightbox-root"
           onClose={() => setPhotoPreviewOpen(false)}
           closeOnBackdrop
@@ -1241,11 +1242,11 @@ export function FoodDetailDrawer({
             data-workspace-overlay-panel="true"
             role="dialog"
             aria-modal="true"
-            aria-label={`${food.name} 大图预览`}
+            aria-labelledby="food-detail-lightbox-title"
             onClick={(event) => event.stopPropagation()}
           >
             <header className="food-detail-lightbox-head">
-              <h4>{food.name}</h4>
+              <h4 id="food-detail-lightbox-title">{food.name}</h4>
               <OverlayCloseButton
                 surface="light"
                 edgeAlign="header"

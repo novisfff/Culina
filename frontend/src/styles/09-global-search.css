@@ -840,12 +840,12 @@
   }
 
   .global-search-recent-clear {
-    min-height: 36px;
+    min-height: var(--tap-min);
     padding: 0 8px;
   }
 
   .global-search-recent-chip {
-    min-height: 36px;
+    min-height: var(--tap-min);
     padding: 0 12px;
     font-size: var(--text-xs);
   }
@@ -867,7 +867,7 @@
   }
 
   .global-search-summary-action {
-    min-height: 36px;
+    min-height: var(--tap-min);
     padding: 0 8px;
   }
 
@@ -912,6 +912,14 @@
 
   .global-search-empty-primary,
   .global-search-empty-secondary {
+    min-height: var(--tap-min);
+  }
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .global-search-recent-clear,
+  .global-search-recent-chip,
+  .global-search-summary-action {
     min-height: var(--tap-min);
   }
 }

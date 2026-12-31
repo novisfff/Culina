@@ -332,7 +332,7 @@ export function ArchivedItemsModal(props: {
 
           {feedback ? (
             <div
-              className={`ui-inline-banner ${feedback.tone === 'error' ? 'ui-inline-banner-danger' : 'ui-inline-banner-success'}`}
+              className={`ui-inline-banner ${feedback.tone === 'error' ? 'ui-inline-banner-danger' : 'ui-inline-banner-info'}`}
               role={feedback.tone === 'error' ? 'alert' : 'status'}
             >
               <span className="ui-inline-banner-body">{feedback.text}</span>

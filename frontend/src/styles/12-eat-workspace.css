@@ -107,7 +107,7 @@
   min-width: 0;
 }
 
-.eat-recipe-overlay-modal.workspace-modal {
+.eat-recipe-overlay-modal.workspace-modal:not(.food-recipe-editor-modal) {
   --workspace-modal-width: 820px;
   width: min(820px, calc(100vw - 24px));
 }
@@ -121,16 +121,33 @@
   overflow: visible;
 }
 
-.eat-recipe-task-body .recipe-editor-workbench {
+.food-recipe-editor-modal .eat-recipe-task-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eat-recipe-task-body .recipe-editor-subpage:not(.is-modal-embedded) .recipe-editor-basic-split {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.eat-recipe-task-body .recipe-editor-side-column {
-  position: static;
+.eat-recipe-task-body .recipe-editor-subpage:not(.is-modal-embedded) .recipe-editor-ingredient-main {
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.eat-recipe-task-body .recipe-editor-basic-grid {
+.eat-recipe-task-body .recipe-editor-subpage:not(.is-modal-embedded) .recipe-editor-ingredient-col-left {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.eat-recipe-task-body .recipe-editor-subpage:not(.is-modal-embedded) .recipe-editor-step-meta-row {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.eat-recipe-task-body .recipe-editor-subpage:not(.is-modal-embedded) .recipe-editor-step-field-title,
+.eat-recipe-task-body .recipe-editor-subpage:not(.is-modal-embedded) .recipe-editor-step-field-summary {
+  grid-column: 1 / -1;
 }
 
 .eat-task-relation-copy {

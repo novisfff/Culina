@@ -1516,16 +1516,25 @@
 }
 
 /* Photo Preview Lightbox */
+.workspace-overlay-root.food-detail-lightbox-root {
+  align-items: center;
+  justify-items: center;
+  padding: var(--space-6);
+}
+
 .food-detail-lightbox-panel {
   position: relative;
   z-index: 1;
-  width: min(520px, calc(100vw - 32px));
+  align-self: center;
+  justify-self: center;
+  width: min(560px, calc(100vw - 32px));
   padding: var(--space-5);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-lg);
   background: var(--surface-2);
   box-shadow: var(--shadow-lg);
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: var(--space-4);
   pointer-events: auto;
 }
@@ -1552,16 +1561,17 @@
 .food-detail-lightbox-media {
   width: 100%;
   aspect-ratio: 4 / 3;
+  max-height: 68dvh;
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--surface-muted);
 }
 
-.food-detail-lightbox-media img {
-  display: block;
+.food-detail-lightbox-media .media-with-placeholder,
+.food-detail-lightbox-media .media-with-placeholder > img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 @media (min-width: 768px) {
@@ -1878,6 +1888,10 @@
   cursor: not-allowed;
 }
 
+.food-quick-meal-field .touch-field-head strong {
+  display: none;
+}
+
 .food-quick-meal-field .touch-stepper-main {
   grid-template-columns: var(--tap-min) minmax(0, 1fr) var(--tap-min);
 }
@@ -1888,25 +1902,43 @@
 }
 
 .food-recipe-editor-modal.workspace-modal {
-  --workspace-modal-width: 1120px;
+  --workspace-modal-width: var(--modal-width-lg);
   display: flex;
   flex-direction: column;
-  width: min(1120px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
+  width: min(var(--modal-width-lg), calc(100vw - 48px));
+  height: min(86dvh, 820px);
+  max-height: calc(100dvh - 48px);
+  padding: 0;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(255, 254, 252, 0.99), rgba(255, 250, 244, 0.98));
-  border: 1px solid rgba(147, 96, 63, 0.14);
-  box-shadow: 0 24px 60px rgba(45, 34, 27, 0.16);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lg);
 }
 
-.food-recipe-editor-modal .workspace-overlay-head {
-  margin-bottom: 12px;
-  padding-bottom: 12px;
+.food-recipe-editor-modal.workspace-modal > .workspace-overlay-head {
+  margin: 0;
+  padding: var(--space-6) var(--space-7) var(--space-5);
+  align-items: center;
+  gap: var(--space-4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line-soft);
 }
 
-.food-recipe-editor-modal .workspace-overlay-body {
+.food-recipe-editor-modal.workspace-modal > .workspace-overlay-body {
+  flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.food-recipe-editor-modal.workspace-modal > .workspace-overlay-footer {
+  margin: 0;
+  padding: 14px var(--space-7) 18px;
+  background: var(--surface-3);
+  border-top: 1px solid var(--line-soft);
 }
 
 .food-recipe-editor-modal .recipe-editor-subpage {
@@ -1919,27 +1951,19 @@
     width: 100%;
   }
 
-  .food-recipe-editor-modal.workspace-modal {
-    width: 100%;
-    max-width: 100%;
-    max-height: 92dvh;
-    padding: 16px 14px;
-  }
-
-  .food-recipe-editor-modal .workspace-overlay-head {
-    margin-bottom: 8px;
-    padding: 0 2px 8px;
-  }
-
-  .food-recipe-editor-modal .workspace-overlay-body {
-    padding-inline: 0;
-  }
-
   .food-quick-meal-date-strip {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .food-quick-meal-segments button {
+    min-height: var(--tap-min);
+  }
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .food-detail-ing-filter-pill,
+  .food-detail-decision-link,
+  .food-detail-revert-btn {
     min-height: var(--tap-min);
   }
 }

@@ -3519,7 +3519,7 @@
   }
 
   .inventory-shopping-intake-modal .inventory-freetext-action-btn {
-    min-height: 38px;
+    min-height: var(--tap-min);
     padding: 6px 11px;
   }
 
@@ -3593,8 +3593,8 @@
   }
 
   .inventory-reconciliation-scope .inventory-maintenance-chip-group .ui-option-chip {
-    min-height: 38px;
-    height: 38px;
+    min-height: var(--tap-min);
+    height: auto;
     padding-inline: 12px;
     font-size: var(--text-sm);
   }
@@ -3642,7 +3642,7 @@
   }
 
   .inventory-reconciliation-details-btn.tertiary-button {
-    min-height: 36px;
+    min-height: var(--tap-min);
     align-self: flex-start;
     padding-inline: 4px;
   }
@@ -3658,7 +3658,7 @@
 
   .inventory-reconciliation-selection-actions .ghost-button,
   .inventory-reconciliation-selection-actions .tertiary-button {
-    min-height: 38px;
+    min-height: var(--tap-min);
   }
 
   .inventory-reconciliation-total-editor,

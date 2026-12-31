@@ -300,6 +300,18 @@
     animation: home-dashboard-backdrop-enter 180ms ease-out both;
   }
 
+  .workspace-overlay-root.ai-image-lightbox-root {
+    align-items: center;
+    justify-items: center;
+    padding: var(--space-4) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .workspace-overlay-root.ai-image-lightbox-root .workspace-overlay-backdrop {
+    background: color-mix(in srgb, var(--text) 74%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+
   .workspace-overlay-root .workspace-modal {
     position: relative;
     display: flex;
@@ -416,6 +428,11 @@
     background: #fffdfb;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+
+  .workspace-overlay-root .workspace-modal.is-close-hidden > .workspace-overlay-head,
+  .workspace-overlay-root .workspace-drawer.is-close-hidden > .workspace-overlay-head {
+    padding-top: var(--space-5);
   }
 
   .workspace-overlay-root .workspace-modal > .workspace-overlay-head > .workspace-overlay-titleblock {

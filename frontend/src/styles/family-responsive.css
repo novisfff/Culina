@@ -1,25 +1,8 @@
 /* Family-owned responsive rules migrated from 07-mobile.css. */
 @media (max-width: 767px) {
-  .family-settings-overlay-root .ui-form-actions-row {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    margin-top: 14px;
-  }
-
-  .family-settings-overlay-root .ui-form-actions-row button {
-    flex: 1;
-    min-height: 44px;
-    border-radius: 14px;
-    font-size: 0.9rem;
-    font-weight: 800;
-  }
-
   .family-settings-overlay-root .form-grid label > span {
-    color: var(--text-soft, #6a5b51);
-    font-size: 0.76rem;
+    color: var(--text-soft);
+    font-size: var(--text-meta);
     font-weight: 700;
     margin-bottom: 2px;
   }

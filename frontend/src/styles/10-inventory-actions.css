@@ -492,6 +492,13 @@
   font-weight: 700;
 }
 
+@media (max-width: 1023px), (pointer: coarse) {
+  .inventory-action-bulk-toggle,
+  .inventory-action-correct-button {
+    min-height: var(--tap-min);
+  }
+}
+
 @media (max-width: 767px) {
   .inventory-action-content {
     gap: 12px;

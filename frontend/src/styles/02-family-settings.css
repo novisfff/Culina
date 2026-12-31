@@ -880,7 +880,8 @@
 
 .family-activity-viewer-modal {
   width: min(840px, calc(100vw - 48px));
-  height: min(780px, calc(100vh - 56px));
+  height: auto;
+  max-height: min(780px, calc(100dvh - 56px));
   background: var(--bg);
 }
 
@@ -1001,6 +1002,13 @@
 .family-activity-reset-link svg {
   width: 14px;
   height: 14px;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .family-activity-viewer-date-presets button,
+  .family-activity-reset-link {
+    min-height: var(--tap-min);
+  }
 }
 
 .family-activity-viewer-custom-dates {
@@ -1418,6 +1426,7 @@
   background: var(--surface-3);
 }
 
+.member-edit-modal-stack,
 .profile-edit-form,
 .member-edit-form,
 .family-edit-form {
@@ -1573,11 +1582,11 @@
 }
 
 .family-media-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
-}
-
-.family-media-prompt-actions .ui-form-actions-spacer {
-  display: none;
+  gap: var(--space-3);
 }
 
 .family-password-logout-hint {

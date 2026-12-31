@@ -601,8 +601,8 @@ export function InventoryActionDialog(props: InventoryActionDialogProps) {
           }
           closeIfAllowed();
         }}
-        secondaryLabel="取消"
-        onSecondary={closeIfAllowed}
+        secondaryLabel={hasExpired ? '取消' : undefined}
+        onSecondary={hasExpired ? closeIfAllowed : undefined}
       />
     );
   }

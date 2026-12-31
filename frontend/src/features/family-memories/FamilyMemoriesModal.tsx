@@ -79,6 +79,15 @@ export function FamilyMemoriesModal(props: {
   const activeEditMemoryId = editorMode.kind === 'edit' ? editorMode.memory.id : '';
 
   useEffect(() => {
+    if (!props.open) {
+      setEditorMode({ kind: 'closed' });
+      setFormError(null);
+      setHasVersionConflict(false);
+      setPendingDelete(null);
+    }
+  }, [props.open]);
+
+  useEffect(() => {
     if (!props.open || editorMode.kind === 'closed') return;
     const formEl = formRef.current;
     if (formEl && typeof formEl.scrollIntoView === 'function') {
@@ -469,6 +478,7 @@ export function FamilyMemoriesModal(props: {
 
       <ConfirmDialog
         open={Boolean(pendingDelete)}
+        portal
         title="确认删除这条记忆？"
         description={
           pendingDelete

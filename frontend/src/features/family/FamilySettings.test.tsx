@@ -592,9 +592,9 @@ describe('FamilySettings member lifecycle and dietary context', () => {
 
     // Clicking 停用账号 opens ConfirmDialog and confirming calls onDisableMember
     act(() => buttonByText(view, '停用账号').click());
-    expect(view.textContent).toContain('停用 张成员 的账号？');
+    expect(document.body.textContent).toContain('停用 张成员 的账号？');
     await act(async () => {
-      buttonByText(view, '确认停用').click();
+      buttonByText(document.body, '确认停用').click();
     });
     expect(onDisableMember).toHaveBeenCalledWith('user-2');
 
@@ -620,7 +620,7 @@ describe('FamilySettings member lifecycle and dietary context', () => {
     });
     act(() => buttonByText(view, '重置密码').click());
     await act(async () => {
-      buttonByText(view, '确认重置密码').click();
+      buttonByText(document.body, '确认重置密码').click();
     });
     expect(failingReset).toHaveBeenCalledWith('user-2', 'MyCustomTemp99');
     expect(tempPwInput.value).toBe('MyCustomTemp99');

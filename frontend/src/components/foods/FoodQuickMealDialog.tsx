@@ -133,6 +133,8 @@ export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
                   <button
                     key={dateKey}
                     type="button"
+                    role="option"
+                    aria-selected={props.dialog.date === dateKey}
                     className={props.dialog.date === dateKey ? 'active' : ''}
                     disabled={isSubmitting}
                     onClick={() => props.onChange({ date: dateKey })}
@@ -154,6 +156,8 @@ export function FoodQuickMealDialog(props: FoodQuickMealDialogProps) {
                 <button
                   key={meal.value}
                   type="button"
+                  role="radio"
+                  aria-checked={props.dialog.mealType === meal.value}
                   className={props.dialog.mealType === meal.value ? 'active' : ''}
                   disabled={isSubmitting}
                   onClick={() => props.onChange({ mealType: meal.value })}
