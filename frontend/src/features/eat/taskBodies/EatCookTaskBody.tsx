@@ -22,7 +22,7 @@ import { useTaskBackGuard } from '../../../lib/historyBackStack';
 import { FoodWorkspaceNotice } from '../../../components/foods/FoodWorkspaceNotice';
 import { RecipeCookFinishDialog } from '../../../components/recipes/RecipeCookFinishDialog';
 import { RecipeShoppingDialog } from '../../../components/recipes/RecipeShoppingDialog';
-import { RecipeTaskSurface } from '../../../components/recipes/RecipeTaskSurface';
+import { RecipeCookView } from '../../../components/recipes/RecipeCookView';
 import { resolveIngredientImageUrl } from '../../../components/recipes/RecipeWorkspaceModel';
 import { SHOPPING_UNIT_OPTIONS } from '../../../components/recipes/RecipeWorkspaceOptions';
 import { useRecipeCookState } from '../../../components/recipes/useRecipeCookState';
@@ -210,50 +210,44 @@ export function EatCookTaskBody(props: {
   return (
     <div className="eat-cook-task-body recipe-task-surface-cook" data-testid="eat-cook-task-body">
       <FoodWorkspaceNotice notice={notice} onClose={clearNotice} />
-      <RecipeTaskSurface
-        mode="cook"
-        recipe={cookState.activeCookCard.recipe}
-        food={props.food}
-        launchContext={props.launchContext}
-        onCompleted={() => props.onCompleted()}
-        onClose={props.onClose}
-        cook={{
-          isPhoneViewport: props.isPhoneViewport,
-          activeCookCard: cookState.activeCookCard,
-          ingredients: props.ingredients,
-          foodCover: props.food.images?.[0] ?? null,
-          cookSession: cookState.cookSession,
-          cookSteps: cookState.cookSteps,
-          currentCookStep: cookState.currentCookStep,
-          currentStepSuggestedSeconds: cookState.currentStepSuggestedSeconds,
-          cookTimerDisplaySeconds: cookState.cookTimerDisplaySeconds,
-          cookTimerDurationSeconds: cookState.cookTimerDurationSeconds,
-          cookTimerProgress: cookState.cookTimerProgress,
-          cookProgressPercent: cookState.cookProgressPercent,
-          wasCookSessionRestored: cookState.wasCookSessionRestored,
-          cookPreview: cookState.cookPreview,
-          isCreatingShopping: shopping.isSubmittingShopping || props.isCreatingShopping,
-          isCookTimerCustomOpen: cookState.isCookTimerCustomOpen,
-          cookTimerJustStarted: cookState.cookTimerJustStarted,
-          cookTimerPicker: cookState.cookTimerPicker,
-          cookTimerMinuteWheelRef: cookState.cookTimerMinuteWheelRef,
-          cookTimerSecondWheelRef: cookState.cookTimerSecondWheelRef,
-          setCookTimerPicker: cookState.setCookTimerPicker,
-          setIsCookTimerCustomOpen: cookState.setIsCookTimerCustomOpen,
-          onUpdateServings: (nextServings) => cookState.updateCookSession({ servings: String(nextServings) }),
-          exitCookMode: () => {
+      <section className="recipe-task-surface recipe-task-surface-cook" aria-label="烹饪">
+        <RecipeCookView
+          isPhoneViewport={props.isPhoneViewport}
+          activeCookCard={cookState.activeCookCard}
+          ingredients={props.ingredients}
+          foodCover={props.food.images?.[0] ?? null}
+          cookSession={cookState.cookSession}
+          cookSteps={cookState.cookSteps}
+          currentCookStep={cookState.currentCookStep}
+          currentStepSuggestedSeconds={cookState.currentStepSuggestedSeconds}
+          cookTimerDisplaySeconds={cookState.cookTimerDisplaySeconds}
+          cookTimerDurationSeconds={cookState.cookTimerDurationSeconds}
+          cookTimerProgress={cookState.cookTimerProgress}
+          cookProgressPercent={cookState.cookProgressPercent}
+          wasCookSessionRestored={cookState.wasCookSessionRestored}
+          cookPreview={cookState.cookPreview}
+          isCreatingShopping={shopping.isSubmittingShopping || props.isCreatingShopping}
+          isCookTimerCustomOpen={cookState.isCookTimerCustomOpen}
+          cookTimerJustStarted={cookState.cookTimerJustStarted}
+          cookTimerPicker={cookState.cookTimerPicker}
+          cookTimerMinuteWheelRef={cookState.cookTimerMinuteWheelRef}
+          cookTimerSecondWheelRef={cookState.cookTimerSecondWheelRef}
+          setCookTimerPicker={cookState.setCookTimerPicker}
+          setIsCookTimerCustomOpen={cookState.setIsCookTimerCustomOpen}
+          onUpdateServings={(nextServings) => cookState.updateCookSession({ servings: String(nextServings) })}
+          exitCookMode={() => {
             cookState.exitCookMode('source');
             props.onClose();
-          },
-          cookBackLabel: '关闭',
-          cookBackTarget: 'source',
-          cookExitTarget: 'source',
-          jumpToCookStep: cookState.jumpToCookStep,
-          moveCookStep: cookState.moveCookStep,
-          completeCurrentCookStepAndContinue: cookState.completeCurrentCookStepAndContinue,
-          resetActiveCookSession: cookState.resetActiveCookSession,
-          openCookFinishDialog: () => cookState.setIsCookFinishOpen(true),
-          openShoppingDialog: () => {
+          }}
+          cookBackLabel="关闭"
+          cookBackTarget="source"
+          cookExitTarget="source"
+          jumpToCookStep={cookState.jumpToCookStep}
+          moveCookStep={cookState.moveCookStep}
+          completeCurrentCookStepAndContinue={cookState.completeCurrentCookStepAndContinue}
+          resetActiveCookSession={cookState.resetActiveCookSession}
+          openCookFinishDialog={() => cookState.setIsCookFinishOpen(true)}
+          openShoppingDialog={() => {
             if (!cookState.activeCookCard) return;
             const liveShortages = cookState.cookPreview?.shortages
               ? cookState.cookPreview.shortages.map((item) => ({
@@ -288,33 +282,33 @@ export function EatCookTaskBody(props: {
               { ...cookState.activeCookCard, shortages: liveShortages },
               () => undefined,
             );
-          },
-          confirmCustomCookTimer: cookState.confirmCustomCookTimer,
-          openCustomCookTimer: cookState.openCustomCookTimer,
-          selectCookTimerDuration: cookState.selectCookTimerDuration,
-          resetCookTimer: cookState.resetCookTimer,
-          toggleCookTimer: cookState.toggleCookTimer,
-          addCookTimerSeconds: cookState.addCookTimerSeconds,
-          toggleCookIngredient: cookState.toggleCookIngredient,
-          toggleCookSubstep: cookState.toggleCookSubstep,
-          startInlineStepTimer: cookState.startInlineStepTimer,
-          timers: cookState.timers,
-          activeTimerId: cookState.activeTimerId,
-          addTimer: cookState.addTimer,
-          deleteTimer: cookState.deleteTimer,
-          selectTimer: cookState.selectTimer,
-          toggleTimerById: cookState.toggleTimerById,
-          startTimerById: cookState.startTimerById,
-          pauseTimerById: cookState.pauseTimerById,
-          resetTimerById: cookState.resetTimerById,
-          addTimerSecondsById: cookState.addTimerSecondsById,
-          setTimerById: cookState.setTimerById,
-          quickToggleStepTimer: cookState.quickToggleStepTimer,
-          setCookAssistantMessages: cookState.setCookAssistantMessages,
-          ttsAvailable,
-          sttAvailable,
-        }}
-      />
+          }}
+          confirmCustomCookTimer={cookState.confirmCustomCookTimer}
+          openCustomCookTimer={cookState.openCustomCookTimer}
+          selectCookTimerDuration={cookState.selectCookTimerDuration}
+          resetCookTimer={cookState.resetCookTimer}
+          toggleCookTimer={cookState.toggleCookTimer}
+          addCookTimerSeconds={cookState.addCookTimerSeconds}
+          toggleCookIngredient={cookState.toggleCookIngredient}
+          toggleCookSubstep={cookState.toggleCookSubstep}
+          startInlineStepTimer={cookState.startInlineStepTimer}
+          timers={cookState.timers}
+          activeTimerId={cookState.activeTimerId}
+          addTimer={cookState.addTimer}
+          deleteTimer={cookState.deleteTimer}
+          selectTimer={cookState.selectTimer}
+          toggleTimerById={cookState.toggleTimerById}
+          startTimerById={cookState.startTimerById}
+          pauseTimerById={cookState.pauseTimerById}
+          resetTimerById={cookState.resetTimerById}
+          addTimerSecondsById={cookState.addTimerSecondsById}
+          setTimerById={cookState.setTimerById}
+          quickToggleStepTimer={cookState.quickToggleStepTimer}
+          setCookAssistantMessages={cookState.setCookAssistantMessages}
+          ttsAvailable={ttsAvailable}
+          sttAvailable={sttAvailable}
+        />
+      </section>
 
       {cookState.isCookFinishOpen && cookState.activeCookCard && cookState.cookSession ? (
         <RecipeCookFinishDialog

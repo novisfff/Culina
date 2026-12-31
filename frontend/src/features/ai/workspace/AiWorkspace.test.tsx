@@ -1784,10 +1784,10 @@ describe('AiWorkspace pending approval restore', () => {
         ?.click();
     });
     await flushAsync();
-    expect(rendered.container.textContent).toContain('永久删除这条会话？');
-    expect(rendered.container.textContent).toContain('帮我生成菜谱');
+    expect(document.body.textContent).toContain('永久删除这条会话？');
+    expect(document.body.textContent).toContain('帮我生成菜谱');
     await act(async () => {
-      rendered.container.querySelector<HTMLButtonElement>('.ai-delete-confirm-actions .solid-button')?.click();
+      document.body.querySelector<HTMLButtonElement>('.ai-delete-confirm-actions .solid-button')?.click();
     });
     await flushAsync();
     expect(deleteSpy.mock.calls[0]?.[0]).toBe('conversation-1');

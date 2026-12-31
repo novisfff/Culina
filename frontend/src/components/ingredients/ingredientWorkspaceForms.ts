@@ -9,6 +9,7 @@ import type {
   InventoryStatus,
   ShoppingListItem,
 } from '../../api/types';
+import { INVENTORY_STORAGE_PRESETS } from '../../lib/inventoryStorage';
 import { addDateKeyDays } from '../../lib/date';
 import { emptyImages, todayKey } from '../../lib/ui';
 import {
@@ -84,7 +85,7 @@ export type ConsumeUnitOption = {
   ratioToDefault: number;
 };
 
-export const INVENTORY_STORAGE_PRESETS = ['冷藏', '冷冻', '常温'] as const;
+export { INVENTORY_STORAGE_PRESETS };
 
 const COMMON_UNIT_PRESETS = ['个', '份', '盒', '袋', '瓶', '包', '块', '罐', '根', '条', '颗', '枚', '把', 'ml', 'g', 'kg'] as const;
 const INTEGER_STEP_UNITS = new Set(['个', '份', '盒', '袋', '瓶', '包', '块', '罐', '根', '条', '颗', '枚', '把']);

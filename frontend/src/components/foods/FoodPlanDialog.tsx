@@ -63,6 +63,18 @@ export function FoodPlanDialog(props: FoodPlanDialogProps) {
   const selectedFoodId = props.planForm.foodId ?? props.selectedPlanFood?.id ?? '';
   const planDateOptions = createFoodPlanDateOptions(props.todayDate, props.planForm.planDate);
   const yesterdayDate = addDateKeyDays(props.todayDate, -1);
+  const planDateItems = planDateOptions.map((date) => {
+    const dateParts = props.getPlanDateParts(date);
+    return {
+      value: date,
+      label: date === yesterdayDate ? '昨天' : dateParts.weekday,
+      display: `${dateParts.month}/${dateParts.day}`,
+    };
+  });
+  const selectedDateItem = planDateItems.find((item) => item.value === props.planForm.planDate);
+  const selectedDateLabel = selectedDateItem
+    ? `${selectedDateItem.value === props.todayDate ? '今天' : selectedDateItem.label} ${selectedDateItem.display}`
+    : props.planForm.planDate;
 
   if (!props.isOpen) {
     return null;
@@ -82,12 +94,24 @@ export function FoodPlanDialog(props: FoodPlanDialogProps) {
       busy={isUpdatingPlan}
     >
       <WorkspaceModal
+        size="medium"
         title="添加到餐食计划"
         description="选择日期和餐次后加入餐食计划。"
         eyebrow="餐食计划"
         onClose={closeIfAllowed}
         busy={isUpdatingPlan}
         className={['recipe-plan-modal', 'food-plan-modal', props.modalClassName].filter(Boolean).join(' ')}
+        footerInfo={
+          <div className="food-plan-footer-summary">
+            <span className="food-plan-footer-dot" aria-hidden="true" />
+            <span>
+              {selectedFoodId ? '将安排到 ' : '请先选择食物，再加入 '}
+              <strong>
+                {selectedDateLabel} · {MEAL_TYPE_LABELS[props.planForm.mealType]}
+              </strong>
+            </span>
+          </div>
+        }
         footerActions={
           <FormActions
             className="recipe-plan-dialog-actions"
@@ -187,14 +211,7 @@ export function FoodPlanDialog(props: FoodPlanDialogProps) {
             mealType={props.planForm.mealType}
             note={props.planForm.note}
             todayDate={props.todayDate}
-            planDateOptions={planDateOptions.map((date) => {
-              const dateParts = props.getPlanDateParts(date);
-              return {
-                value: date,
-                label: date === yesterdayDate ? '昨天' : dateParts.weekday,
-                display: `${dateParts.month}/${dateParts.day}`,
-              };
-            })}
+            planDateOptions={planDateItems}
             mealOptions={MEAL_OPTIONS}
             notePlaceholder="比如：少油、常点套餐、提前解冻"
             disabled={isUpdatingPlan}

@@ -1822,4 +1822,77 @@
     font-size: var(--text-meta);
     font-weight: 600;
   }
+
+  /* Food Plan Dialog mobile bottom-sheet layout (1-screen fit + 1fr:1.65fr sticky footer) */
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-head {
+    padding: 32px var(--space-5) 14px;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--surface);
+  }
+
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-body {
+    padding: var(--space-5) var(--space-5) 18px;
+    background: var(--surface-2);
+  }
+
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-footer {
+    padding: var(--space-4) var(--space-5) max(var(--space-4), env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line-soft);
+    background: var(--surface);
+  }
+
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-info {
+    display: none;
+  }
+
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-footer > .workspace-overlay-footer-actions,
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-footer .recipe-plan-dialog-actions {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-footer .ui-form-actions .ui-form-actions-row {
+    display: grid;
+    grid-template-columns: 1fr 1.65fr;
+    gap: 10px;
+    width: 100%;
+    padding-bottom: 0;
+  }
+
+  .workspace-overlay-root .food-plan-modal.workspace-modal > .workspace-overlay-footer .ui-form-actions[data-primary-placement] .ui-form-actions-row > :is(button, .ui-form-actions-primary, button:nth-of-type(2):nth-last-of-type(1)) {
+    grid-column: auto;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--control-height-touch);
+    font-size: var(--text-body);
+  }
+
+  .workspace-overlay-root .food-plan-modal .recipe-plan-dialog-form {
+    gap: var(--space-5);
+  }
+
+  .workspace-overlay-root .food-plan-modal .recipe-plan-dialog-hero {
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: var(--space-4);
+    padding: 10px var(--space-4);
+  }
+
+  .workspace-overlay-root .food-plan-modal .recipe-plan-selected-cover,
+  .workspace-overlay-root .food-plan-modal .recipe-plan-selected-cover .recipe-work-cover {
+    width: 56px;
+    height: 56px;
+    border-radius: var(--radius-xs);
+  }
+
+  .workspace-overlay-root .food-plan-modal .recipe-plan-change-food {
+    width: auto;
+    min-height: var(--tap-min);
+    padding: 0 var(--space-4);
+  }
+
+  .workspace-overlay-root .food-plan-modal .ui-searchable-resource-select-input {
+    min-height: var(--control-height-touch);
+    height: var(--control-height-touch);
+    font-size: var(--text-base);
+  }
 }

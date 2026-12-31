@@ -1,7 +1,7 @@
 import type { Dispatch, FormEventHandler, SetStateAction } from 'react';
 import type { FoodType, MealType, Recipe } from '../../api/types/food';
 import { FOOD_TYPE_LABELS } from '../../lib/ui';
-import { INVENTORY_STORAGE_PRESETS } from '../ingredients/ingredientWorkspaceForms';
+import { INVENTORY_STORAGE_PRESETS } from '../../lib/inventoryStorage';
 import {
   ActionButton,
   Badge,

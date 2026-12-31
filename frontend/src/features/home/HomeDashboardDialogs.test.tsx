@@ -193,7 +193,7 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '修改' }));
     expect(screen.getByDisplayValue('改成明天午饭')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '午餐' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('radio', { name: '午餐' })).toHaveAttribute('aria-checked', 'true');
 
     await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() => {
@@ -220,7 +220,7 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '打开计划' }));
     await userEvent.click(screen.getByRole('button', { name: '修改' }));
-    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+    await userEvent.click(screen.getByRole('radio', { name: '午餐' }));
 
     // Family member updates note to v2 and query refreshes while user is editing v1.
     rerender(
@@ -236,7 +236,7 @@ describe('HomeDashboardDialogs food plan OCC refresh sync', () => {
     // Reload latest, re-apply meal type change, and submit preserving family note.
     await userEvent.click(screen.getByRole('button', { name: '载入最新计划' }));
     expect(screen.getByDisplayValue('家人新备注')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+    await userEvent.click(screen.getByRole('radio', { name: '午餐' }));
     await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
 
     await waitFor(() => {

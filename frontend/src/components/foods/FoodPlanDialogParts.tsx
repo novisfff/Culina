@@ -2,7 +2,6 @@ import { useState, type CompositionEvent, type ReactNode } from 'react';
 import type { Food, MealType } from '../../api/types/food';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import { SearchableResourceSelect } from '../ui-kit';
-import { FoodUiIcon } from './FoodWorkspacePrimitives';
 
 export type FoodPlanDateOption = {
   value: string;
@@ -35,27 +34,24 @@ export function FoodPlanSelectedHero(props: {
           srcSet={props.coverSrcSet}
           sizes={props.coverSizes}
           alt={props.food.name}
+          showLabel={false}
         />
       </div>
       <div className="recipe-plan-selected-copy">
         <span className="recipe-plan-dialog-kicker">将加入餐食计划</span>
         <strong>{props.food.name}</strong>
         <div className="recipe-plan-selected-meta">
-          <span>
-            <FoodUiIcon name="home" />
-            {props.typeLabel}
-          </span>
-          <span>
-            <FoodUiIcon name="cloche" />
-            {props.sourceLabel}
-          </span>
-          <span>
-            <FoodUiIcon name={props.iconKind} />
-            {props.capabilityLabel}
+          <span className="recipe-plan-meta-type">{props.typeLabel}</span>
+          <span className="recipe-plan-meta-text">
+            {[props.sourceLabel, props.capabilityLabel].filter(Boolean).join(' · ')}
           </span>
         </div>
       </div>
       <button className="recipe-plan-change-food" type="button" onClick={props.onClear} disabled={props.disabled}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 17v3h3l10-10-3-3L4 17Z" />
+          <path d="m14 7 3 3" />
+        </svg>
         修改
       </button>
     </div>
@@ -82,7 +78,10 @@ export function FoodPlanFoodPicker(props: {
 
   return (
     <div className="recipe-plan-picker">
-      <label htmlFor={props.searchInputId}>选择食物</label>
+      <div className="recipe-plan-field-head">
+        <label htmlFor={props.searchInputId}>选择食物</label>
+        <span className="recipe-plan-field-hint">支持按食物名、来源或类型搜索</span>
+      </div>
       <SearchableResourceSelect
         searchInputId={props.searchInputId}
         ariaLabel="选择食物"
@@ -132,54 +131,71 @@ export function FoodPlanDateMealNoteFields(props: {
   onPlanNoteChange: (note: string) => void;
 }) {
   const [hoveredPlanDate, setHoveredPlanDate] = useState<string | null>(null);
+  const selectedDateOption = props.planDateOptions.find((date) => date.value === props.planDate);
+  const selectedDateHint = selectedDateOption
+    ? `${selectedDateOption.value === props.todayDate ? '今天' : selectedDateOption.label} ${selectedDateOption.display}`
+    : null;
 
   return (
     <>
       <div className="recipe-plan-form-row">
         <div className="recipe-plan-date-field recipe-plan-form-field">
-          <span>计划日期</span>
+          <div className="recipe-plan-field-head">
+            <span>计划日期</span>
+            {selectedDateHint ? <span className="recipe-plan-field-hint">{selectedDateHint}</span> : null}
+          </div>
           <div className="recipe-plan-date-strip food-plan-date-strip" role="radiogroup" aria-label="计划日期">
-            {props.planDateOptions.map((date) => (
-              <button
-                key={date.value}
-                type="button"
-                data-date={date.value}
-                className={[
-                  props.planDate === date.value ? 'active' : '',
-                  hoveredPlanDate === date.value ? 'is-hovered' : '',
-                ].filter(Boolean).join(' ')}
-                aria-pressed={props.planDate === date.value}
-                disabled={props.disabled}
-                onPointerEnter={() => setHoveredPlanDate(date.value)}
-                onPointerLeave={() => setHoveredPlanDate((current) => current === date.value ? null : current)}
-                onClick={() => props.onPlanDateChange(date.value)}
-              >
-                <span>{date.value === props.todayDate ? '今天' : date.label}</span>
-                <strong>{date.display}</strong>
-              </button>
-            ))}
+            {props.planDateOptions.map((date) => {
+              const isToday = date.value === props.todayDate;
+              const isSelected = props.planDate === date.value;
+              return (
+                <button
+                  key={date.value}
+                  type="button"
+                  role="radio"
+                  data-date={date.value}
+                  className={[
+                    isSelected ? 'active' : '',
+                    isToday ? 'is-today' : '',
+                    hoveredPlanDate === date.value ? 'is-hovered' : '',
+                  ].filter(Boolean).join(' ')}
+                  aria-checked={isSelected}
+                  disabled={props.disabled}
+                  onPointerEnter={() => setHoveredPlanDate(date.value)}
+                  onPointerLeave={() => setHoveredPlanDate((current) => current === date.value ? null : current)}
+                  onClick={() => props.onPlanDateChange(date.value)}
+                >
+                  <span>{isToday ? '今天' : date.label}</span>
+                  <strong>{date.display}</strong>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="recipe-plan-meal-field recipe-plan-form-field">
           <span>餐次</span>
           <div className="recipe-plan-meal-segment" role="radiogroup" aria-label="餐次">
-            {props.mealOptions.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                className={props.mealType === item.value ? 'active' : ''}
-                aria-pressed={props.mealType === item.value}
-                disabled={props.disabled}
-                onClick={() => props.onMealTypeChange(item.value)}
-              >
-                {item.label}
-              </button>
-            ))}
+            {props.mealOptions.map((item) => {
+              const isSelected = props.mealType === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  className={isSelected ? 'active' : ''}
+                  aria-checked={isSelected}
+                  disabled={props.disabled}
+                  onClick={() => props.onMealTypeChange(item.value)}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
       <label className="recipe-plan-note-field">
-        <span>备注</span>
+        <span>备注（选填）</span>
         <input
           className="text-input"
           value={props.note}
