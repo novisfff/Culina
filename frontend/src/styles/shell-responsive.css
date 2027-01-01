@@ -523,45 +523,32 @@
     font-size: 0.58rem;
   }
 
-  .app-notification-mobile-backdrop {
+  .workspace-overlay-root.app-notification-mobile-overlay-root {
+    z-index: var(--z-mobile-notification);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .workspace-overlay-root.app-notification-mobile-overlay-root > .app-notification-mobile-backdrop {
     position: fixed;
     inset: 0;
-    z-index: calc(var(--z-mobile-notification) - 1);
+    z-index: 0;
     background: var(--overlay-backdrop);
   }
 
-  .mobile-notification-center .app-notification-popover,
-  .mobile-notification-popover {
-    position: fixed;
-    top: calc(env(safe-area-inset-top, 0px) + 64px);
-    right: auto;
-    left: 50%;
-    z-index: var(--z-mobile-notification);
-    width: min(420px, calc(100vw - 24px));
-    padding: 14px;
-    grid-template-rows: auto minmax(0, 1fr);
-    max-height: min(480px, calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 168px));
-    overflow: hidden;
-    border-radius: var(--radius-md);
-    isolation: isolate;
-    transform: translateX(-50%);
+  .app-notification-popover.mobile-notification-popover {
+    width: min(100%, 480px);
+    max-height: min(82dvh, var(--app-visual-viewport-height, 100dvh));
+    padding: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 24px 24px 0 0;
   }
 
-  .mobile-notification-popover:has(.app-notification-undo-bar) {
-    grid-template-rows: auto auto minmax(0, 1fr);
-  }
-
-  .mobile-notification-center .app-notification-list,
-  .mobile-notification-popover .app-notification-list {
-    min-height: 0;
-    max-height: none;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .mobile-notification-center .app-notification-popover-head,
   .mobile-notification-popover .app-notification-popover-head {
     align-items: center;
+    padding: var(--space-2) var(--space-5) var(--space-4);
   }
 
   .mobile-notification-popover .app-notification-clear-all,
@@ -572,14 +559,10 @@
   .mobile-notification-popover .app-notification-row {
     width: 100%;
     max-width: 100%;
-    grid-template-columns: 24px minmax(0, 1fr) auto;
-    gap: var(--space-3);
-    min-height: 50px;
-    padding: 7px 2px 7px 10px;
-  }
-
-  .mobile-notification-popover .app-notification-row.is-expanded {
-    padding: 8px 4px 10px 10px;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 10px;
+    min-height: 54px;
+    padding: var(--space-4) var(--space-2) var(--space-4) var(--space-4);
   }
 
   .mobile-notification-popover .app-notification-row-actions {
@@ -587,6 +570,15 @@
     flex-wrap: nowrap;
     justify-content: flex-end;
     gap: 0;
+    margin-top: -6px;
+  }
+
+  .mobile-notification-popover .app-notification-retry,
+  .mobile-notification-popover .app-notification-clear {
+    width: var(--tap-min);
+    min-width: var(--tap-min);
+    height: var(--tap-min);
+    min-height: var(--tap-min);
   }
 }
 
@@ -595,11 +587,27 @@
   .app-notification-undo-btn {
     min-height: var(--tap-min);
   }
+
+  .app-notification-retry,
+  .app-notification-clear {
+    width: var(--tap-min);
+    min-width: var(--tap-min);
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+  }
 }
 
 @media (pointer: coarse) {
   .app-notification-clear-all,
   .app-notification-undo-btn {
+    min-height: var(--tap-min);
+  }
+
+  .app-notification-retry,
+  .app-notification-clear {
+    width: var(--tap-min);
+    min-width: var(--tap-min);
+    height: var(--tap-min);
     min-height: var(--tap-min);
   }
 }
