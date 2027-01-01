@@ -2153,6 +2153,29 @@
     cursor: not-allowed;
   }
 
+  /* Food stock dialogs mobile touch sizing */
+  .ingredients-food-stock-stepper {
+    grid-template-columns: 52px minmax(0, 1fr) 52px;
+    height: var(--control-height-touch);
+  }
+
+  .ingredients-food-stock-restock-form .text-input {
+    height: var(--control-height-touch);
+    font-size: var(--text-body);
+  }
+
+  .ingredients-food-stock-expiry-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ingredients-food-stock-quick-hero {
+    background: var(--surface);
+  }
+
+  .ingredients-food-stock-restock-presets button {
+    background: var(--surface);
+  }
+
   .mobile-ingredient-empty {
     display: grid;
     justify-items: start;
