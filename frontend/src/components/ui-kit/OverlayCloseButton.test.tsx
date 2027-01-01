@@ -134,6 +134,7 @@ describe('OverlayCloseButton foundation primitive', () => {
       'src/components/recipes/RecipeStepImageLightbox.tsx',
       'src/components/ingredients/IngredientQuickDetailPopover.tsx',
       'src/features/ai/workspace/AiMobileChrome.tsx',
+      'src/app/AppShell.tsx',
     ];
 
     for (const file of consumers) {

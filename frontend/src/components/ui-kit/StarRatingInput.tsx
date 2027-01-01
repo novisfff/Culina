@@ -134,7 +134,9 @@ export function StarRatingInput(props: StarRatingInputProps) {
           {stars}
         </div>
       </div>
-      {showValueLabel && display ? <strong>{display}</strong> : null}
+      {showValueLabel && display ? (
+        <strong className={rating > 0 ? undefined : 'is-empty'}>{display}</strong>
+      ) : null}
       {allowClear ? (
         <button
           className={rating > 0 ? 'ui-star-rating-clear' : 'ui-star-rating-clear is-hidden'}

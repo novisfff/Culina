@@ -10,6 +10,7 @@ import {
 import { createPortal } from 'react-dom';
 import { todayKey } from '../../lib/date';
 import { buildCalendarMonth, dateKeyFromParts, moveDateKeyByMonths, parseValidDateKey } from './datePickerModel';
+import { OverlayCloseButton } from './OverlayCloseButton';
 
 export type DateRangeValue = { start: string; end: string };
 
@@ -229,11 +230,12 @@ export function DateRangePickerField({
       >
         <div className="ui-date-range-picker-head">
           <div><p>日期筛选</p><h3 id={titleId}>选择日期范围</h3></div>
-          <button type="button" aria-label="关闭日期范围选择器" onClick={() => closePicker()}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
-          </button>
+          <OverlayCloseButton
+            surface="light"
+            edgeAlign="header"
+            aria-label="关闭日期范围选择器"
+            onClick={() => closePicker()}
+          />
         </div>
         <div className="ui-date-range-picker-selection" aria-live="polite">
           <button type="button" className={selecting === 'start' ? 'is-active' : ''} onClick={() => setSelecting('start')}><small>开始日期</small><strong>{pendingStart ? displayDate(pendingStart) : '请选择'}</strong></button>

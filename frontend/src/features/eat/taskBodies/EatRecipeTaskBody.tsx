@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type {
   Food,
   Ingredient,
@@ -10,7 +10,10 @@ import type { MealLog } from '../../../api/types/meal';
 import type { UpdateRecipePayload } from '../../../api/types/recipe';
 import { RecipeDetailView } from '../../../components/recipes/RecipeDetailView';
 import { RecipeDraftDialog } from '../../../components/recipes/RecipeDraftDialog';
-import { RecipeEditorView } from '../../../components/recipes/RecipeEditorView';
+import {
+  buildRecipeEditorModalChrome,
+  RecipeEditorView,
+} from '../../../components/recipes/RecipeEditorView';
 import {
   buildRecipeImagePayload,
   buildRecipePayload,
@@ -28,7 +31,7 @@ import {
   getIsDesktopSidePanel,
   resolveEatAssetUrl as resolveUrl,
 } from '../EatWorkspaceViewModel';
-import { getImagePreview, splitTags } from '../../../lib/ui';
+import { getImagePreview } from '../../../lib/ui';
 import { SmartEntityDeletionDialog } from '../../deletion/SmartEntityDeletionDialog';
 import {
   useSmartEntityDeletion,
@@ -144,64 +147,72 @@ function EatRecipeEditTaskBody(props: {
     (item) => item.ingredient_id || item.ingredient_name.trim(),
   ).length;
   const editorStepCount = editor.form.steps.filter((step) => step.text.trim()).length;
-  const editorSceneTags = splitTags(editor.form.sceneTags);
-  const familySceneOptions = useMemo(() => {
-    const names = new Set<string>(editorSceneTags);
-    props.recipes.forEach((recipe) => (recipe.scene_tags ?? []).forEach((tag) => {
-      if (tag.trim()) names.add(tag.trim());
-    }));
-    props.foods.forEach((food) => (food.scene_tags ?? []).forEach((tag) => {
-      if (tag.trim()) names.add(tag.trim());
-    }));
-    return Array.from(names).sort((left, right) => left.localeCompare(right, 'zh-CN'));
-  }, [editorSceneTags, props.foods, props.recipes]);
   const editorCoverAsset = getImagePreview(editor.form.images) ?? selectedCard.recipe.images[0];
   const editorCoverUrl = editorCoverAsset?.url ? resolveUrl(editorCoverAsset.url) : undefined;
-  const editorCompletionItems = [
-    { label: '已填写基础信息', done: Boolean(editor.form.title.trim() && Number(editor.form.servings) > 0) },
-    { label: '已添加食材', done: editorIngredientCount > 0 },
-    { label: '已添加步骤', done: editorStepCount > 0 },
-    { label: '已设置封面', done: Boolean(editorCoverAsset) },
-  ];
-  const editorCompletionPercent = Math.round(
-    (editorCompletionItems.filter((item) => item.done).length / editorCompletionItems.length) * 100,
-  );
+  const completedCount =
+    Number(Boolean(editor.form.title.trim() && Number(editor.form.servings) > 0))
+    + Number(editorIngredientCount > 0)
+    + Number(editorStepCount > 0)
+    + Number(Boolean(editorCoverAsset));
+  const editorCompletionPercent = Math.round((completedCount / 4) * 100);
+
+  const editorTitleId = useId();
+  const [isUploadingStepImages, setIsUploadingStepImages] = useState(false);
+  const editorFormId = 'eat-recipe-editor-form';
+  const editorViewProps = {
+    formId: editorFormId,
+    embeddedInModal: Boolean(props.isModalOverlay),
+    onStepUploadingChange: setIsUploadingStepImages,
+    isEditing: true,
+    isRecipeAiApplied: editor.isRecipeAiApplied,
+    selectedRecipeId: props.recipeId,
+    form: editor.form,
+    setForm: editor.setForm,
+    ingredientRows: editor.ingredientRows,
+    ingredients: props.ingredients,
+    sceneTagDraft: editor.sceneTagDraft,
+    setSceneTagDraft: editor.setSceneTagDraft,
+    sceneSelectOptions: [] as string[],
+    editorSceneTags: [] as string[],
+    visibleStepTips: editor.visibleStepTips,
+    editorCoverUrl,
+    editorCoverAsset,
+    editorIngredientCount,
+    editorStepCount,
+    editorCompletionItems: [],
+    editorCompletionPercent,
+    recipeDraftError: props.saveError,
+    isRecipeDraftBusy: recipeDraftGen.isBusy,
+    recipeImageState: recipeImageComposer.state,
+    recipeDraftButtonLabel: recipeDraftGen.buttonLabel,
+    submitDisabled: Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy),
+    isUpdatingRecipe: props.isUpdatingRecipe,
+    isDeletingRecipe: Boolean(props.isDeletingRecipe || smartDelete.isLoadingCheck),
+    showAiDraftAction: true,
+    showDeleteAction: Boolean(props.deleteRecipe || props.archiveRecipe),
+    compactHeader: true,
+    entityLabel: '做法',
+    submitLabel: '保存做法',
+    backLabel: '关闭',
+    onBack: requestClose,
+    onOpenDraftDialog: recipeDraftGen.openDialog,
+  };
+  const editorModalChrome = props.isModalOverlay
+    ? buildRecipeEditorModalChrome(editorViewProps, {
+        titleId: editorTitleId,
+        formId: editorFormId,
+        title: '编辑菜谱和用料',
+        fallbackTitle: selectedCard.recipe.title,
+        isSaving: props.isUpdatingRecipe,
+        isUploadingStepImages,
+        onCancel: requestClose,
+      })
+    : null;
 
   const editorContent = (
     <div className="eat-recipe-task-body" data-testid="eat-recipe-task-body" data-mode="edit">
       <RecipeEditorView
-        isEditing
-        isRecipeAiApplied={editor.isRecipeAiApplied}
-        selectedRecipeId={props.recipeId}
-        form={editor.form}
-        setForm={editor.setForm}
-        ingredientRows={editor.ingredientRows}
-        ingredients={props.ingredients}
-        sceneTagDraft={editor.sceneTagDraft}
-        setSceneTagDraft={editor.setSceneTagDraft}
-        sceneSelectOptions={familySceneOptions}
-        editorSceneTags={editorSceneTags}
-        visibleStepTips={editor.visibleStepTips}
-        editorCoverUrl={editorCoverUrl}
-        editorCoverAsset={editorCoverAsset}
-        editorIngredientCount={editorIngredientCount}
-        editorStepCount={editorStepCount}
-        editorCompletionItems={editorCompletionItems}
-        editorCompletionPercent={editorCompletionPercent}
-        recipeDraftError={props.saveError}
-        isRecipeDraftBusy={recipeDraftGen.isBusy}
-        recipeImageState={recipeImageComposer.state}
-        recipeDraftButtonLabel={recipeDraftGen.buttonLabel}
-        submitDisabled={Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy)}
-        isUpdatingRecipe={props.isUpdatingRecipe}
-        isDeletingRecipe={Boolean(props.isDeletingRecipe || smartDelete.isLoadingCheck)}
-        showAiDraftAction
-        showDeleteAction={Boolean(props.deleteRecipe || props.archiveRecipe)}
-        compactHeader
-        entityLabel="做法"
-        submitLabel="保存做法"
-        backLabel="关闭"
-        onBack={requestClose}
+        {...editorViewProps}
         onSubmit={(event) => {
           event.preventDefault();
           const expectedRowVersion =
@@ -272,10 +283,14 @@ function EatRecipeEditTaskBody(props: {
         >
           <WorkspaceModal
             title={`编辑做法：${selectedCard.recipe.title}`}
+            titleId={editorTitleId}
             description="修改名称、用料、步骤或封面图，保存后将同步更新菜谱。"
-            eyebrow="做法"
+            eyebrow="家常菜谱"
             size="large"
-            className="eat-recipe-overlay-modal"
+            headerContent={editorModalChrome?.headerContent}
+            footerInfo={editorModalChrome?.footerInfo}
+            footerActions={editorModalChrome?.footerActions}
+            className="eat-recipe-overlay-modal food-recipe-editor-modal"
             busy={Boolean(props.isUpdatingRecipe || recipeDraftGen.isBusy)}
             onClose={requestClose}
           >

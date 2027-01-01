@@ -142,7 +142,7 @@ async function renderDrawer(props: { onClose?: () => void; reasoningEntries?: Ai
   });
   await flushQueries();
   return {
-    container,
+    container: document.body,
     onClose,
     unmount: () => {
       act(() => {

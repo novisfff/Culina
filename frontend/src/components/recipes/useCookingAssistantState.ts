@@ -53,6 +53,17 @@ export function useCookingAssistantState() {
     }, PANEL_CLOSE_ANIMATION_MS);
   }, [isClosing, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || isClosing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('.workspace-overlay-root')) {
+        closePanel();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [closePanel, isClosing, isOpen]);
+
   const togglePanel = useCallback(() => {
     if (isOpen && !isClosing) {
       closePanel();

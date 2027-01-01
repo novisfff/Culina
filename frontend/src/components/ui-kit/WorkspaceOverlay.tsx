@@ -35,6 +35,7 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
   const shellClassName = props.kind === 'drawer' ? 'workspace-drawer' : 'workspace-modal';
   const sheetClassName = props.kind === 'drawer' ? 'workspace-drawer-sheet' : 'workspace-modal-sheet';
   const sizeClassName = `${shellClassName}-${props.size ?? 'medium'}`;
+  const hasBody = props.children != null && props.children !== false && props.children !== '';
   const hasFooter = Boolean(props.footer || props.footerInfo || props.footerActions);
   const panelRef = useRef<HTMLElement>(null);
   const dragRef = useRef({ pointerId: -1, startY: 0, startTime: 0, distance: 0 });
@@ -148,7 +149,15 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className={[shellClassName, 'workspace-overlay-panel', sheetClassName, sizeClassName, props.className].filter(Boolean).join(' ')}
+      className={[
+        shellClassName,
+        'workspace-overlay-panel',
+        sheetClassName,
+        sizeClassName,
+        hasBody ? undefined : 'is-body-empty',
+        props.hideCloseButton ? 'is-close-hidden' : undefined,
+        props.className,
+      ].filter(Boolean).join(' ')}
       onClick={(event) => event.stopPropagation()}
     >
       {!props.hideCloseButton ? (
@@ -180,7 +189,7 @@ function WorkspaceOverlayShell(props: WorkspaceOverlayShellProps) {
           />
         ) : null}
       </div>
-      <div className="workspace-overlay-body">{props.children}</div>
+      {hasBody ? <div className="workspace-overlay-body">{props.children}</div> : null}
       {hasFooter ? (
         <footer className="workspace-overlay-footer">
           {props.footer ?? (

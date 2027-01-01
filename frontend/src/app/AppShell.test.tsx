@@ -242,6 +242,7 @@ describe('AppNotificationCenter', () => {
     const expandedRow = document.body.querySelector('.mobile-notification-popover .app-notification-row');
     expect(expandedRow).toHaveClass('is-expanded');
     expect(expandedRow?.querySelector('.app-notification-expanded-body')).not.toBeNull();
+    expect(expandedRow?.querySelectorAll('button[aria-expanded="true"]')).toHaveLength(1);
     expect(expandedRow?.textContent).toContain('收起');
 
     // Clicking again collapses back to compact row
@@ -291,6 +292,68 @@ describe('AppNotificationCenter', () => {
     expect(document.activeElement).toBe(retry);
 
     act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('closes via the unified header close button without dismissing notifications', () => {
+    const onDismissBackgroundTask = vi.fn();
+    const view = renderNotificationCenter({
+      items: [failedImageJob()],
+      onDismissBackgroundTask,
+    });
+    const trigger = view.querySelector<HTMLButtonElement>('.app-notification-trigger');
+    click(trigger);
+
+    const closeButton = view.querySelector<HTMLButtonElement>('.app-notification-close-btn');
+    expect(closeButton).not.toBeNull();
+    expect(closeButton?.className).toContain('ui-overlay-close-btn');
+    expect(closeButton?.getAttribute('aria-label')).toBe('关闭通知');
+
+    click(closeButton);
+    expect(view.querySelector('.app-notification-popover')).toBeNull();
+    expect(onDismissBackgroundTask).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('portals the sidebar notification popover to document.body outside sidebar stacking context', () => {
+    const view = renderNotificationCenter({
+      items: [failedImageJob()],
+      variant: 'sidebar',
+    });
+
+    click(view.querySelector('.app-notification-trigger'));
+
+    const portalPopover = document.body.querySelector<HTMLElement>('.sidebar-notification-popover-portal');
+    expect(portalPopover).not.toBeNull();
+    expect(view.querySelector('.sidebar-notification-popover-portal')).toBeNull();
+    expect(portalPopover?.querySelector('.app-notification-close-btn')).not.toBeNull();
+
+    click(portalPopover?.querySelector('.app-notification-close-btn') ?? null);
+    expect(document.body.querySelector('.sidebar-notification-popover-portal')).toBeNull();
+  });
+
+  it('wraps mobile notifications in WorkspaceOverlayFrame bottom sheet with scroll lock and backdrop close', () => {
+    const view = renderNotificationCenter({
+      items: [failedImageJob()],
+      variant: 'mobileIcon',
+      onRetryBackgroundTask: vi.fn(),
+    });
+    const trigger = view.querySelector<HTMLButtonElement>('.app-notification-trigger');
+
+    click(trigger);
+
+    const overlayRoot = document.body.querySelector('.workspace-overlay-root.app-notification-mobile-overlay-root');
+    const sheet = document.body.querySelector('.mobile-notification-popover');
+    const backdrop = document.body.querySelector<HTMLElement>('.app-notification-mobile-backdrop');
+    expect(overlayRoot).not.toBeNull();
+    expect(sheet?.getAttribute('aria-modal')).toBe('true');
+    expect(sheet?.querySelector('.app-notification-mobile-handle-bar')).not.toBeNull();
+    expect(sheet?.querySelector('.app-notification-close-btn')).not.toBeNull();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    click(backdrop);
+    expect(document.body.querySelector('.mobile-notification-popover')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
     expect(document.activeElement).toBe(trigger);
   });
 

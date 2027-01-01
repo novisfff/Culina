@@ -490,6 +490,8 @@ export function InventoryReconciliationDialog(props: InventoryReconciliationDial
     </WorkspaceOverlayFrame>
     <ConfirmDialog
       open={pendingRevertOperationId !== null}
+      portal
+      rootClassName={props.overlayRootClassName}
       title="确认撤销本次盘点？"
       description="撤销后会将本次盘点确认和调整的库存恢复到变更前的状态，此操作不可恢复。"
       confirmLabel="确认撤销"

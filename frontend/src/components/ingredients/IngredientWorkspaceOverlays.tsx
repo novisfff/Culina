@@ -239,6 +239,10 @@ export function IngredientWorkspaceOverlays(props: OverlayLayerProps) {
     );
   }
 
+  if (!isInventoryOverlay && !(isConsumeOverlay && selectedConsumeSummary)) {
+    return null;
+  }
+
   return (
     <WorkspaceOverlayFrame
       rootClassName={INGREDIENT_WORKSPACE_OVERLAY_ROOT_CLASS}

@@ -71,7 +71,7 @@ export function MealLogDeletionDialog(props: MealLogDeletionDialogProps) {
             <FormActions primaryLabel="我知道了" onPrimary={closeIfAllowed} />
           }
         >
-          <div />
+          {null}
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
     );
@@ -94,7 +94,7 @@ export function MealLogDeletionDialog(props: MealLogDeletionDialogProps) {
             <FormActions primaryLabel="关闭并查看最新状态" onPrimary={closeIfAllowed} />
           }
         >
-          <div />
+          {null}
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
     );

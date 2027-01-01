@@ -638,6 +638,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
       )}
       {deleteDialog?.kind === 'checking' ? (
         <WorkspaceOverlayFrame
+          portal
           rootClassName="family-model-settings-delete-overlay-root"
           closeOnBackdrop={false}
           busy
@@ -659,6 +660,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
       ) : deleteDialog?.kind === 'error' ? (
         <ConfirmDialog
           open
+          portal
           title={deleteDialog.phase === 'delete' ? `删除“${deleteDialog.profile.display_name}”失败` : '无法检查删除条件'}
           description={(
             <div className="family-model-settings-delete-blocked">
@@ -688,6 +690,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
       ) : deleteDialog?.kind === 'confirm' ? (
         <ConfirmDialog
           open
+          portal
           title={`删除“${deleteDialog.profile.display_name}”？`}
           description={(
             <div className="family-model-settings-delete-blocked">
@@ -711,6 +714,7 @@ export function ProviderProfileEditor(props: ProviderProfileEditorProps) {
       ) : deleteDialog?.kind === 'blocked' ? (
         <ConfirmDialog
           open
+          portal
           title={`无法删除“${deleteDialog.profile.display_name}”`}
           description={deleteBlockedDescription(deleteDialog.check)}
           confirmLabel="重新检查"

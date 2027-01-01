@@ -448,6 +448,7 @@ export function ShoppingIntakeDialog(props: ShoppingIntakeDialogProps) {
               result={props.result}
               draft={props.draft}
               busy={busy}
+              nowMs={resultNowMs}
               onViewResult={props.onViewResult}
             />
           ) : null}
@@ -1096,9 +1097,10 @@ function ResultStep(props: {
   result: ShoppingIntakeResult;
   draft?: ShoppingIntakeDraft | null;
   busy?: boolean;
+  nowMs: number;
   onViewResult?: (operationId: string) => void;
 }) {
-  const canRevert = isOperationStillRevertible(props.result, Date.now());
+  const canRevert = isOperationStillRevertible(props.result, props.nowMs);
   const totalCount = props.result.summary.completed_count + props.result.summary.partial_count;
   const titleByShoppingItemId = new Map(
     props.draft?.items.map((item) => [item.shoppingItemId, item.title]) ?? [],

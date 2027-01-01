@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Avatar } from '../components/ui-kit';
+import { Avatar, OverlayCloseButton, WorkspaceOverlayFrame } from '../components/ui-kit';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { PrimaryTabKey } from './appNavigationModel';
 import {
@@ -199,9 +199,12 @@ export function AppNotificationCenter(props: {
   const [isOpen, setIsOpen] = useState(false);
   const [lastClearedIds, setLastClearedIds] = useState<string[]>([]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+  const [sidebarPortalPos, setSidebarPortalPos] = useState<{ top: number; left: number } | null>(null);
+  const titleId = useId();
   const centerRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileInitialFocusRef = useRef<HTMLElement | null>(null);
   const restoreFocusOnCloseRef = useRef(false);
   const variant = props.variant ?? 'desktop';
   const groups = groupAppNotifications(props.items);
@@ -221,8 +224,31 @@ export function AppNotificationCenter(props: {
     restoreFocusOnCloseRef.current = restoreFocus;
     setLastClearedIds([]);
     setExpandedIds(new Set());
+    setSidebarPortalPos(null);
     setIsOpen(false);
   }, []);
+
+  const updateSidebarPortalPosition = useCallback(() => {
+    if (!isOpen || variant !== 'sidebar') return;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const triggerRect = trigger.getBoundingClientRect();
+    const sidebarEl = trigger.closest<HTMLElement>('.sidebar-shell');
+    const sidebarRect = sidebarEl?.getBoundingClientRect();
+    const margin = 16;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const popoverEl = popoverRef.current;
+    const popoverWidth = popoverEl?.offsetWidth || Math.min(396, Math.max(280, viewportWidth - margin * 2));
+    const popoverHeight = popoverEl?.offsetHeight || 360;
+    const anchorRight = sidebarRect && sidebarRect.width > 0 ? sidebarRect.right : triggerRect.right;
+    const preferredLeft = anchorRight + 12;
+    const maxLeft = Math.max(margin, viewportWidth - popoverWidth - margin);
+    const left = Math.round(Math.min(Math.max(margin, preferredLeft), maxLeft));
+    const maxTop = Math.max(margin, viewportHeight - popoverHeight - margin);
+    const top = Math.round(Math.min(Math.max(margin, triggerRect.top), maxTop));
+    setSidebarPortalPos((prev) => (prev && prev.top === top && prev.left === left ? prev : { top, left }));
+  }, [isOpen, variant]);
 
   const handleClearCompleted = useCallback(() => {
     const targetIds = getCompletedDismissibleNotificationIds(props.items);
@@ -260,22 +286,54 @@ export function AppNotificationCenter(props: {
 
   useLayoutEffect(() => {
     if (isOpen) {
+      if (variant === 'sidebar') {
+        updateSidebarPortalPosition();
+      }
       const firstAction =
         popoverRef.current?.querySelector<HTMLElement>('.app-notification-row-actions button:not(:disabled)') ??
         popoverRef.current?.querySelector<HTMLElement>('.app-notification-list button:not(:disabled)') ??
         popoverRef.current?.querySelector<HTMLElement>('.app-notification-undo-btn:not(:disabled)');
-      (firstAction ?? popoverRef.current)?.focus({ preventScroll: true });
+      const focusTarget = firstAction ?? popoverRef.current;
+      mobileInitialFocusRef.current = focusTarget;
+      focusTarget?.focus({ preventScroll: true });
       return;
     }
 
+    mobileInitialFocusRef.current = null;
     if (restoreFocusOnCloseRef.current) {
       restoreFocusOnCloseRef.current = false;
       triggerRef.current?.focus({ preventScroll: true });
     }
-  }, [isOpen]);
+  }, [isOpen, updateSidebarPortalPosition, variant]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || variant !== 'sidebar') return;
+
+    updateSidebarPortalPosition();
+    window.addEventListener('resize', updateSidebarPortalPosition);
+    window.addEventListener('scroll', updateSidebarPortalPosition, { capture: true, passive: true });
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateSidebarPortalPosition);
+      if (popoverRef.current) {
+        observer.observe(popoverRef.current);
+      }
+      const sidebarEl = triggerRef.current?.closest<HTMLElement>('.sidebar-shell');
+      if (sidebarEl) {
+        observer.observe(sidebarEl);
+      }
+    }
+
+    return () => {
+      window.removeEventListener('resize', updateSidebarPortalPosition);
+      window.removeEventListener('scroll', updateSidebarPortalPosition, { capture: true });
+      observer?.disconnect();
+    };
+  }, [isOpen, updateSidebarPortalPosition, variant]);
+
+  useEffect(() => {
+    if (!isOpen || variant === 'mobileIcon') return;
 
     function isInsideCenter(target: EventTarget | null) {
       return target instanceof Node && Boolean(centerRef.current?.contains(target) || popoverRef.current?.contains(target));
@@ -307,216 +365,218 @@ export function AppNotificationCenter(props: {
       document.removeEventListener('focusin', handleFocusIn);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [closePopover, isOpen]);
+  }, [closePopover, isOpen, variant]);
+
+  const popoverClassName = [
+    'app-notification-popover',
+    variant === 'mobileIcon' ? 'mobile-notification-popover' : '',
+    variant === 'sidebar' ? 'sidebar-notification-popover-portal' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const popover = (
     <div
       ref={popoverRef}
-      className={variant === 'mobileIcon' ? 'app-notification-popover mobile-notification-popover' : 'app-notification-popover'}
+      className={popoverClassName}
+      style={
+        variant === 'sidebar' && sidebarPortalPos
+          ? { top: `${sidebarPortalPos.top}px`, left: `${sidebarPortalPos.left}px` }
+          : undefined
+      }
+      data-workspace-overlay-panel={variant === 'mobileIcon' ? 'true' : undefined}
       role="dialog"
       aria-label="通知"
       tabIndex={-1}
     >
+      {variant === 'mobileIcon' && (
+        <div className="app-notification-mobile-handle-bar" aria-hidden="true">
+          <span className="app-notification-mobile-handle" />
+        </div>
+      )}
       <div className="app-notification-popover-head">
         <div className="app-notification-head-copy">
-          <strong>通知</strong>
+          <strong id={titleId}>通知</strong>
           <span className={`app-notification-summary tone-${summaryTone}`} role="status" aria-live="polite">
             {notificationSummary(attentionCount, activeCount, totalCount)}
           </span>
         </div>
-        {canClearCompleted && (
-          <button
-            className="app-notification-clear-all"
-            type="button"
-            onClick={handleClearCompleted}
-            aria-label={`一键清理 ${completedDismissibleIds.length} 条已完成通知`}
-            title="一键清理正常已完成的通知"
-          >
-            <DashboardIcon name="clear" />
-            <span>一键清理</span>
-          </button>
-        )}
-      </div>
-      {lastClearedIds.length > 0 && props.onRestoreDismissedBackgroundTasks && (
-        <div className="app-notification-undo-bar" role="status" aria-live="polite">
-          <span>已清理 {lastClearedIds.length} 条已完成通知</span>
-          <button
-            className="app-notification-undo-btn"
-            type="button"
-            onClick={handleUndoClear}
-          >
-            撤销
-          </button>
+        <div className="app-notification-head-actions">
+          {canClearCompleted && (
+            <button
+              className="app-notification-clear-all"
+              type="button"
+              onClick={handleClearCompleted}
+              aria-label={`一键清理 ${completedDismissibleIds.length} 条已完成通知`}
+              title="一键清理正常已完成的通知"
+            >
+              <DashboardIcon name="clear" />
+              <span>一键清理</span>
+            </button>
+          )}
+          <OverlayCloseButton
+            surface="light"
+            edgeAlign="header"
+            className="app-notification-close-btn"
+            aria-label="关闭通知"
+            onClick={() => closePopover(true)}
+          />
         </div>
-      )}
-      {props.isLoading ? (
-        <p className="app-notification-empty app-notification-loading">正在加载通知…</p>
-      ) : hasItems ? (
-        <div className="app-notification-list">
-          {groups.map((group) => (
-            <section className="app-notification-group" key={group.key} aria-labelledby={`notification-${group.key}`}>
-              <div className="app-notification-group-head">
-                <span className="app-notification-group-label">
-                  <span className={`app-notification-group-dot is-${group.key}`} aria-hidden="true" />
-                  <h3 className="app-notification-group-title" id={`notification-${group.key}`}>{group.label}</h3>
-                  <span className="app-notification-group-count">{group.items.length}</span>
-                </span>
-              </div>
-              <div className="app-notification-group-list">
-                {group.items.map((item) => {
-                  const isRetrying = props.retryingBackgroundTaskId === item.notification_id;
-                  const canRetry = item.can_retry && Boolean(props.onRetryBackgroundTask);
-                  const canDismiss = item.can_dismiss && Boolean(props.onDismissBackgroundTask);
-                  const showDismissButton = canDismiss || (canRetry && item.can_dismiss);
-                  const statusClass = `status-${item.status}`;
-                  const rowIcon = item.status === 'failed' ? 'bell' : item.status === 'succeeded' ? 'check' : 'circle';
-                  const statusLabel = appNotificationStatusLabel(item);
-                  const relativeTime = formatAppNotificationTime(item.occurred_at);
-                  const canExpand = isExpandableAppNotification(item);
-                  const isExpanded = canExpand && expandedIds.has(item.notification_id);
+      </div>
+      <div className="app-notification-body">
+        {lastClearedIds.length > 0 && props.onRestoreDismissedBackgroundTasks && (
+          <div className="app-notification-undo-bar" role="status" aria-live="polite">
+            <span>已清理 {lastClearedIds.length} 条已完成通知</span>
+            <button
+              className="app-notification-undo-btn"
+              type="button"
+              onClick={handleUndoClear}
+            >
+              撤销
+            </button>
+          </div>
+        )}
+        {props.isLoading ? (
+          <p className="app-notification-empty app-notification-loading">正在加载通知…</p>
+        ) : hasItems ? (
+          <div className="app-notification-list">
+            {groups.map((group) => (
+              <section className="app-notification-group" key={group.key} aria-labelledby={`notification-${group.key}`}>
+                <div className="app-notification-group-head">
+                  <span className="app-notification-group-label">
+                    <span className={`app-notification-group-dot is-${group.key}`} aria-hidden="true" />
+                    <h3 className="app-notification-group-title" id={`notification-${group.key}`}>{group.label}</h3>
+                    <span className="app-notification-group-count">{group.items.length}</span>
+                  </span>
+                </div>
+                <div className="app-notification-group-list">
+                  {group.items.map((item) => {
+                    const isRetrying = props.retryingBackgroundTaskId === item.notification_id;
+                    const canRetry = item.can_retry && Boolean(props.onRetryBackgroundTask);
+                    const canDismiss = item.can_dismiss && Boolean(props.onDismissBackgroundTask);
+                    const showDismissButton = canDismiss || (canRetry && item.can_dismiss);
+                    const statusClass = `status-${item.status}`;
+                    const rowIcon = item.status === 'failed' ? 'bell' : item.status === 'succeeded' ? 'check' : 'circle';
+                    const statusLabel = appNotificationStatusLabel(item);
+                    const relativeTime = formatAppNotificationTime(item.occurred_at);
+                    const canExpand = isExpandableAppNotification(item);
+                    const isExpanded = canExpand && expandedIds.has(item.notification_id);
 
-                  const titleBlock = (
-                    <span className="app-notification-row-title">
-                      <strong title={item.title}>{item.title}</strong>
-                    </span>
-                  );
+                    const titleBlock = (
+                      <span className="app-notification-row-title">
+                        <strong title={item.title}>{item.title}</strong>
+                      </span>
+                    );
 
-                  const metaBlock = (
-                    <>
-                      <p className="app-notification-row-meta" title={item.description}>
-                        <em className={`app-notification-inline-status is-${item.status}`}>{statusLabel}</em>
-                        <span className="app-notification-meta-sep" aria-hidden="true">·</span>
-                        {relativeTime && (
-                          <>
-                            <time className="app-notification-row-time" dateTime={item.occurred_at ?? undefined}>
-                              {relativeTime}
-                            </time>
-                            <span className="app-notification-meta-sep" aria-hidden="true">·</span>
-                          </>
-                        )}
-                        {item.description}
-                      </p>
-                      {canExpand && (
-                        <span className="app-notification-expand-hint" aria-hidden="true">
-                          {isExpanded ? '收起 ▴' : '展开全文 ▾'}
-                        </span>
-                      )}
-                    </>
-                  );
-
-                  const actionsBlock = (canRetry || showDismissButton) ? (
-                    <span className="app-notification-row-actions">
-                      {canRetry && (
-                        <button
-                          className={`app-notification-retry${isRetrying ? ' is-retrying' : ''}`}
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setLastClearedIds([]);
-                            props.onRetryBackgroundTask?.(item.notification_id);
-                          }}
-                          disabled={isRetrying}
-                          aria-label={isRetrying ? `正在重试${item.title}` : `重试${item.title}`}
-                          aria-busy={isRetrying}
-                          title={isRetrying ? '重试中' : '重试'}
-                        >
-                          <span className="app-notification-retry-pill" aria-hidden="true">
-                            <DashboardIcon name="refresh" />
+                    const metaBlock = (
+                      <>
+                        <p className="app-notification-row-meta" title={item.description}>
+                          <em className={`app-notification-inline-status is-${item.status}`}>{statusLabel}</em>
+                          <span className="app-notification-meta-sep" aria-hidden="true">·</span>
+                          {relativeTime && (
+                            <>
+                              <time className="app-notification-row-time" dateTime={item.occurred_at ?? undefined}>
+                                {relativeTime}
+                              </time>
+                              <span className="app-notification-meta-sep" aria-hidden="true">·</span>
+                            </>
+                          )}
+                          {item.description}
+                        </p>
+                        {canExpand && (
+                          <span className="app-notification-expand-hint" aria-hidden="true">
+                            {isExpanded ? '收起 ▴' : '展开全文 ▾'}
                           </span>
-                        </button>
-                      )}
-                      {showDismissButton && (
-                        <button
-                          className="app-notification-clear"
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setLastClearedIds([]);
-                            props.onDismissBackgroundTask?.(item.notification_id);
-                          }}
-                          aria-label={`清除${item.title}通知`}
-                          title="清除"
-                        >
-                          <DashboardIcon name="x" />
-                        </button>
-                      )}
-                    </span>
-                  ) : null;
+                        )}
+                      </>
+                    );
 
-                  if (isExpanded) {
+                    const actionsBlock = (canRetry || showDismissButton) ? (
+                      <span className="app-notification-row-actions">
+                        {canRetry && (
+                          <button
+                            className={`app-notification-retry${isRetrying ? ' is-retrying' : ''}`}
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setLastClearedIds([]);
+                              props.onRetryBackgroundTask?.(item.notification_id);
+                            }}
+                            disabled={isRetrying}
+                            aria-label={isRetrying ? `正在重试${item.title}` : `重试${item.title}`}
+                            aria-busy={isRetrying}
+                            title={isRetrying ? '重试中' : '重试'}
+                          >
+                            <span className="app-notification-retry-pill" aria-hidden="true">
+                              <DashboardIcon name="refresh" />
+                            </span>
+                          </button>
+                        )}
+                        {showDismissButton && (
+                          <button
+                            className="app-notification-clear"
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setLastClearedIds([]);
+                              props.onDismissBackgroundTask?.(item.notification_id);
+                            }}
+                            aria-label={`清除${item.title}通知`}
+                            title="清除"
+                          >
+                            <DashboardIcon name="x" />
+                          </button>
+                        )}
+                      </span>
+                    ) : null;
+
                     return (
                       <div
                         key={item.notification_id}
-                        className={`app-notification-row ${statusClass} is-expanded`}
+                        className={`app-notification-row ${statusClass}${isExpanded ? ' is-expanded' : ''}`}
                       >
                         <span className="app-notification-row-icon" aria-hidden="true">
                           <DashboardIcon name={rowIcon} />
                         </span>
-                        <button
-                          className="app-notification-copy-btn"
-                          type="button"
-                          aria-expanded={true}
-                          aria-label={`收起${item.title}详情`}
-                          onClick={() => toggleExpanded(item.notification_id)}
-                        >
-                          {titleBlock}
-                        </button>
+                        {canExpand ? (
+                          <button
+                            className={
+                              isExpanded
+                                ? 'app-notification-copy-btn app-notification-expanded-body'
+                                : 'app-notification-copy-btn'
+                            }
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-label={isExpanded ? `收起${item.title}详情` : `展开${item.title}全文`}
+                            onClick={() => toggleExpanded(item.notification_id)}
+                          >
+                            {titleBlock}
+                            {metaBlock}
+                          </button>
+                        ) : (
+                          <span className="app-notification-row-copy">
+                            {titleBlock}
+                            {metaBlock}
+                          </span>
+                        )}
                         {actionsBlock}
-                        <button
-                          className="app-notification-copy-btn app-notification-expanded-body"
-                          type="button"
-                          aria-expanded={true}
-                          aria-label={`收起${item.title}详情`}
-                          onClick={() => toggleExpanded(item.notification_id)}
-                        >
-                          {metaBlock}
-                        </button>
                       </div>
                     );
-                  }
-
-                  return (
-                    <div
-                      key={item.notification_id}
-                      className={`app-notification-row ${statusClass}`}
-                    >
-                      <span className="app-notification-row-icon" aria-hidden="true">
-                        <DashboardIcon name={rowIcon} />
-                      </span>
-                      {canExpand ? (
-                        <button
-                          className="app-notification-copy-btn"
-                          type="button"
-                          aria-expanded={false}
-                          aria-label={`展开${item.title}全文`}
-                          onClick={() => toggleExpanded(item.notification_id)}
-                        >
-                          {titleBlock}
-                          {metaBlock}
-                        </button>
-                      ) : (
-                        <span className="app-notification-row-copy">
-                          {titleBlock}
-                          {metaBlock}
-                        </span>
-                      )}
-                      {actionsBlock}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
-      ) : (
-        <div className="app-notification-empty">
-          <span className="app-notification-empty-icon" aria-hidden="true">
-            <DashboardIcon name={lastClearedIds.length > 0 ? 'check' : 'bell'} />
-          </span>
-          <strong>{lastClearedIds.length > 0 ? '通知已清理干净' : '当前没有通知'}</strong>
-          <p>图片生成与搜索索引动态会实时同步到这里。</p>
-        </div>
-      )}
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <div className="app-notification-empty">
+            <span className="app-notification-empty-icon" aria-hidden="true">
+              <DashboardIcon name={lastClearedIds.length > 0 ? 'check' : 'bell'} />
+            </span>
+            <strong>{lastClearedIds.length > 0 ? '通知已清理干净' : '当前没有通知'}</strong>
+            <p>图片生成与搜索索引动态会实时同步到这里。</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 
@@ -560,14 +620,22 @@ export function AppNotificationCenter(props: {
         {variant !== 'mobileIcon' && <strong>通知</strong>}
       </button>
       {isOpen && (variant === 'mobileIcon'
-        ? createPortal(
-            <>
-              <div className="app-notification-mobile-backdrop" aria-hidden="true" />
+        ? (
+            <WorkspaceOverlayFrame
+              portal
+              labelledBy={titleId}
+              initialFocusRef={mobileInitialFocusRef}
+              restoreFocusTo={triggerRef.current}
+              rootClassName="app-notification-mobile-overlay-root"
+              backdropClassName="app-notification-mobile-backdrop"
+              onClose={() => closePopover(true)}
+            >
               {popover}
-            </>,
-            document.body,
+            </WorkspaceOverlayFrame>
           )
-        : popover)}
+        : variant === 'sidebar' && typeof document !== 'undefined'
+          ? createPortal(popover, document.body)
+          : popover)}
     </div>
   );
 }

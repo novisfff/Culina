@@ -101,6 +101,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   const [submittedTarget, setSubmittedTarget] = useState<SubmittedReplacementTarget | null>(null);
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
   const [replacementLaunchPending, setReplacementLaunchPending] = useState(false);
+  const [replacementError, setReplacementError] = useState<string | null>(null);
+  const [initialConfirmError, setInitialConfirmError] = useState<string | null>(null);
 
   useEffect(() => {
     setDiscoveredModels([]);
@@ -198,13 +200,14 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   }
 
   async function confirmInitialSearchIndex() {
+    setInitialConfirmError(null);
     try {
       await props.onConfirmInitialSearchIndex(workingDraft);
       setPendingEmbedding(null);
       setPendingEmbeddingRates(null);
       setInitialConfirmOpen(false);
-    } catch {
-      // The workspace keeps the safe server error visible and the staged identity intact.
+    } catch (reason) {
+      setInitialConfirmError(safeFamilyModelSettingsError(reason));
     }
   }
 
@@ -221,12 +224,14 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
 
   async function previewReplacement() {
     if (!activeSearchProfileId) return;
+    setReplacementError(null);
     try {
       const result = await props.actions.previewSearchReplacement(baseInput());
       setPreview(result);
       setConfirmed(false);
-    } catch {
+    } catch (reason) {
       setPreview(null);
+      setReplacementError(safeFamilyModelSettingsError(reason));
     }
   }
 
@@ -237,6 +242,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
     setCurrentPassword('');
     setConfirmed(false);
     setReplacementTest(null);
+    setReplacementError(null);
   }
 
   async function testReplacementModel() {
@@ -288,6 +294,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
   async function startReplacement() {
     if (!preview || replacementLaunchPending) return;
     setReplacementLaunchPending(true);
+    setReplacementError(null);
     try {
       const result = await props.actions.createSearchReplacement({
         ...baseInput(),
@@ -310,8 +317,8 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
       setReplacementTest(null);
       setReplacementEditorOpen(false);
       setPreview(null);
-    } catch {
-      // Keep the form and entered values in place; the workspace exposes the server error.
+    } catch (reason) {
+      setReplacementError(safeFamilyModelSettingsError(reason));
     } finally {
       setReplacementLaunchPending(false);
     }
@@ -531,7 +538,15 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
               <strong>准备好后确认开启</strong>
               <span>确认后会保存模型设置并开始建立搜索数据。</span>
             </div>
-            <button className="solid-button" type="button" disabled={busy || !isInitialReady} onClick={() => setInitialConfirmOpen(true)}>
+            <button
+              className="solid-button"
+              type="button"
+              disabled={busy || !isInitialReady}
+              onClick={() => {
+                setInitialConfirmError(null);
+                setInitialConfirmOpen(true);
+              }}
+            >
               确认搜索模型
             </button>
           </div>
@@ -540,6 +555,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
 
       {activeSearchProfileId && replacementEditorOpen ? (
         <WorkspaceOverlayFrame
+          portal
           rootClassName="family-model-settings-replacement-overlay-root"
           busy={busy}
           onClose={closeReplacementEditor}
@@ -589,7 +605,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                       }}
                       disabled={busy}
                       className="family-model-settings-dropdown"
-                      onChange={(value) => { setProviderProfileId(value); setPreview(null); setReplacementTest(null); }}
+                      onChange={(value) => { setProviderProfileId(value); setPreview(null); setReplacementTest(null); setReplacementError(null); }}
                     />
                   </div>
                   <div className="family-model-settings-field">
@@ -605,6 +621,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                         setRequestedModel(value);
                         setPreview(null);
                         setReplacementTest(null);
+                        setReplacementError(null);
                       }}
                     />
                   </div>
@@ -618,7 +635,7 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                       step="1"
                       value={dimensions}
                       disabled={busy}
-                      onChange={(event) => { setDimensions(event.target.value); setPreview(null); setReplacementTest(null); }}
+                      onChange={(event) => { setDimensions(event.target.value); setPreview(null); setReplacementTest(null); setReplacementError(null); }}
                     />
                     <small>按新模型支持的维度填写，测试通过后再重建搜索数据。</small>
                   </label>
@@ -679,13 +696,16 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
                   <p>预计费用约 ¥{preview.conservative_estimated_cost_cny}。更新期间继续使用当前搜索，完成后才会切换。</p>
                   <label className="family-model-settings-field">
                     <span>当前密码</span>
-                    <input type="password" autoComplete="current-password" value={currentPassword} disabled={busy} onChange={(event) => setCurrentPassword(event.target.value)} />
+                    <input type="password" autoComplete="current-password" value={currentPassword} disabled={busy} onChange={(event) => { setCurrentPassword(event.target.value); setReplacementError(null); }} />
                   </label>
                   <label className="family-model-settings-checkbox-field">
                     <input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.target.checked)} />
                     <span>我确认更换搜索模型，并了解系统会重新生成全部家庭内容的搜索数据。</span>
                   </label>
                 </section>
+              ) : null}
+              {replacementError ? (
+                <p className="family-model-settings-modal-error" role="alert">{replacementError}</p>
               ) : null}
             </div>
           </WorkspaceModal>
@@ -694,11 +714,15 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
 
       <ConfirmDialog
         open={initialConfirmOpen}
+        portal
         title="确认开启智能搜索"
         description={(
           <div className="family-model-settings-initial-confirm-copy">
             <p>确认后，系统会使用 <strong>{embedding.requested_model}</strong>（{embedding.dimensions} 维）为家庭内容生成搜索数据，并开启智能搜索。</p>
             <p>今后更换搜索模型、模型服务或维度时，需要重新生成搜索数据。更新完成前会继续使用当前搜索。</p>
+            {initialConfirmError ? (
+              <p className="family-model-settings-modal-error" role="alert">{initialConfirmError}</p>
+            ) : null}
           </div>
         )}
         confirmLabel="确认并开启搜索"
@@ -707,7 +731,10 @@ export function SearchProfilePanel(props: SearchProfilePanelProps) {
         rootClassName="family-model-settings-confirm-root"
         modalClassName="family-model-settings-confirm-modal"
         onConfirm={() => { void confirmInitialSearchIndex(); }}
-        onCancel={() => setInitialConfirmOpen(false)}
+        onCancel={() => {
+          setInitialConfirmError(null);
+          setInitialConfirmOpen(false);
+        }}
       />
     </section>
   );

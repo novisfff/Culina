@@ -6,6 +6,7 @@ import { usePagedList } from '../../hooks/usePagedList';
 import { MediaWithPlaceholder } from '../MediaPlaceholder';
 import {
   ActionButton,
+  OperationLoadingOverlay,
   OptionChipGroup,
   ScrollFadeStrip,
   SearchField,
@@ -16,6 +17,7 @@ import {
 } from '../ui-kit';
 import { tracksIngredientQuantity } from '../../lib/ingredientTracking';
 import { focusMobileInput } from '../../lib/mobileFocus';
+import { formatDate } from '../../lib/ui';
 import type {
   IngredientSummaryViewModel,
   InventoryCardStatusViewModel,
@@ -1426,111 +1428,186 @@ export function IngredientMobileView(props: IngredientMobileViewProps) {
         </section>
       )}
 
-      {selectedShoppingCard && (
-        <WorkspaceOverlayFrame
-          rootClassName="ingredient-workspace-overlay-root mobile-ingredient-shopping-drawer-root"
-          backdropClassName="mobile-ingredient-shopping-drawer-backdrop"
-          closeOnBackdrop={!props.isUpdatingShopping}
-          busy={Boolean(props.isUpdatingShopping)}
-          onClose={closeShoppingCardIfAllowed}
-        >
-          <WorkspaceDrawer
-            eyebrow={selectedShoppingCard.sourceLabel}
-            title={selectedShoppingCard.title}
-            description={`${selectedShoppingCard.quantityLabel} · ${selectedShoppingCard.reasonLabel}`}
-            closeLabel="关闭"
-            closeAriaLabel="关闭待买内容详情"
-            className={`mobile-ingredient-shopping-drawer tone-${selectedShoppingCard.statusTone}`}
+      {selectedShoppingCard && (() => {
+        const linkedSummary = selectedShoppingCard.linkedSummary;
+        const linkedFood = selectedShoppingCard.linkedFood;
+        const linkedMedia = linkedSummary?.ingredient.image ?? linkedFood?.images?.[0] ?? null;
+        const linkedCategory = linkedSummary?.ingredient.category ?? linkedFood?.category;
+        const drawerDescription = selectedShoppingCard.isLinked
+          ? selectedShoppingCard.contextLine
+          : '自由待买项 · 未关联食材';
+        const statusBadgeLabel = selectedShoppingCard.isLinked ? selectedShoppingCard.statusLabel : '待购买';
+        const topAlert = linkedSummary?.alerts[0] ?? null;
+        const alertBannerText = topAlert ? (topAlert.detail || topAlert.title) : '';
+        const secondFactLabel = linkedSummary ? '最近补货' : '默认单位';
+        const secondFactValue = linkedSummary
+          ? linkedSummary.latestPurchaseDate
+            ? formatDate(linkedSummary.latestPurchaseDate)
+            : '暂未记录'
+          : linkedFood?.stock_unit || selectedShoppingCard.shoppingItem.unit || '份';
+        const foodContextNote = linkedFood
+          ? `买回后将直接补充「${linkedFood.name}」成品库存。`
+          : '';
+
+        return (
+          <WorkspaceOverlayFrame
+            rootClassName="ingredient-workspace-overlay-root mobile-ingredient-shopping-drawer-root"
+            backdropClassName="mobile-ingredient-shopping-drawer-backdrop"
+            closeOnBackdrop={!props.isUpdatingShopping}
             busy={Boolean(props.isUpdatingShopping)}
             onClose={closeShoppingCardIfAllowed}
-            footerActions={
-              <div className="mobile-ingredient-shopping-drawer-actions">
-                <button
-                  className="primary"
-                  type="button"
-                  disabled={props.isUpdatingShopping || props.isCreatingInventory}
-                  onClick={() => restockShoppingCard(selectedShoppingCard)}
-                >
-                  加库存
-                </button>
-                {props.onMarkShoppingPurchasedOnly ? (
-                  <button
-                    type="button"
-                    disabled={props.isUpdatingShopping}
-                    onClick={() => void markShoppingCardPurchasedOnly(selectedShoppingCard)}
-                  >
-                    只标记已买
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={props.isUpdatingShopping}
-                  onClick={() => editShoppingCard(selectedShoppingCard)}
-                >
-                  修改
-                </button>
-                {selectedShoppingCard.linkedSummary ? (
-                  <button
-                    type="button"
-                    disabled={props.isUpdatingShopping}
-                    onClick={() => {
-                      closeShoppingCard();
-                      props.openDetailView(selectedShoppingCard.linkedSummary!.ingredient.id);
-                    }}
-                  >
-                    详情
-                  </button>
-                ) : null}
-              </div>
-            }
           >
-            {shoppingDrawerError ? (
-              <div className="ingredient-overlay-inline-error" role="alert">
-                {shoppingDrawerError}
-              </div>
-            ) : null}
+            <WorkspaceDrawer
+              eyebrow={selectedShoppingCard.sourceLabel}
+              title={selectedShoppingCard.title}
+              description={drawerDescription}
+              closeLabel="关闭"
+              closeAriaLabel="关闭待买内容详情"
+              className={`mobile-ingredient-shopping-drawer ui-operation-loading-host tone-${selectedShoppingCard.statusTone}`}
+              busy={Boolean(props.isUpdatingShopping)}
+              onClose={closeShoppingCardIfAllowed}
+              footerActions={
+                <div className="mobile-ingredient-shopping-drawer-actions">
+                  <button
+                    className="primary"
+                    type="button"
+                    disabled={props.isUpdatingShopping || props.isCreatingInventory}
+                    onClick={() => restockShoppingCard(selectedShoppingCard)}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 5v14" />
+                      <path d="M5 12h14" />
+                    </svg>
+                    <span>买回并加库存</span>
+                  </button>
+                  {props.onMarkShoppingPurchasedOnly ? (
+                    <button
+                      type="button"
+                      disabled={props.isUpdatingShopping}
+                      onClick={() => void markShoppingCardPurchasedOnly(selectedShoppingCard)}
+                    >
+                      只标记已买
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={props.isUpdatingShopping}
+                    onClick={() => editShoppingCard(selectedShoppingCard)}
+                  >
+                    修改
+                  </button>
+                </div>
+              }
+            >
+              <OperationLoadingOverlay
+                active={Boolean(props.isUpdatingShopping)}
+                title="正在更新待买状态"
+                description="请稍候，马上为你同步待买清单。"
+              />
 
-            <div className="mobile-ingredient-shopping-drawer-summary">
-              <span className="mobile-ingredient-shopping-drawer-cover">
-                <MediaWithPlaceholder
-                  src={resolveMediaUrl(selectedShoppingCard.linkedSummary?.ingredient.image ?? selectedShoppingCard.linkedFood?.images?.[0] ?? null, 'thumb')}
-                  srcSet={buildMediaSrcSet(selectedShoppingCard.linkedSummary?.ingredient.image ?? selectedShoppingCard.linkedFood?.images?.[0] ?? null)}
-                  sizes={buildMediaSizes('thumb')}
-                  alt={selectedShoppingCard.title}
-                  category={selectedShoppingCard.linkedSummary?.ingredient.category ?? selectedShoppingCard.linkedFood?.category}
-                />
-              </span>
-              <div>
-                <strong>{selectedShoppingCard.title}</strong>
-                <p>{selectedShoppingCard.quantityLabel} · {selectedShoppingCard.reasonLabel}</p>
-              </div>
-            </div>
+              <div className="mobile-ingredient-shopping-drawer-content">
+                {shoppingDrawerError ? (
+                  <div className="ingredient-overlay-inline-error" role="alert">
+                    {shoppingDrawerError}
+                  </div>
+                ) : null}
 
-            <div className="mobile-ingredient-shopping-drawer-facts">
-              <div>
-                <span>库存状态</span>
-                <strong>{selectedShoppingCard.statusLabel}</strong>
-              </div>
-              <div>
-                <span>当前库存</span>
-                <strong>{selectedShoppingCard.inventoryLabel}</strong>
-              </div>
-              <div>
-                <span>存放位置</span>
-                <strong>{selectedShoppingCard.contextLine}</strong>
-              </div>
-            </div>
+                <div
+                  className={
+                    selectedShoppingCard.isLinked
+                      ? 'mobile-ingredient-shopping-drawer-plan'
+                      : 'mobile-ingredient-shopping-drawer-plan is-freeform'
+                  }
+                >
+                  {selectedShoppingCard.isLinked ? (
+                    <span className="mobile-ingredient-shopping-drawer-cover">
+                      <MediaWithPlaceholder
+                        src={resolveMediaUrl(linkedMedia, 'thumb')}
+                        srcSet={buildMediaSrcSet(linkedMedia)}
+                        sizes={buildMediaSizes('thumb')}
+                        alt={selectedShoppingCard.title}
+                        category={linkedCategory}
+                      />
+                    </span>
+                  ) : null}
+                  <div className="mobile-ingredient-shopping-drawer-plan-copy">
+                    <span className="mobile-ingredient-shopping-drawer-plan-kicker">计划购买</span>
+                    <strong className="mobile-ingredient-shopping-drawer-plan-qty">
+                      {selectedShoppingCard.quantityLabel}
+                    </strong>
+                    {selectedShoppingCard.reasonLabel ? (
+                      <span className="mobile-ingredient-shopping-drawer-plan-reason">
+                        {selectedShoppingCard.reasonLabel}
+                      </span>
+                    ) : null}
+                  </div>
+                  <span
+                    className={`mobile-ingredient-shopping-drawer-status-pill tone-${selectedShoppingCard.statusTone}`}
+                  >
+                    <span className="mobile-ingredient-shopping-drawer-status-dot" aria-hidden="true" />
+                    <span>{statusBadgeLabel}</span>
+                  </span>
+                </div>
 
-            <p className="mobile-ingredient-shopping-drawer-note">{selectedShoppingCard.footerNote}</p>
+                {selectedShoppingCard.isLinked ? (
+                  <div className="mobile-ingredient-shopping-drawer-inventory">
+                    {alertBannerText ? (
+                      <div
+                        className={`mobile-ingredient-shopping-drawer-alert tone-${selectedShoppingCard.statusTone}`}
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="9" />
+                          <path d="M12 8v4" />
+                          <path d="M12 16h.01" />
+                        </svg>
+                        <span>{alertBannerText}</span>
+                      </div>
+                    ) : null}
 
-            <div className="mobile-ingredient-shopping-drawer-tags">
-              {selectedShoppingCard.contextTags.map((tag) => (
-                <span key={`${selectedShoppingCard.shoppingItem.id}-${tag}`}>{compactMobileTag(tag)}</span>
-              ))}
-            </div>
-          </WorkspaceDrawer>
-        </WorkspaceOverlayFrame>
-      )}
+                    <div className="mobile-ingredient-shopping-drawer-facts">
+                      <div className="mobile-ingredient-shopping-drawer-fact">
+                        <span>当前库存</span>
+                        <strong>{selectedShoppingCard.inventoryLabel}</strong>
+                      </div>
+                      <div className="mobile-ingredient-shopping-drawer-fact">
+                        <span>{secondFactLabel}</span>
+                        <strong>{secondFactValue}</strong>
+                      </div>
+                    </div>
+
+                    {foodContextNote ? (
+                      <p className="mobile-ingredient-shopping-drawer-note">{foodContextNote}</p>
+                    ) : null}
+
+                    {linkedSummary ? (
+                      <button
+                        type="button"
+                        className="mobile-ingredient-shopping-drawer-linked-entry"
+                        disabled={props.isUpdatingShopping}
+                        onClick={() => {
+                          closeShoppingCard();
+                          props.openDetailView(linkedSummary.ingredient.id);
+                        }}
+                      >
+                        <span>查看「{linkedSummary.ingredient.name}」食材详情</span>
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M7 17 17 7" />
+                          <path d="M8 7h9v9" />
+                        </svg>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="mobile-ingredient-shopping-drawer-freeform">
+                    <strong>未关联食材库</strong>
+                    <p>买回后点击「买回并加库存」可顺手绑定或新建食材；若属于日用品，直接点「只标记已买」即可。</p>
+                  </div>
+                )}
+              </div>
+            </WorkspaceDrawer>
+          </WorkspaceOverlayFrame>
+        );
+      })()}
     </section>
   );
 }

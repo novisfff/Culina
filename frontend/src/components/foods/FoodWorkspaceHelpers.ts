@@ -4,10 +4,8 @@ import type { MealLog } from '../../api/types/meal';
 import { todayKey } from '../../lib/date';
 import { formatFoodStockAmount } from '../../lib/foodStockQuantity';
 import { MEAL_TYPE_LABELS, formatDate, getFoodCover } from '../../lib/ui';
-import {
-  buildFoodConfirmation,
-  type InventoryConfirmationTone,
-} from '../ingredients/workspaceModel';
+import { buildFoodConfirmation } from '../ingredients/ingredientConfirmationModel';
+import type { InventoryConfirmationTone } from '../ingredients/workspaceTypes';
 import { buildRecipeCards, type RecipeCardViewModel } from '../recipes/workspaceModel';
 import { FOOD_GOVERNANCE_ISSUE_OPTIONS, type FoodGovernanceIssue, type FoodWorkspaceLens } from './FoodWorkspaceOptions';
 import { normalizeFormFoodType } from './FoodWorkspaceModel';

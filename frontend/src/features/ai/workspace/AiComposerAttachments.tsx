@@ -135,6 +135,7 @@ export function AiComposerAttachments({ attachments, disabled = false, onRemove,
 
       {previewItem ? (
         <WorkspaceOverlayFrame
+          portal
           onClose={() => setPreviewItem(null)}
           labelledBy={captionId}
           initialFocusRef={closeButtonRef}

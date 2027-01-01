@@ -3,6 +3,7 @@ import type { ImageInputValue } from '../../api/types';
 import type { FamilyDetail, UserSummary } from '../../api/types/shell';
 import { MediaWithPlaceholder } from '../../components/MediaPlaceholder';
 import {
+  ActionButton,
   Avatar,
   DropdownSelect,
   FormActions,
@@ -307,7 +308,7 @@ export function ProfileEditModal(props: {
   const previewLabel = props.form.displayName || props.currentUser?.display_name || '成员';
   const previewSeed = props.form.displayName || props.currentUser?.avatar_seed || '成员';
   const imageUrl = props.form.avatarImages.generatedAsset?.url ?? props.currentUser?.avatar_image?.url;
-  const isBusy = props.isSubmitting;
+  const isBusy = props.isSubmitting || props.imageControls.isGenerating;
   const profileEditFormId = 'family-profile-edit-form';
   const errorId = 'profile-food-context-error';
   const closeIfAllowed = () => {
@@ -458,20 +459,30 @@ export function ProfileEditModal(props: {
                     onChange={(event) => props.onChange({ ...props.form, avatarPrompt: event.target.value })}
                   />
                 </label>
-                <FormActions
-                  className="family-media-prompt-actions"
-                  primaryLabel="生成头像"
-                  primaryDisabled={!props.form.avatarPrompt.trim()}
-                  isSubmitting={props.imageControls.isGenerating}
-                  secondaryLabel="取消"
-                  onPrimary={() => {
-                    void Promise.resolve(props.imageControls.onGenerateText()).then(
-                      () => props.imageControls.onPromptClose(),
-                      () => undefined,
-                    );
-                  }}
-                  onSecondary={props.imageControls.onPromptClose}
-                />
+                <div className="family-media-prompt-actions">
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={props.imageControls.isGenerating}
+                    onClick={props.imageControls.onPromptClose}
+                  >
+                    取消
+                  </ActionButton>
+                  <ActionButton
+                    tone="soft"
+                    type="button"
+                    disabled={!props.form.avatarPrompt.trim() || props.imageControls.isGenerating}
+                    loading={props.imageControls.isGenerating}
+                    onClick={() => {
+                      void Promise.resolve(props.imageControls.onGenerateText()).then(
+                        () => props.imageControls.onPromptClose(),
+                        () => undefined,
+                      );
+                    }}
+                  >
+                    {props.imageControls.isGenerating ? '生成中…' : '生成头像'}
+                  </ActionButton>
+                </div>
               </div>
             ) : null}
           </section>
@@ -494,7 +505,7 @@ export function FamilyEditModal(props: {
 }) {
   const imageUrl = props.form.images.generatedAsset?.url ?? props.family?.image?.url;
   const resolvedImageUrl = props.resolveAssetUrl(imageUrl);
-  const isBusy = props.isSubmitting;
+  const isBusy = props.isSubmitting || props.imageControls.isGenerating;
   const familyEditFormId = 'family-edit-form';
   const errorId = 'family-food-context-error';
   const closeIfAllowed = () => {
@@ -642,20 +653,30 @@ export function FamilyEditModal(props: {
                     onChange={(event) => props.onChange({ ...props.form, imagePrompt: event.target.value })}
                   />
                 </label>
-                <FormActions
-                  className="family-media-prompt-actions"
-                  primaryLabel="生成家庭头像"
-                  primaryDisabled={!props.form.imagePrompt.trim()}
-                  isSubmitting={props.imageControls.isGenerating}
-                  secondaryLabel="取消"
-                  onPrimary={() => {
-                    void Promise.resolve(props.imageControls.onGenerateText()).then(
-                      () => props.imageControls.onPromptClose(),
-                      () => undefined,
-                    );
-                  }}
-                  onSecondary={props.imageControls.onPromptClose}
-                />
+                <div className="family-media-prompt-actions">
+                  <ActionButton
+                    tone="secondary"
+                    type="button"
+                    disabled={props.imageControls.isGenerating}
+                    onClick={props.imageControls.onPromptClose}
+                  >
+                    取消
+                  </ActionButton>
+                  <ActionButton
+                    tone="soft"
+                    type="button"
+                    disabled={!props.form.imagePrompt.trim() || props.imageControls.isGenerating}
+                    loading={props.imageControls.isGenerating}
+                    onClick={() => {
+                      void Promise.resolve(props.imageControls.onGenerateText()).then(
+                        () => props.imageControls.onPromptClose(),
+                        () => undefined,
+                      );
+                    }}
+                  >
+                    {props.imageControls.isGenerating ? '生成中…' : '生成家庭头像'}
+                  </ActionButton>
+                </div>
               </div>
             ) : null}
           </section>

@@ -408,6 +408,8 @@
 }
 
 .family-archived-card-title strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text);
   font-size: var(--text-body);
 }

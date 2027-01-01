@@ -69,7 +69,20 @@ export function MealEnrichmentModal(props: MealEnrichmentModalProps) {
         closeAriaLabel="关闭"
         onClose={closeIfAllowed}
         busy={isBusy}
-        footerInfo={<span>餐食已经记录；关闭此处不会撤销这顿饭。</span>}
+        footerInfo={
+          <span className="meal-enrichment-modal-note">
+            <svg
+              className="meal-enrichment-modal-note-icon"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5M12 8h.01" />
+            </svg>
+            <span>餐食已经记录；关闭此处不会撤销这顿饭。</span>
+          </span>
+        }
         footerActions={
           <FormActions
             primaryLabel={props.primaryLabel ?? '保存'}

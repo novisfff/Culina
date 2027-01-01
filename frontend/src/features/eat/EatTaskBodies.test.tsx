@@ -437,7 +437,7 @@ describe('EatPlanTaskBody record failure', () => {
     );
 
     await userEvent.click(screen.getByRole('button', { name: '修改' }));
-    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+    await userEvent.click(screen.getByRole('radio', { name: '午餐' }));
 
     // Simulate background or 409-triggered refresh delivering v2 while user is editing v1.
     rerender(
@@ -461,7 +461,7 @@ describe('EatPlanTaskBody record failure', () => {
     // User reloads latest plan, re-applies meal type change, and saves with v2 while preserving family note.
     await userEvent.click(screen.getByRole('button', { name: '载入最新计划' }));
     expect(screen.getByDisplayValue('家人新备注')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '午餐' }));
+    await userEvent.click(screen.getByRole('radio', { name: '午餐' }));
     await userEvent.click(screen.getByRole('button', { name: '保存修改' }));
 
     expect(onUpdate).toHaveBeenCalledTimes(1);

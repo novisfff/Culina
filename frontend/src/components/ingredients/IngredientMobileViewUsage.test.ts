@@ -54,6 +54,10 @@ describe('IngredientMobileView shared overlay usage', () => {
     expect(source).toContain('rootClassName="ingredient-workspace-overlay-root mobile-ingredient-shopping-drawer-root"');
     expect(source).toContain('backdropClassName="mobile-ingredient-shopping-drawer-backdrop"');
     expect(source).toContain('closeOnBackdrop={!props.isUpdatingShopping}');
+    expect(source).toContain('OperationLoadingOverlay');
+    expect(source).toContain('买回并加库存');
+    expect(source).toContain('mobile-ingredient-shopping-drawer-linked-entry');
+    expect(source).not.toContain('mobile-ingredient-shopping-drawer-tags');
     expect(source).not.toContain(
       'className="workspace-overlay-root ingredient-workspace-overlay-root mobile-ingredient-shopping-drawer-root"',
     );

@@ -52,8 +52,18 @@ export function AiConversationActions(props: {
         setOpen(false);
       }
     }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    }
     document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+    };
   }, [open]);
 
   if (!props.conversation.is_owner) return null;
@@ -90,6 +100,7 @@ export function AiConversationActions(props: {
           <button
             type="button"
             role="menuitem"
+            className="is-danger"
             onClick={() => {
               props.onDelete(props.conversation);
               setOpen(false);

@@ -3,7 +3,6 @@ import type {
   IngredientDeletionCheck,
 } from '../../api/types';
 import {
-  ActionButton,
   Badge,
   ConfirmDialog,
   FormActions,
@@ -84,7 +83,7 @@ export function SmartEntityDeletionDialog(props: SmartEntityDeletionDialogProps)
             />
           }
         >
-          <div />
+          {null}
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
     );
@@ -110,7 +109,7 @@ export function SmartEntityDeletionDialog(props: SmartEntityDeletionDialogProps)
             />
           }
         >
-          <div />
+          {null}
         </WorkspaceModal>
       </WorkspaceOverlayFrame>
     );
@@ -213,9 +212,7 @@ export function SmartEntityDeletionDialog(props: SmartEntityDeletionDialogProps)
         }
         onClose={closeIfAllowed}
         footerActions={
-          <ActionButton tone="primary" type="button" onClick={closeIfAllowed}>
-            我知道了
-          </ActionButton>
+          <FormActions primaryLabel="我知道了" onPrimary={closeIfAllowed} />
         }
       >
         <div className="ui-deletion-dialog-body">

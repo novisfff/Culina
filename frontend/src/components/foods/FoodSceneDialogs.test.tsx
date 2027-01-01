@@ -118,7 +118,7 @@ describe('FoodSceneDialogs', () => {
   it('keeps mobile scene actions horizontal beside the thumbnail', () => {
     const styles = readFileSync(resolve(__dirname, '../../styles/05-workspace-overlays.css'), 'utf8');
     const sceneStylesStart = styles.indexOf('.food-scene-manager-modal.workspace-modal');
-    const mobileStylesStart = styles.indexOf('@media (max-width: 720px)', sceneStylesStart);
+    const mobileStylesStart = styles.indexOf('@media (max-width: 767px)', sceneStylesStart);
     const mobileStylesEnd = styles.indexOf('\n}\n\n.recipe-shopping-modal', mobileStylesStart) + 2;
     const mobileStyles = styles.slice(mobileStylesStart, mobileStylesEnd);
 
@@ -202,11 +202,11 @@ describe('FoodSceneDialogs', () => {
 
     act(() => findButton(view, '删除场景')?.click());
 
-    expect(view.textContent).toContain('删除「工作日晚餐」？');
+    expect(document.body.textContent).toContain('删除「工作日晚餐」？');
     expect(onDeleteScene).not.toHaveBeenCalled();
 
-    act(() => findButton(view, '删除场景')?.click());
-    act(() => findButton(view, '删除场景')?.click());
+    act(() => findButton(document.body, '删除场景')?.click());
+    act(() => findButton(document.body, '删除场景')?.click());
 
     expect(onDeleteScene).toHaveBeenCalledTimes(1);
     expect(onDeleteScene).toHaveBeenCalledWith('scene-1');
@@ -240,12 +240,12 @@ describe('FoodSceneDialogs', () => {
 
     act(() => view.querySelector<HTMLButtonElement>('[aria-label="更多操作：工作日晚餐"]')?.click());
     act(() => findButton(view, '删除场景')?.click());
-    act(() => findButton(view, '删除场景')?.click());
-    expect(view.textContent).toContain('删除「工作日晚餐」？');
+    act(() => findButton(document.body, '删除场景')?.click());
+    expect(document.body.textContent).toContain('删除「工作日晚餐」？');
 
     rerender({ sceneCards: [] });
 
-    expect(view.textContent).not.toContain('删除「工作日晚餐」？');
+    expect(document.body.textContent).not.toContain('删除「工作日晚餐」？');
   });
 
   it('clears delete confirmation when the manager closes externally', () => {
@@ -253,11 +253,11 @@ describe('FoodSceneDialogs', () => {
 
     act(() => view.querySelector<HTMLButtonElement>('[aria-label="更多操作：工作日晚餐"]')?.click());
     act(() => findButton(view, '删除场景')?.click());
-    expect(view.textContent).toContain('删除「工作日晚餐」？');
+    expect(document.body.textContent).toContain('删除「工作日晚餐」？');
 
     rerender({ isSceneManagerOpen: false });
 
-    expect(view.textContent).not.toContain('删除「工作日晚餐」？');
+    expect(document.body.textContent).not.toContain('删除「工作日晚餐」？');
   });
 
   it('shows a useful empty state with a nearby create action', () => {

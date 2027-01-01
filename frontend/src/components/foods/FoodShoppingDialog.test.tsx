@@ -85,4 +85,57 @@ describe('FoodShoppingDialog', () => {
     expect(container.querySelector('[name="food-shopping-reason"]')).not.toBeNull();
     expect(toggle?.getAttribute('aria-expanded')).toBe('true');
   });
+
+  it('supports quick quantity presets, unit presets, and existing-item notice', () => {
+    const onDraftChange = vi.fn();
+    act(() => {
+      root.render(
+        <FoodShoppingDialog
+          food={food}
+          draft={draft}
+          existingItem={{
+            id: 'shop-1',
+            family_id: 'fam-1',
+            title: '盒装牛奶',
+            quantity: 2,
+            unit: '盒',
+            done: false,
+            ingredient_id: null,
+            food_id: food.id,
+            quantity_mode: 'track_quantity',
+            display_label: null,
+            reason: '补充成品库存',
+            created_at: '2026-12-01T00:00:00Z',
+            updated_at: '2026-12-01T00:00:00Z',
+            row_version: 1,
+          }}
+          onDraftChange={onDraftChange}
+          onSubmit={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+
+    expect(container.textContent).toContain('已在待买清单中（原计划 2 盒）');
+    expect(container.textContent).toContain('确认更新');
+
+    const presetBtn = Array.from(container.querySelectorAll('.food-shopping-quick-chip')).find(
+      (btn) => btn.textContent?.trim() === '3',
+    ) as HTMLButtonElement | undefined;
+    expect(presetBtn).toBeDefined();
+    act(() => presetBtn?.click());
+    expect(onDraftChange).toHaveBeenCalledWith({ ...draft, quantity: '3' });
+
+    const toggle = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('展开详情'),
+    );
+    act(() => toggle?.click());
+
+    const unitBtn = Array.from(container.querySelectorAll('.food-shopping-unit-chip')).find(
+      (btn) => btn.textContent?.trim() === '袋',
+    ) as HTMLButtonElement | undefined;
+    expect(unitBtn).toBeDefined();
+    act(() => unitBtn?.click());
+    expect(onDraftChange).toHaveBeenCalledWith({ ...draft, unit: '袋' });
+  });
 });

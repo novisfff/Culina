@@ -2238,14 +2238,16 @@ input:checked + .family-model-settings-switch-track::after,
   --workspace-modal-width: var(--modal-width-md);
 }
 
-/* The menu is anchored to the field inside the modal body. Let it escape the
-   body scroll box while open so the options are not cut off by the footer. */
-.family-model-settings-replacement-modal:has(.ui-dropdown-select.is-open) {
-  overflow: visible;
-}
-
-.family-model-settings-replacement-modal:has(.ui-dropdown-select.is-open) > .workspace-overlay-body {
-  overflow: visible;
+.family-model-settings-modal-error {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-xs);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.45;
 }
 
 .family-model-settings-replacement-modal-body {

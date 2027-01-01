@@ -61,6 +61,7 @@ export function AiMessageImageGrid({ images }: Props) {
 
       {previewImage ? (
         <WorkspaceOverlayFrame
+          portal
           onClose={() => setPreviewImage(null)}
           labelledBy={captionId}
           initialFocusRef={closeButtonRef}

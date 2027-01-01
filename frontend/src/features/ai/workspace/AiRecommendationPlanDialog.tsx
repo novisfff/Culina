@@ -74,6 +74,7 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
 
   return (
     <WorkspaceOverlayFrame
+      portal
       rootClassName="ai-recommendation-plan-root"
       busy={isSubmitting}
       closeOnBackdrop={!isSubmitting}
@@ -149,7 +150,7 @@ export function AiRecommendationPlanDialog({ request, isSubmitting, onClose, onS
             />
           </label>
 
-          {error && <p className="form-error" role="alert">{error}</p>}
+          {error && <p className="form-error ai-recommendation-plan-error" role="alert">{error}</p>}
         </form>
       </WorkspaceModal>
     </WorkspaceOverlayFrame>

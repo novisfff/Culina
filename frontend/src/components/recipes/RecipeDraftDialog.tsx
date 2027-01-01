@@ -103,7 +103,7 @@ export function RecipeDraftDialog(props: RecipeDraftDialogProps) {
             />
           </label>
 
-          {props.error ? <p className="form-error">{props.error}</p> : null}
+          {props.error ? <p className="form-error" role="alert">{props.error}</p> : null}
 
         </div>
       </WorkspaceModal>
